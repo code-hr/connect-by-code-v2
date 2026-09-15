@@ -1,0 +1,13 @@
+{
+	"name": "code/connect-by-code",
+	"description": "Connect by CODE — WooCommerce supplier connector",
+	"type": "wordpress-plugin",
+	"require": {
+		"php": ">=8.0",
+		"phpseclib/phpseclib": "^3.0"
+	},
+	"config": {
+		"optimize-autoloader": true,
+		"sort-packages": true
+	}
+}

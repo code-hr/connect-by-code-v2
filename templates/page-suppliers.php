@@ -1,6 +1,9 @@
 <?php
 /**
- * Dobavljači — hardkodirana stranica.
+ * Dobavljači.
+ *
+ * @var \ConnectByCode\Suppliers\Supplier_Registry   $cbc_registry
+ * @var \ConnectByCode\Suppliers\Supplier_Repository $cbc_repository
  *
  * @package ConnectByCode
  */
@@ -10,11 +13,30 @@ defined( 'ABSPATH' ) || exit;
 $cbc_head_title    = 'Dobavljači';
 $cbc_head_subtitle = 'Upravljanje spojenim dobavljačima.';
 $cbc_head_new_url  = admin_url( 'admin.php?page=connect-by-code-add-supplier' );
+$cbc_saved         = isset( $_GET['cbc_saved'] ) ? sanitize_key( wp_unslash( $_GET['cbc_saved'] ) ) : '';
 ?>
 <div class="wrap">
     <?php include CBC_PATH . 'templates/partial-header.php'; ?>
 
     <hr class="wp-header-end">
+
+    <?php if ( '' !== $cbc_saved ) : ?>
+        <div class="cdc-notice cdc-notice--success" role="status">
+            <span class="cdc-notice__icon dashicons dashicons-yes"></span>
+            <p>
+                <?php
+				printf(
+					/* translators: %s: supplier name */
+					esc_html__( 'Dobavljač %s je spremljen i veza je provjerena.', 'connect-by-code' ),
+					esc_html( $cbc_registry->label( $cbc_saved ) )
+				);
+				?>
+            </p>
+            <button type="button" class="cdc-notice__close" aria-label="Zatvori">
+                <span class="dashicons dashicons-no-alt"></span>
+            </button>
+        </div>
+    <?php endif; ?>
 
     <div class="cdc-new-suppliers">
         <div class="cdc-new-suppliers__item">
@@ -62,17 +84,27 @@ $cbc_head_new_url  = admin_url( 'admin.php?page=connect-by-code-add-supplier' );
 
     <div class="cdc-filter-bar">
         <div class="cdc-filters">
-            <button class="cdc-btn cdc-btn--ghost active">
-                <span>Svi <small>(10)</small></span>
+            <?php
+			$cbc_all      = $cbc_repository->all();
+			$cbc_counts   = array( 'connected' => 0, 'inactive' => 0, 'error' => 0 );
+
+			foreach ( $cbc_all as $cbc_item ) {
+				if ( isset( $cbc_counts[ $cbc_item['status'] ] ) ) {
+					++$cbc_counts[ $cbc_item['status'] ];
+				}
+			}
+			?>
+            <button class="cdc-btn cdc-btn--ghost active" data-filter="all">
+                <span>Svi <small>(<?php echo (int) count( $cbc_all ); ?>)</small></span>
             </button>
-            <button class="cdc-btn cdc-btn--ghost">
-                <span>Aktivni <small>(5)</small></span>
+            <button class="cdc-btn cdc-btn--ghost" data-filter="connected">
+                <span>Aktivni <small>(<?php echo (int) $cbc_counts['connected']; ?>)</small></span>
             </button>
-            <button class="cdc-btn cdc-btn--ghost">
-                <span>Neaktivni <small>(3)</small></span>
+            <button class="cdc-btn cdc-btn--ghost" data-filter="inactive">
+                <span>Neaktivni <small>(<?php echo (int) $cbc_counts['inactive']; ?>)</small></span>
             </button>
-            <button class="cdc-btn cdc-btn--ghost">
-                <span>Sa problemima <small>(2)</small></span>
+            <button class="cdc-btn cdc-btn--ghost" data-filter="error">
+                <span>Sa problemima <small>(<?php echo (int) $cbc_counts['error']; ?>)</small></span>
             </button>
         </div>
         <div class="cdc-search">
@@ -92,213 +124,7 @@ $cbc_head_new_url  = admin_url( 'admin.php?page=connect-by-code-add-supplier' );
     </div>
 
 
-    <div class="cdc-table">
-        <table class="cdc-data-table">
-            <thead>
-                <tr>
-                    <th class="cdc-data-table__checkbox"><input type="checkbox"></th>
-                    <th class="cdc-data-table__name">Dobavljač</th>
-                    <th class="cdc-data-table__type">Tip povezivanja</th>
-                    <th class="cdc-data-table__products">Proizvodi</th>
-                    <th class="cdc-data-table__mapping">Mapiranje <span
-                            class="dashicons dashicons-editor-help"></span></th>
-                    <th class="cdc-data-table__last-sync">Zadnji sync</th>
-                    <th class="cdc-data-table__next-sync">Sljedeći sync</th>
-                    <th class="cdc-data-table__status">Status</th>
-                    <th class="cdc-data-table__actions"></th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <td class="cdc-data-table__checkbox"><input type="checkbox"></td>
-                    <td class="cdc-data-table__name">
-                        <img src="<?php echo CBC_URL; ?>assets/img/suppliers/also.svg" alt="ALSO">
-                        ALSO
-                    </td>
-                    <td class="cdc-data-table__type">XML / JSON feed</td>
-                    <td class="cdc-data-table__products">3.307</td>
-                    <td class="cdc-data-table__mapping">
-                        <div class="cdc-data-table__mapping-progress-container">
-                            <span class="cdc-data-table__mapping-progress-count">295 / 307</span>
-                            <div class="cdc-data-table__mapping-progress-wrap">
-                                <div class="cdc-data-table__mapping-progress">
-                                    <div class="cdc-data-table__mapping-progress-bar" style="width: 96%;"></div>
-                                </div>
-                                <span class="cdc-data-table__mapping-progress-percentage">96%</span>
-                            </div>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__last-sync">
-                        <div class="cdc-data-table__last-sync-wrap">
-                            <span class="cdc-data-table__last-sync-time">Danas u 10:33</span>
-                            <span class="cdc-data-table__last-sync-ago">(prije 2h)</span>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__next-sync">
-                        <div class="cdc-data-table__next-sync-wrap">
-                            <span class="cdc-data-table__next-sync-time">Danas u 19:50</span>
-                            <span class="cdc-data-table__next-sync-text">cijene i zaliha</span>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__status is-active">
-                        <span>Aktivan</span>
-                    </td>
-                    <td class="cdc-data-table__actions">
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-update"></span>
-                        </button>
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-edit"></span>
-                        </button>
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-ellipsis"></span>
-                        </button>
-                    </td>
-                </tr>
-                <tr>
-                    <td class="cdc-data-table__checkbox"><input type="checkbox"></td>
-                    <td class="cdc-data-table__name">
-                        <img src="<?php echo CBC_URL; ?>assets/img/suppliers/msan.png" alt="MSAN">
-                        MSAN
-                    </td>
-                    <td class="cdc-data-table__type">PEM certifikat</td>
-                    <td class="cdc-data-table__products">208</td>
-                    <td class="cdc-data-table__mapping">
-                        <div class="cdc-data-table__mapping-progress-container">
-                            <span class="cdc-data-table__mapping-progress-count">187 / 208</span>
-                            <div class="cdc-data-table__mapping-progress-wrap">
-                                <div class="cdc-data-table__mapping-progress">
-                                    <div class="cdc-data-table__mapping-progress-bar" style="width: 90%;"></div>
-                                </div>
-                                <span class="cdc-data-table__mapping-progress-percentage">90%</span>
-                            </div>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__last-sync">
-                        <div class="cdc-data-table__last-sync-wrap">
-                            <span class="cdc-data-table__last-sync-time">Danas u 10:12</span>
-                            <span class="cdc-data-table__last-sync-ago">(prije 2h)</span>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__next-sync">
-                        <div class="cdc-data-table__next-sync-wrap">
-                            <span class="cdc-data-table__next-sync-time">Danas u 19:50</span>
-                            <span class="cdc-data-table__next-sync-text">cijene i zaliha</span>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__status is-error">
-                        <span>Greška</span>
-                    </td>
-                    <td class="cdc-data-table__actions">
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-update"></span>
-                        </button>
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-edit"></span>
-                        </button>
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-ellipsis"></span>
-                        </button>
-                    </td>
-                </tr>
-                <tr>
-                    <td class="cdc-data-table__checkbox"><input type="checkbox"></td>
-                    <td class="cdc-data-table__name">
-                        <img src="<?php echo CBC_URL; ?>assets/img/suppliers/asbis.svg" alt="ASBIS">
-                        ASBIS
-                    </td>
-                    <td class="cdc-data-table__type">XML / JSON feed</td>
-                    <td class="cdc-data-table__products">204</td>
-                    <td class="cdc-data-table__mapping">
-                        <div class="cdc-data-table__mapping-progress-container">
-                            <span class="cdc-data-table__mapping-progress-count">190 / 204</span>
-                            <div class="cdc-data-table__mapping-progress-wrap">
-                                <div class="cdc-data-table__mapping-progress">
-                                    <div class="cdc-data-table__mapping-progress-bar" style="width: 93%;"></div>
-                                </div>
-                                <span class="cdc-data-table__mapping-progress-percentage">93%</span>
-                            </div>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__last-sync">
-                        <div class="cdc-data-table__last-sync-wrap">
-                            <span class="cdc-data-table__last-sync-time">Danas u 07:52</span>
-                            <span class="cdc-data-table__last-sync-ago">(prije 5h)</span>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__next-sync">
-                        <div class="cdc-data-table__next-sync-wrap">
-                            <span class="cdc-data-table__next-sync-time">Danas u 19:50</span>
-                            <span class="cdc-data-table__next-sync-text">cijene i zaliha</span>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__status is-inactive">
-                        <span>Neaktivan</span>
-                    </td>
-                    <td class="cdc-data-table__actions">
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-update"></span>
-                        </button>
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-edit"></span>
-                        </button>
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-ellipsis"></span>
-                        </button>
-                    </td>
-                </tr>
-                <tr>
-                    <td class="cdc-data-table__checkbox"><input type="checkbox"></td>
-                    <td class="cdc-data-table__name">
-                        <img src="<?php echo CBC_URL; ?>assets/img/suppliers/microline.svg" alt="Microline">
-                        Microline
-                    </td>
-                    <td class="cdc-data-table__type">SOAP / WSDL</td>
-                    <td class="cdc-data-table__products">83</td>
-                    <td class="cdc-data-table__mapping">
-                        <div class="cdc-data-table__mapping-progress-container">
-                            <span class="cdc-data-table__mapping-progress-count">72 / 83</span>
-                            <div class="cdc-data-table__mapping-progress-wrap">
-                                <div class="cdc-data-table__mapping-progress">
-                                    <div class="cdc-data-table__mapping-progress-bar is-warning"
-                                        style="width: 87%;"></div>
-                                </div>
-                                <span class="cdc-data-table__mapping-progress-percentage">87%</span>
-                            </div>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__last-sync">
-                        <div class="cdc-data-table__last-sync-wrap">
-                            <span class="cdc-data-table__last-sync-time">Danas u 07:52</span>
-                            <span class="cdc-data-table__last-sync-ago">(prije 5h)</span>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__next-sync">
-                        <div class="cdc-data-table__next-sync-wrap">
-                            <span class="cdc-data-table__next-sync-time">Danas u 19:50</span>
-                            <span class="cdc-data-table__next-sync-text">cijene i zaliha</span>
-                        </div>
-                    </td>
-                    <td class="cdc-data-table__status is-warning">
-                        <span>U procesu</span>
-                    </td>
-                    <td class="cdc-data-table__actions">
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-update"></span>
-                        </button>
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-edit"></span>
-                        </button>
-                        <button class="cdc-btn cdc-btn--ghost">
-                            <span class="dashicons dashicons-ellipsis"></span>
-                        </button>
-                    </td>
-                </tr>
-            </tbody>
-        </table>
-    </div>
-
-    <!-- Ovdje dolazi tvoj HTML za Dobavljači stranicu -->
+    <?php include CBC_PATH . 'templates/partial-suppliers-table.php'; ?>
 
     <?php include CBC_PATH . 'templates/partial-footer.php'; ?>
 </div>

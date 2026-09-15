@@ -4,6 +4,7 @@
  *
  * Varijable koje se postavljaju prije include-a:
  * @var int $cbc_wizard_step  Trenutni korak (1, 2 ili 3)
+ * @var int $cbc_wizard_steps Koliko koraka prikazati (opcionalno, default: svi)
  * @var string $cbc_wizard_step2_label  Podnaslov koraka 2 (opcionalno, default: "Unesite podatke za povezivanje")
  * @var string $cbc_wizard_step3_label  Podnaslov koraka 3 (opcionalno, default: "Kategorije, mapiranja i sinkronizacija")
  *
@@ -23,6 +24,10 @@ $steps = array(
 	3 => array( 'title' => 'Mapiranje kategorija',         'sub' => $cbc_wizard_step3_label ),
 	4 => array( 'title' => 'Mapiranje atributa',  'sub' => $cbc_wizard_step4_label ),
 );
+
+if ( isset( $cbc_wizard_steps ) ) {
+	$steps = array_slice( $steps, 0, max( 1, (int) $cbc_wizard_steps ), true );
+}
 ?>
 <div class="cdc-wizard-steps">
     <?php foreach ( $steps as $num => $step ) :

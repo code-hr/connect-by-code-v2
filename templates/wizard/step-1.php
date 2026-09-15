@@ -116,12 +116,12 @@ defined( 'ABSPATH' ) || exit;
     <div class="cdc-custom-connect">
         <h3 class="cdc-wizard-section-title">Prilagođeno povezivanje</h3>
 
-        <label class="cdc-custom-connect-label">
-            <input type="radio" name="cbc_supplier" value="custom">
+        <label class="cdc-custom-connect-label is-disabled">
+            <input type="radio" name="cbc_supplier" value="custom" disabled>
             <div class="cdc-custom-connect-label__inner">
                 <div class="cdc-custom-connect__icon dashicons dashicons-admin-settings"></div>
                 <div class="cdc-custom-connect-label__content">
-                    <strong>Prilagođeno povezivanje</strong>
+                    <strong>Prilagođeno povezivanje <span class="cdc-soon-badge">Uskoro</span></strong>
                     <p>Koristite vlastiti izvor podataka</p>
                     <p class="cdc-custom-connect-label__sub">Povežite se s bilo kojim dobavljačem putem standardnih
                         formata i protokola.</p>

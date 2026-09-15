@@ -219,4 +219,223 @@
 			if ( idx !== -1 ) goToStep( idx + 1 );
 		}
 	} );
+
+	// ---------------------------------------------------------------------------
+	// Korak 2 — kredencijali, test veze i spremanje
+	// ---------------------------------------------------------------------------
+
+	const form     = document.getElementById( 'cbc-wizard-form' );
+	const settings = window.cbcWizard || {};
+
+	if ( ! form ) return;
+
+	const errorNotice   = document.getElementById( 'cbc-connection-error' );
+	const successNotice = document.getElementById( 'cbc-connection-success' );
+
+	function showNotice( notice, message ) {
+		if ( ! notice ) return;
+		const text = notice.querySelector( '[data-cbc-error-text], [data-cbc-success-text]' );
+		if ( text ) text.textContent = message;
+		notice.style.display = 'flex';
+	}
+
+	function hideNotices() {
+		[ errorNotice, successNotice ].forEach( function ( notice ) {
+			if ( notice ) notice.style.display = 'none';
+		} );
+	}
+
+	document.addEventListener( 'click', function ( e ) {
+		const close = e.target.closest( '.cdc-notice__close' );
+		if ( close ) close.closest( '.cdc-notice' ).style.display = 'none';
+	} );
+
+	/**
+	 * Vraća slug odabranog dobavljača.
+	 */
+	function selectedSupplier() {
+		const checked = form.querySelector( 'input[name="cbc_supplier"]:checked' );
+		return checked ? checked.value : '';
+	}
+
+	/**
+	 * Blok kredencijala odabranog dobavljača.
+	 */
+	function activeBlock() {
+		const slug = selectedSupplier();
+		return slug ? form.querySelector( '[data-supplier-fields="' + slug + '"]' ) : null;
+	}
+
+	/**
+	 * Prikazuje samo polja odabranog dobavljača i njegov logo.
+	 */
+	function syncSupplierFields() {
+		const slug = selectedSupplier();
+
+		form.querySelectorAll( '[data-supplier-fields]' ).forEach( function ( block ) {
+			block.hidden = block.dataset.supplierFields !== slug;
+		} );
+
+		form.querySelectorAll( '[data-supplier-logo]' ).forEach( function ( logo ) {
+			logo.hidden = logo.dataset.supplierLogo !== slug;
+		} );
+
+		syncToggleGroups();
+	}
+
+	/**
+	 * MSAN: polja vezana uz .p12 odnosno PEM način certifikata.
+	 */
+	function syncToggleGroups() {
+		form.querySelectorAll( '[data-toggle-group]' ).forEach( function ( group ) {
+			const chosen = group.querySelector( 'input[type="radio"]:checked' );
+			const value  = chosen ? chosen.dataset.toggleValue : '';
+			const block  = group.closest( '[data-supplier-fields]' );
+
+			group.querySelectorAll( 'label' ).forEach( function ( label ) {
+				label.classList.toggle( 'is-selected', label.contains( chosen ) );
+			} );
+
+			if ( ! block ) return;
+
+			block.querySelectorAll( '[data-show-when]' ).forEach( function ( row ) {
+				row.hidden = row.dataset.showWhen !== value;
+			} );
+		} );
+	}
+
+	form.addEventListener( 'change', function ( e ) {
+		if ( e.target.name === 'cbc_supplier' ) {
+			syncSupplierFields();
+			hideNotices();
+		}
+
+		if ( e.target.dataset.toggleValue !== undefined ) {
+			syncToggleGroups();
+		}
+	} );
+
+	// Prikaz/skrivanje lozinke.
+	form.addEventListener( 'click', function ( e ) {
+		const toggle = e.target.closest( '.cdc-form-input-toggle' );
+		if ( ! toggle ) return;
+
+		const input = toggle.parentElement.querySelector( 'input' );
+		const icon  = toggle.querySelector( '.dashicons' );
+		if ( ! input ) return;
+
+		const reveal = input.type === 'password';
+		input.type = reveal ? 'text' : 'password';
+
+		if ( icon ) {
+			icon.classList.toggle( 'dashicons-visibility', ! reveal );
+			icon.classList.toggle( 'dashicons-hidden', reveal );
+		}
+	} );
+
+	/**
+	 * Provjerava obavezna polja vidljivog bloka.
+	 *
+	 * @return {boolean} true kada je sve popunjeno.
+	 */
+	function validateCredentials() {
+		const block = activeBlock();
+		if ( ! block ) return false;
+
+		let valid = true;
+
+		block.querySelectorAll( '[data-cbc-required]' ).forEach( function ( input ) {
+			const row = input.closest( '.cdc-form-row' );
+			const skipped = row && row.hidden;
+			const empty = ! skipped && input.value.trim() === '';
+
+			if ( row ) row.classList.toggle( 'has-error', empty );
+			if ( empty ) valid = false;
+		} );
+
+		return valid;
+	}
+
+	/**
+	 * Šalje trenutne podatke na provjeru veze.
+	 */
+	function testConnection( button ) {
+		const slug = selectedSupplier();
+
+		if ( ! slug ) {
+			showNotice( errorNotice, settings.missingStep1 );
+			return;
+		}
+
+		if ( ! validateCredentials() ) {
+			showNotice( errorNotice, settings.missingFields );
+			return;
+		}
+
+		hideNotices();
+
+		// set() overrides the form's own hidden action field.
+		const data = new FormData( form );
+		data.set( 'action', 'cbc_test_connection' );
+		data.set( 'supplier', slug );
+		data.set( 'nonce', settings.nonce );
+
+		const original = button.innerHTML;
+		button.disabled = true;
+		button.innerHTML = '<span class="dashicons dashicons-update"></span> ' + settings.testing;
+
+		fetch( settings.ajaxUrl, { method: 'POST', body: data, credentials: 'same-origin' } )
+			.then( function ( response ) { return response.json(); } )
+			.then( function ( result ) {
+				if ( result && result.success ) {
+					showNotice( successNotice, result.data.message );
+				} else {
+					showNotice( errorNotice, ( result && result.data && result.data.message ) || settings.genericError );
+				}
+			} )
+			.catch( function () {
+				showNotice( errorNotice, settings.genericError );
+			} )
+			.finally( function () {
+				button.disabled = false;
+				button.innerHTML = original;
+			} );
+	}
+
+	form.addEventListener( 'click', function ( e ) {
+		const testBtn = e.target.closest( '[data-wizard="test"]' );
+		if ( testBtn ) {
+			e.preventDefault();
+			testConnection( testBtn );
+		}
+	} );
+
+	// Zadnja provjera prije slanja — server ionako ponovno testira vezu.
+	form.addEventListener( 'submit', function ( e ) {
+		if ( ! selectedSupplier() ) {
+			e.preventDefault();
+			showNotice( errorNotice, settings.missingStep1 );
+			return;
+		}
+
+		if ( ! validateCredentials() ) {
+			e.preventDefault();
+			showNotice( errorNotice, settings.missingFields );
+		}
+	} );
+
+	// Povratak iz neuspjelog spremanja vraća odabir i otvara korak 2.
+	const preselected = form.dataset.selectedSupplier;
+
+	if ( preselected ) {
+		const radio = form.querySelector( 'input[name="cbc_supplier"][value="' + preselected + '"]' );
+
+		if ( radio ) {
+			radio.checked = true;
+			syncSupplierFields();
+			goToStep( 2 );
+		}
+	} else {
+		syncSupplierFields();
+	}
 } )();
