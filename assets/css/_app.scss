@@ -1,0 +1,290 @@
+@use "variables" as *;
+
+:where(body.toplevel_page_connect-by-code, body[class*="connect-by-code_page_"])
+  * {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 100%;
+  font: inherit;
+  vertical-align: baseline;
+  font-family: inherit;
+  font-weight: inherit;
+  font-style: inherit;
+  font-size: 100%;
+  font-variant: inherit;
+  font-optical-sizing: inherit;
+  font-kerning: inherit;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p,
+a,
+span,
+li,
+ul,
+ol,
+blockquote,
+pre,
+code,
+input,
+textarea,
+select,
+option,
+button,
+form,
+label,
+legend,
+fieldset,
+table,
+caption,
+tbody,
+tfoot,
+thead,
+tr,
+th,
+td {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 100%;
+  font-weight: inherit;
+  font-style: inherit;
+  font-variant: inherit;
+  font-optical-sizing: inherit;
+  font-kerning: inherit;
+  font-feature-settings: inherit;
+  font-variation-settings: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  font-style: inherit;
+  font-variant: inherit;
+  font-optical-sizing: inherit;
+}
+
+#wpwrap {
+  display: grid;
+  grid-template-columns: 160px 1fr;
+
+  #wpcontent {
+    padding: 20px 30px;
+    margin: 0;
+
+    #wpbody {
+      padding: 0;
+      margin: 0;
+      height: 100%;
+
+      #wpbody-content {
+        padding: 0;
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+
+        .wrap {
+          padding: 0;
+          margin: 0;
+          height: 100%;
+          display: flex;
+          flex-direction: column;
+        }
+      }
+    }
+  }
+}
+
+#wpfooter {
+  display: none !important;
+}
+
+body.toplevel_page_connect-by-code,
+body[class*="connect-by-code_page_"],
+body[class*="admin_page_connect-by-code"] {
+  background: #fff;
+
+  .wrap {
+    padding: 0;
+    margin: 0;
+
+    a:not(.cdc-btn) {
+      &.active,
+      &:hover,
+      &:focus {
+        color: $heading;
+        box-shadow: none;
+        border-radius: 6px !important;
+      }
+    }
+
+    a.cdc-btn,
+    button.cdc-btn {
+      &:focus,
+      &:focus-visible {
+        outline: none;
+        box-shadow: none;
+      }
+
+      &:not(.cdc-btn--link):focus,
+      &:not(.cdc-btn--link):focus-visible {
+        border-radius: 8px;
+      }
+
+      &.cdc-btn--link:focus,
+      &.cdc-btn--link:focus-visible {
+        border-radius: 0;
+      }
+    }
+  }
+
+  #wpbody-content {
+    padding-bottom: 0;
+  }
+}
+
+.cdc-confirm {
+  position: fixed;
+  inset: 0;
+  width: fit-content;
+  height: fit-content;
+  max-width: calc(100vw - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+  color: $heading;
+  box-shadow: 0 16px 40px rgba(29, 35, 39, 0.18);
+
+  &::backdrop {
+    background: rgba(29, 35, 39, 0.45);
+  }
+
+  .cdc-confirm-box {
+    position: relative;
+    margin: 0;
+    padding: 24px;
+    width: min(440px, calc(100vw - 32px));
+  }
+
+  .cdc-confirm-close {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: $text;
+    cursor: pointer;
+    line-height: 1;
+
+    .dashicons {
+      width: 18px;
+      height: 18px;
+      font-size: 18px;
+    }
+
+    &:hover {
+      color: $heading;
+    }
+  }
+
+  .cdc-confirm-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 10px;
+    padding-right: 28px;
+  }
+
+  .cdc-confirm-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 35px;
+    height: 35px;
+    border-radius: 50%;
+    background: #fde8e4;
+    color: #f84525;
+    flex-shrink: 0;
+
+    &::before {
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+    }
+  }
+
+  &.is-danger .cdc-confirm-icon {
+    background: #d63638;
+    color: #fff;
+  }
+
+  .cdc-confirm-title {
+    margin: 0;
+    padding: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: $heading;
+  }
+
+  .cdc-confirm-text {
+    margin: 0 0 20px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: $heading;
+  }
+
+  .cdc-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+input[type="color"],
+input[type="date"],
+input[type="datetime-local"],
+input[type="datetime"],
+input[type="email"],
+input[type="month"],
+input[type="number"],
+input[type="password"],
+input[type="search"],
+input[type="tel"],
+input[type="text"],
+input[type="time"],
+input[type="url"],
+input[type="week"],
+select,
+textarea {
+  padding: 0 12px;
+  height: 32px;
+  min-height: unset;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 300;
+  color: $heading;
+  outline: none !important;
+  box-shadow: none !important;
+  width: 100%;
+
+  &:hover,
+  &:focus,
+  &:focus-visible {
+    border-color: #f84525;
+  }
+}

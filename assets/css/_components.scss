@@ -1,0 +1,189 @@
+// Connect by CODE — Custom Dropdown komponent
+// Reusable dropdown koji zamjenjuje native <select>.
+// HTML struktura: .cdc-dropdown > (input[hidden] + button.cdc-dropdown__trigger + ul.cdc-dropdown__menu)
+
+@use "variables" as *;
+
+.cdc-dropdown {
+  position: relative;
+  display: inline-block;
+
+  // ── Trigger gumb ─────────────────────────────────────────────────────────
+
+  &__trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 10px;
+    height: 32px;
+    line-height: 32px;
+    border: 1px solid #c8cace;
+    border-radius: 6px;
+    font-size: 13px;
+    font-family: inherit;
+    color: $heading;
+    background: #fff;
+    cursor: pointer;
+    text-align: left;
+    width: 100%;
+    line-height: 1.4;
+    transition: border-color 0.15s ease;
+    font-weight: 600;
+
+    &:hover {
+      border-color: #f84525;
+    }
+
+    &:focus-visible {
+      outline: none;
+      border-color: #f84525;
+      box-shadow: 0 0 0 2px rgba(248, 69, 37, 0.15);
+    }
+
+    svg {
+      width: 14px;
+      height: 14px;
+      color: $text;
+      flex-shrink: 0;
+      transition: transform 0.2s ease;
+    }
+  }
+
+  // ── Otvoreno stanje ───────────────────────────────────────────────────────
+
+  &.is-open {
+    .cdc-dropdown__trigger {
+      border-color: #f84525;
+
+      svg {
+        transform: rotate(0.5turn);
+      }
+    }
+  }
+
+  // ── Padajući izbornik ─────────────────────────────────────────────────────
+
+  &__menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    min-width: 100%;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    background: #fff;
+    border: 1px solid #e2e4e7;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+    z-index: 100;
+    overflow: hidden;
+  }
+
+  &.is-open &__menu {
+    display: block;
+  }
+
+  // ── Opcija ────────────────────────────────────────────────────────────────
+
+  &__option {
+    padding: 8px 12px;
+    font-size: 13px;
+    color: $heading;
+    cursor: pointer;
+    list-style: none;
+    transition:
+      background 0.1s ease,
+      color 0.1s ease;
+
+    &:hover {
+      background: #fff5f3;
+      color: #f84525;
+    }
+
+    &.is-selected {
+      background: #f84525;
+      color: #fff;
+      font-weight: 600;
+    }
+  }
+}
+
+.cdc-suffix-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 6px;
+
+  input {
+    padding-right: 36px;
+
+    &::-webkit-outer-spin-button,
+    &::-webkit-inner-spin-button {
+      display: none;
+    }
+  }
+
+  .suffix {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-left: 1px solid #e0e0e0;
+    font-size: 13px;
+    font-weight: 600;
+    color: $heading;
+    pointer-events: none;
+    padding-right: 3px;
+  }
+
+  &.with-help {
+    .suffix {
+      right: 22px;
+    }
+
+    .help {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+      color: $text;
+      cursor: pointer;
+      background: none;
+      padding: 0;
+      flex-shrink: 0;
+
+      &:hover {
+        color: $heading;
+      }
+    }
+  }
+
+  // Suffix border postaje crvena kad je input aktivan
+  &:has(input:hover, input:focus, input:focus-visible) {
+    .suffix {
+      border-color: #f84525;
+    }
+  }
+}
+
+.help {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+  color: $text;
+  cursor: pointer;
+  background: none;
+  padding: 0;
+  flex-shrink: 0;
+
+  &:hover {
+    color: $heading;
+  }
+}

@@ -1,0 +1,645 @@
+@use "variables" as *;
+
+.cdc-data-table {
+  width: 100%;
+  border-spacing: 0;
+  margin-bottom: 20px;
+  border-radius: 8px;
+  border: 1px solid #e2e4e7;
+
+  thead {
+    background-color: #fafafa;
+
+    th {
+      padding: 10px;
+      text-align: left;
+      font-weight: 500;
+      color: $text;
+
+      &.cdc-data-table__checkbox {
+        text-align: center;
+        vertical-align: middle;
+        line-height: 1;
+        width: 40px;
+
+        input {
+          margin: 0;
+          border-color: #c8cace;
+          box-shadow: none;
+
+          &:hover {
+            border-color: #f84525;
+          }
+
+          &:focus,
+          &:focus-visible {
+            border-color: #c8cace;
+
+            &:hover {
+              border-color: #f84525;
+            }
+          }
+
+          &:checked {
+            color: #f84525;
+            border-color: #f84525;
+            background-color: #f84525;
+
+            &:before {
+              content: "✓";
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              width: 100%;
+              height: 100%;
+              text-align: center;
+              line-height: 16px;
+              font-size: 12px;
+              font-weight: 600;
+              color: #fff;
+              margin: 0;
+            }
+          }
+        }
+      }
+
+      &.cdc-data-table__mapping {
+        .dashicons {
+          font-size: 18px;
+          color: $text;
+          margin-left: 2px;
+          width: 18px;
+          height: 18px;
+          vertical-align: middle;
+          display: inline-block;
+          line-height: 1;
+        }
+      }
+
+      &.cdc-data-table__actions {
+        text-align: right;
+      }
+    }
+  }
+
+  tbody {
+    tr {
+      td {
+        padding: 4px 10px;
+        text-align: left;
+        font-weight: 300;
+        color: $text;
+        vertical-align: middle;
+        color: $heading;
+        border-bottom: 1px solid #f0f0f1;
+
+        &.cdc-data-table__checkbox {
+          text-align: center;
+          vertical-align: middle;
+          padding: 0 0 0 10px;
+          line-height: 1;
+
+          input {
+            margin: 0;
+            border-color: #c8cace;
+            box-shadow: none;
+
+            &:hover {
+              border-color: #f84525;
+            }
+
+            &:focus,
+            &:focus-visible {
+              border-color: #c8cace;
+
+              &:hover {
+                border-color: #f84525;
+              }
+            }
+
+            &:checked {
+              color: #f84525;
+              border-color: #f84525;
+              background-color: #f84525;
+
+              &:before {
+                content: "✓";
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                width: 100%;
+                height: 100%;
+                text-align: center;
+                line-height: 16px;
+                font-size: 12px;
+                font-weight: 600;
+                color: #fff;
+                margin: 0;
+              }
+            }
+          }
+        }
+
+        &.cdc-data-table__name {
+          font-weight: 600;
+          img {
+            vertical-align: middle;
+            object-fit: contain;
+            margin-right: 15px;
+            width: 60px;
+            height: 32px;
+          }
+        }
+
+        &.cdc-data-table__type {
+          font-weight: 300;
+        }
+
+        &.cdc-data-table__products {
+          font-weight: 600;
+        }
+
+        &.cdc-data-table__mapping {
+          .cdc-data-table__mapping-progress-container {
+            display: flex;
+            flex-direction: column;
+            min-width: 120px;
+
+            .cdc-data-table__mapping-progress-count {
+              font-size: 13px;
+              font-weight: 500;
+            }
+
+            .cdc-data-table__mapping-progress-wrap {
+              display: flex;
+              align-items: center;
+              gap: 8px;
+
+              .cdc-data-table__mapping-progress {
+                flex: 1;
+                height: 8px;
+                background-color: #e2e4e7;
+                border-radius: 4px;
+                overflow: hidden;
+
+                .cdc-data-table__mapping-progress-bar {
+                  height: 100%;
+                  background-color: #4caf50;
+                  border-radius: 4px;
+
+                  &.is-warning {
+                    background-color: #f5a623;
+                  }
+                }
+              }
+
+              .cdc-data-table__mapping-progress-percentage {
+                font-size: 12px;
+                color: $text;
+                text-align: right;
+              }
+            }
+          }
+        }
+
+        &.cdc-data-table__last-sync {
+          font-weight: 300;
+
+          .cdc-data-table__last-sync-wrap {
+            display: flex;
+            flex-direction: column;
+
+            .cdc-data-table__last-sync-time {
+              font-size: 13px;
+              font-weight: 500;
+              line-height: normal;
+            }
+
+            .cdc-data-table__last-sync-ago {
+              font-size: 12px;
+              color: $text;
+              line-height: normal;
+            }
+          }
+        }
+
+        &.cdc-data-table__next-sync {
+          font-weight: 300;
+
+          .cdc-data-table__next-sync-wrap {
+            display: flex;
+            flex-direction: column;
+
+            .cdc-data-table__next-sync-time {
+              font-size: 13px;
+              font-weight: 500;
+              line-height: normal;
+            }
+
+            .cdc-data-table__next-sync-text {
+              font-size: 12px;
+              color: $text;
+              line-height: normal;
+            }
+          }
+        }
+
+        &.cdc-data-table__status {
+          font-weight: 500;
+          font-size: 12px;
+
+          span {
+            display: block;
+            line-height: normal;
+            text-align: center;
+            padding: 3px;
+            border-radius: 8px;
+            background-color: #f5f5f5;
+            border: 1px solid #e2e4e7;
+          }
+
+          &.is-active {
+            color: #4caf50;
+
+            span {
+              background-color: #e6f9e6;
+              border-color: #4caf50;
+            }
+          }
+
+          &.is-inactive {
+            color: $text;
+
+            span {
+              background-color: #f5f5f5;
+              border-color: $text;
+            }
+          }
+
+          &.is-warning {
+            color: #f5a623;
+
+            span {
+              background-color: #fff5f3;
+              border-color: #f5a623;
+            }
+          }
+
+          &.is-error {
+            color: #f84525;
+
+            span {
+              background-color: #fff5f3;
+              border-color: #f84525;
+            }
+          }
+        }
+
+        &.cdc-data-table__actions {
+          font-weight: 300;
+          text-align: right;
+
+          button {
+            aspect-ratio: 1/1;
+            padding: 0;
+          }
+        }
+      }
+
+      &:last-child {
+        td {
+          border-bottom: none;
+        }
+      }
+    }
+  }
+
+  &.cdc-category-table {
+    margin-bottom: 0;
+    border-radius: 8px 8px 0 0;
+    border-bottom: none;
+    tbody {
+      tr {
+        td {
+          padding: 4px 10px;
+
+          &.cdc-data-table__name {
+            font-weight: 300;
+          }
+
+          &.cdc-data-table__type {
+            select {
+              // ---------------------
+              // Fallback (svi browseri)
+              // ---------------------
+              appearance: none;
+              -webkit-appearance: none;
+              width: 100%;
+              min-width: 180px;
+              padding: 6px 32px 6px 10px;
+              border: 1px solid #c8cace;
+              border-radius: 6px;
+              font-size: 13px;
+              color: $heading;
+              background-color: #fff;
+              background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+              background-repeat: no-repeat;
+              background-position: right 10px center;
+              background-size: 14px;
+              cursor: pointer;
+              line-height: 1.4;
+              height: 30px;
+              min-height: 30px;
+              max-height: 30px;
+
+              &:focus {
+                border-color: #f84525;
+                outline: none;
+                box-shadow: none;
+              }
+
+              &:hover {
+                border-color: #f84525;
+              }
+
+              option {
+                font-weight: 400;
+                font-size: 13px;
+                color: $heading;
+              }
+
+              // ---------------------
+              // Customizable Select API (Chrome 130+)
+              // ---------------------
+              @supports (appearance: base-select) {
+                &,
+                &::picker(select) {
+                  appearance: base-select;
+                }
+
+                // Reset fallback styles
+                background-image: none;
+                padding: 0;
+                border: none;
+                min-width: 0;
+
+                &::picker-icon {
+                  display: none;
+                }
+
+                // Trigger button
+                > button {
+                  display: flex;
+                  align-items: center;
+                  justify-content: space-between;
+                  gap: 8px;
+                  width: 100%;
+                  min-width: 180px;
+                  padding: 6px 10px;
+                  border: 1px solid #e0e0e0;
+                  border-radius: 6px;
+                  font-size: 13px;
+                  font-family: inherit;
+                  color: $heading;
+                  background: #fff;
+                  cursor: pointer;
+                  text-align: left;
+                  font-weight: 600;
+
+                  &.is-empty {
+                    background: #fafafa;
+                    color: $text;
+                    font-weight: 300;
+                  }
+
+                  &:hover {
+                    border-color: #f84525;
+                  }
+
+                  &:focus-visible {
+                    outline: none;
+                    border-color: #f84525;
+                  }
+
+                  svg {
+                    width: 14px;
+                    height: 14px;
+                    color: $text;
+                    flex-shrink: 0;
+                    transition: transform 0.2s ease;
+                  }
+                }
+
+                // Strelica se rotira kada je open
+                &:open > button {
+                  border-color: #f84525;
+
+                  svg {
+                    transform: rotate(0.5turn);
+                  }
+                }
+
+                &:hover {
+                  > button {
+                    border-color: #f84525;
+                  }
+                }
+
+                // Picker (dropdown kontejner)
+                &::picker(select) {
+                  background: #fff;
+                  border: 1px solid #e2e4e7;
+                  border-radius: 8px;
+                  padding: 4px 0;
+                  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+                  margin-block: 4px;
+                  overflow: hidden;
+                  transition:
+                    opacity 0.15s ease,
+                    transform 0.15s ease,
+                    display 0.15s allow-discrete,
+                    overlay 0.15s allow-discrete;
+                }
+
+                &:not(:open)::picker(select) {
+                  opacity: 0;
+                  transform: scaleY(0.95);
+                  transform-origin: top;
+                }
+
+                &:open::picker(select) {
+                  opacity: 1;
+                  transform: scaleY(1);
+                }
+
+                // Wrapper div unutar pickera
+                > div {
+                  min-inline-size: anchor-size(self-inline);
+
+                  &.scrollable {
+                    max-block-size: 22lh;
+                    overflow-y: auto;
+                    scrollbar-width: thin;
+                  }
+
+                  option {
+                    padding: 7px 12px;
+                    font-size: 13px;
+                    color: $text;
+                    cursor: pointer;
+
+                    &::checkmark {
+                      display: none;
+                    }
+
+                    &:focus-visible {
+                      outline-offset: -1px;
+                    }
+
+                    &.is-parent {
+                      background: #fafafa;
+                      font-weight: 700;
+                      border-bottom: 1px solid #f0f0f1;
+                      color: $heading;
+                    }
+
+                    &:is(:hover, :focus) {
+                      background: #fff5f3;
+                      color: #f84525;
+                    }
+
+                    &:checked {
+                      background: #f84525;
+                      color: #fff;
+                      font-weight: 600;
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          &.cdc-data-table__mapping {
+            input {
+              height: 30px;
+              width: 100px;
+              padding-right: 36px;
+              &::-webkit-outer-spin-button,
+              &::-webkit-inner-spin-button {
+                display: none;
+              }
+
+              &[type="number"] {
+                -moz-appearance: textfield;
+              }
+
+              &[value=""],
+              &[value="0"] {
+                background: #fafafa;
+                color: $text;
+                font-weight: 300;
+              }
+            }
+
+            .cdc-form-input-group {
+              position: relative;
+              display: flex;
+              align-items: center;
+              width: max-content;
+
+              .cdc-form-input-suffix {
+                position: absolute;
+                right: 0;
+                top: 50%;
+                transform: translateY(-50%);
+                width: 30px;
+                height: 28px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                border-left: 1px solid #e0e0e0;
+                font-weight: 600;
+              }
+            }
+
+            &:has(input:hover, input:focus, input:focus-visible) {
+              .cdc-form-input-suffix {
+                border-color: #f84525;
+              }
+            }
+          }
+        }
+        &.is-selected {
+          td {
+            &.cdc-data-table__name {
+              font-weight: 600;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  &.cdc-attr-table {
+    .cdc-attr-table__woo {
+      .cdc-dropdown {
+        display: block;
+
+        .cdc-dropdown__trigger {
+          min-width: unset;
+          width: 100%;
+
+          &.is-empty {
+            color: #a7aaad;
+            font-style: italic;
+          }
+        }
+
+        .cdc-dropdown__menu {
+          min-width: 180px;
+        }
+      }
+    }
+
+    .cdc-attr-table__maptype {
+      .cdc-dropdown__trigger {
+        min-width: unset;
+        width: 100%;
+
+        &.is-empty {
+          color: #a7aaad;
+          font-style: italic;
+        }
+      }
+
+      .cdc-dropdown__menu {
+        min-width: 160px;
+      }
+    }
+
+    .cdc-attr-table__values {
+      text-align: center;
+    }
+
+    .cdc-attr-table__actions {
+      width: 80px;
+      white-space: nowrap;
+    }
+
+    // Naziv atributa + XML path
+    .cdc-attr-table__source-name {
+      display: block;
+      font-weight: 500;
+      color: #333;
+      font-size: 13px;
+    }
+
+    .cdc-attr-table__source-path {
+      display: block;
+      font-size: 11px;
+      color: #a7aaad;
+      font-family: "Courier New", monospace;
+      margin-top: 2px;
+    }
+  }
+}

@@ -1,0 +1,15 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+.vscode/
+
+# WordPress
+wp-config.php
+*.log
+
+# Node (ako se doda build tooling)
+node_modules/
+npm-debug.log*
