@@ -7,6 +7,9 @@
 
 namespace ConnectByCode\Suppliers;
 
+use ConnectByCode\Catalog\Indexer;
+use ConnectByCode\Support\Catalog_Progress;
+use ConnectByCode\Support\Catalog_Store;
 use ConnectByCode\Support\Http;
 use ConnectByCode\Support\Sftp_Client;
 
@@ -35,46 +38,11 @@ class Also extends Abstract_Supplier {
 	public function credential_fields(): array {
 		return array(
 			array(
-				'name'        => 'http_note',
-				'label'       => __( 'HTTP katalog', 'connect-by-code' ),
-				'type'        => 'note',
-				'description' => __( 'URL se gradi automatski. Unesi ALSO korisnički broj (j_u) i lozinku (j_p).', 'connect-by-code' ),
-			),
-			array(
-				'name'        => 'j_u',
-				'label'       => __( 'HTTP korisnik (j_u)', 'connect-by-code' ),
-				'type'        => 'text',
+				'name'        => 'catalog_url',
+				'label'       => __( 'Katalog URL', 'connect-by-code' ),
+				'type'        => 'url',
 				'required'    => true,
-				'description' => __( 'ALSO korisnički broj iz receiveXML_API linka.', 'connect-by-code' ),
-			),
-			array(
-				'name'     => 'j_p',
-				'label'    => __( 'HTTP lozinka (j_p)', 'connect-by-code' ),
-				'type'     => 'password',
-				'required' => true,
-			),
-			array(
-				'name'        => 'o_ver',
-				'label'       => __( 'XML verzija (o_ver)', 'connect-by-code' ),
-				'type'        => 'text',
-				'required'    => true,
-				'advanced'    => true,
-				'default'     => 'xmlhr',
-				'description' => __( 'Zadano xmlhr za hrvatski katalog.', 'connect-by-code' ),
-			),
-			array(
-				'name'     => 'property_id',
-				'label'    => __( 'propertyId', 'connect-by-code' ),
-				'type'     => 'text',
-				'required' => true,
-				'advanced' => true,
-				'default'  => 'all',
-			),
-			array(
-				'name'        => 'sftp_note',
-				'label'       => __( 'sFTP CNET', 'connect-by-code' ),
-				'type'        => 'note',
-				'description' => __( 'Slike, dugi opisi i datasheet s ALSO sFTP servera.', 'connect-by-code' ),
+				'description' => __( 'Zalijepi cijeli ALSO receiveXML_API link. Plugin iz URL-a čita o_ver, j_u, j_p i propertyId.', 'connect-by-code' ),
 			),
 			array(
 				'name'     => 'sftp_host',
@@ -123,6 +91,16 @@ class Also extends Abstract_Supplier {
 	}
 
 	/**
+	 * Pull j_u / j_p / o_ver / propertyId out of the pasted catalog URL.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public function prepare_credentials( array $credentials ) {
+		return $this->hydrate_from_catalog_url( $this->apply_defaults( $credentials ) );
+	}
+
+	/**
 	 * ALSO needs both channels working, so the test covers HTTP and SFTP.
 	 *
 	 * @param array<string, mixed> $credentials
@@ -131,58 +109,151 @@ class Also extends Abstract_Supplier {
 	public function test_connection( array $credentials ) {
 		$required = $this->require_values(
 			$credentials,
-			array( 'j_u', 'j_p', 'sftp_host', 'sftp_username', 'sftp_password', 'sci_id' )
+			array( 'catalog_url', 'sftp_host', 'sftp_username', 'sftp_password', 'sci_id' )
 		);
 
 		if ( is_wp_error( $required ) ) {
 			return $required;
 		}
 
-		$http = $this->test_http( $credentials );
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_CONNECTING );
 
-		if ( is_wp_error( $http ) ) {
-			return $http;
+		$credentials = $this->hydrate_from_catalog_url( $credentials );
+
+		if ( is_wp_error( $credentials ) ) {
+			return $credentials;
 		}
 
-		return $this->test_sftp( $credentials );
+		$sftp = $this->test_sftp( $credentials );
+
+		if ( is_wp_error( $sftp ) ) {
+			return $sftp;
+		}
+
+		$index = $this->index_catalog( $credentials );
+
+		return is_wp_error( $index ) ? $index : true;
+	}
+
+	/**
+	 * One HTTP catalog download (ALSO ~1x/hour). Reuses the file when credentials match.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public function index_catalog( array $credentials ) {
+		$credentials = $this->hydrate_from_catalog_url( $credentials );
+
+		if ( is_wp_error( $credentials ) ) {
+			return $credentials;
+		}
+
+		$cached = Catalog_Store::recall_index( $this->id(), $credentials );
+		$path   = $this->ensure_catalog_file( $credentials );
+
+		if ( is_wp_error( $path ) ) {
+			return $path;
+		}
+
+		if ( is_array( $cached ) && $this->index_has_cnet( $cached ) ) {
+			return $cached;
+		}
+
+		if ( ! is_array( $cached ) ) {
+			$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
+			$cached              = Indexer::also( $path );
+			$cached['cache_file'] = $path;
+		}
+
+		return $this->with_cnet_sample( $credentials, $cached, $path );
 	}
 
 	/**
 	 * @param array<string, mixed> $credentials
-	 * @return true|\WP_Error
+	 * @return string|\WP_Error
 	 */
-	private function test_http( array $credentials ) {
+	private function ensure_catalog_file( array $credentials ) {
+		$dest = Catalog_Store::path( $this->id(), Catalog_Store::fingerprint( $this->id(), $credentials ) );
+
+		if ( is_wp_error( $dest ) ) {
+			return $dest;
+		}
+
+		if ( is_file( $dest ) && filesize( $dest ) > 1024 && Http::file_contains( $dest, '<viewCustomerDiscount' ) ) {
+			return $dest;
+		}
+
+		return $this->download_catalog( $credentials, $dest );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	private function download_catalog( array $credentials, string $dest ) {
 		$url = $this->http_url( $credentials );
 
 		if ( is_wp_error( $url ) ) {
 			return $url;
 		}
 
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_CONNECTING );
+
 		$path = Http::download(
 			$url,
 			array(
-				'timeout' => 180,
-				'headers' => array( 'Accept' => 'application/xml, text/xml, */*' ),
+				'timeout'  => 300,
+				'dest'     => $dest,
+				'headers'  => array( 'Accept' => 'application/xml, text/xml, */*' ),
+				'fail_when' => array( 'Login error' ),
+				'progress' => $this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING ),
 			)
 		);
 
 		if ( is_wp_error( $path ) ) {
+			if ( 'cbc_http_status' === $path->get_error_code() ) {
+				$data   = $path->get_error_data();
+				$status = (int) ( is_array( $data ) ? ( $data['status'] ?? 0 ) : 0 );
+
+				if ( $status >= 500 ) {
+					return new \WP_Error(
+						'cbc_also_busy',
+						__( 'ALSO trenutno ne prima nove zahtjeve — često nakon preuzimanja kataloga ili više pokušaja zaredom. Pričekaj par minuta pa testiraj samo jednom.', 'connect-by-code' )
+					);
+				}
+			}
+
+			if ( 'cbc_http_rejected' === $path->get_error_code() ) {
+				return new \WP_Error(
+					'cbc_also_auth',
+					__( 'Prijava na ALSO HTTP katalog nije uspjela. Provjeri katalog URL.', 'connect-by-code' )
+				);
+			}
+
 			return $path;
 		}
 
-		$valid = Http::file_contains( $path, '<viewCustomerDiscount' )
-			|| Http::file_contains( $path, '<RecroKatalog' );
+		if ( Http::file_contains( $path, 'Login error' ) ) {
+			wp_delete_file( $path );
 
-		wp_delete_file( $path );
-
-		if ( ! $valid ) {
 			return new \WP_Error(
-				'cbc_also_unexpected',
-				__( 'Prijava na ALSO HTTP katalog nije uspjela. Provjeri j_u i j_p.', 'connect-by-code' )
+				'cbc_also_auth',
+				__( 'Prijava na ALSO HTTP katalog nije uspjela. Provjeri katalog URL.', 'connect-by-code' )
 			);
 		}
 
-		return true;
+		$valid = Http::file_contains( $path, '<viewCustomerDiscount' ) || Http::file_contains( $path, '<RecroKatalog' );
+
+		if ( ! $valid ) {
+			wp_delete_file( $path );
+
+			return new \WP_Error(
+				'cbc_also_unexpected',
+				__( 'Prijava na ALSO HTTP katalog nije uspjela. Provjeri katalog URL.', 'connect-by-code' )
+			);
+		}
+
+		return $path;
 	}
 
 	/**
@@ -219,11 +290,17 @@ class Also extends Abstract_Supplier {
 	 * @return string|\WP_Error
 	 */
 	private function http_url( array $credentials ) {
+		$credentials = $this->hydrate_from_catalog_url( $credentials );
+
+		if ( is_wp_error( $credentials ) ) {
+			return $credentials;
+		}
+
 		$user = $this->value( $credentials, 'j_u' );
 		$pass = (string) ( $credentials['j_p'] ?? '' );
 
 		if ( '' === $user || '' === $pass ) {
-			return new \WP_Error( 'cbc_also_creds', __( 'Unesi ALSO HTTP korisnika i lozinku.', 'connect-by-code' ) );
+			return new \WP_Error( 'cbc_also_creds', __( 'Katalog URL mora sadržavati j_u i j_p.', 'connect-by-code' ) );
 		}
 
 		return add_query_arg(
@@ -235,6 +312,43 @@ class Also extends Abstract_Supplier {
 			),
 			self::HOST
 		);
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private function hydrate_from_catalog_url( array $credentials ) {
+		$raw = html_entity_decode( trim( (string) ( $credentials['catalog_url'] ?? '' ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$raw = preg_replace( '/\s+/', '', $raw ) ?? $raw;
+
+		if ( '' === $raw ) {
+			return new \WP_Error( 'cbc_also_url', __( 'Zalijepi ALSO katalog URL (receiveXML_API).', 'connect-by-code' ) );
+		}
+
+		$parts = wp_parse_url( $raw );
+
+		if ( ! is_array( $parts ) || empty( $parts['host'] ) || empty( $parts['scheme'] ) ) {
+			return new \WP_Error( 'cbc_also_url', __( 'Katalog URL nije ispravan.', 'connect-by-code' ) );
+		}
+
+		$query = array();
+		wp_parse_str( (string) ( $parts['query'] ?? '' ), $query );
+
+		$user = trim( (string) ( $query['j_u'] ?? $credentials['j_u'] ?? '' ) );
+		$pass = (string) ( $query['j_p'] ?? $credentials['j_p'] ?? '' );
+
+		if ( '' === $user || '' === $pass ) {
+			return new \WP_Error( 'cbc_also_creds', __( 'Katalog URL mora sadržavati j_u i j_p.', 'connect-by-code' ) );
+		}
+
+		$credentials['j_u']          = $user;
+		$credentials['j_p']          = $pass;
+		$credentials['o_ver']        = (string) ( $query['o_ver'] ?? $credentials['o_ver'] ?? 'xmlhr' );
+		$credentials['property_id']  = (string) ( $query['propertyId'] ?? $query['property_id'] ?? $credentials['property_id'] ?? 'all' );
+		$credentials['catalog_url']  = $raw;
+
+		return $credentials;
 	}
 
 	/**
@@ -262,5 +376,107 @@ class Also extends Abstract_Supplier {
 		$port = (int) ( $credentials['sftp_port'] ?? 22 );
 
 		return $port > 0 ? $port : 22;
+	}
+
+	/**
+	 * @param array<string, mixed> $index
+	 */
+	private function index_has_cnet( array $index ): bool {
+		$file = (string) ( $index['cnet_file'] ?? '' );
+
+		return '' !== $file && is_readable( $file ) && filesize( $file ) > 256;
+	}
+
+	/**
+	 * CNET is large — reuse the sidecar, never fail HTTP index if sFTP stalls.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @param array<string, mixed> $index
+	 * @return array<string, mixed>
+	 */
+	private function with_cnet_sample( array $credentials, array $index, string $catalog ): array {
+		$cnet = $this->ensure_cnet_file( $credentials );
+
+		if ( is_wp_error( $cnet ) || ! is_readable( $cnet ) ) {
+			Catalog_Store::remember_index( $this->id(), $credentials, $index );
+
+			return $index;
+		}
+
+		$sku = Indexer::also_first_article( $catalog );
+
+		$index['cnet_file']     = $cnet;
+		$index['sample_fields'] = Indexer::label_also_fields(
+			Indexer::merge_sample_fields(
+				(array) ( $index['sample_fields'] ?? array() ),
+				Indexer::also_cnet_fields( $cnet, $sku )
+			)
+		);
+
+		Catalog_Store::remember_index( $this->id(), $credentials, $index );
+
+		return $index;
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	private function ensure_cnet_file( array $credentials ) {
+		$dest = Catalog_Store::path(
+			$this->id(),
+			Catalog_Store::fingerprint( $this->id(), $credentials ),
+			'cnet'
+		);
+
+		if ( is_wp_error( $dest ) ) {
+			return $dest;
+		}
+
+		if ( $this->is_cnet_file( $dest ) ) {
+			return $dest;
+		}
+
+		$host = $this->value( $credentials, 'sftp_host', 'paco.also.com' );
+		$port = $this->sftp_port( $credentials );
+		$user = $this->value( $credentials, 'sftp_username' );
+		$pass = (string) ( $credentials['sftp_password'] ?? '' );
+		$base = 'cnet-product-' . $this->cnet_lang( $credentials ) . '.txt';
+
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_DOWNLOADING );
+
+		$zip_tmp = $dest . '.zip';
+		$got     = Sftp_Client::download( $host, $port, $user, $pass, $base . '.zip', $zip_tmp );
+
+		if ( ! is_wp_error( $got ) ) {
+			$txt = Catalog_Store::unzip_first( $got, $dest, '/\.txt$/i' );
+			wp_delete_file( $got );
+
+			if ( ! is_wp_error( $txt ) && $this->is_cnet_file( $txt ) ) {
+				return $txt;
+			}
+		} elseif ( is_file( $zip_tmp ) ) {
+			wp_delete_file( $zip_tmp );
+		}
+
+		$got = Sftp_Client::download( $host, $port, $user, $pass, $base, $dest );
+
+		if ( is_wp_error( $got ) ) {
+			return $got;
+		}
+
+		return $this->is_cnet_file( $got )
+			? $got
+			: new \WP_Error( 'cbc_also_cnet', __( 'ALSO CNET datoteka nije u očekivanom formatu.', 'connect-by-code' ) );
+	}
+
+	private function is_cnet_file( string $path ): bool {
+		if ( ! is_file( $path ) || filesize( $path ) < 256 ) {
+			return false;
+		}
+
+		return Http::file_contains( $path, 'ProductID' )
+			|| Http::file_contains( $path, 'GrossMass' )
+			|| Http::file_contains( $path, 'PackageLength' );
 	}
 }

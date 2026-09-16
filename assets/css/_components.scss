@@ -41,6 +41,10 @@
       box-shadow: 0 0 0 2px rgba(248, 69, 37, 0.15);
     }
 
+    &.is-invalid {
+      border-color: #f84525;
+    }
+
     svg {
       width: 14px;
       height: 14px;
@@ -83,6 +87,11 @@
 
   &.is-open &__menu {
     display: block;
+  }
+
+  &.is-drop-up &__menu {
+    top: auto;
+    bottom: calc(100% + 4px);
   }
 
   // ── Opcija ────────────────────────────────────────────────────────────────

@@ -3,16 +3,20 @@
  * Shared admin header: logo, title, subtitle, actions.
  *
  * Varijable koje se postavljaju prije include-a:
- * @var string $cbc_head_title    Naslov stranice (obavezno)
- * @var string $cbc_head_subtitle Podnaslov (opcionalno)
- * @var string $cbc_head_new_url  URL za "Novi dobavljač" gumb (opcionalno)
+ * @var string $cbc_head_title       Naslov stranice (obavezno)
+ * @var string $cbc_head_subtitle    Podnaslov (opcionalno)
+ * @var string $cbc_head_new_url     URL za "Novi dobavljač" gumb (opcionalno)
+ * @var string $cbc_head_brand_logo  Logo desno umjesto Pomoć (opcionalno)
+ * @var string $cbc_head_brand_alt   Alt tekst za brand logo (opcionalno)
  */
 
 defined( 'ABSPATH' ) || exit;
 
-$cbc_head_title    = isset( $cbc_head_title )    ? (string) $cbc_head_title    : '';
-$cbc_head_subtitle = isset( $cbc_head_subtitle ) ? (string) $cbc_head_subtitle : '';
-$cbc_head_new_url  = isset( $cbc_head_new_url )  ? (string) $cbc_head_new_url  : '';
+$cbc_head_title      = isset( $cbc_head_title )      ? (string) $cbc_head_title      : '';
+$cbc_head_subtitle   = isset( $cbc_head_subtitle )   ? (string) $cbc_head_subtitle   : '';
+$cbc_head_new_url    = isset( $cbc_head_new_url )    ? (string) $cbc_head_new_url    : '';
+$cbc_head_brand_logo = isset( $cbc_head_brand_logo ) ? (string) $cbc_head_brand_logo : '';
+$cbc_head_brand_alt  = isset( $cbc_head_brand_alt )  ? (string) $cbc_head_brand_alt  : $cbc_head_title;
 ?>
 <header class="cdc-head">
 	<div class="cdc-head__logo">
@@ -27,10 +31,14 @@ $cbc_head_new_url  = isset( $cbc_head_new_url )  ? (string) $cbc_head_new_url  :
 		<?php endif; ?>
 	</div>
 	<div class="cdc-head__actions">
-		<button type="button" class="cdc-btn cdc-btn--ghost">
-			<span class="dashicons dashicons-editor-help"></span>
-			Pomoć
-		</button>
+		<?php if ( '' !== $cbc_head_brand_logo ) : ?>
+			<img src="<?php echo esc_url( $cbc_head_brand_logo ); ?>" alt="<?php echo esc_attr( $cbc_head_brand_alt ); ?>" class="cdc-head__brand">
+		<?php else : ?>
+			<button type="button" class="cdc-btn cdc-btn--ghost">
+				<span class="dashicons dashicons-editor-help"></span>
+				Pomoć
+			</button>
+		<?php endif; ?>
 		<?php if ( '' !== $cbc_head_new_url ) : ?>
 			<a class="cdc-btn cdc-btn--primary" href="<?php echo esc_url( $cbc_head_new_url ); ?>">
 				<span class="dashicons dashicons-plus-alt2"></span>

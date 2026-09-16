@@ -116,4 +116,58 @@ abstract class Abstract_Supplier implements Supplier_Interface {
 
 		return $binary;
 	}
+
+	/**
+	 * Wizard overlay token — never persisted with credentials.
+	 *
+	 * @param array<string, mixed> $credentials
+	 */
+	protected function progress_token( array $credentials ): string {
+		return \ConnectByCode\Support\Catalog_Progress::sanitize_token(
+			(string) ( $credentials['_progress'] ?? '' )
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 */
+	protected function report_progress( array $credentials, string $phase, int $bytes = 0, int $total = 0 ): void {
+		$token = $this->progress_token( $credentials );
+
+		if ( '' === $token ) {
+			return;
+		}
+
+		\ConnectByCode\Support\Catalog_Progress::set(
+			$token,
+			array(
+				'phase' => $phase,
+				'bytes' => $bytes,
+				'total' => $total,
+			)
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return callable(int, int): void|null
+	 */
+	protected function progress_callback( array $credentials, string $phase ) {
+		$token = $this->progress_token( $credentials );
+
+		if ( '' === $token ) {
+			return null;
+		}
+
+		return static function ( int $bytes, int $total ) use ( $token, $phase ): void {
+			\ConnectByCode\Support\Catalog_Progress::set(
+				$token,
+				array(
+					'phase' => $phase,
+					'bytes' => $bytes,
+					'total' => $total,
+				)
+			);
+		};
+	}
 }

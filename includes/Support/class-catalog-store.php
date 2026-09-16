@@ -1,0 +1,161 @@
+<?php
+/**
+ * Disk cache for supplier catalog XML.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Support;
+
+defined( 'ABSPATH' ) || exit;
+
+class Catalog_Store {
+
+	/**
+	 * @return string|\WP_Error
+	 */
+	public static function dir() {
+		$dir = Http::temp_dir();
+
+		if ( is_wp_error( $dir ) ) {
+			return $dir;
+		}
+
+		$htaccess = $dir . '/.htaccess';
+
+		if ( ! file_exists( $htaccess ) ) {
+			file_put_contents( $htaccess, "Deny from all\n" );
+		}
+
+		return $dir;
+	}
+
+	/**
+	 * Stable path for one supplier catalog file.
+	 *
+	 * @return string|\WP_Error
+	 */
+	public static function path( string $slug, string $fingerprint, string $ext = 'xml' ) {
+		$dir = self::dir();
+
+		if ( is_wp_error( $dir ) ) {
+			return $dir;
+		}
+
+		$slug        = sanitize_key( $slug );
+		$fingerprint = preg_replace( '/[^a-f0-9]/', '', strtolower( $fingerprint ) ) ?? '';
+		$fingerprint = substr( $fingerprint, 0, 16 );
+		$ext         = preg_replace( '/[^a-z0-9]/', '', strtolower( $ext ) ) ?? 'xml';
+
+		if ( '' === $slug || '' === $fingerprint ) {
+			return new \WP_Error( 'cbc_catalog_path', __( 'Put kataloga nije valjan.', 'connect-by-code' ) );
+		}
+
+		return $dir . '/' . $slug . '-' . $fingerprint . '.' . $ext;
+	}
+
+	/**
+	 * Extract the first matching entry from a zip into $dest.
+	 *
+	 * @return string|\WP_Error
+	 */
+	public static function unzip_first( string $zip, string $dest, string $pattern = '/\.(txt|xml)$/i' ) {
+		if ( ! class_exists( '\ZipArchive' ) ) {
+			return new \WP_Error( 'cbc_zip', __( 'ZipArchive nije dostupan na serveru.', 'connect-by-code' ) );
+		}
+
+		if ( ! is_file( $zip ) || filesize( $zip ) < 32 ) {
+			return new \WP_Error( 'cbc_zip', __( 'Zip datoteka je prazna.', 'connect-by-code' ) );
+		}
+
+		$archive = new \ZipArchive();
+
+		if ( true !== $archive->open( $zip ) ) {
+			return new \WP_Error( 'cbc_zip', __( 'Zip datoteka se ne može otvoriti.', 'connect-by-code' ) );
+		}
+
+		$picked = '';
+
+		for ( $i = 0; $i < $archive->numFiles; $i++ ) {
+			$name = (string) $archive->getNameIndex( $i );
+
+			if ( '' === $name || str_ends_with( $name, '/' ) ) {
+				continue;
+			}
+
+			if ( preg_match( $pattern, $name ) ) {
+				$picked = $name;
+				break;
+			}
+		}
+
+		if ( '' === $picked ) {
+			$archive->close();
+
+			return new \WP_Error( 'cbc_zip', __( 'U zipu nema očekivane datoteke.', 'connect-by-code' ) );
+		}
+
+		$stream = $archive->getStream( $picked );
+
+		if ( ! $stream ) {
+			$archive->close();
+
+			return new \WP_Error( 'cbc_zip', __( 'Stavka iz zipa se ne može pročitati.', 'connect-by-code' ) );
+		}
+
+		$out = fopen( $dest, 'wb' );
+
+		if ( ! $out ) {
+			fclose( $stream );
+			$archive->close();
+
+			return new \WP_Error( 'cbc_zip', __( 'Lokalna datoteka nije stvorena.', 'connect-by-code' ) );
+		}
+
+		stream_copy_to_stream( $stream, $out );
+		fclose( $stream );
+		fclose( $out );
+		$archive->close();
+
+		return is_file( $dest ) && filesize( $dest ) > 0
+			? $dest
+			: new \WP_Error( 'cbc_zip', __( 'Raspackirana datoteka je prazna.', 'connect-by-code' ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 */
+	public static function fingerprint( string $slug, array $credentials ): string {
+		unset( $credentials['cookie'], $credentials['_progress'] );
+		ksort( $credentials );
+
+		foreach ( $credentials as $key => $value ) {
+			if ( is_string( $value ) && strlen( $value ) > 128 ) {
+				$credentials[ $key ] = hash( 'sha256', $value );
+			}
+		}
+
+		return substr( hash( 'sha256', $slug . '|' . (string) wp_json_encode( $credentials ) ), 0, 16 );
+	}
+
+	/**
+	 * @param array<string, mixed> $index
+	 */
+	public static function remember_index( string $slug, array $credentials, array $index ): void {
+		set_transient(
+			'cbc_idx_' . $slug . '_' . self::fingerprint( $slug, $credentials ),
+			$index,
+			2 * HOUR_IN_SECONDS
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return array<string, mixed>|null
+	 */
+	public static function recall_index( string $slug, array $credentials ): ?array {
+		$stored = get_transient( 'cbc_idx_' . $slug . '_' . self::fingerprint( $slug, $credentials ) );
+
+		return is_array( $stored ) && isset( $stored['categories'] ) ? $stored : null;
+	}
+}

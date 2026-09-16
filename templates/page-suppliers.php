@@ -14,6 +14,7 @@ $cbc_head_title    = 'Dobavljači';
 $cbc_head_subtitle = 'Upravljanje spojenim dobavljačima.';
 $cbc_head_new_url  = admin_url( 'admin.php?page=connect-by-code-add-supplier' );
 $cbc_saved         = isset( $_GET['cbc_saved'] ) ? sanitize_key( wp_unslash( $_GET['cbc_saved'] ) ) : '';
+$cbc_counts        = $cbc_repository->status_counts();
 ?>
 <div class="wrap">
     <?php include CBC_PATH . 'templates/partial-header.php'; ?>
@@ -84,18 +85,8 @@ $cbc_saved         = isset( $_GET['cbc_saved'] ) ? sanitize_key( wp_unslash( $_G
 
     <div class="cdc-filter-bar">
         <div class="cdc-filters">
-            <?php
-			$cbc_all      = $cbc_repository->all();
-			$cbc_counts   = array( 'connected' => 0, 'inactive' => 0, 'error' => 0 );
-
-			foreach ( $cbc_all as $cbc_item ) {
-				if ( isset( $cbc_counts[ $cbc_item['status'] ] ) ) {
-					++$cbc_counts[ $cbc_item['status'] ];
-				}
-			}
-			?>
             <button class="cdc-btn cdc-btn--ghost active" data-filter="all">
-                <span>Svi <small>(<?php echo (int) count( $cbc_all ); ?>)</small></span>
+                <span>Svi <small>(<?php echo (int) $cbc_counts['total']; ?>)</small></span>
             </button>
             <button class="cdc-btn cdc-btn--ghost" data-filter="connected">
                 <span>Aktivni <small>(<?php echo (int) $cbc_counts['connected']; ?>)</small></span>

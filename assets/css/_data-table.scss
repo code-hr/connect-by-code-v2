@@ -142,6 +142,20 @@
 
         &.cdc-data-table__name {
           font-weight: 600;
+
+          .cdc-data-table__name-link {
+            display: inline-flex;
+            align-items: center;
+            color: inherit;
+            text-decoration: none;
+            font-weight: inherit;
+
+            &:hover,
+            &:focus {
+              color: #f84525;
+            }
+          }
+
           img {
             vertical-align: middle;
             object-fit: contain;
@@ -329,9 +343,6 @@
 
           &.cdc-data-table__type {
             select {
-              // ---------------------
-              // Fallback (svi browseri)
-              // ---------------------
               appearance: none;
               -webkit-appearance: none;
               width: 100%;
@@ -366,155 +377,6 @@
                 font-weight: 400;
                 font-size: 13px;
                 color: $heading;
-              }
-
-              // ---------------------
-              // Customizable Select API (Chrome 130+)
-              // ---------------------
-              @supports (appearance: base-select) {
-                &,
-                &::picker(select) {
-                  appearance: base-select;
-                }
-
-                // Reset fallback styles
-                background-image: none;
-                padding: 0;
-                border: none;
-                min-width: 0;
-
-                &::picker-icon {
-                  display: none;
-                }
-
-                // Trigger button
-                > button {
-                  display: flex;
-                  align-items: center;
-                  justify-content: space-between;
-                  gap: 8px;
-                  width: 100%;
-                  min-width: 180px;
-                  padding: 6px 10px;
-                  border: 1px solid #e0e0e0;
-                  border-radius: 6px;
-                  font-size: 13px;
-                  font-family: inherit;
-                  color: $heading;
-                  background: #fff;
-                  cursor: pointer;
-                  text-align: left;
-                  font-weight: 600;
-
-                  &.is-empty {
-                    background: #fafafa;
-                    color: $text;
-                    font-weight: 300;
-                  }
-
-                  &:hover {
-                    border-color: #f84525;
-                  }
-
-                  &:focus-visible {
-                    outline: none;
-                    border-color: #f84525;
-                  }
-
-                  svg {
-                    width: 14px;
-                    height: 14px;
-                    color: $text;
-                    flex-shrink: 0;
-                    transition: transform 0.2s ease;
-                  }
-                }
-
-                // Strelica se rotira kada je open
-                &:open > button {
-                  border-color: #f84525;
-
-                  svg {
-                    transform: rotate(0.5turn);
-                  }
-                }
-
-                &:hover {
-                  > button {
-                    border-color: #f84525;
-                  }
-                }
-
-                // Picker (dropdown kontejner)
-                &::picker(select) {
-                  background: #fff;
-                  border: 1px solid #e2e4e7;
-                  border-radius: 8px;
-                  padding: 4px 0;
-                  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
-                  margin-block: 4px;
-                  overflow: hidden;
-                  transition:
-                    opacity 0.15s ease,
-                    transform 0.15s ease,
-                    display 0.15s allow-discrete,
-                    overlay 0.15s allow-discrete;
-                }
-
-                &:not(:open)::picker(select) {
-                  opacity: 0;
-                  transform: scaleY(0.95);
-                  transform-origin: top;
-                }
-
-                &:open::picker(select) {
-                  opacity: 1;
-                  transform: scaleY(1);
-                }
-
-                // Wrapper div unutar pickera
-                > div {
-                  min-inline-size: anchor-size(self-inline);
-
-                  &.scrollable {
-                    max-block-size: 22lh;
-                    overflow-y: auto;
-                    scrollbar-width: thin;
-                  }
-
-                  option {
-                    padding: 7px 12px;
-                    font-size: 13px;
-                    color: $text;
-                    cursor: pointer;
-
-                    &::checkmark {
-                      display: none;
-                    }
-
-                    &:focus-visible {
-                      outline-offset: -1px;
-                    }
-
-                    &.is-parent {
-                      background: #fafafa;
-                      font-weight: 700;
-                      border-bottom: 1px solid #f0f0f1;
-                      color: $heading;
-                    }
-
-                    &:is(:hover, :focus) {
-                      background: #fff5f3;
-                      color: #f84525;
-                    }
-
-                    &:checked {
-                      background: #f84525;
-                      color: #fff;
-                      font-weight: 600;
-                    }
-                  }
-                }
               }
             }
           }
@@ -580,8 +442,8 @@
     }
   }
 
-  &.cdc-attr-table {
-    .cdc-attr-table__woo {
+  &.cdc-field-table {
+    .cdc-field-table__woo {
       .cdc-dropdown {
         display: block;
 
@@ -601,7 +463,7 @@
       }
     }
 
-    .cdc-attr-table__maptype {
+    .cdc-field-table__maptype {
       .cdc-dropdown__trigger {
         min-width: unset;
         width: 100%;
@@ -617,24 +479,24 @@
       }
     }
 
-    .cdc-attr-table__values {
+    .cdc-field-table__values {
       text-align: center;
     }
 
-    .cdc-attr-table__actions {
+    .cdc-field-table__actions {
       width: 80px;
       white-space: nowrap;
     }
 
-    // Naziv atributa + XML path
-    .cdc-attr-table__source-name {
+    // Naziv polja + XML path
+    .cdc-field-table__source-name {
       display: block;
       font-weight: 500;
       color: #333;
       font-size: 13px;
     }
 
-    .cdc-attr-table__source-path {
+    .cdc-field-table__source-path {
       display: block;
       font-size: 11px;
       color: #a7aaad;
@@ -651,33 +513,74 @@
   }
 
   .cdc-data-table__empty {
+    padding: 40px;
     display: flex;
-    flex-direction: column;
+    justify-content: center;
     align-items: center;
-    gap: 8px;
-    padding: 48px 24px;
-    text-align: center;
+    gap: 70px;
 
-    .dashicons {
-      font-size: 32px;
-      width: 32px;
-      height: 32px;
-      color: #c3c4c7;
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      max-width: 500px;
     }
 
-    strong {
-      font-size: 15px;
-      color: #1d2327;
-    }
+    .cdc-data-table__empty-content {
+      display: flex;
+      flex-direction: column;
 
-    p {
-      margin: 0;
-      color: #646970;
-      font-size: 13px;
-    }
+      strong {
+        font-size: 22px;
+        font-weight: 600;
+        color: $heading;
+        margin-bottom: 10px;
+      }
 
-    .cdc-btn {
-      margin-top: 8px;
+      p {
+        font-size: 16px;
+        margin-bottom: 20px;
+        color: $text;
+        font-weight: 300;
+        max-width: 550px;
+      }
+
+      .cdc-data-table__actions {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 30px;
+      }
+
+      .info-sections {
+        display: flex;
+        gap: 20px;
+
+        .info-section {
+          display: flex;
+          gap: 10px;
+          max-width: 250px;
+          align-items: center;
+
+          span {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 44px;
+            height: 44px;
+            border: 1px solid #dcdcde;
+            border-radius: 50%;
+            color: #333;
+            flex-shrink: 0;
+          }
+
+          p {
+            font-size: 14px;
+            color: $heading;
+            font-weight: 500;
+            margin: 0;
+          }
+        }
+      }
     }
   }
 

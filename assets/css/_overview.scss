@@ -162,6 +162,12 @@
             min-width: 0;
             border-radius: 999px;
             background: #f84525;
+
+            // Dobavljač postoji, ali mapiranja još nema — samo prazan žlijeb.
+            &.is-empty {
+              width: 0;
+              background: none;
+            }
           }
         }
       }

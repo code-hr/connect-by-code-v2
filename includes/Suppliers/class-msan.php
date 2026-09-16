@@ -7,6 +7,9 @@
 
 namespace ConnectByCode\Suppliers;
 
+use ConnectByCode\Catalog\Indexer;
+use ConnectByCode\Support\Catalog_Progress;
+use ConnectByCode\Support\Catalog_Store;
 use ConnectByCode\Support\Http;
 
 defined( 'ABSPATH' ) || exit;
@@ -233,6 +236,57 @@ class Msan extends Abstract_Supplier {
 			return $files;
 		}
 
+		$index = $this->index_with_files( $credentials, $files );
+
+		foreach ( $files as $file ) {
+			if ( '' !== $file && is_file( $file ) ) {
+				wp_delete_file( $file );
+			}
+		}
+
+		return is_wp_error( $index ) ? $index : true;
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public function index_catalog( array $credentials ) {
+		$cached = Catalog_Store::recall_index( $this->id(), $credentials );
+
+		if ( is_array( $cached ) && (int) ( $cached['index_ver'] ?? 0 ) >= 4 && $this->index_has_counts( $cached ) ) {
+			return $cached;
+		}
+
+		$expiry = $this->certificate_error( $credentials );
+
+		if ( is_wp_error( $expiry ) ) {
+			return $expiry;
+		}
+
+		$files = $this->write_pem_files( $credentials );
+
+		if ( is_wp_error( $files ) ) {
+			return $files;
+		}
+
+		$index = $this->index_with_files( $credentials, $files );
+
+		foreach ( $files as $file ) {
+			if ( '' !== $file && is_file( $file ) ) {
+				wp_delete_file( $file );
+			}
+		}
+
+		return $index;
+	}
+
+	/**
+	 * @param array<string, mixed>               $credentials
+	 * @param array{cert: string, key: string, ca: string} $files
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private function index_with_files( array $credentials, array $files ) {
 		$options = array(
 			CURLOPT_SSLVERSION     => CURL_SSLVERSION_TLSv1_2,
 			CURLOPT_SSL_VERIFYPEER => true,
@@ -252,7 +306,82 @@ class Msan extends Abstract_Supplier {
 			$options[ CURLOPT_SSLKEYPASSWD ] = $pin;
 		}
 
-		$result = $this->probe_folders( $options );
+		$path = $this->download_categories( $credentials, $options );
+
+		if ( is_wp_error( $path ) ) {
+			return $path;
+		}
+
+		$map = $this->download_product_map( $credentials, $options );
+
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
+
+		$index = Indexer::msan( $path, is_wp_error( $map ) ? '' : $map );
+		$index['cache_file'] = $path;
+		$index['index_ver']  = 4;
+		$index               = $this->with_cached_product_sample( $credentials, $index );
+		Catalog_Store::remember_index( $this->id(), $credentials, $index );
+
+		return $index;
+	}
+
+	/**
+	 * One GetProductsList call (5/day). Not part of Testiraj vezu.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public function fetch_product_sample( array $credentials, bool $force = false ) {
+		$cached = Catalog_Store::recall_index( $this->id(), $credentials );
+		$cached = is_array( $cached ) ? $cached : array();
+
+		if ( ! $force ) {
+			$from_disk = $this->sample_from_cached_list( $credentials );
+
+			if ( is_array( $from_disk ) && $this->has_sidecars( $credentials ) && $this->has_spec( $credentials ) ) {
+				$index = $this->with_cached_product_sample( $credentials, $cached );
+				Catalog_Store::remember_index( $this->id(), $credentials, $index );
+
+				return $from_disk;
+			}
+		}
+
+		$expiry = $this->certificate_error( $credentials );
+
+		if ( is_wp_error( $expiry ) ) {
+			return $expiry;
+		}
+
+		$files = $this->write_pem_files( $credentials );
+
+		if ( is_wp_error( $files ) ) {
+			return $files;
+		}
+
+		$options = array(
+			CURLOPT_SSLVERSION     => CURL_SSLVERSION_TLSv1_2,
+			CURLOPT_SSL_VERIFYPEER => true,
+			CURLOPT_SSL_VERIFYHOST => 2,
+			CURLOPT_SSLCERT        => $files['cert'],
+			CURLOPT_SSLKEY         => $files['key'],
+			CURLOPT_SSLCERTTYPE    => 'PEM',
+		);
+
+		if ( '' !== $files['ca'] ) {
+			$options[ CURLOPT_CAINFO ] = $files['ca'];
+		}
+
+		$pin = (string) ( $credentials['passphrase'] ?? '' );
+
+		if ( '' !== $pin ) {
+			$options[ CURLOPT_SSLKEYPASSWD ] = $pin;
+		}
+
+		$path = $this->download_products_list( $credentials, $options, $force );
+
+		if ( ! is_wp_error( $path ) ) {
+			$this->ensure_sidecars( $credentials, $options, $path, $force );
+		}
 
 		foreach ( $files as $file ) {
 			if ( '' !== $file && is_file( $file ) ) {
@@ -260,37 +389,69 @@ class Msan extends Abstract_Supplier {
 			}
 		}
 
-		return $result;
+		if ( is_wp_error( $path ) ) {
+			return $path;
+		}
+
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
+
+		$packed = $this->pack_product_sample( $path, $credentials );
+
+		if ( is_wp_error( $packed ) ) {
+			return $packed;
+		}
+
+		$index = $this->with_cached_product_sample( $credentials, $cached );
+		$index['products_file'] = $path;
+		$index['sample_fields'] = $packed['sample_fields'];
+		$index['field_uniques'] = $packed['field_uniques'] ?? array();
+		$index['field_kinds']   = $packed['field_kinds'] ?? array();
+		Catalog_Store::remember_index( $this->id(), $credentials, $index );
+
+		return $packed;
 	}
 
 	/**
-	 * Try each known API folder until one answers.
-	 *
-	 * @param array<int, mixed> $curl_options
-	 * @return true|\WP_Error
+	 * @param array<string, mixed> $credentials
+	 * @param array<int, mixed>    $curl_options
+	 * @return string|\WP_Error
 	 */
-	private function probe_folders( array $curl_options ) {
+	private function download_categories( array $credentials, array $curl_options ) {
+		$dest = Catalog_Store::path( $this->id(), Catalog_Store::fingerprint( $this->id(), $credentials ) );
+
+		if ( is_wp_error( $dest ) ) {
+			return $dest;
+		}
+
+		if ( is_file( $dest ) && filesize( $dest ) > 64 && ( Http::file_contains( $dest, 'Category' ) || Http::file_contains( $dest, '<Table' ) ) ) {
+			return $dest;
+		}
+
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_CONNECTING );
+
 		$last = null;
 
 		foreach ( self::FOLDERS as $folder ) {
 			$url = self::HOST . $folder . '/GetCategoriesList.aspx?CategoryTypeId=1';
 
-			$body = Http::get(
+			$path = Http::download(
 				$url,
 				array(
-					'timeout' => 60,
-					'headers' => array( 'Accept' => 'application/xml, text/xml, */*' ),
-					'curl'    => $curl_options,
+					'timeout'  => 60,
+					'dest'     => $dest,
+					'headers'  => array( 'Accept' => 'application/xml, text/xml, */*' ),
+					'curl'     => $curl_options,
+					'progress' => $this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING ),
 				)
 			);
 
-			if ( is_wp_error( $body ) ) {
-				$last = $body;
+			if ( is_wp_error( $path ) ) {
+				$last = $path;
 				continue;
 			}
 
-			if ( false !== stripos( $body, 'Category' ) || false !== stripos( $body, '<Table' ) ) {
-				return true;
+			if ( Http::file_contains( $path, 'Category' ) || Http::file_contains( $path, '<Table' ) ) {
+				return $path;
 			}
 
 			$last = new \WP_Error(
@@ -302,6 +463,415 @@ class Msan extends Abstract_Supplier {
 		return $last instanceof \WP_Error
 			? $last
 			: new \WP_Error( 'cbc_msan_unexpected', __( 'MSAN nije odgovorio očekivanim podacima.', 'connect-by-code' ) );
+	}
+
+	/**
+	 * Product ↔ category pairs for per-node counts (not the full catalog).
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @param array<int, mixed>    $curl_options
+	 * @return string|\WP_Error
+	 */
+	private function download_product_map( array $credentials, array $curl_options ) {
+		$dest = Catalog_Store::path(
+			$this->id(),
+			Catalog_Store::fingerprint( $this->id(), $credentials ),
+			'pmap'
+		);
+
+		if ( is_wp_error( $dest ) ) {
+			return $dest;
+		}
+
+		if ( $this->is_product_map_file( $dest ) ) {
+			return $dest;
+		}
+
+		if ( is_file( $dest ) ) {
+			wp_delete_file( $dest );
+		}
+
+		$last = null;
+
+		foreach ( self::FOLDERS as $folder ) {
+			$tmp = $dest . '.' . sanitize_key( $folder ) . '.part';
+			$url = self::HOST . $folder . '/GetProductsCategory.aspx?CategoryTypeId=1';
+
+			$path = Http::download(
+				$url,
+				array(
+					'timeout'  => 180,
+					'dest'     => $tmp,
+					'headers'  => array( 'Accept' => 'application/xml, text/xml, */*' ),
+					'curl'     => $curl_options,
+					'progress' => $this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING ),
+				)
+			);
+
+			if ( is_wp_error( $path ) ) {
+				$last = $path;
+				continue;
+			}
+
+			if ( ! $this->is_product_map_file( $path ) ) {
+				wp_delete_file( $path );
+				$last = new \WP_Error(
+					'cbc_msan_map',
+					__( 'MSAN nije vratio mapiranje proizvoda i kategorija.', 'connect-by-code' )
+				);
+				continue;
+			}
+
+			if ( $path !== $dest ) {
+				if ( is_file( $dest ) ) {
+					wp_delete_file( $dest );
+				}
+
+				if ( ! @rename( $path, $dest ) ) {
+					if ( ! @copy( $path, $dest ) ) {
+						return $path;
+					}
+
+					wp_delete_file( $path );
+				}
+			}
+
+			return $dest;
+		}
+
+		return $last instanceof \WP_Error
+			? $last
+			: new \WP_Error( 'cbc_msan_map', __( 'MSAN nije vratio mapiranje proizvoda i kategorija.', 'connect-by-code' ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @param array<int, mixed>    $curl_options
+	 * @return string|\WP_Error
+	 */
+	private function download_products_list( array $credentials, array $curl_options, bool $force = false ) {
+		$dest = $this->products_list_path( $credentials );
+
+		if ( is_wp_error( $dest ) ) {
+			return $dest;
+		}
+
+		if ( ! $force && $this->is_products_list_file( $dest ) ) {
+			return $dest;
+		}
+
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_CONNECTING );
+
+		$last = null;
+
+		foreach ( self::FOLDERS as $folder ) {
+			$tmp = $dest . '.' . sanitize_key( $folder ) . '.part';
+			$url = self::HOST . $folder . '/GetProductsList.aspx?CategoryTypeId=1';
+
+			$path = Http::download(
+				$url,
+				array(
+					'timeout'  => 300,
+					'dest'     => $tmp,
+					'headers'  => array( 'Accept' => 'application/xml, text/xml, */*' ),
+					'curl'     => $curl_options,
+					'progress' => $this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING ),
+				)
+			);
+
+			if ( is_wp_error( $path ) ) {
+				$last = $path;
+				continue;
+			}
+
+			if ( ! $this->is_products_list_file( $path ) ) {
+				wp_delete_file( $path );
+				$last = new \WP_Error(
+					'cbc_msan_products',
+					__( 'MSAN nije vratio katalog proizvoda. Kvota je 5 preuzimanja dnevno.', 'connect-by-code' )
+				);
+				continue;
+			}
+
+			if ( $path !== $dest ) {
+				if ( is_file( $dest ) ) {
+					wp_delete_file( $dest );
+				}
+
+				if ( ! @rename( $path, $dest ) ) {
+					if ( ! @copy( $path, $dest ) ) {
+						return $path;
+					}
+
+					wp_delete_file( $path );
+				}
+			}
+
+			return $dest;
+		}
+
+		return $last instanceof \WP_Error
+			? $last
+			: new \WP_Error( 'cbc_msan_products', __( 'MSAN nije vratio katalog proizvoda.', 'connect-by-code' ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	private function products_list_path( array $credentials ) {
+		return Catalog_Store::path(
+			$this->id(),
+			Catalog_Store::fingerprint( $this->id(), $credentials ),
+			'plist'
+		);
+	}
+
+	private function is_products_list_file( string $path ): bool {
+		if ( ! is_file( $path ) || filesize( $path ) < 256 || ! Http::file_contains( $path, '<ProductCode>' ) ) {
+			return false;
+		}
+
+		foreach ( array( 'ProductName', 'ProductPartnerPrice', 'Brand', 'ProductType', 'ProductAvailability', 'B2CCategoryId', 'BarcodeValue' ) as $tag ) {
+			if ( Http::file_contains( $path, '<' . $tag . '>' ) ) {
+				return true;
+			}
+		}
+
+		return array() !== Indexer::msan_sample_fields( $path );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @param array<string, mixed> $index
+	 * @return array<string, mixed>
+	 */
+	private function with_cached_product_sample( array $credentials, array $index ): array {
+		$from_disk = $this->sample_from_cached_list( $credentials );
+
+		if ( ! is_array( $from_disk ) ) {
+			return $index;
+		}
+
+		$index['products_file'] = $from_disk['products_file'];
+		$index['sample_fields'] = $from_disk['sample_fields'];
+		$index['field_uniques'] = $from_disk['field_uniques'] ?? array();
+		$index['field_kinds']   = $from_disk['field_kinds'] ?? array();
+
+		return $index;
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return array<string, mixed>|null
+	 */
+	private function sample_from_cached_list( array $credentials ) {
+		$path = $this->products_list_path( $credentials );
+
+		if ( is_wp_error( $path ) || ! $this->is_products_list_file( $path ) ) {
+			return null;
+		}
+
+		$packed = $this->pack_product_sample( $path, $credentials );
+
+		return is_wp_error( $packed ) ? null : $packed;
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private function pack_product_sample( string $path, array $credentials = array() ) {
+		$fields = Indexer::msan_sample_fields( $path );
+
+		if ( array() === $fields ) {
+			return new \WP_Error(
+				'cbc_msan_sample',
+				__( 'MSAN katalog nema redak proizvoda za uzorak polja.', 'connect-by-code' )
+			);
+		}
+
+		$uniques = array();
+		$xml     = Indexer::msan_first_product_xml( $path );
+
+		foreach ( array( 'price', 'avail', 'ean' ) as $ext ) {
+			$side = $this->sidecar_path( $credentials, $ext );
+
+			if ( is_wp_error( $side ) || ! is_readable( $side ) ) {
+				continue;
+			}
+
+			$extra = Indexer::msan_sample_fields( $side );
+			$fields = Indexer::merge_sample_fields( $fields, $extra, $ext );
+
+			Indexer::each_map(
+				$side,
+				array( 'Table', 'Product', 'Table1' ),
+				static function ( array $row ) use ( &$uniques ): void {
+					Indexer::collect_field_uniques( $uniques, $row );
+				}
+			);
+		}
+
+		$spec = $this->sidecar_path( $credentials, 'spec' );
+
+		if ( ! is_wp_error( $spec ) && is_readable( $spec ) ) {
+			$fields = Indexer::merge_sample_fields( $fields, Indexer::msan_spec_fields( $spec ), 'spec' );
+		}
+
+		$kinds = Indexer::field_kinds_from_uniques( $uniques );
+
+		return array(
+			'products_file' => $path,
+			'sample_fields' => $fields,
+			'sample_xml'    => $xml,
+			'field_uniques' => Indexer::compact_field_uniques( $uniques, $kinds ),
+			'field_kinds'   => $kinds,
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 */
+	private function has_sidecars( array $credentials ): bool {
+		foreach ( array( 'price', 'avail', 'ean' ) as $ext ) {
+			$path = $this->sidecar_path( $credentials, $ext );
+
+			if ( is_wp_error( $path ) || ! is_file( $path ) || filesize( $path ) < 64 ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @param array<int, mixed>    $curl_options
+	 */
+	private function ensure_sidecars( array $credentials, array $curl_options, string $plist, bool $force = false ): void {
+		$sku = Indexer::msan_first_product_code( $plist );
+
+		if ( '' === $sku ) {
+			return;
+		}
+
+		foreach ( array(
+			'price' => 'GetProductsPriceList.aspx',
+			'avail' => 'GetProductsAvailability.aspx',
+			'ean'   => 'GetProductsBarcodes.aspx',
+			'spec'  => 'GetProductsSpecification.aspx',
+		) as $ext => $file ) {
+			$this->download_sidecar( $credentials, $curl_options, $file, $ext, $sku, $force );
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 */
+	private function has_spec( array $credentials ): bool {
+		$path = $this->sidecar_path( $credentials, 'spec' );
+
+		return ! is_wp_error( $path ) && is_file( $path ) && filesize( $path ) >= 64;
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	private function sidecar_path( array $credentials, string $ext ) {
+		return Catalog_Store::path(
+			$this->id(),
+			Catalog_Store::fingerprint( $this->id(), $credentials ),
+			$ext
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @param array<int, mixed>    $curl_options
+	 * @return string|\WP_Error
+	 */
+	private function download_sidecar( array $credentials, array $curl_options, string $file, string $ext, string $sku, bool $force = false ) {
+		$dest = $this->sidecar_path( $credentials, $ext );
+
+		if ( is_wp_error( $dest ) ) {
+			return $dest;
+		}
+
+		if ( ! $force && is_file( $dest ) && filesize( $dest ) > 64 ) {
+			return $dest;
+		}
+
+		$last = null;
+
+		foreach ( self::FOLDERS as $folder ) {
+			$tmp = $dest . '.' . sanitize_key( $folder ) . '.part';
+			$url = self::HOST . $folder . '/' . $file . '?ProductCode=' . rawurlencode( $sku );
+
+			$path = Http::download(
+				$url,
+				array(
+					'timeout'  => 60,
+					'dest'     => $tmp,
+					'headers'  => array( 'Accept' => 'application/xml, text/xml, */*' ),
+					'curl'     => $curl_options,
+					'progress' => $this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING ),
+				)
+			);
+
+			if ( is_wp_error( $path ) ) {
+				$last = $path;
+				continue;
+			}
+
+			if ( filesize( $path ) < 64 ) {
+				wp_delete_file( $path );
+				continue;
+			}
+
+			if ( $path !== $dest ) {
+				if ( is_file( $dest ) ) {
+					wp_delete_file( $dest );
+				}
+
+				if ( ! @rename( $path, $dest ) ) {
+					if ( ! @copy( $path, $dest ) ) {
+						return $path;
+					}
+
+					wp_delete_file( $path );
+				}
+			}
+
+			return $dest;
+		}
+
+		return $last instanceof \WP_Error
+			? $last
+			: new \WP_Error( 'cbc_msan_sidecar', __( 'MSAN nije vratio dodatni katalog.', 'connect-by-code' ) );
+	}
+
+	/**
+	 * Real product rows, not just the XSD that also mentions ProductCode.
+	 */
+	private function is_product_map_file( string $path ): bool {
+		return is_file( $path )
+			&& filesize( $path ) > 256
+			&& Http::file_contains( $path, '<ProductCode>' );
+	}
+
+	/**
+	 * @param array<string, mixed> $index
+	 */
+	private function index_has_counts( array $index ): bool {
+		foreach ( (array) ( $index['categories'] ?? array() ) as $item ) {
+			if ( isset( $item['count'] ) && is_numeric( $item['count'] ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**

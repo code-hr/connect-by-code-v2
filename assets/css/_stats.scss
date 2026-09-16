@@ -66,6 +66,13 @@
       font-weight: 700;
       line-height: 1.15;
       color: $heading;
+
+      // Placeholder dok značajka nema izvor podataka — ne smije izgledati
+      // kao stvarna brojka.
+      &.is-empty {
+        color: #c3c4c7;
+        font-weight: 600;
+      }
     }
   }
 
@@ -112,6 +119,14 @@
     strong {
       font-weight: 600;
       color: $heading;
+    }
+
+    &.is-muted {
+      color: $text;
+
+      > .dashicons {
+        color: #c3c4c7;
+      }
     }
   }
 

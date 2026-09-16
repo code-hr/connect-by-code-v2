@@ -19,6 +19,19 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
 <div class="cdc-wizard-panel step-2" data-step="2">
     <div class="cdc-wizard-main">
 
+        <div class="cdc-wizard-busy" id="cbc-wizard-busy" hidden>
+            <div class="cdc-wizard-busy__card">
+                <span class="cdc-wizard-busy__spinner" aria-hidden="true"></span>
+                <p class="cdc-wizard-busy__status" id="cbc-wizard-busy-status" aria-live="polite">Spajanje…</p>
+                <div class="cdc-wizard-busy__progress">
+                    <div class="cdc-overview__bar" aria-hidden="true">
+                        <span class="cdc-overview__bar-fill" id="cbc-wizard-busy-fill" style="width:0%"></span>
+                    </div>
+                    <span class="cdc-wizard-busy__pct" id="cbc-wizard-busy-pct">0%</span>
+                </div>
+            </div>
+        </div>
+
         <div class="cdc-notice cdc-notice--error" id="cbc-connection-error" role="alert"
             style="<?php echo '' !== $cbc_error ? 'display:flex;' : 'display:none;'; ?>">
             <span class="cdc-notice__icon dashicons dashicons-warning"></span>
@@ -65,10 +78,6 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
                     <span class="dashicons dashicons-admin-settings"></span>
                     Testiraj vezu
                 </button>
-                <button type="submit" class="cdc-btn cdc-btn--primary" data-wizard="save">
-                    <span class="dashicons dashicons-yes"></span>
-                    Spremi dobavljača
-                </button>
             </div>
         </div>
     </div>
@@ -91,8 +100,8 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
             <ol class="cdc-help-box__list">
                 <li>Unesite pristupne podatke koje ste dobili od dobavljača.</li>
                 <li>Učitajte certifikat ako ga vaš dobavljač zahtijeva.</li>
-                <li>Kliknite na "Testiraj vezu" kako bismo provjerili ispravnost podataka.</li>
-                <li>Nakon uspješne provjere spremite dobavljača.</li>
+                <li>Kliknite na "Testiraj vezu" kako bismo provjerili ispravnost podataka i pripremili katalog.</li>
+                <li>Nakon uspješne provjere mapirajte kategorije i polja, pa spremite dobavljača.</li>
             </ol>
         </div>
     </aside>

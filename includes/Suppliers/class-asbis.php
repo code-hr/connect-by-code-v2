@@ -7,6 +7,9 @@
 
 namespace ConnectByCode\Suppliers;
 
+use ConnectByCode\Catalog\Indexer;
+use ConnectByCode\Support\Catalog_Progress;
+use ConnectByCode\Support\Catalog_Store;
 use ConnectByCode\Support\Http;
 
 defined( 'ABSPATH' ) || exit;
@@ -47,11 +50,11 @@ class Asbis extends Abstract_Supplier {
 			),
 			array(
 				'name'        => 'company_code',
-				'label'       => __( 'Company code', 'connect-by-code' ),
+				'label'       => __( 'Kod lokalnog ASBIS distributora', 'connect-by-code' ),
 				'type'        => 'text',
 				'required'    => true,
 				'default'     => '709',
-				'description' => __( 'Broj iz ASBIS URL-a, npr. 709.', 'connect-by-code' ),
+				'description' => __( 'Kod lokalnog ASBIS distributora iz URL-a (/product/hr/709/…). Za Hrvatsku je 709 — to nije ID tvoje trgovine.', 'connect-by-code' ),
 			),
 			array(
 				'name'        => 'lang',
@@ -75,30 +78,99 @@ class Asbis extends Abstract_Supplier {
 			return $required;
 		}
 
+		$index = $this->index_catalog( $credentials );
+
+		return is_wp_error( $index ) ? $index : true;
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public function index_catalog( array $credentials ) {
+		$cached = Catalog_Store::recall_index( $this->id(), $credentials );
+		$path   = $this->ensure_catalog_file( $credentials );
+
+		if ( is_wp_error( $path ) ) {
+			return $path;
+		}
+
+		if ( is_array( $cached ) && $this->index_has_content( $cached ) ) {
+			return $cached;
+		}
+
+		if ( ! is_array( $cached ) ) {
+			$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
+			$cached               = Indexer::asbis( $path );
+			$cached['cache_file'] = $path;
+		}
+
+		return $this->with_content_sample( $credentials, $cached, $path );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	private function ensure_catalog_file( array $credentials ) {
+		$dest = Catalog_Store::path( $this->id(), Catalog_Store::fingerprint( $this->id(), $credentials ) );
+
+		if ( is_wp_error( $dest ) ) {
+			return $dest;
+		}
+
+		if ( is_file( $dest ) && filesize( $dest ) > 256 && Http::file_contains( $dest, '<PRICE' ) ) {
+			return $dest;
+		}
+
+		return $this->download_catalog( $credentials, $dest );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	private function download_catalog( array $credentials, string $dest ) {
 		$url = $this->feed_url( $credentials, 'PriceAvail.xml' );
 
 		if ( is_wp_error( $url ) ) {
 			return $url;
 		}
 
-		$path = Http::download( $url, array( 'timeout' => 60 ) );
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_CONNECTING );
+
+		$path = Http::download(
+			$url,
+			array(
+				'timeout'  => 120,
+				'dest'     => $dest,
+				'progress' => $this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING ),
+			)
+		);
 
 		if ( is_wp_error( $path ) ) {
+			if ( $this->is_auth_http_error( $path ) ) {
+				return new \WP_Error(
+					'cbc_asbis_auth',
+					__( 'Prijava na ASBIS nije uspjela. Provjeri korisničko ime, lozinku i company code.', 'connect-by-code' )
+				);
+			}
+
 			return $path;
 		}
 
 		$valid = Http::file_contains( $path, '<PRICE' ) || Http::file_contains( $path, '<WIC' );
 
-		wp_delete_file( $path );
-
 		if ( ! $valid ) {
+			wp_delete_file( $path );
+
 			return new \WP_Error(
 				'cbc_asbis_unexpected',
 				__( 'Prijava na ASBIS nije uspjela. Provjeri korisničko ime, lozinku i company code.', 'connect-by-code' )
 			);
 		}
 
-		return true;
+		return $path;
 	}
 
 	/**
@@ -130,6 +202,29 @@ class Asbis extends Abstract_Supplier {
 	}
 
 	/**
+	 * IT4Profit answers HTTP 500 (not 401) when the login is wrong.
+	 */
+	private function is_auth_http_error( \WP_Error $error ): bool {
+		if ( 'cbc_http_status' !== $error->get_error_code() ) {
+			return false;
+		}
+
+		$status = $this->http_status( $error );
+
+		return $status >= 500 || in_array( $status, array( 401, 403 ), true );
+	}
+
+	private function http_status( \WP_Error $error ): int {
+		$data = $error->get_error_data( 'cbc_http_status' );
+
+		if ( is_array( $data ) ) {
+			return (int) ( $data['status'] ?? 0 );
+		}
+
+		return (int) $data;
+	}
+
+	/**
 	 * @param array<string, mixed> $credentials
 	 */
 	private function company_code( array $credentials ): string {
@@ -145,5 +240,128 @@ class Asbis extends Abstract_Supplier {
 		$lang = strtolower( (string) preg_replace( '/[^a-z]/i', '', (string) ( $credentials['lang'] ?? '' ) ) );
 
 		return '' !== $lang ? $lang : 'hr';
+	}
+
+	/**
+	 * @param array<string, mixed> $index
+	 */
+	private function index_has_content( array $index ): bool {
+		$file = (string) ( $index['content_file'] ?? '' );
+
+		return '' !== $file && is_readable( $file ) && filesize( $file ) > 256;
+	}
+
+	/**
+	 * ProductList is the content feed (HD image, long description). Cache it.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @param array<string, mixed> $index
+	 * @return array<string, mixed>
+	 */
+	private function with_content_sample( array $credentials, array $index, string $catalog ): array {
+		$content = $this->ensure_content_file( $credentials );
+
+		if ( is_wp_error( $content ) || ! is_readable( $content ) ) {
+			Catalog_Store::remember_index( $this->id(), $credentials, $index );
+
+			return $index;
+		}
+
+		$wic = Indexer::asbis_first_wic( $catalog );
+
+		$index['content_file']  = $content;
+		$index['sample_fields'] = Indexer::label_asbis_fields(
+			Indexer::merge_sample_fields(
+				(array) ( $index['sample_fields'] ?? array() ),
+				Indexer::asbis_content_fields( $content, $wic )
+			)
+		);
+
+		Catalog_Store::remember_index( $this->id(), $credentials, $index );
+
+		return $index;
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	private function ensure_content_file( array $credentials ) {
+		$dest = Catalog_Store::path(
+			$this->id(),
+			Catalog_Store::fingerprint( $this->id(), $credentials ),
+			'plist'
+		);
+
+		if ( is_wp_error( $dest ) ) {
+			return $dest;
+		}
+
+		if ( $this->is_content_file( $dest ) ) {
+			return $dest;
+		}
+
+		$zip = $this->download_named( $credentials, 'ProductList.xml.zip', $dest . '.zip', 180 );
+
+		if ( ! is_wp_error( $zip ) ) {
+			$xml = Catalog_Store::unzip_first( $zip, $dest, '/\.xml$/i' );
+			wp_delete_file( $zip );
+
+			if ( ! is_wp_error( $xml ) && $this->is_content_file( $xml ) ) {
+				return $xml;
+			}
+		} elseif ( is_file( $dest . '.zip' ) ) {
+			wp_delete_file( $dest . '.zip' );
+		}
+
+		$xml = $this->download_named( $credentials, 'ProductList.xml', $dest, 180 );
+
+		if ( is_wp_error( $xml ) ) {
+			return $xml;
+		}
+
+		return $this->is_content_file( $xml )
+			? $xml
+			: new \WP_Error( 'cbc_asbis_content', __( 'ASBIS ProductList nije u očekivanom formatu.', 'connect-by-code' ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	private function download_named( array $credentials, string $file, string $dest, int $timeout ) {
+		$url = $this->feed_url( $credentials, $file );
+
+		if ( is_wp_error( $url ) ) {
+			return $url;
+		}
+
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_DOWNLOADING );
+
+		$path = Http::download(
+			$url,
+			array(
+				'timeout'  => $timeout,
+				'dest'     => $dest,
+				'progress' => $this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING ),
+			)
+		);
+
+		if ( is_wp_error( $path ) ) {
+			return $this->is_auth_http_error( $path )
+				? new \WP_Error(
+					'cbc_asbis_auth',
+					__( 'Prijava na ASBIS nije uspjela. Provjeri korisničko ime, lozinku i company code.', 'connect-by-code' )
+				)
+				: $path;
+		}
+
+		return $path;
+	}
+
+	private function is_content_file( string $path ): bool {
+		return is_file( $path )
+			&& filesize( $path ) > 256
+			&& ( Http::file_contains( $path, '<Product>' ) || Http::file_contains( $path, '<ProductCatalog' ) );
 	}
 }

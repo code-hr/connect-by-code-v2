@@ -15,7 +15,7 @@ class Activator {
 	 * Bumped whenever the schema changes so upgrades run on plugin update,
 	 * not just on activation.
 	 */
-	public const DB_VERSION = '1.0.0';
+	public const DB_VERSION = '1.1.0';
 
 	private const OPTION = 'cbc_db_version';
 
@@ -56,6 +56,8 @@ class Activator {
 			status varchar(20) NOT NULL DEFAULT 'inactive',
 			last_error text NULL,
 			last_tested_at datetime DEFAULT NULL,
+			catalog_meta longtext NULL,
+			settings longtext NULL,
 			created_at datetime NOT NULL,
 			updated_at datetime NOT NULL,
 			PRIMARY KEY  (id),

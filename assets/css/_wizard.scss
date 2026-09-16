@@ -134,6 +134,7 @@
     }
 
     .cdc-wizard-main {
+      position: relative;
       padding: 16px;
       border: 1px solid #e2e4e7;
       border-radius: 8px;
@@ -516,10 +517,20 @@
   grid-template-columns: 1fr 1fr;
   gap: 16px;
 
+  // display: grid nadjačava UA pravilo [hidden] { display: none }
+  &[hidden] {
+    display: none !important;
+  }
+
   .cdc-form-row {
     display: flex;
     flex-direction: column;
     gap: 6px;
+
+    &[hidden],
+    &.is-advanced {
+      display: none !important;
+    }
 
     &.cdc-form-row--inline {
       flex-direction: row;
@@ -742,6 +753,10 @@
     max-width: 120px;
     object-fit: contain;
     flex-shrink: 0;
+
+    &[hidden] {
+      display: none !important;
+    }
   }
 }
 
@@ -1162,7 +1177,7 @@
 // Filter bar — Korak 4
 // ---------------------------------------------------------------------------
 
-.cdc-attr-filterbar {
+.cdc-field-filterbar {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1208,7 +1223,7 @@
   line-height: 1.6;
   white-space: nowrap;
 
-  // Tip atributa
+  // Tip polja
   &--text {
     background: #f0f0f1;
     color: #646970;
@@ -1252,7 +1267,7 @@
 }
 
 // ---------------------------------------------------------------------------
-// Tablica atributa — kolone
+// Tablica polja — kolone
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -1610,4 +1625,107 @@
   text-transform: uppercase;
   letter-spacing: 0.3px;
   vertical-align: middle;
+}
+
+.cdc-wizard-busy {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.5);
+  border-radius: 8px;
+  pointer-events: auto;
+
+  &[hidden] {
+    display: none !important;
+  }
+
+  &__card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: min(360px, calc(100% - 48px));
+    padding: 8px 12px;
+  }
+
+  &__spinner {
+    width: 32px;
+    height: 32px;
+    border: 3px solid #f0f0f1;
+    border-top-color: #f84525;
+    border-radius: 50%;
+    animation: cbc-wizard-spin 0.7s linear infinite;
+  }
+
+  &__status {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: $heading;
+    text-align: center;
+  }
+
+  &__progress {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    width: 100%;
+
+    .cdc-overview__bar {
+      height: 6px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: #f0f0f1;
+    }
+
+    .cdc-overview__bar-fill {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: #f84525;
+      min-width: 0;
+    }
+  }
+
+  &__pct {
+    font-size: 13px;
+    font-weight: 600;
+    color: $heading;
+    min-width: 3ch;
+    text-align: right;
+  }
+}
+
+.cdc-data-table .cdc-form-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  max-width: 240px;
+  padding: 6px 32px 6px 10px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  font-size: 13px;
+  color: $heading;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+
+  &:hover,
+  &:focus {
+    border-color: #f84525;
+  }
+
+  &.is-invalid {
+    border-color: #f84525;
+  }
 }

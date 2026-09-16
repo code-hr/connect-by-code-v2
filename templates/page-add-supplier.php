@@ -2,8 +2,7 @@
 /**
  * Page: Add Supplier (Wizard)
  *
- * Koraci 3 i 4 (kategorije, mapiranje atributa) dolaze u sljedećoj fazi —
- * datoteke postoje u templates/wizard/ ali se još ne uključuju.
+ * Koraci 3 i 4 (kategorije, mapiranje polja) dolaze nakon uspješnog testa veze.
  *
  * @var \ConnectByCode\Suppliers\Supplier_Registry $cbc_registry
  *
@@ -18,7 +17,7 @@ $cbc_head_title     = 'Novi dobavljač';
 $cbc_head_subtitle  = 'Dodajte novog dobavljača...';
 $cbc_head_new_url   = '';
 $cbc_wizard_step    = 1;
-$cbc_wizard_steps   = 2;
+$cbc_wizard_steps   = 4;
 $cbc_selected_slug  = isset( $_GET['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_GET['cbc_supplier'] ) ) : '';
 ?>
 <div class="wrap">
@@ -32,9 +31,12 @@ $cbc_selected_slug  = isset( $_GET['cbc_supplier'] ) ? sanitize_key( wp_unslash(
 
         <input type="hidden" name="action" value="cbc_save_supplier">
         <?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>
+        <input type="hidden" name="cbc_supplier_id" id="cbc_supplier_id" value="">
 
         <?php include CBC_PATH . 'templates/wizard/step-1.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-2.php'; ?>
+        <?php include CBC_PATH . 'templates/wizard/step-3.php'; ?>
+        <?php include CBC_PATH . 'templates/wizard/step-4.php'; ?>
 
     </form>
 

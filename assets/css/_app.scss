@@ -1,5 +1,9 @@
 @use "variables" as *;
 
+:where(body.toplevel_page_connect-by-code, body[class*="connect-by-code_page_"]) {
+  view-transition-name: none;
+}
+
 :where(body.toplevel_page_connect-by-code, body[class*="connect-by-code_page_"])
   * {
   box-sizing: border-box;

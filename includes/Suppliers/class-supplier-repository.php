@@ -81,6 +81,89 @@ class Supplier_Repository {
 	}
 
 	/**
+	 * Broj dobavljača po statusu, uz ukupan zbroj.
+	 *
+	 * @return array{total: int, connected: int, error: int, inactive: int}
+	 */
+	public function status_counts(): array {
+		global $wpdb;
+
+		$counts = array(
+			'total'     => 0,
+			self::STATUS_CONNECTED => 0,
+			self::STATUS_ERROR     => 0,
+			self::STATUS_INACTIVE  => 0,
+		);
+
+		$rows = $wpdb->get_results(
+			'SELECT status, COUNT(*) AS total FROM ' . $this->table() . ' GROUP BY status',
+			ARRAY_A
+		);
+
+		foreach ( (array) $rows as $row ) {
+			$status = (string) ( $row['status'] ?? '' );
+			$total  = (int) ( $row['total'] ?? 0 );
+
+			$counts['total'] += $total;
+
+			if ( isset( $counts[ $status ] ) ) {
+				$counts[ $status ] += $total;
+			}
+		}
+
+		return $counts;
+	}
+
+	/**
+	 * Zadnje provjere veze, najnovije prvo.
+	 *
+	 * Nema zasebne tablice logova — ovo su postojeći redci dobavljača kojima
+	 * je veza barem jednom testirana.
+	 *
+	 * @return array<int, array{slug: string, name: string, status: string, message: string, tested_at: string}>
+	 */
+	public function recent_activity( int $limit = 4 ): array {
+		global $wpdb;
+
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT slug, name, status, last_error, last_tested_at FROM ' . $this->table()
+				. ' WHERE last_tested_at IS NOT NULL ORDER BY last_tested_at DESC LIMIT %d',
+				max( 1, $limit )
+			),
+			ARRAY_A
+		);
+
+		if ( ! is_array( $rows ) ) {
+			return array();
+		}
+
+		return array_map(
+			static function ( array $row ): array {
+				return array(
+					'slug'      => (string) ( $row['slug'] ?? '' ),
+					'name'      => (string) ( $row['name'] ?? '' ),
+					'status'    => (string) ( $row['status'] ?? '' ),
+					'message'   => (string) ( $row['last_error'] ?? '' ),
+					'tested_at' => (string) ( $row['last_tested_at'] ?? '' ),
+				);
+			},
+			$rows
+		);
+	}
+
+	/**
+	 * Vrijeme zadnje provjere veze bilo kojeg dobavljača.
+	 */
+	public function last_tested_at(): string {
+		global $wpdb;
+
+		return (string) $wpdb->get_var(
+			'SELECT MAX(last_tested_at) FROM ' . $this->table()
+		);
+	}
+
+	/**
 	 * Decrypted credentials for a stored supplier.
 	 *
 	 * @return array<string, mixed>
@@ -124,6 +207,14 @@ class Supplier_Repository {
 
 		if ( isset( $data['last_tested_at'] ) ) {
 			$row['last_tested_at'] = (string) $data['last_tested_at'];
+		}
+
+		if ( array_key_exists( 'catalog_meta', $data ) ) {
+			$row['catalog_meta'] = wp_json_encode( (array) $data['catalog_meta'] );
+		}
+
+		if ( array_key_exists( 'settings', $data ) ) {
+			$row['settings'] = wp_json_encode( (array) $data['settings'] );
 		}
 
 		if ( $id > 0 ) {
@@ -185,8 +276,29 @@ class Supplier_Repository {
 			'status'         => (string) ( $row['status'] ?? self::STATUS_INACTIVE ),
 			'last_error'     => (string) ( $row['last_error'] ?? '' ),
 			'last_tested_at' => $row['last_tested_at'] ?? null,
+			'catalog_meta'   => self::decode_json( $row['catalog_meta'] ?? '' ),
+			'settings'       => self::decode_json( $row['settings'] ?? '' ),
 			'created_at'     => $row['created_at'] ?? null,
 			'updated_at'     => $row['updated_at'] ?? null,
 		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function decode_json( $raw ): array {
+		if ( is_array( $raw ) ) {
+			return $raw;
+		}
+
+		$raw = (string) $raw;
+
+		if ( '' === $raw ) {
+			return array();
+		}
+
+		$decoded = json_decode( $raw, true );
+
+		return is_array( $decoded ) ? $decoded : array();
 	}
 }

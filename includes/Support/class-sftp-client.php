@@ -61,6 +61,24 @@ class Sftp_Client {
 	}
 
 	/**
+	 * Download a remote file to a local path.
+	 *
+	 * @return string|\WP_Error Local path.
+	 */
+	public static function download( string $host, int $port, string $user, string $pass, string $remote, string $local ) {
+		$client = self::connect( $host, $port, $user, $pass );
+
+		if ( is_wp_error( $client ) ) {
+			return $client;
+		}
+
+		$result = self::get_file( $client, $remote, $local );
+		self::disconnect( $client );
+
+		return $result;
+	}
+
+	/**
 	 * @return array{driver: string, handle: mixed}|\WP_Error
 	 */
 	private static function connect( string $host, int $port, string $user, string $pass ) {
@@ -164,6 +182,71 @@ class Sftp_Client {
 	}
 
 	/**
+	 * @param array{driver: string, handle: mixed} $client
+	 * @return string|\WP_Error
+	 */
+	private static function get_file( array $client, string $remote, string $local ) {
+		$remote = ltrim( $remote, '/' );
+		$dir    = dirname( $local );
+
+		if ( ! wp_mkdir_p( $dir ) ) {
+			return new \WP_Error( 'cbc_sftp_temp', __( 'Lokalna sFTP mapa nije stvorena.', 'connect-by-code' ) );
+		}
+
+		if ( 'phpseclib' === $client['driver'] ) {
+			$ok = $client['handle']->get( $remote, $local );
+
+			if ( ! $ok ) {
+				$ok = $client['handle']->get( '/' . $remote, $local );
+			}
+
+			if ( ! $ok || ! is_file( $local ) || filesize( $local ) < 1 ) {
+				return new \WP_Error(
+					'cbc_sftp_get',
+					sprintf(
+						/* translators: %s: remote file name */
+						__( 'sFTP preuzimanje nije uspjelo: %s', 'connect-by-code' ),
+						$remote
+					)
+				);
+			}
+
+			return $local;
+		}
+
+		if ( 'ssh2' === $client['driver'] ) {
+			$src = @fopen( 'ssh2.sftp://' . (int) $client['handle']['sftp'] . '/' . $remote, 'rb' );
+
+			if ( ! $src ) {
+				return new \WP_Error( 'cbc_sftp_get', __( 'sFTP datoteka se ne može otvoriti.', 'connect-by-code' ) );
+			}
+
+			$out = fopen( $local, 'wb' );
+
+			if ( ! $out ) {
+				fclose( $src );
+
+				return new \WP_Error( 'cbc_sftp_temp', __( 'Lokalna sFTP datoteka nije stvorena.', 'connect-by-code' ) );
+			}
+
+			stream_copy_to_stream( $src, $out );
+			fclose( $src );
+			fclose( $out );
+
+			return is_file( $local ) ? $local : new \WP_Error( 'cbc_sftp_get', __( 'sFTP preuzimanje nije uspjelo.', 'connect-by-code' ) );
+		}
+
+		return self::curl_get(
+			(string) $client['handle']['host'],
+			(int) $client['handle']['port'],
+			(string) $client['handle']['user'],
+			(string) $client['handle']['pass'],
+			$remote,
+			$local
+		);
+	}
+
+	/**
 	 * @return true|\WP_Error
 	 */
 	private static function curl_exists( string $host, int $port, string $user, string $pass, string $remote ) {
@@ -193,5 +276,50 @@ class Sftp_Client {
 		}
 
 		return true;
+	}
+
+	/**
+	 * @return string|\WP_Error
+	 */
+	private static function curl_get( string $host, int $port, string $user, string $pass, string $remote, string $local ) {
+		$out = fopen( $local, 'wb' );
+
+		if ( ! $out ) {
+			return new \WP_Error( 'cbc_sftp_temp', __( 'Lokalna sFTP datoteka nije stvorena.', 'connect-by-code' ) );
+		}
+
+		$curl = curl_init( 'sftp://' . $host . ':' . $port . '/' . ltrim( $remote, '/' ) );
+
+		if ( false === $curl ) {
+			fclose( $out );
+
+			return new \WP_Error( 'cbc_sftp_curl', __( 'cURL sFTP sesija nije stvorena.', 'connect-by-code' ) );
+		}
+
+		$options = array(
+			CURLOPT_USERPWD        => $user . ':' . $pass,
+			CURLOPT_FILE           => $out,
+			CURLOPT_TIMEOUT        => 180,
+			CURLOPT_CONNECTTIMEOUT => 20,
+		);
+
+		if ( defined( 'CURLPROTO_SFTP' ) ) {
+			$options[ CURLOPT_PROTOCOLS ] = CURLPROTO_SFTP;
+		}
+
+		curl_setopt_array( $curl, $options );
+
+		$ok    = curl_exec( $curl );
+		$error = curl_error( $curl );
+		curl_close( $curl );
+		fclose( $out );
+
+		if ( false === $ok ) {
+			wp_delete_file( $local );
+
+			return new \WP_Error( 'cbc_sftp_get', '' !== $error ? $error : __( 'sFTP preuzimanje nije uspjelo.', 'connect-by-code' ) );
+		}
+
+		return $local;
 	}
 }

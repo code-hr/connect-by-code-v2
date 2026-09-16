@@ -62,9 +62,9 @@ class Http {
 	}
 
 	/**
-	 * Fetch a URL straight into a temp file.
+	 * Fetch a URL straight into a file.
 	 *
-	 * @param array<string, mixed> $args timeout, headers, body, curl, accept.
+	 * @param array<string, mixed> $args timeout, headers, body, curl, dest, abort_when, fail_when, progress.
 	 * @return string|\WP_Error Path to the downloaded file.
 	 */
 	public static function download( string $url, array $args = array() ) {
@@ -78,7 +78,12 @@ class Http {
 			return $dir;
 		}
 
-		$path   = $dir . '/cbc-dl-' . wp_generate_password( 12, false, false ) . '.tmp';
+		$path = (string) ( $args['dest'] ?? '' );
+
+		if ( '' === $path ) {
+			$path = $dir . '/cbc-dl-' . wp_generate_password( 12, false, false ) . '.tmp';
+		}
+
 		$handle = fopen( $path, 'wb' );
 
 		if ( ! $handle ) {
@@ -100,23 +105,92 @@ class Http {
 			$headers[] = $name . ': ' . $value;
 		}
 
-		$status = 0;
+		$status        = 0;
+		$total         = 0;
+		$bytes         = 0;
+		$abort_found   = false;
+		$fail_found    = false;
+		$abort_needles = array_values( array_filter( array_map( 'strval', (array) ( $args['abort_when'] ?? array() ) ) ) );
+		$fail_needles  = array_values( array_filter( array_map( 'strval', (array) ( $args['fail_when'] ?? array() ) ) ) );
+		$progress      = $args['progress'] ?? null;
+		$use_write     = $abort_needles || $fail_needles || is_callable( $progress );
 
 		$options = array(
-			CURLOPT_FILE           => $handle,
 			CURLOPT_FOLLOWLOCATION => true,
 			CURLOPT_MAXREDIRS      => 3,
 			CURLOPT_TIMEOUT        => max( 5, (int) ( $args['timeout'] ?? self::DEFAULT_TIMEOUT ) ),
 			CURLOPT_CONNECTTIMEOUT => 20,
 			CURLOPT_HTTPHEADER     => $headers,
-			CURLOPT_HEADERFUNCTION => static function ( $ch, string $header ) use ( &$status ): int {
+			CURLOPT_HEADERFUNCTION => static function ( $ch, string $header ) use ( &$status, &$total ): int {
 				if ( preg_match( '/^HTTP\/\d+(?:\.\d+)?\s+(\d+)/', $header, $m ) ) {
 					$status = (int) $m[1];
+				}
+
+				if ( preg_match( '/^Content-Length:\s*(\d+)/i', $header, $m ) ) {
+					$total = (int) $m[1];
 				}
 
 				return strlen( $header );
 			},
 		);
+
+		if ( $use_write ) {
+			$abort_tail  = '';
+			$keep        = 1;
+			$last_tick   = 0;
+			$scan        = array_merge( $abort_needles, $fail_needles );
+
+			foreach ( $scan as $needle ) {
+				$keep = max( $keep, strlen( $needle ) );
+			}
+
+			$options[ CURLOPT_WRITEFUNCTION ] = static function ( $ch, string $chunk ) use ( $handle, $abort_needles, $fail_needles, $keep, $progress, &$abort_found, &$fail_found, &$abort_tail, &$bytes, &$total, &$last_tick ): int {
+				$written = fwrite( $handle, $chunk );
+
+				if ( false === $written ) {
+					return 0;
+				}
+
+				$bytes += strlen( $chunk );
+
+				if ( is_callable( $progress ) ) {
+					$now = (int) floor( microtime( true ) * 1000 );
+
+					if ( 0 === $last_tick || ( $now - $last_tick ) >= 250 ) {
+						$last_tick = $now;
+						$progress( $bytes, $total );
+					}
+				}
+
+				if ( $abort_found || $fail_found ) {
+					return 0;
+				}
+
+				$hay = $abort_tail . $chunk;
+
+				foreach ( $fail_needles as $needle ) {
+					if ( '' !== $needle && false !== stripos( $hay, $needle ) ) {
+						$fail_found = true;
+
+						return 0;
+					}
+				}
+
+				foreach ( $abort_needles as $needle ) {
+					if ( '' !== $needle && false !== stripos( $hay, $needle ) ) {
+						$abort_found = true;
+
+						return 0;
+					}
+				}
+
+				$abort_tail = substr( $hay, 1 - $keep );
+
+				return strlen( $chunk );
+			};
+		} else {
+			$options[ CURLOPT_FILE ] = $handle;
+		}
 
 		$body = (string) ( $args['body'] ?? '' );
 
@@ -139,7 +213,11 @@ class Http {
 		curl_close( $curl );
 		fclose( $handle );
 
-		if ( false === $ok ) {
+		if ( is_callable( $progress ) && $bytes > 0 ) {
+			$progress( $bytes, $total );
+		}
+
+		if ( false === $ok && ! $abort_found && ! $fail_found ) {
 			wp_delete_file( $path );
 
 			return new \WP_Error(
@@ -153,16 +231,22 @@ class Http {
 			);
 		}
 
+		if ( $fail_found ) {
+			wp_delete_file( $path );
+
+			return new \WP_Error(
+				'cbc_http_rejected',
+				__( 'Prijava nije uspjela. Provjeri podatke za povezivanje.', 'connect-by-code' )
+			);
+		}
+
 		if ( $status >= 400 ) {
 			wp_delete_file( $path );
 
 			return new \WP_Error(
 				'cbc_http_status',
-				sprintf(
-					/* translators: %d: HTTP status code */
-					__( 'Server je vratio HTTP %d.', 'connect-by-code' ),
-					$status
-				)
+				self::status_message( $status ),
+				array( 'status' => $status )
 			);
 		}
 
@@ -173,6 +257,33 @@ class Http {
 		}
 
 		return $path;
+	}
+
+	/**
+	 * User-facing Croatian copy for HTTP error statuses.
+	 */
+	private static function status_message( int $status ): string {
+		if ( in_array( $status, array( 401, 403 ), true ) ) {
+			return __( 'Prijava nije uspjela. Provjeri korisničko ime i lozinku.', 'connect-by-code' );
+		}
+
+		if ( 404 === $status ) {
+			return __( 'Traženi feed nije pronađen. Provjeri podatke veze.', 'connect-by-code' );
+		}
+
+		if ( 429 === $status ) {
+			return __( 'Previše zahtjeva. Pričekaj pa pokušaj ponovno.', 'connect-by-code' );
+		}
+
+		if ( $status >= 500 ) {
+			return __( 'Dobavljačev server trenutno nije dostupan. Pričekaj malo pa pokušaj ponovno.', 'connect-by-code' );
+		}
+
+		return sprintf(
+			/* translators: %d: HTTP status code */
+			__( 'Veza nije uspjela (HTTP %d).', 'connect-by-code' ),
+			$status
+		);
 	}
 
 	/**
