@@ -11,6 +11,76 @@ defined( 'ABSPATH' ) || exit;
 
 class Indexer {
 
+	/** @var bool */
+	private static $xml_errors_prev = false;
+
+	/** @var string */
+	private static $last_feed_problem = '';
+
+	public static function last_feed_problem(): string {
+		return self::$last_feed_problem;
+	}
+
+	/**
+	 * Friendly Croatian message when the cached catalog XML cannot be read.
+	 * Suppresses libxml warnings so they never reach the admin HTML.
+	 */
+	public static function feed_problem( string $path ): string {
+		if ( '' !== self::$last_feed_problem ) {
+			return self::$last_feed_problem;
+		}
+
+		if ( '' === $path ) {
+			return '';
+		}
+
+		if ( ! is_readable( $path ) ) {
+			self::$last_feed_problem = __( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' );
+			return self::$last_feed_problem;
+		}
+
+		$size = (int) filesize( $path );
+
+		if ( $size < 1 ) {
+			self::$last_feed_problem = __( 'Problem s feedom dobavljača. Katalog je prazan.', 'connect-by-code' );
+			return self::$last_feed_problem;
+		}
+
+		self::begin_xml_read();
+		$reader = new \XMLReader();
+		$opened = $reader->open( $path, null, LIBXML_NONET | LIBXML_COMPACT );
+
+		if ( $opened ) {
+			while ( $reader->read() ) {
+			}
+			$reader->close();
+		}
+
+		self::end_xml_read();
+
+		if ( '' === self::$last_feed_problem && ! $opened ) {
+			self::$last_feed_problem = __( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' );
+		}
+
+		return self::$last_feed_problem;
+	}
+
+	private static function begin_xml_read(): void {
+		self::$xml_errors_prev = libxml_use_internal_errors( true );
+		libxml_clear_errors();
+	}
+
+	private static function end_xml_read(): void {
+		$err = libxml_get_last_error();
+
+		if ( false !== $err ) {
+			self::$last_feed_problem = __( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' );
+		}
+
+		libxml_clear_errors();
+		libxml_use_internal_errors( self::$xml_errors_prev );
+	}
+
 	/**
 	 * ALSO receiveXML_API — unique WEB_* tree + first product fields.
 	 *
@@ -38,7 +108,7 @@ class Indexer {
 
 		return array(
 			'categories'    => self::sort_tree( array_values( $groups ) ),
-			'sample_fields' => self::label_also_fields( self::fields_from_map( $sample ) ),
+			'sample_fields' => self::drop_category_fields( self::label_also_fields( self::fields_from_map( $sample ) ) ),
 			'field_uniques' => self::compact_uniques( $uniques, $kinds ),
 			'field_kinds'   => $kinds,
 		);
@@ -97,7 +167,7 @@ class Indexer {
 
 		return array(
 			'categories'    => self::sort_categories( array_values( $groups ) ),
-			'sample_fields' => self::label_asbis_fields( self::fields_from_map( $sample ) ),
+			'sample_fields' => self::drop_category_fields( self::label_asbis_fields( self::fields_from_map( $sample ) ) ),
 			'field_uniques' => self::compact_uniques( $uniques, $kinds ),
 			'field_kinds'   => $kinds,
 		);
@@ -178,7 +248,7 @@ class Indexer {
 			}
 		);
 
-		return self::label_msan_fields( self::fields_from_map( $sample ) );
+		return self::drop_category_fields( self::label_msan_fields( self::fields_from_map( $sample ) ) );
 	}
 
 	public static function msan_first_product_code( string $path ): string {
@@ -288,7 +358,7 @@ class Indexer {
 	}
 
 	/**
-	 * Turn a 60px IT4Profit thumb into the largest published size.
+	 * Ask IT4Profit for the largest published derivative instead of a thumb.
 	 */
 	public static function asbis_larger_image( string $url ): string {
 		$url = trim( $url );
@@ -297,9 +367,9 @@ class Indexer {
 			return '';
 		}
 
-		$out = preg_replace( '#/resize/60x60x#i', '/resize/900x900x', $url );
+		$out = preg_replace( '#/resize/\d+x\d+x#i', '/resize/900x900x', $url );
 		$out = is_string( $out ) ? $out : $url;
-		$out = preg_replace( '/([?&])RESIZE=60x60x?/i', '$1RESIZE=900x900x', $out );
+		$out = preg_replace( '/([?&])RESIZE=\d+x\d+x?/i', '$1RESIZE=900x900x', $out );
 
 		return is_string( $out ) ? $out : $url;
 	}
@@ -491,38 +561,43 @@ class Indexer {
 			return '';
 		}
 
+		self::begin_xml_read();
 		$reader = new \XMLReader();
 
 		if ( ! $reader->open( $path, null, LIBXML_NONET | LIBXML_COMPACT ) ) {
+			self::end_xml_read();
 			return '';
 		}
 
 		$xml = '';
 
-		while ( $reader->read() ) {
-			if ( \XMLReader::ELEMENT !== $reader->nodeType ) {
-				continue;
+		try {
+			while ( $reader->read() ) {
+				if ( \XMLReader::ELEMENT !== $reader->nodeType ) {
+					continue;
+				}
+
+				$name = strtolower( $reader->localName );
+
+				if ( ! in_array( $name, array( 'table', 'product', 'table1' ), true ) ) {
+					continue;
+				}
+
+				$outer = $reader->readOuterXml();
+
+				if ( ! is_string( $outer ) || '' === $outer ) {
+					continue;
+				}
+
+				if ( self::msan_row_is_product( self::map_from_xml( $outer ) ) ) {
+					$xml = $outer;
+					break;
+				}
 			}
-
-			$name = strtolower( $reader->localName );
-
-			if ( ! in_array( $name, array( 'table', 'product', 'table1' ), true ) ) {
-				continue;
-			}
-
-			$outer = $reader->readOuterXml();
-
-			if ( ! is_string( $outer ) || '' === $outer ) {
-				continue;
-			}
-
-			if ( self::msan_row_is_product( self::map_from_xml( $outer ) ) ) {
-				$xml = $outer;
-				break;
-			}
+		} finally {
+			$reader->close();
+			self::end_xml_read();
 		}
-
-		$reader->close();
 
 		return $xml;
 	}
@@ -781,7 +856,7 @@ class Indexer {
 
 		return array(
 			'categories'    => self::sort_tree( $items ),
-			'sample_fields' => self::label_microline_fields( $fields ),
+			'sample_fields' => self::drop_category_fields( self::label_microline_fields( $fields ) ),
 		);
 	}
 
@@ -836,8 +911,13 @@ class Indexer {
 		}
 
 		$reader = new \XMLReader();
+		$use_internal = libxml_use_internal_errors( true );
+		libxml_clear_errors();
 
 		if ( ! $reader->open( $path, null, LIBXML_NONET | LIBXML_COMPACT ) ) {
+			self::$last_feed_problem = __( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' );
+			libxml_clear_errors();
+			libxml_use_internal_errors( $use_internal );
 			return '';
 		}
 
@@ -863,9 +943,175 @@ class Indexer {
 			break;
 		}
 
+		if ( false !== libxml_get_last_error() ) {
+			self::$last_feed_problem = __( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' );
+		}
+
 		$reader->close();
+		libxml_clear_errors();
+		libxml_use_internal_errors( $use_internal );
 
 		return $xml;
+	}
+
+	/**
+	 * One product, as a short tree for the wizard viewer. Siblings are ordered by tag name.
+	 *
+	 * @param array<int, array<string, mixed>> $fields Sample fields already shown in the mapping table.
+	 * @return array<string, mixed>
+	 */
+	public static function viewer_tree( string $xml, array $fields = array() ): array {
+		$tree = self::viewer_tree_from_xml( $xml );
+
+		if ( array() === $tree ) {
+			$tree = array(
+				'name'     => 'product',
+				'text'     => '',
+				'children' => array(),
+			);
+		}
+
+		$names = array();
+		self::viewer_tree_names( $tree, $names );
+		$extra = array();
+
+		foreach ( $fields as $field ) {
+			if ( ! is_array( $field ) ) {
+				continue;
+			}
+
+			$key = (string) ( $field['key'] ?? '' );
+
+			if ( '' === $key || isset( $names[ $key ] ) ) {
+				continue;
+			}
+
+			$extra[] = array(
+				'name'     => $key,
+				'text'     => self::sample_preview( (string) ( $field['sample'] ?? '' ) ),
+				'children' => array(),
+			);
+			$names[ $key ] = true;
+		}
+
+		if ( array() !== $extra ) {
+			$tree['children'] = self::sort_viewer_children( array_merge( (array) $tree['children'], $extra ) );
+		}
+
+		if ( array() === $tree['children'] && '' === (string) $tree['text'] ) {
+			return array();
+		}
+
+		return $tree;
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function viewer_tree_from_xml( string $xml ): array {
+		$xml = trim( $xml );
+
+		if ( '' === $xml ) {
+			return array();
+		}
+
+		$xml = preg_replace( '/\sxmlns(?::\w+)?="[^"]*"/i', '', $xml ) ?? $xml;
+		libxml_use_internal_errors( true );
+		$node = simplexml_load_string( $xml );
+		libxml_clear_errors();
+
+		if ( false === $node ) {
+			return array();
+		}
+
+		return self::viewer_tree_node( $node, 0 );
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function viewer_tree_node( \SimpleXMLElement $node, int $depth ): array {
+		$children = array();
+
+		foreach ( $node->attributes() as $name => $value ) {
+			$children[] = array(
+				'name'     => (string) $name,
+				'text'     => self::sample_preview( (string) $value ),
+				'children' => array(),
+			);
+		}
+
+		if ( $depth < 5 ) {
+			$shown = 0;
+
+			foreach ( $node->children() as $child ) {
+				if ( $shown >= 40 ) {
+					$children[] = array(
+						'name'     => '',
+						'text'     => '…',
+						'children' => array(),
+						'more'     => true,
+					);
+					break;
+				}
+
+				$children[] = self::viewer_tree_node( $child, $depth + 1 );
+				++$shown;
+			}
+		}
+
+		$children = self::sort_viewer_children( $children );
+
+		return array(
+			'name'     => $node->getName(),
+			'text'     => array() === $children ? self::sample_preview( (string) $node ) : '',
+			'children' => $children,
+		);
+	}
+
+	/**
+	 * @param array<string, true> $names
+	 * @param array<string, mixed> $node
+	 */
+	private static function viewer_tree_names( array $node, array &$names ): void {
+		$name = (string) ( $node['name'] ?? '' );
+
+		if ( '' !== $name ) {
+			$names[ $name ] = true;
+		}
+
+		foreach ( (array) ( $node['children'] ?? array() ) as $child ) {
+			if ( is_array( $child ) ) {
+				self::viewer_tree_names( $child, $names );
+			}
+		}
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $children
+	 * @return array<int, array<string, mixed>>
+	 */
+	private static function sort_viewer_children( array $children ): array {
+		$more = array();
+		$rest = array();
+
+		foreach ( $children as $child ) {
+			if ( ! empty( $child['more'] ) ) {
+				$more[] = $child;
+				continue;
+			}
+
+			$rest[] = $child;
+		}
+
+		usort(
+			$rest,
+			static function ( $a, $b ) {
+				return strcasecmp( (string) ( $a['name'] ?? '' ), (string) ( $b['name'] ?? '' ) );
+			}
+		);
+
+		return array_merge( $rest, $more );
 	}
 
 	/**
@@ -1038,9 +1284,11 @@ class Indexer {
 			return;
 		}
 
+		self::begin_xml_read();
 		$reader = new \XMLReader();
 
 		if ( ! $reader->open( $path, null, LIBXML_NONET | LIBXML_COMPACT ) ) {
+			self::end_xml_read();
 			return;
 		}
 
@@ -1050,29 +1298,32 @@ class Indexer {
 			$want[ strtolower( (string) $name ) ] = true;
 		}
 
-		while ( $reader->read() ) {
-			if ( \XMLReader::ELEMENT !== $reader->nodeType ) {
-				continue;
+		try {
+			while ( $reader->read() ) {
+				if ( \XMLReader::ELEMENT !== $reader->nodeType ) {
+					continue;
+				}
+
+				if ( ! isset( $want[ strtolower( $reader->localName ) ] ) ) {
+					continue;
+				}
+
+				$outer = $reader->readOuterXml();
+
+				if ( ! is_string( $outer ) || '' === $outer ) {
+					continue;
+				}
+
+				$map = self::map_from_xml( $outer );
+
+				if ( array() !== $map ) {
+					$callback( $map );
+				}
 			}
-
-			if ( ! isset( $want[ strtolower( $reader->localName ) ] ) ) {
-				continue;
-			}
-
-			$outer = $reader->readOuterXml();
-
-			if ( ! is_string( $outer ) || '' === $outer ) {
-				continue;
-			}
-
-			$map = self::map_from_xml( $outer );
-
-			if ( array() !== $map ) {
-				$callback( $map );
-			}
+		} finally {
+			$reader->close();
+			self::end_xml_read();
 		}
-
-		$reader->close();
 	}
 
 	/**
@@ -1320,35 +1571,40 @@ class Indexer {
 			return;
 		}
 
+		self::begin_xml_read();
 		$reader = new \XMLReader();
 
 		if ( ! $reader->open( $path, null, LIBXML_NONET | LIBXML_COMPACT ) ) {
+			self::end_xml_read();
 			return;
 		}
 
-		while ( $reader->read() ) {
-			if ( \XMLReader::ELEMENT !== $reader->nodeType || 'Product' !== $reader->localName ) {
-				continue;
+		try {
+			while ( $reader->read() ) {
+				if ( \XMLReader::ELEMENT !== $reader->nodeType || 'Product' !== $reader->localName ) {
+					continue;
+				}
+
+				$outer = $reader->readOuterXml();
+
+				if ( ! is_string( $outer ) || '' === $outer ) {
+					continue;
+				}
+
+				$row = self::asbis_product_map( $outer );
+
+				if ( array() === $row ) {
+					continue;
+				}
+
+				if ( false === $callback( $row ) ) {
+					break;
+				}
 			}
-
-			$outer = $reader->readOuterXml();
-
-			if ( ! is_string( $outer ) || '' === $outer ) {
-				continue;
-			}
-
-			$row = self::asbis_product_map( $outer );
-
-			if ( array() === $row ) {
-				continue;
-			}
-
-			if ( false === $callback( $row ) ) {
-				break;
-			}
+		} finally {
+			$reader->close();
+			self::end_xml_read();
 		}
-
-		$reader->close();
 	}
 
 	/**
@@ -1378,6 +1634,24 @@ class Indexer {
 
 			if ( '' !== $name && ( ! isset( $row[ $name ] ) || '' === $row[ $name ] ) ) {
 				$row[ $name ] = $value;
+			}
+		}
+
+		$gallery = array();
+
+		foreach ( $sx->Images->Image ?? array() as $image ) {
+			$url = trim( (string) $image );
+
+			if ( '' !== $url ) {
+				$gallery[] = $url;
+			}
+		}
+
+		if ( array() !== $gallery ) {
+			$row['_gallery'] = implode( "\n", array_values( array_unique( $gallery ) ) );
+
+			if ( empty( $row['Image'] ) ) {
+				$row['Image'] = $gallery[0];
 			}
 		}
 
@@ -1489,6 +1763,26 @@ class Indexer {
 		return $pick;
 	}
 
+	/**
+	 * Compact CNET columns used when joining the catalog XML.
+	 *
+	 * @param array<string, string> $row
+	 * @return array<string, string>
+	 */
+	public static function also_cnet_compact( array $row ): array {
+		return self::also_cnet_pick( $row );
+	}
+
+	/**
+	 * First non-empty cell from a feed row.
+	 *
+	 * @param array<string, string> $row
+	 * @param array<int, string>    $keys
+	 */
+	public static function cell( array $row, array $keys ): string {
+		return self::first( $row, $keys );
+	}
+
 	public static function msan_spec_value( string $raw ): string {
 		$clean = preg_replace( '/\s+xmlns(?::\w+)?="[^"]*"/', '', $raw );
 
@@ -1518,6 +1812,74 @@ class Indexer {
 	}
 
 	/**
+	 * Category-tree keys belong on the Kategorije tab, not Mapiranje polja.
+	 *
+	 * @param array<int, array<string, string>> $fields
+	 * @return array<int, array<string, string>>
+	 */
+	public static function drop_category_fields( array $fields ): array {
+		$out = array();
+
+		foreach ( $fields as $field ) {
+			if ( ! is_array( $field ) ) {
+				continue;
+			}
+
+			if ( self::is_category_key( (string) ( $field['key'] ?? '' ) ) ) {
+				continue;
+			}
+
+			$out[] = $field;
+		}
+
+		return $out;
+	}
+
+	public static function is_category_key( string $key ): bool {
+		$key = strtolower( trim( $key ) );
+
+		if ( '' === $key ) {
+			return false;
+		}
+
+		static $keys = null;
+
+		if ( null === $keys ) {
+			$keys = array_fill_keys(
+				array_map(
+					'strtolower',
+					array(
+						'WEB_NadGrupa',
+						'WEB_Grupa',
+						'WEB_Podgrupa',
+						'group',
+						'subGroup',
+						'GROUP_ID',
+						'GROUP_NAME',
+						'type',
+						'subType',
+						'itemType',
+						'itemTypeKey',
+						'itemSubType',
+						'subGroupKey',
+						'CategoryId',
+						'CategoryID',
+						'CategoryName',
+						'ProductType',
+						'ProductTypeId',
+						'B2CCategoryId',
+						'ParentCategoryId',
+						'ParentCategoryID',
+					)
+				),
+				true
+			);
+		}
+
+		return isset( $keys[ $key ] );
+	}
+
+	/**
 	 * @param array<string, string> $map
 	 * @return array<int, array<string, string>>
 	 */
@@ -1528,11 +1890,11 @@ class Indexer {
 		foreach ( $map as $key => $value ) {
 			$key = (string) $key;
 
-			if ( '' === $key || 0 === strcasecmp( $key, 'xmlns' ) || str_starts_with( $key, '@' ) ) {
+			if ( '' === $key || 0 === strcasecmp( $key, 'xmlns' ) || str_starts_with( $key, '@' ) || str_starts_with( $key, '_' ) ) {
 				continue;
 			}
 
-			if ( strlen( $key ) > 80 ) {
+			if ( strlen( $key ) > 80 || self::is_category_key( $key ) ) {
 				continue;
 			}
 

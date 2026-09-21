@@ -1,10 +1,12 @@
 /**
- * Supplier fields tab: filters, check-all, dropdowns, validation.
+ * Supplier fields tab: search, check-all, dropdowns, validation.
  */
 ( function () {
 	'use strict';
 
-	const form = document.getElementById( 'cbc-fields-form' );
+	const tabForm = document.getElementById( 'cbc-fields-form' );
+	const form    = tabForm || document.querySelector( '#cbc-wizard-form .cdc-fields' );
+	const isTab   = !! tabForm;
 
 	if ( ! form ) {
 		return;
@@ -31,12 +33,6 @@
 	let serverPct = 0;
 	let busyStart = 0;
 	let finishing = false;
-
-	const filters = {
-		status: '',
-		type: '',
-		group: '',
-	};
 
 	function rows() {
 		return tbody ? tbody.querySelectorAll( 'tr[data-field-key]' ) : [];
@@ -66,7 +62,7 @@
 		const typeBtn  = typeDrop && typeDrop.querySelector( '.cdc-dropdown__trigger' );
 		const typeText = typeDrop && typeDrop.querySelector( '.cdc-dropdown__trigger-text' );
 		const typeInput = typeDrop && typeDrop.querySelector( 'input[type="hidden"]' );
-		const locked   = wooGroup !== 'other';
+		const locked   = wooGroup !== 'attribute';
 
 		if ( ! typeDrop ) {
 			return;
@@ -103,32 +99,10 @@
 		const q = searchEl ? searchEl.value.trim().toLowerCase() : '';
 
 		rows().forEach( function ( row ) {
-			const name   = ( row.querySelector( '.cdc-field-table__source-name' ) || {} ).textContent || '';
-			const path   = ( row.querySelector( '.cdc-field-table__source-path' ) || {} ).textContent || '';
-			const hay    = ( name + ' ' + path ).toLowerCase();
-			const mapped = row.getAttribute( 'data-mapped' ) === '1';
-			const type   = row.getAttribute( 'data-type' ) || 'text';
-			const group  = row.getAttribute( 'data-group' ) || '';
+			const name = ( row.querySelector( '.cdc-field-table__source-name' ) || {} ).textContent || '';
+			const hay  = name.toLowerCase();
 
-			let hide = q !== '' && hay.indexOf( q ) === -1;
-
-			if ( ! hide && filters.status === 'mapped' ) {
-				hide = ! mapped;
-			}
-
-			if ( ! hide && filters.status === 'unmapped' ) {
-				hide = mapped;
-			}
-
-			if ( ! hide && filters.type !== '' ) {
-				hide = type !== filters.type;
-			}
-
-			if ( ! hide && filters.group !== '' ) {
-				hide = group !== filters.group;
-			}
-
-			row.hidden = hide;
+			row.hidden = q !== '' && hay.indexOf( q ) === -1;
 		} );
 	}
 
@@ -195,6 +169,7 @@
 
 	function validateMapping() {
 		let firstInvalid = null;
+		const mapped = Object.create( null );
 
 		rows().forEach( function ( row ) {
 			const box     = row.querySelector( 'input[type="checkbox"][name*="[enabled]"]' );
@@ -209,15 +184,39 @@
 			if ( missing && ! firstInvalid ) {
 				firstInvalid = row;
 			}
+
+			if ( box && box.checked && woo && woo.value ) {
+				mapped[ woo.value ] = true;
+			}
 		} );
 
-		if ( ! firstInvalid ) {
+		if ( firstInvalid ) {
+			firstInvalid.hidden = false;
+			showError( 'Odaberite WooCommerce polje za svako odabrano polje.' );
+			firstInvalid.scrollIntoView( { behavior: 'smooth', block: 'center' } );
+			return false;
+		}
+
+		const required = Array.isArray( settings.requiredWoo ) ? settings.requiredWoo : [ 'name', 'regular_price', 'global_unique_id' ];
+		const missingRequired = required.filter( function ( slug ) {
+			return ! mapped[ slug ];
+		} );
+
+		if ( ! missingRequired.length ) {
 			return true;
 		}
 
-		firstInvalid.hidden = false;
-		showError( 'Odaberite WooCommerce polje za svako odabrano polje.' );
-		firstInvalid.scrollIntoView( { behavior: 'smooth', block: 'center' } );
+		const labels = settings.requiredWooLabels || {};
+		const names = missingRequired.map( function ( slug ) {
+			return labels[ slug ] || slug;
+		} );
+		const tpl = settings.missingRequiredFields || 'Mapirajte obavezna polja: %s.';
+
+		showError( tpl.replace( '%s', names.join( ', ' ) ) );
+
+		if ( tbody ) {
+			tbody.scrollIntoView( { behavior: 'smooth', block: 'center' } );
+		}
 
 		return false;
 	}
@@ -358,9 +357,15 @@
 
 		setBusyPct( 1 );
 
-		form.querySelectorAll( '.cdc-fields__actions button, #cbc-field-refresh, #cbc-field-load-sample' ).forEach( function ( btn ) {
+		form.querySelectorAll( '.cdc-fields__actions button, #cbc-field-refresh, #cbc-field-load-sample, [data-cbc-feed-refresh]' ).forEach( function ( btn ) {
 			btn.disabled = true;
 		} );
+
+		const feedNotice = document.getElementById( 'cbc-fields-feed-problem' );
+
+		if ( feedNotice ) {
+			feedNotice.style.display = 'none';
+		}
 
 		if ( busyRaf ) {
 			cancelAnimationFrame( busyRaf );
@@ -453,12 +458,12 @@
 		}, 400 );
 	}
 
-	function loadMsanSample( force ) {
+	function loadMsanSample( force, confirmQuota ) {
 		if ( loadingSample ) {
 			return;
 		}
 
-		if ( force && ! window.confirm( 'MSAN dopušta 5 preuzimanja kataloga dnevno. Osvježiti uzorak?' ) ) {
+		if ( confirmQuota && ! window.confirm( settings.msanQuota || 'MSAN dopušta 5 preuzimanja kataloga dnevno. Osvježiti uzorak?' ) ) {
 			return;
 		}
 
@@ -472,7 +477,7 @@
 		const token = progressToken();
 		const data  = new FormData();
 
-		data.set( 'action', 'cbc_msan_product_sample' );
+		data.set( 'action', 'cbc_refresh_fields' );
 		data.set( 'supplier_id', id );
 		data.set( 'nonce', settings.nonce || '' );
 		data.set( 'progress', token );
@@ -505,16 +510,25 @@
 			} );
 	}
 
-	if ( refresh ) {
+	if ( isTab && refresh ) {
 		refresh.addEventListener( 'click', function () {
-			if ( refresh.getAttribute( 'data-cbc-msan-sample' ) === '1' ) {
-				loadMsanSample( refresh.getAttribute( 'data-cbc-force' ) === '1' );
-				return;
-			}
+			const msan  = refresh.getAttribute( 'data-cbc-msan-sample' ) === '1';
+			const force = refresh.getAttribute( 'data-cbc-force' ) === '1';
 
-			showNotice( 'Polja se osvježe nakon Testiraj vezu na tabu Povezivanje.', 'success' );
+			loadMsanSample( ! msan || force, msan && force );
 		} );
 	}
+
+	form.addEventListener( 'click', function ( e ) {
+		const proxy = e.target.closest( '[data-cbc-feed-refresh]' );
+
+		if ( ! proxy || ! refresh ) {
+			return;
+		}
+
+		e.preventDefault();
+		refresh.click();
+	} );
 
 	if ( loadSample ) {
 		loadSample.addEventListener( 'click', function () {
@@ -596,14 +610,6 @@
 			window.cbcDropdown.close( dropdown );
 		}
 
-		const filterKey = dropdown && dropdown.getAttribute( 'data-cbc-filter' );
-
-		if ( filterKey && Object.prototype.hasOwnProperty.call( filters, filterKey ) ) {
-			filters[ filterKey ] = value;
-			applyFilters();
-			return;
-		}
-
 		const row = option.closest( 'tr[data-field-key]' );
 
 		if ( ! row ) {
@@ -621,8 +627,17 @@
 				}
 			}
 
+			if ( value !== '' ) {
+				const box = row.querySelector( 'input[type="checkbox"][name*="[enabled]"]' );
+
+				if ( box ) {
+					box.checked = true;
+					syncFromCheckbox( box );
+					updateCount();
+				}
+			}
+
 			syncTypeLock( row, option.getAttribute( 'data-group' ) || '' );
-			applyFilters();
 			updateExample();
 
 			if ( window.cbcStockCard ) {
@@ -632,7 +647,6 @@
 
 		if ( dropdown && dropdown.closest( '.cdc-field-table__maptype' ) ) {
 			row.setAttribute( 'data-type', value || 'text' );
-			applyFilters();
 		}
 	} );
 
@@ -646,16 +660,18 @@
 		} );
 	} );
 
-	form.addEventListener( 'submit', function ( e ) {
-		if ( loadingSample ) {
-			e.preventDefault();
-			return;
-		}
+	if ( isTab ) {
+		form.addEventListener( 'submit', function ( e ) {
+			if ( loadingSample ) {
+				e.preventDefault();
+				return;
+			}
 
-		if ( ! validateMapping() ) {
-			e.preventDefault();
-		}
-	} );
+			if ( ! validateMapping() ) {
+				e.preventDefault();
+			}
+		} );
+	}
 
 	updateCount();
 	updateExample();

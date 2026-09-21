@@ -2,16 +2,16 @@
 /**
  * Tablica spremljenih dobavljača — dijele je Pregled i Dobavljači.
  *
- * Kolone za proizvode, mapiranja i sinkronizaciju ostaju prazne dok
- * sinkronizacija ne postoji.
- *
  * @var \ConnectByCode\Suppliers\Supplier_Registry   $cbc_registry
  * @var \ConnectByCode\Suppliers\Supplier_Repository $cbc_repository
  *
  * @package ConnectByCode
  */
 
+use ConnectByCode\Settings\Plugin_Settings;
 use ConnectByCode\Suppliers\Supplier_Repository;
+use ConnectByCode\Sync\Product_Writer;
+use ConnectByCode\Sync\Runner;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -24,6 +24,13 @@ $cbc_statuses = array(
 );
 ?>
 <div class="cdc-table">
+    <div class="cdc-notice cdc-notice--error" data-cbc-table-notice hidden role="alert">
+        <span class="cdc-notice__icon dashicons dashicons-warning"></span>
+        <p data-cbc-table-notice-text></p>
+        <button type="button" class="cdc-notice__close" aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+            <span class="dashicons dashicons-no-alt"></span>
+        </button>
+    </div>
     <table class="cdc-data-table">
         <thead>
             <tr>
@@ -31,7 +38,7 @@ $cbc_statuses = array(
                 <th class="cdc-data-table__name">Dobavljač</th>
                 <th class="cdc-data-table__type">Tip povezivanja</th>
                 <th class="cdc-data-table__products">Proizvodi</th>
-                <th class="cdc-data-table__mapping">Mapiranje <span class="dashicons dashicons-editor-help"></span></th>
+                <th class="cdc-data-table__mapping">Mapiranje <button type="button" class="help dashicons dashicons-editor-help" data-tooltip="Odabrane kategorije za uvoz u odnosu na ukupni broj u katalogu." aria-label="Odabrane kategorije za uvoz u odnosu na ukupni broj u katalogu."></button></th>
                 <th class="cdc-data-table__last-sync">Zadnji sync</th>
                 <th class="cdc-data-table__next-sync">Sljedeći sync</th>
                 <th class="cdc-data-table__status">Status</th>
@@ -84,12 +91,21 @@ $cbc_statuses = array(
 
             <?php
             foreach ( $cbc_rows as $cbc_row ) :
+				if ( \ConnectByCode\Admin\Wizard_Controller::is_wizard_incomplete( $cbc_row ) ) {
+					continue;
+				}
+
 				$cbc_supplier = $cbc_registry->get( $cbc_row['slug'] );
-				$cbc_status   = $cbc_statuses[ $cbc_row['status'] ] ?? $cbc_statuses[ Supplier_Repository::STATUS_INACTIVE ];
-				$cbc_tested     = $cbc_row['last_tested_at'] ? mysql2date( 'j.n.Y. H:i', (string) $cbc_row['last_tested_at'] ) : '';
+				$cbc_row_status = \ConnectByCode\Admin\Wizard_Controller::display_status( $cbc_row );
+				$cbc_status     = $cbc_statuses[ $cbc_row_status ] ?? $cbc_statuses[ Supplier_Repository::STATUS_INACTIVE ];
 				$cbc_detail_url = admin_url( 'admin.php?page=connect-by-code-supplier&id=' . (int) $cbc_row['id'] );
+				$cbc_prod_count = Product_Writer::count_for_supplier( (int) $cbc_row['id'] );
+				$cbc_cat_state  = Runner::public_state( $cbc_row, 'catalog' );
+				$cbc_last       = Runner::format_when( (string) ( $cbc_cat_state['last_run'] ?? '' ) );
+				$cbc_next       = Runner::format_when( (string) ( $cbc_cat_state['next_run'] ?? '' ) );
+				$cbc_map_prog   = Plugin_Settings::mapping_progress( $cbc_row );
 			?>
-            <tr data-supplier-id="<?php echo esc_attr( (string) $cbc_row['id'] ); ?>">
+            <tr class="is-clickable" data-href="<?php echo esc_url( $cbc_detail_url ); ?>" data-supplier-id="<?php echo esc_attr( (string) $cbc_row['id'] ); ?>" data-status="<?php echo esc_attr( $cbc_row_status ); ?>" data-name="<?php echo esc_attr( (string) $cbc_row['name'] ); ?>">
                 <td class="cdc-data-table__checkbox"><input type="checkbox"></td>
                 <td class="cdc-data-table__name">
                     <a href="<?php echo esc_url( $cbc_detail_url ); ?>" class="cdc-data-table__name-link">
@@ -103,26 +119,42 @@ $cbc_statuses = array(
                 <td class="cdc-data-table__type">
                     <?php echo esc_html( $cbc_supplier ? $cbc_supplier->connection_type() : '—' ); ?>
                 </td>
-                <td class="cdc-data-table__products">—</td>
-                <td class="cdc-data-table__mapping">—</td>
-                <td class="cdc-data-table__last-sync">—</td>
-                <td class="cdc-data-table__next-sync">—</td>
+                <td class="cdc-data-table__products" data-cbc-products><?php echo $cbc_prod_count > 0 ? (int) $cbc_prod_count : '—'; ?></td>
+                <td class="cdc-data-table__mapping">
+                    <?php if ( $cbc_map_prog['total'] < 1 ) : ?>
+                    —
+                    <?php else : ?>
+                    <div class="cdc-data-table__mapping-progress-container">
+                        <div class="cdc-data-table__mapping-progress-wrap">
+                            <div class="cdc-data-table__mapping-progress">
+                                <div class="cdc-data-table__mapping-progress-bar<?php echo $cbc_map_prog['selected'] < 1 ? ' is-empty' : ''; ?>"
+                                    style="width:<?php echo (int) $cbc_map_prog['pct']; ?>%"></div>
+                            </div>
+                            <span class="cdc-data-table__mapping-progress-percentage"><?php echo esc_html( $cbc_map_prog['label'] ); ?></span>
+                        </div>
+                    </div>
+                    <?php endif; ?>
+                </td>
+                <td class="cdc-data-table__last-sync" data-cbc-last-sync="catalog"><?php echo esc_html( '' !== $cbc_last ? $cbc_last : '—' ); ?></td>
+                <td class="cdc-data-table__next-sync"><?php echo esc_html( '' !== $cbc_next ? $cbc_next : '—' ); ?></td>
                 <td class="cdc-data-table__status <?php echo esc_attr( $cbc_status[0] ); ?>"
                     <?php echo '' !== $cbc_row['last_error'] ? 'title="' . esc_attr( $cbc_row['last_error'] ) . '"' : ''; ?>>
                     <span><?php echo esc_html( $cbc_status[1] ); ?></span>
-                    <?php if ( '' !== $cbc_tested ) : ?>
-                    <small class="cdc-data-table__status-tested">Provjereno
-                        <?php echo esc_html( $cbc_tested ); ?></small>
-                    <?php endif; ?>
                 </td>
                 <td class="cdc-data-table__actions">
-                    <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-add-supplier&cbc_supplier=' . $cbc_row['slug'] ) ); ?>"
-                        class="cdc-btn cdc-btn--ghost" aria-label="Uredi">
-                        <span class="dashicons dashicons-edit"></span>
-                    </a>
+                    <?php
+					$cbc_actions_nested  = false;
+					$cbc_actions_on_sync = false;
+					include CBC_PATH . 'templates/partial-supplier-actions.php';
+					?>
                 </td>
             </tr>
             <?php endforeach; ?>
+            <?php if ( ! empty( $cbc_rows ) ) : ?>
+            <tr class="cdc-data-table__filter-empty" hidden>
+                <td colspan="9"><?php echo esc_html__( 'Nema dobavljača koji odgovaraju ovom filteru.', 'connect-by-code' ); ?></td>
+            </tr>
+            <?php endif; ?>
         </tbody>
     </table>
 </div>

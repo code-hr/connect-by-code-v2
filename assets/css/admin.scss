@@ -11,6 +11,10 @@
 @use "license";
 @use "filter-bar";
 @use "data-table";
+@use "logs";
+@use "page-settings";
+@use "page-sync";
+@use "sync-progress";
 @use "components";
 @use "new-suppliers";
 @use "wizard";
@@ -18,3 +22,7 @@
 @use "supplier/tab-connection";
 @use "supplier/tab-categories";
 @use "supplier/tab-fields";
+@use "supplier/tab-pricing";
+@use "supplier/tab-sync";
+@use "supplier/tab-settings";
+@use "supplier/tab-overview";

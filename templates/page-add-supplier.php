@@ -10,6 +10,8 @@
  */
 
 use ConnectByCode\Admin\Wizard_Controller;
+use ConnectByCode\Pricing\Calculator;
+use ConnectByCode\Settings\Plugin_Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -19,6 +21,7 @@ $cbc_head_new_url   = '';
 $cbc_wizard_step    = 1;
 $cbc_wizard_steps   = 4;
 $cbc_selected_slug  = isset( $_GET['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_GET['cbc_supplier'] ) ) : '';
+$cbc_plugin         = Plugin_Settings::get();
 ?>
 <div class="wrap">
     <?php include CBC_PATH . 'templates/partial-header.php'; ?>
@@ -27,7 +30,11 @@ $cbc_selected_slug  = isset( $_GET['cbc_supplier'] ) ? sanitize_key( wp_unslash(
 
     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
         enctype="multipart/form-data" id="cbc-wizard-form"
-        data-selected-supplier="<?php echo esc_attr( $cbc_selected_slug ); ?>">
+        data-selected-supplier="<?php echo esc_attr( $cbc_selected_slug ); ?>"
+        data-plugin-margin="<?php echo esc_attr( (string) (float) $cbc_plugin['margin'] ); ?>"
+        data-plugin-min-profit="<?php echo esc_attr( (string) (float) $cbc_plugin['min_profit'] ); ?>"
+        data-plugin-vat="<?php echo esc_attr( (string) (float) $cbc_plugin['vat_rate'] ); ?>"
+        data-plugin-rounding="<?php echo esc_attr( Calculator::sanitize_rounding( (string) $cbc_plugin['rounding'] ) ); ?>">
 
         <input type="hidden" name="action" value="cbc_save_supplier">
         <?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>

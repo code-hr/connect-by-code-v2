@@ -170,4 +170,105 @@ abstract class Abstract_Supplier implements Supplier_Interface {
 			);
 		};
 	}
+
+	/**
+	 * @param string $scope categories | fields | all
+	 */
+	protected function catalog_scope( string $scope ): string {
+		return in_array( $scope, array( 'categories', 'fields', 'all' ), true ) ? $scope : 'all';
+	}
+
+	protected function scope_includes( string $scope, string $part ): bool {
+		$scope = $this->catalog_scope( $scope );
+
+		return 'all' === $scope || $part === $scope;
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 */
+	protected function forget_catalog( array $credentials ): void {
+		\ConnectByCode\Support\Catalog_Store::forget_index( $this->id(), $credentials );
+	}
+
+	protected function ping_temp_path(): string {
+		$dir  = \ConnectByCode\Support\Catalog_Store::dir();
+		$base = is_wp_error( $dir ) ? sys_get_temp_dir() : $dir;
+
+		return rtrim( (string) $base, '/' ) . '/' . $this->id() . '-ping-' . wp_generate_password( 8, false, false ) . '.xml';
+	}
+
+	protected function delete_file( $path ): void {
+		if ( is_string( $path ) && '' !== $path && is_file( $path ) ) {
+			wp_delete_file( $path );
+		}
+	}
+
+	/**
+	 * Stable catalog dest; deletes the file first when $fresh.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	protected function catalog_dest( array $credentials, string $ext = 'xml', bool $fresh = false ) {
+		$dest = \ConnectByCode\Support\Catalog_Store::path(
+			$this->id(),
+			\ConnectByCode\Support\Catalog_Store::fingerprint( $this->id(), $credentials ),
+			$ext
+		);
+
+		if ( is_wp_error( $dest ) ) {
+			return $dest;
+		}
+
+		if ( $fresh ) {
+			$this->delete_file( $dest );
+		}
+
+		return $dest;
+	}
+
+	/**
+	 * Persist a scoped index without wiping the other half of the cache.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @param array<string, mixed> $index
+	 * @return array<string, mixed>
+	 */
+	protected function remember_scoped( array $credentials, array $index, string $scope ): array {
+		$scope = $this->catalog_scope( $scope );
+
+		if ( 'all' === $scope ) {
+			\ConnectByCode\Support\Catalog_Store::remember_index( $this->id(), $credentials, $index );
+
+			return $index;
+		}
+
+		$prev = \ConnectByCode\Support\Catalog_Store::recall_index( $this->id(), $credentials );
+		$prev = is_array( $prev ) ? $prev : array();
+
+		if ( $this->scope_includes( $scope, 'categories' ) ) {
+			$prev['categories'] = $index['categories'] ?? array();
+
+			if ( isset( $index['cache_file'] ) ) {
+				$prev['cache_file'] = $index['cache_file'];
+			}
+
+			if ( isset( $index['index_ver'] ) ) {
+				$prev['index_ver'] = $index['index_ver'];
+			}
+		}
+
+		if ( $this->scope_includes( $scope, 'fields' ) ) {
+			foreach ( array( 'sample_fields', 'field_uniques', 'field_kinds', 'products_file', 'price_file', 'cnet_file', 'content_file', 'cache_file', 'index_ver' ) as $key ) {
+				if ( array_key_exists( $key, $index ) ) {
+					$prev[ $key ] = $index[ $key ];
+				}
+			}
+		}
+
+		\ConnectByCode\Support\Catalog_Store::remember_index( $this->id(), $credentials, $prev );
+
+		return $prev;
+	}
 }

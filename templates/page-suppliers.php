@@ -8,18 +8,33 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Sync\Runner;
+
 defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title    = 'Dobavljači';
 $cbc_head_subtitle = 'Upravljanje spojenim dobavljačima.';
 $cbc_head_new_url  = admin_url( 'admin.php?page=connect-by-code-add-supplier' );
 $cbc_saved         = isset( $_GET['cbc_saved'] ) ? sanitize_key( wp_unslash( $_GET['cbc_saved'] ) ) : '';
+$cbc_deleted       = isset( $_GET['cbc_deleted'] );
 $cbc_counts        = $cbc_repository->status_counts();
+$cbc_saved_row     = '' !== $cbc_saved ? $cbc_repository->find_by_slug( $cbc_saved ) : null;
+$cbc_need_catalog  = is_array( $cbc_saved_row ) && ! Runner::catalog_completed( $cbc_saved_row );
 ?>
 <div class="wrap">
     <?php include CBC_PATH . 'templates/partial-header.php'; ?>
 
     <hr class="wp-header-end">
+
+    <?php if ( $cbc_deleted ) : ?>
+        <div class="cdc-notice cdc-notice--success" role="status">
+            <span class="cdc-notice__icon dashicons dashicons-yes"></span>
+            <p><?php echo esc_html__( 'Dobavljač je obrisan.', 'connect-by-code' ); ?></p>
+            <button type="button" class="cdc-notice__close" aria-label="Zatvori">
+                <span class="dashicons dashicons-no-alt"></span>
+            </button>
+        </div>
+    <?php endif; ?>
 
     <?php if ( '' !== $cbc_saved ) : ?>
         <div class="cdc-notice cdc-notice--success" role="status">
@@ -37,6 +52,18 @@ $cbc_counts        = $cbc_repository->status_counts();
                 <span class="dashicons dashicons-no-alt"></span>
             </button>
         </div>
+        <?php if ( $cbc_need_catalog ) : ?>
+        <div class="cdc-notice cdc-notice--info" role="status">
+            <span class="cdc-notice__icon dashicons dashicons-info"></span>
+            <p>
+                <?php echo esc_html__( 'Automatika cijena čeka prvi uvoz kataloga. Pokrenite katalog, zatim cijene i zalihe.', 'connect-by-code' ); ?>
+                <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-sync' ) ); ?>"><?php echo esc_html__( 'Sinkronizacija', 'connect-by-code' ); ?></a>
+            </p>
+            <button type="button" class="cdc-notice__close" aria-label="Zatvori">
+                <span class="dashicons dashicons-no-alt"></span>
+            </button>
+        </div>
+        <?php endif; ?>
     <?php endif; ?>
 
     <div class="cdc-new-suppliers">
@@ -85,22 +112,22 @@ $cbc_counts        = $cbc_repository->status_counts();
 
     <div class="cdc-filter-bar">
         <div class="cdc-filters">
-            <button class="cdc-btn cdc-btn--ghost active" data-filter="all">
+            <button type="button" class="cdc-btn cdc-btn--ghost active" data-filter="all" aria-pressed="true">
                 <span>Svi <small>(<?php echo (int) $cbc_counts['total']; ?>)</small></span>
             </button>
-            <button class="cdc-btn cdc-btn--ghost" data-filter="connected">
+            <button type="button" class="cdc-btn cdc-btn--ghost" data-filter="connected" aria-pressed="false">
                 <span>Aktivni <small>(<?php echo (int) $cbc_counts['connected']; ?>)</small></span>
             </button>
-            <button class="cdc-btn cdc-btn--ghost" data-filter="inactive">
+            <button type="button" class="cdc-btn cdc-btn--ghost" data-filter="inactive" aria-pressed="false">
                 <span>Neaktivni <small>(<?php echo (int) $cbc_counts['inactive']; ?>)</small></span>
             </button>
-            <button class="cdc-btn cdc-btn--ghost" data-filter="error">
+            <button type="button" class="cdc-btn cdc-btn--ghost" data-filter="error" aria-pressed="false">
                 <span>Sa problemima <small>(<?php echo (int) $cbc_counts['error']; ?>)</small></span>
             </button>
         </div>
         <div class="cdc-search">
-            <input type="text" placeholder="Pretraži dobavljače...">
-            <button class="cdc-button">
+            <input type="search" placeholder="Pretraži dobavljače..." aria-label="Pretraži dobavljače">
+            <button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <g id="SVGRepo_bgCarrier" stroke-width="0"></g>
                     <g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g>

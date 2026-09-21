@@ -7,14 +7,18 @@
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\License\License_Service;
+use ConnectByCode\Logs\Log_Store;
+use ConnectByCode\Settings\Plugin_Settings;
 use ConnectByCode\Suppliers\Supplier_Registry;
 use ConnectByCode\Suppliers\Supplier_Repository;
+use ConnectByCode\Support\Catalog_Store;
+use ConnectByCode\Sync\Runner;
+use ConnectByCode\Sync\Scheduler;
 
 defined( 'ABSPATH' ) || exit;
 
 class Admin {
-
-	private const CAPABILITY = 'manage_options';
 
 	/**
 	 * Hook suffix of the wizard screen, captured on registration rather than
@@ -33,8 +37,15 @@ class Admin {
 
 	public function register(): void {
 		add_action( 'admin_menu', array( $this, 'register_menu' ) );
+		add_action( 'admin_init', array( Plugin_Settings::class, 'sync_menu_cap' ) );
 		add_action( 'admin_head', array( $this, 'hide_supplier_submenu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
+		add_action( 'admin_post_cbc_clear_logs', array( $this, 'clear_logs' ) );
+		add_action( 'admin_post_cbc_save_plugin_settings', array( $this, 'save_plugin_settings' ) );
+		add_action( 'admin_post_cbc_save_sync_schedules', array( $this, 'save_sync_schedules' ) );
+		add_action( 'admin_post_cbc_clear_all_catalogs', array( $this, 'clear_all_catalogs' ) );
+		add_action( 'admin_post_cbc_license_activate', array( $this, 'activate_license' ) );
+		add_action( 'admin_post_cbc_license_deactivate', array( $this, 'deactivate_license' ) );
 		add_filter( 'submenu_file', array( $this, 'highlight_suppliers_menu' ) );
 		add_filter( 'parent_file', array( $this, 'highlight_suppliers_parent' ) );
 
@@ -42,10 +53,12 @@ class Admin {
 	}
 
 	public function register_menu(): void {
+		$cap = Plugin_Settings::capability();
+
 		add_menu_page(
 			'Connect by CODE',
 			'Connect by CODE',
-			self::CAPABILITY,
+			$cap,
 			'connect-by-code',
 			array( $this, 'render_overview' ),
 			'dashicons-update',
@@ -56,8 +69,6 @@ class Admin {
 			'connect-by-code'              => array( 'Pregled', 'Pregled', 'render_overview' ),
 			'connect-by-code-add-supplier' => array( 'Novi dobavljač', 'Novi dobavljač', 'render_add_supplier' ),
 			'connect-by-code-suppliers'    => array( 'Dobavljači', 'Dobavljači', 'render_suppliers' ),
-			'connect-by-code-mappings'     => array( 'Mapiranja', 'Mapiranja', 'render_mappings' ),
-			'connect-by-code-pricing'      => array( 'Cijene i pravila', 'Cijene i pravila', 'render_pricing' ),
 			'connect-by-code-sync'         => array( 'Sinkronizacija', 'Sinkronizacija', 'render_sync' ),
 			'connect-by-code-logs'         => array( 'Logovi', 'Logovi', 'render_logs' ),
 			'connect-by-code-license'      => array( 'Licenca', 'Licenca', 'render_license' ),
@@ -69,7 +80,7 @@ class Admin {
 				'connect-by-code',
 				$page[0],
 				$page[1],
-				self::CAPABILITY,
+				$cap,
 				$slug,
 				array( $this, $page[2] )
 			);
@@ -83,7 +94,7 @@ class Admin {
 			'connect-by-code',
 			__( 'Dobavljač', 'connect-by-code' ),
 			__( 'Dobavljač', 'connect-by-code' ),
-			self::CAPABILITY,
+			$cap,
 			'connect-by-code-supplier',
 			array( $this, 'render_supplier' )
 		);
@@ -133,21 +144,38 @@ class Admin {
 
 		wp_enqueue_style( 'cbc-admin', CBC_URL . 'assets/css/admin.css', array(), CBC_VERSION );
 		wp_enqueue_script( 'cbc-admin', CBC_URL . 'assets/js/admin.js', array(), CBC_VERSION, true );
+		wp_enqueue_script( 'cbc-confirm', CBC_URL . 'assets/js/confirm.js', array(), CBC_VERSION, true );
+		wp_localize_script(
+			'cbc-confirm',
+			'cdcConfirm',
+			array(
+				'title'  => __( 'Potvrdi radnju', 'connect-by-code' ),
+				'cancel' => __( 'Odustani', 'connect-by-code' ),
+				'close'  => __( 'Zatvori', 'connect-by-code' ),
+				'ok'     => __( 'Potvrdi', 'connect-by-code' ),
+			)
+		);
 
 		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
 		$tab  = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '';
 
 		$localize = array(
-			'ajaxUrl'       => admin_url( 'admin-ajax.php' ),
-			'nonce'         => wp_create_nonce( Wizard_Controller::NONCE ),
-			'testing'       => __( 'Testiram vezu…', 'connect-by-code' ),
-			'testLabel'     => __( 'Testiraj vezu', 'connect-by-code' ),
-			'missingFields' => __( 'Popunite sva obavezna polja.', 'connect-by-code' ),
-			'genericError'  => __( 'Test veze nije uspio. Pokušajte ponovno.', 'connect-by-code' ),
+			'ajaxUrl'               => admin_url( 'admin-ajax.php' ),
+			'nonce'                 => wp_create_nonce( Wizard_Controller::NONCE ),
+			'testing'               => __( 'Testiram vezu…', 'connect-by-code' ),
+			'testLabel'             => __( 'Testiraj vezu', 'connect-by-code' ),
+			'missingFields'         => __( 'Popunite sva obavezna polja.', 'connect-by-code' ),
+			'missingRequiredFields' => __( 'Mapirajte obavezna polja: %s.', 'connect-by-code' ),
+			'requiredWoo'           => array_keys( Wizard_Controller::required_woo_fields() ),
+			'requiredWooLabels'     => Wizard_Controller::required_woo_fields(),
+			'genericError'          => __( 'Test veze nije uspio. Pokušajte ponovno.', 'connect-by-code' ),
 			'phases'        => array(
 				'connecting'  => __( 'Spajanje…', 'connect-by-code' ),
 				'downloading' => __( 'Preuzimanje kataloga…', 'connect-by-code' ),
 				'indexing'    => __( 'Priprema za uvoz…', 'connect-by-code' ),
+				'preparing'   => __( 'Priprema proizvoda…', 'connect-by-code' ),
+				'queued'      => __( 'U redu čekanja…', 'connect-by-code' ),
+				'running'     => __( 'Uvoz u WooCommerce…', 'connect-by-code' ),
 				'done'        => __( 'Priprema za uvoz…', 'connect-by-code' ),
 			),
 		);
@@ -160,12 +188,60 @@ class Admin {
 
 		if ( 'connect-by-code-supplier' === $page && 'categories' === $tab ) {
 			wp_enqueue_script( 'cbc-categories', CBC_URL . 'assets/js/supplier-categories.js', array( 'cbc-admin' ), CBC_VERSION, true );
+			wp_localize_script( 'cbc-categories', 'cbcCategories', $localize );
 			return;
 		}
 
 		if ( 'connect-by-code-supplier' === $page && 'fields' === $tab ) {
 			wp_enqueue_script( 'cbc-fields', CBC_URL . 'assets/js/supplier-fields.js', array( 'cbc-admin' ), CBC_VERSION, true );
+			$localize['msanQuota'] = __( 'MSAN dopušta 5 preuzimanja kataloga dnevno. Osvježiti uzorak?', 'connect-by-code' );
 			wp_localize_script( 'cbc-fields', 'cbcFields', $localize );
+			return;
+		}
+
+		if ( 'connect-by-code-supplier' === $page && 'pricing' === $tab ) {
+			wp_enqueue_script( 'cbc-pricing', CBC_URL . 'assets/js/supplier-pricing.js', array( 'cbc-admin' ), CBC_VERSION, true );
+			return;
+		}
+
+		if ( in_array( $page, array( 'connect-by-code', 'connect-by-code-suppliers', 'connect-by-code-sync' ), true ) ) {
+			$table_localize                 = $localize;
+			$table_localize['genericError'] = __( 'Uvoz nije uspio.', 'connect-by-code' );
+			$table_localize['hasAs']        = Scheduler::available();
+			$table_localize['catalogBusy']  = __( 'Sinkronizacija kataloga je u tijeku.', 'connect-by-code' );
+			$table_localize['pricesBusy']   = __( 'Sinkronizacija cijena je u tijeku.', 'connect-by-code' );
+			$table_localize['catalogIdle']  = __( 'Sinkroniziraj katalog', 'connect-by-code' );
+			$table_localize['pricesIdle']   = __( 'Sinkroniziraj cijene i zalihe', 'connect-by-code' );
+			$table_localize['pricesNeedCatalog'] = Runner::catalog_first_message();
+			wp_enqueue_script(
+				'cbc-suppliers-table',
+				CBC_URL . 'assets/js/suppliers-table.js',
+				array( 'cbc-admin', 'cbc-confirm' ),
+				CBC_VERSION,
+				true
+			);
+			wp_localize_script( 'cbc-suppliers-table', 'cbcTableSync', $table_localize );
+		}
+
+		if ( 'connect-by-code-sync' === $page ) {
+			$localize['genericError'] = __( 'Uvoz nije uspio.', 'connect-by-code' );
+			wp_enqueue_script( 'cbc-sync', CBC_URL . 'assets/js/supplier-sync.js', array( 'cbc-admin' ), CBC_VERSION, true );
+			wp_localize_script( 'cbc-sync', 'cbcSync', $localize );
+			return;
+		}
+
+		if ( 'connect-by-code-supplier' === $page && 'settings' === $tab ) {
+			wp_enqueue_script( 'cbc-settings', CBC_URL . 'assets/js/supplier-settings.js', array( 'cbc-admin' ), CBC_VERSION, true );
+			return;
+		}
+
+		if ( 'connect-by-code-settings' === $page ) {
+			wp_enqueue_script( 'cbc-plugin-settings', CBC_URL . 'assets/js/plugin-settings.js', array( 'cbc-admin' ), CBC_VERSION, true );
+			return;
+		}
+
+		if ( 'connect-by-code-license' === $page ) {
+			wp_enqueue_script( 'cbc-license', CBC_URL . 'assets/js/license.js', array( 'cbc-admin' ), CBC_VERSION, true );
 			return;
 		}
 
@@ -174,9 +250,23 @@ class Admin {
 		}
 
 		$localize['missingStep1'] = __( 'Odaberite jednog dobavljača prije nastavka.', 'connect-by-code' );
+		$localize['alreadyAdded'] = __( 'Ovaj dobavljač je već dodan.', 'connect-by-code' );
 
-		wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array( 'cbc-admin' ), CBC_VERSION, true );
-		wp_localize_script( 'cbc-wizard', 'cbcWizard', $localize );
+		wp_enqueue_script( 'cbc-categories', CBC_URL . 'assets/js/supplier-categories.js', array( 'cbc-admin' ), CBC_VERSION, true );
+		wp_localize_script( 'cbc-categories', 'cbcCategories', $localize );
+
+		$field_localize             = $localize;
+		$field_localize['msanQuota'] = __( 'MSAN dopušta 5 preuzimanja kataloga dnevno. Osvježiti uzorak?', 'connect-by-code' );
+		wp_enqueue_script( 'cbc-fields', CBC_URL . 'assets/js/supplier-fields.js', array( 'cbc-admin' ), CBC_VERSION, true );
+		wp_localize_script( 'cbc-fields', 'cbcFields', $field_localize );
+
+		wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array( 'cbc-admin', 'cbc-categories', 'cbc-fields' ), CBC_VERSION, true );
+		$preferred = isset( $_GET['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_GET['cbc_supplier'] ) ) : '';
+		$resume    = ( new Wizard_Controller( $this->registry, $this->repository ) )->resume_for_script( $preferred );
+		$wizard_localize               = $localize;
+		$wizard_localize['draft']      = $resume['draft'];
+		$wizard_localize['draftSteps'] = $resume['steps'];
+		wp_localize_script( 'cbc-wizard', 'cbcWizard', $wizard_localize );
 	}
 
 	// -----------------------------------------------------------------------
@@ -206,9 +296,14 @@ class Admin {
 			exit;
 		}
 
-		$tabs = array( 'overview', 'connection', 'categories', 'fields', 'pricing', 'sync', 'settings' );
-		$tab  = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'overview';
+		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'overview';
 
+		if ( 'sync' === $tab ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-sync' ) );
+			exit;
+		}
+
+		$tabs = array( 'overview', 'connection', 'categories', 'fields', 'pricing', 'settings' );
 		$cbc_supplier_row = $row;
 		$cbc_registry     = $this->registry;
 		$cbc_supplier_tab = in_array( $tab, $tabs, true ) ? $tab : 'overview';
@@ -221,33 +316,240 @@ class Admin {
 		include CBC_PATH . 'templates/page-supplier.php';
 	}
 
+	public function render_sync(): void {
+		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '';
+
+		if ( 'settings' === $tab ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-settings' ) );
+			exit;
+		}
+
+		$cbc_repository = $this->repository;
+		$cbc_registry   = $this->registry;
+
+		include CBC_PATH . 'templates/page-sync.php';
+	}
+
 	public function render_add_supplier(): void {
-		$cbc_registry = $this->registry;
+		$this->repository->delete_incomplete();
+
+		$cbc_registry    = $this->registry;
+		$cbc_taken_slugs = array();
+
+		foreach ( $this->repository->all() as $cbc_row ) {
+			$cbc_slug = (string) ( $cbc_row['slug'] ?? '' );
+
+			if ( '' !== $cbc_slug ) {
+				$cbc_taken_slugs[ $cbc_slug ] = true;
+			}
+		}
 
 		include CBC_PATH . 'templates/page-add-supplier.php';
 	}
 
-	public function render_mappings(): void {
-		include CBC_PATH . 'templates/page-mappings.php';
-	}
-
-	public function render_pricing(): void {
-		include CBC_PATH . 'templates/page-pricing.php';
-	}
-
-	public function render_sync(): void {
-		include CBC_PATH . 'templates/page-sync.php';
-	}
-
 	public function render_logs(): void {
+		$cbc_repository = $this->repository;
+
 		include CBC_PATH . 'templates/page-logs.php';
 	}
 
+	public function clear_logs(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( Wizard_Controller::NONCE, 'cbc_nonce' );
+
+		Log_Store::clear();
+
+		wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-logs&cbc_cleared=1' ) );
+		exit;
+	}
+
 	public function render_license(): void {
+		$flash  = isset( $_GET['cbc_license'] ) ? sanitize_key( wp_unslash( $_GET['cbc_license'] ) ) : '';
+		$error  = in_array( $flash, array( 'invalid', 'empty' ), true ) ? $flash : '';
+		$posted = '' !== $error ? License_Service::take_posted_key() : '';
+
+		$cbc_license = License_Service::view(
+			array(
+				'force_new_key'   => isset( $_GET['cbc_new_key'] ) && '1' === sanitize_text_field( wp_unslash( $_GET['cbc_new_key'] ) ),
+				'error'           => $error,
+				'flash'           => 'activated' === $flash,
+				'posted_key'      => $posted,
+				'supplier_count'  => count( $this->repository->all() ),
+			)
+		);
+
 		include CBC_PATH . 'templates/page-license.php';
+	}
+
+	public function activate_license(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( Wizard_Controller::NONCE, 'cbc_nonce' );
+
+		$key    = isset( $_POST['cbc_license_key'] ) ? sanitize_text_field( wp_unslash( $_POST['cbc_license_key'] ) ) : '';
+		$result = License_Service::activate( $key );
+
+		if ( is_wp_error( $result ) ) {
+			License_Service::remember_posted_key( $key );
+
+			$args = array(
+				'cbc_license' => 'cbc_license_empty' === $result->get_error_code() ? 'empty' : 'invalid',
+			);
+
+			if ( License_Service::has_license() ) {
+				$args['cbc_new_key'] = '1';
+			}
+
+			wp_safe_redirect( License_Service::page_url( $args ) );
+			exit;
+		}
+
+		wp_safe_redirect( License_Service::page_url( array( 'cbc_license' => 'activated' ) ) );
+		exit;
+	}
+
+	public function deactivate_license(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( Wizard_Controller::NONCE, 'cbc_nonce' );
+
+		License_Service::deactivate();
+
+		wp_safe_redirect( License_Service::page_url() );
+		exit;
 	}
 
 	public function render_settings(): void {
 		include CBC_PATH . 'templates/page-settings.php';
+	}
+
+	public function save_plugin_settings(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( Wizard_Controller::NONCE, 'cbc_nonce' );
+
+		$tab = isset( $_POST['cbc_settings_tab'] ) ? sanitize_key( wp_unslash( $_POST['cbc_settings_tab'] ) ) : Plugin_Settings::TAB_GENERAL;
+
+		if ( ! in_array( $tab, array( Plugin_Settings::TAB_GENERAL, Plugin_Settings::TAB_DEFAULTS, Plugin_Settings::TAB_SYNC ), true ) ) {
+			$tab = Plugin_Settings::TAB_GENERAL;
+		}
+
+		Plugin_Settings::save_tab( $tab, wp_unslash( $_POST ) );
+
+		if ( Plugin_Settings::TAB_SYNC === $tab || Plugin_Settings::TAB_DEFAULTS === $tab ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-settings&cbc_policy=1' ) );
+			exit;
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-settings&cbc_saved=1' ) );
+		exit;
+	}
+
+	public function save_sync_schedules(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( Wizard_Controller::NONCE, 'cbc_nonce' );
+
+		$posted = isset( $_POST['cbc_interval'] ) && is_array( $_POST['cbc_interval'] )
+			? wp_unslash( $_POST['cbc_interval'] )
+			: array();
+
+		foreach ( $this->repository->all() as $row ) {
+			$id = (int) ( $row['id'] ?? 0 );
+
+			if ( $id < 1 || ! isset( $posted[ $id ] ) || ! is_array( $posted[ $id ] ) ) {
+				continue;
+			}
+
+			$chunk    = $posted[ $id ];
+			$settings = is_array( $row['settings'] ?? null ) ? $row['settings'] : array();
+			$settings['sync_catalog'] = Wizard_Controller::sanitize_sync_interval(
+				(string) ( $chunk['catalog'] ?? ( $settings['sync_catalog'] ?? '1d' ) ),
+				'catalog'
+			);
+			$settings['sync_prices'] = Wizard_Controller::sanitize_sync_interval(
+				(string) ( $chunk['prices'] ?? ( $settings['sync_prices'] ?? '2h' ) ),
+				'prices'
+			);
+
+			$saved = $this->repository->save(
+				array(
+					'id'           => $id,
+					'slug'         => sanitize_key( (string) ( $row['slug'] ?? '' ) ),
+					'name'         => (string) ( $row['name'] ?? '' ),
+					'credentials'  => $this->repository->credentials( $id ),
+					'status'       => (string) ( $row['status'] ?? Supplier_Repository::STATUS_INACTIVE ),
+					'last_error'   => (string) ( $row['last_error'] ?? '' ),
+					'catalog_meta' => is_array( $row['catalog_meta'] ?? null ) ? $row['catalog_meta'] : array(),
+					'settings'     => $settings,
+				)
+			);
+
+			if ( ! is_wp_error( $saved ) ) {
+				Scheduler::sync_supplier( $id );
+			}
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-sync&cbc_schedules=1' ) );
+		exit;
+	}
+
+	public function clear_all_catalogs(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( Wizard_Controller::NONCE, 'cbc_nonce' );
+
+		foreach ( $this->repository->all() as $row ) {
+			$id   = (int) ( $row['id'] ?? 0 );
+			$slug = sanitize_key( (string) ( $row['slug'] ?? '' ) );
+			$meta = is_array( $row['catalog_meta'] ?? null ) ? $row['catalog_meta'] : array();
+
+			Catalog_Store::purge_slug( $slug, $meta );
+
+			$this->repository->save(
+				array(
+					'id'           => $id,
+					'slug'         => $slug,
+					'name'         => (string) ( $row['name'] ?? $slug ),
+					'credentials'  => $this->repository->credentials( $id ),
+					'status'       => (string) ( $row['status'] ?? Supplier_Repository::STATUS_INACTIVE ),
+					'last_error'   => (string) ( $row['last_error'] ?? '' ),
+					'catalog_meta' => array(
+						'selections' => is_array( $meta['selections'] ?? null ) ? $meta['selections'] : array(),
+					),
+					'settings'     => is_array( $row['settings'] ?? null ) ? $row['settings'] : array(),
+				)
+			);
+
+			Log_Store::write(
+				array(
+					'supplier_id'   => $id,
+					'supplier_slug' => $slug,
+					'supplier_name' => (string) ( $row['name'] ?? $slug ),
+					'event'         => 'catalog.cleared',
+					'message'       => sprintf(
+						/* translators: %s: supplier name */
+						__( 'Predmemorija kataloga za %s je obrisana.', 'connect-by-code' ),
+						(string) ( $row['name'] ?? $slug )
+					),
+				)
+			);
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-settings&cbc_cleared=1' ) );
+		exit;
 	}
 }

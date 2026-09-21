@@ -21,7 +21,6 @@ $cbc_nav_items = array(
 	'categories'  => array( 'dashicons-category', 'Kategorije' ),
 	'fields'      => array( 'dashicons-tag', 'Polja' ),
 	'pricing'     => array( 'dashicons-money-alt', 'Cijene i pravila' ),
-	'sync'        => array( 'dashicons-update', 'Sinkronizacija' ),
 	'settings'    => array( 'dashicons-admin-generic', 'Postavke' ),
 );
 ?>

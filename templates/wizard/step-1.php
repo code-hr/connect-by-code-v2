@@ -6,6 +6,8 @@
  */
 
 defined( 'ABSPATH' ) || exit;
+
+$cbc_taken_slugs = isset( $cbc_taken_slugs ) && is_array( $cbc_taken_slugs ) ? $cbc_taken_slugs : array();
 ?>
 
 
@@ -45,14 +47,14 @@ defined( 'ABSPATH' ) || exit;
 
         <div class="cdc-supplier-grid">
 
-            <label class="cdc-supplier-card">
-                <input type="radio" name="cbc_supplier" value="also">
+            <label class="cdc-supplier-card<?php echo ! empty( $cbc_taken_slugs['also'] ) ? ' is-disabled' : ''; ?>">
+                <input type="radio" name="cbc_supplier" value="also"<?php disabled( ! empty( $cbc_taken_slugs['also'] ) ); ?>>
                 <div class="cdc-supplier-card__inner">
                     <div class="cdc-supplier-card__logo">
                         <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/also.svg' ); ?>" alt="ALSO">
                     </div>
                     <strong class="cdc-supplier-card__name">ALSO</strong>
-                    <span class="cdc-supplier-card__type">Službeni predložak</span>
+                    <span class="cdc-supplier-card__type"><?php echo ! empty( $cbc_taken_slugs['also'] ) ? 'Već dodan' : 'Službeni predložak'; ?></span>
                     <ul class="cdc-supplier-card__features">
                         <li><span class="dashicons dashicons-upload"></span> XML / JSON feed</li>
                         <li><span class="dashicons dashicons-tag"></span> Automatsko mapiranje</li>
@@ -61,14 +63,14 @@ defined( 'ABSPATH' ) || exit;
                 </div>
             </label>
 
-            <label class="cdc-supplier-card">
-                <input type="radio" name="cbc_supplier" value="msan">
+            <label class="cdc-supplier-card<?php echo ! empty( $cbc_taken_slugs['msan'] ) ? ' is-disabled' : ''; ?>">
+                <input type="radio" name="cbc_supplier" value="msan"<?php disabled( ! empty( $cbc_taken_slugs['msan'] ) ); ?>>
                 <div class="cdc-supplier-card__inner">
                     <div class="cdc-supplier-card__logo">
                         <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/msan.png' ); ?>" alt="MSAN">
                     </div>
                     <strong class="cdc-supplier-card__name">MSAN</strong>
-                    <span class="cdc-supplier-card__type">Službeni predložak</span>
+                    <span class="cdc-supplier-card__type"><?php echo ! empty( $cbc_taken_slugs['msan'] ) ? 'Već dodan' : 'Službeni predložak'; ?></span>
                     <ul class="cdc-supplier-card__features">
                         <li><span class="dashicons dashicons-lock"></span> PEM certifikat</li>
                         <li><span class="dashicons dashicons-tag"></span> Automatsko mapiranje</li>
@@ -77,14 +79,14 @@ defined( 'ABSPATH' ) || exit;
                 </div>
             </label>
 
-            <label class="cdc-supplier-card">
-                <input type="radio" name="cbc_supplier" value="asbis">
+            <label class="cdc-supplier-card<?php echo ! empty( $cbc_taken_slugs['asbis'] ) ? ' is-disabled' : ''; ?>">
+                <input type="radio" name="cbc_supplier" value="asbis"<?php disabled( ! empty( $cbc_taken_slugs['asbis'] ) ); ?>>
                 <div class="cdc-supplier-card__inner">
                     <div class="cdc-supplier-card__logo">
                         <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/asbis.svg' ); ?>" alt="ASBIS">
                     </div>
                     <strong class="cdc-supplier-card__name">ASBIS</strong>
-                    <span class="cdc-supplier-card__type">Službeni predložak</span>
+                    <span class="cdc-supplier-card__type"><?php echo ! empty( $cbc_taken_slugs['asbis'] ) ? 'Već dodan' : 'Službeni predložak'; ?></span>
                     <ul class="cdc-supplier-card__features">
                         <li><span class="dashicons dashicons-upload"></span> XML / JSON feed</li>
                         <li><span class="dashicons dashicons-tag"></span> Automatsko mapiranje</li>
@@ -93,15 +95,15 @@ defined( 'ABSPATH' ) || exit;
                 </div>
             </label>
 
-            <label class="cdc-supplier-card">
-                <input type="radio" name="cbc_supplier" value="microline">
+            <label class="cdc-supplier-card<?php echo ! empty( $cbc_taken_slugs['microline'] ) ? ' is-disabled' : ''; ?>">
+                <input type="radio" name="cbc_supplier" value="microline"<?php disabled( ! empty( $cbc_taken_slugs['microline'] ) ); ?>>
                 <div class="cdc-supplier-card__inner">
                     <div class="cdc-supplier-card__logo">
                         <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/microline.svg' ); ?>"
                             alt="Microline">
                     </div>
                     <strong class="cdc-supplier-card__name">Microline</strong>
-                    <span class="cdc-supplier-card__type">Službeni predložak</span>
+                    <span class="cdc-supplier-card__type"><?php echo ! empty( $cbc_taken_slugs['microline'] ) ? 'Već dodan' : 'Službeni predložak'; ?></span>
                     <ul class="cdc-supplier-card__features">
                         <li><span class="dashicons dashicons-admin-network"></span> SOAP / WSDL</li>
                         <li><span class="dashicons dashicons-tag"></span> Automatsko mapiranje</li>

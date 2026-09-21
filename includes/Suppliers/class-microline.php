@@ -10,6 +10,7 @@ namespace ConnectByCode\Suppliers;
 use ConnectByCode\Catalog\Indexer;
 use ConnectByCode\Support\Catalog_Progress;
 use ConnectByCode\Support\Catalog_Store;
+use ConnectByCode\Support\Http;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -125,9 +126,7 @@ class Microline extends Abstract_Supplier {
 		}
 
 		if ( $has_terms ) {
-			$index = $this->index_catalog( $credentials );
-
-			return is_wp_error( $index ) ? $index : true;
+			return true;
 		}
 
 		return new \WP_Error( 'cbc_microline_unexpected', $this->auth_failed_message() );
@@ -137,61 +136,84 @@ class Microline extends Abstract_Supplier {
 	 * @param array<string, mixed> $credentials
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	public function index_catalog( array $credentials ) {
-		$cached = Catalog_Store::recall_index( $this->id(), $credentials );
+	public function index_catalog( array $credentials, bool $fresh = false, string $scope = 'all' ) {
+		$scope = $this->catalog_scope( $scope );
 
-		if ( is_array( $cached ) && (int) ( $cached['index_ver'] ?? 0 ) >= 6 && $this->index_has_stock( $cached ) ) {
-			return $cached;
-		}
+		if ( ! $fresh ) {
+			$cached = Catalog_Store::recall_index( $this->id(), $credentials );
 
-		if ( is_array( $cached ) && (int) ( $cached['index_ver'] ?? 0 ) >= 5 ) {
-			return $this->with_stock_sample( $credentials, $cached );
+			if ( is_array( $cached ) && (int) ( $cached['index_ver'] ?? 0 ) >= 6 ) {
+				$cats_ok   = ! $this->scope_includes( $scope, 'categories' ) || ! empty( $cached['categories'] );
+				$fields_ok = ! $this->scope_includes( $scope, 'fields' ) || $this->index_has_stock( $cached ) || ! empty( $cached['sample_fields'] );
+
+				if ( $cats_ok && $fields_ok ) {
+					return $cached;
+				}
+			}
+		} else {
+			$this->forget_catalog( $credentials );
 		}
 
 		$this->report_progress( $credentials, Catalog_Progress::PHASE_DOWNLOADING );
 
 		$client = new Microline_Client( $credentials );
-		$types  = $client->call( 'itemTypeList', array(), 60 );
-
-		if ( is_wp_error( $types ) ) {
-			return $types;
-		}
-
-		$types_xml = $this->soap_inner( $types, 'itemTypeList' );
-		$subs_xml  = '';
-		$subs      = $client->call( 'itemSubTypeList', array( 'onlyForItemTypeKey' => '' ), 60 );
-
-		if ( ! is_wp_error( $subs ) ) {
-			$subs_xml = $this->soap_inner( $subs, 'itemSubTypeList' );
-		}
-
-		$items_path = $this->item_list_path( $client, $credentials );
-
-		$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
-
-		$index = Indexer::microline(
-			$types_xml,
-			$subs_xml,
-			is_wp_error( $items_path ) ? '' : $items_path
+		$index  = array(
+			'categories'    => array(),
+			'sample_fields' => array(),
+			'index_ver'     => 6,
 		);
-		$index['index_ver'] = 6;
 
-		if ( ! is_wp_error( $items_path ) && is_string( $items_path ) && is_readable( $items_path ) ) {
-			$index['cache_file'] = $items_path;
-		}
+		if ( $this->scope_includes( $scope, 'categories' ) ) {
+			$types = $client->call( 'itemTypeList', array(), 60 );
 
-		$index = $this->with_stock_sample( $credentials, $index, $client );
+			if ( is_wp_error( $types ) ) {
+				return $types;
+			}
 
-		if ( empty( $index['categories'] ) ) {
-			return new \WP_Error(
-				'cbc_microline_types',
-				__( 'Microline nije vratio vrste artikala. Provjeri korisnički ključ i lozinku.', 'connect-by-code' )
+			$types_xml = $this->soap_inner( $types, 'itemTypeList' );
+			$subs_xml  = '';
+			$subs      = $client->call( 'itemSubTypeList', array( 'onlyForItemTypeKey' => '' ), 60 );
+
+			if ( ! is_wp_error( $subs ) ) {
+				$subs_xml = $this->soap_inner( $subs, 'itemSubTypeList' );
+			}
+
+			$items_path = $this->item_list_path( $client, $credentials, $fresh );
+
+			$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
+
+			$index = Indexer::microline(
+				$types_xml,
+				$subs_xml,
+				is_wp_error( $items_path ) ? '' : $items_path
 			);
+			$index['index_ver'] = 6;
+
+			if ( ! is_wp_error( $items_path ) && is_string( $items_path ) && is_readable( $items_path ) ) {
+				$index['cache_file'] = $items_path;
+			}
+
+			if ( empty( $index['categories'] ) ) {
+				return new \WP_Error(
+					'cbc_microline_types',
+					__( 'Microline nije vratio vrste artikala. Provjeri korisnički ključ i lozinku.', 'connect-by-code' )
+				);
+			}
+		} elseif ( $this->scope_includes( $scope, 'fields' ) ) {
+			$items_path = $this->item_list_path( $client, $credentials, $fresh );
+
+			if ( ! is_wp_error( $items_path ) && is_string( $items_path ) && is_readable( $items_path ) ) {
+				$from_items          = Indexer::microline( '', '', $items_path );
+				$index['sample_fields'] = $from_items['sample_fields'] ?? array();
+				$index['cache_file']    = $items_path;
+			}
 		}
 
-		Catalog_Store::remember_index( $this->id(), $credentials, $index );
+		if ( $this->scope_includes( $scope, 'fields' ) ) {
+			$index = $this->with_stock_sample( $credentials, $index, $client, $fresh );
+		}
 
-		return $index;
+		return $this->remember_scoped( $credentials, $index, $scope );
 	}
 
 	/**
@@ -200,11 +222,13 @@ class Microline extends Abstract_Supplier {
 	 * @param array<string, mixed> $credentials
 	 * @return string|\WP_Error
 	 */
-	private function item_list_path( Microline_Client $client, array $credentials ) {
-		$dest = Catalog_Store::path( $this->id(), Catalog_Store::fingerprint( $this->id(), $credentials ) );
+	private function item_list_path( Microline_Client $client, array $credentials, bool $fresh = false ) {
+		$dest = $this->catalog_dest( $credentials, 'xml', $fresh );
 
 		if ( is_wp_error( $dest ) ) {
 			$dest = '';
+		} elseif ( ! $fresh && $this->is_item_list_file( $dest ) ) {
+			return $dest;
 		}
 
 		return $client->call_to_file(
@@ -217,6 +241,12 @@ class Microline extends Abstract_Supplier {
 			120,
 			is_string( $dest ) ? $dest : ''
 		);
+	}
+
+	private function is_item_list_file( string $path ): bool {
+		return is_file( $path )
+			&& filesize( $path ) > 256
+			&& ( Http::file_contains( $path, '<item' ) || Http::file_contains( $path, '<ITEM' ) );
 	}
 
 	/**
@@ -233,13 +263,12 @@ class Microline extends Abstract_Supplier {
 	 * @param array<string, mixed> $index
 	 * @return array<string, mixed>
 	 */
-	private function with_stock_sample( array $credentials, array $index, ?Microline_Client $client = null ): array {
+	private function with_stock_sample( array $credentials, array $index, ?Microline_Client $client = null, bool $fresh = false ): array {
 		$client = $client ?? new Microline_Client( $credentials );
-		$path   = $this->price_list_path( $client, $credentials );
+		$path   = $this->price_list_path( $client, $credentials, $fresh );
 
 		if ( is_wp_error( $path ) || ! Indexer::is_microline_price_file( $path ) ) {
 			$index['index_ver'] = 6;
-			Catalog_Store::remember_index( $this->id(), $credentials, $index );
 
 			return $index;
 		}
@@ -265,8 +294,6 @@ class Microline extends Abstract_Supplier {
 		$index['field_uniques'] = Indexer::compact_field_uniques( $uniques, $kinds );
 		$index['field_kinds']   = $kinds;
 
-		Catalog_Store::remember_index( $this->id(), $credentials, $index );
-
 		return $index;
 	}
 
@@ -274,18 +301,14 @@ class Microline extends Abstract_Supplier {
 	 * @param array<string, mixed> $credentials
 	 * @return string|\WP_Error
 	 */
-	private function price_list_path( Microline_Client $client, array $credentials ) {
-		$dest = Catalog_Store::path(
-			$this->id(),
-			Catalog_Store::fingerprint( $this->id(), $credentials ),
-			'price'
-		);
+	private function price_list_path( Microline_Client $client, array $credentials, bool $fresh = false ) {
+		$dest = $this->catalog_dest( $credentials, 'price', $fresh );
 
 		if ( is_wp_error( $dest ) ) {
 			return $dest;
 		}
 
-		if ( Indexer::is_microline_price_file( $dest ) ) {
+		if ( ! $fresh && Indexer::is_microline_price_file( $dest ) ) {
 			return $dest;
 		}
 

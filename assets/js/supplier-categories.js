@@ -4,7 +4,9 @@
 ( function () {
 	'use strict';
 
-	const form = document.getElementById( 'cbc-categories-form' );
+	const tabForm = document.getElementById( 'cbc-categories-form' );
+	const form    = tabForm || document.querySelector( '#cbc-wizard-form .cdc-categories' );
+	const isTab   = !! tabForm;
 
 	if ( ! form ) {
 		return;
@@ -15,6 +17,23 @@
 	const summaryEl = form.querySelector( '[data-cbc-summary="cats"]' );
 	const searchEl  = document.getElementById( 'cbc-cat-search' );
 	const checkAll  = document.getElementById( 'cbc-cat-check-all' );
+	const refresh   = document.getElementById( 'cbc-cat-refresh' );
+	const settings  = window.cbcCategories || {};
+	const errorNotice = document.getElementById( 'cbc-categories-error' );
+	const successNotice = document.getElementById( 'cbc-categories-success' );
+	const busyEl    = document.getElementById( 'cbc-categories-busy' );
+	const busyStatus = document.getElementById( 'cbc-categories-busy-status' );
+	const busyFill  = document.getElementById( 'cbc-categories-busy-fill' );
+	const busyPct   = document.getElementById( 'cbc-categories-busy-pct' );
+	const mainEl    = form.querySelector( '.cdc-categories__main' );
+
+	let refreshing = false;
+	let busyRaf = 0;
+	let pollTimer = 0;
+	let displayPct = 0;
+	let serverPct = 0;
+	let busyStart = 0;
+	let finishing = false;
 
 	function rows() {
 		return tbody ? tbody.querySelectorAll( 'tr[data-cat-id]' ) : [];
@@ -248,6 +267,27 @@
 			if ( dropdown ) {
 				window.cbcDropdown.close( dropdown );
 			}
+
+			const row   = option.closest( 'tr[data-cat-id]' );
+			const term  = option.dataset.value || '0';
+			const isWoo = dropdown && dropdown.closest( '.cdc-data-table__type' );
+
+			if ( row && isWoo && term !== '' && term !== '0' ) {
+				const box    = row.querySelector( 'input[type="checkbox"][name*="[selected]"]' );
+				const toggle = row.querySelector( '.cdc-toggle input' );
+
+				if ( box ) {
+					box.checked = true;
+					syncFromCheckbox( box );
+				}
+
+				if ( toggle ) {
+					toggle.checked = true;
+				}
+
+				updateCount();
+				syncTreeSelection();
+			}
 		}
 	} );
 
@@ -261,9 +301,287 @@
 		} );
 	} );
 
-	form.addEventListener( 'submit', function ( e ) {
-		if ( ! validateMapping() ) {
+	if ( isTab ) {
+		form.addEventListener( 'submit', function ( e ) {
+			if ( refreshing ) {
+				e.preventDefault();
+				return;
+			}
+
+			if ( ! validateMapping() ) {
+				e.preventDefault();
+			}
+		} );
+	}
+
+	function showCatNotice( notice, message ) {
+		if ( ! notice ) {
+			return;
+		}
+
+		const text = notice.querySelector( '[data-cbc-error-text], [data-cbc-success-text]' );
+
+		if ( text ) {
+			text.textContent = message;
+		}
+
+		notice.style.display = 'flex';
+	}
+
+	function hideCatNotices() {
+		[ errorNotice, successNotice ].forEach( function ( notice ) {
+			if ( notice ) {
+				notice.style.display = 'none';
+			}
+		} );
+	}
+
+	function phaseLabel( phase ) {
+		const labels = settings.phases || {};
+		return labels[ phase ] || labels.connecting || 'Spajanje…';
+	}
+
+	function setBusyPct( pct ) {
+		const shown = Math.max( 0, Math.min( 100, Math.round( pct ) ) );
+
+		if ( busyFill ) {
+			busyFill.style.width = shown + '%';
+		}
+
+		if ( busyPct ) {
+			busyPct.textContent = shown + '%';
+		}
+	}
+
+	function tickBusy( now ) {
+		if ( finishing ) {
+			displayPct += ( 100 - displayPct ) * 0.22;
+
+			if ( displayPct > 99.2 ) {
+				displayPct = 100;
+			}
+
+			setBusyPct( displayPct );
+
+			if ( displayPct >= 100 ) {
+				busyRaf = 0;
+				return;
+			}
+
+			busyRaf = requestAnimationFrame( tickBusy );
+			return;
+		}
+
+		const elapsed = ( now - busyStart ) / 1000;
+		const eased   = 90 * ( 1 - Math.exp( -elapsed / 28 ) );
+		const target  = Math.min( 90, Math.max( eased, serverPct ) );
+
+		displayPct += ( target - displayPct ) * 0.12;
+		setBusyPct( displayPct );
+		busyRaf = requestAnimationFrame( tickBusy );
+	}
+
+	function startBusy() {
+		displayPct = 1;
+		serverPct  = 0;
+		finishing  = false;
+		busyStart  = performance.now();
+		refreshing = true;
+
+		if ( busyEl ) {
+			busyEl.hidden = false;
+		}
+
+		if ( mainEl ) {
+			mainEl.setAttribute( 'aria-busy', 'true' );
+		}
+
+		if ( busyStatus ) {
+			busyStatus.textContent = phaseLabel( 'downloading' );
+		}
+
+		setBusyPct( 1 );
+
+		if ( refresh ) {
+			refresh.disabled = true;
+		}
+
+		form.querySelectorAll( '.cdc-categories__actions button, [data-cbc-feed-refresh]' ).forEach( function ( btn ) {
+			btn.disabled = true;
+		} );
+
+		const feedNotice = document.getElementById( 'cbc-categories-feed-problem' );
+
+		if ( feedNotice ) {
+			feedNotice.style.display = 'none';
+		}
+
+		if ( busyRaf ) {
+			cancelAnimationFrame( busyRaf );
+		}
+
+		busyRaf = requestAnimationFrame( tickBusy );
+	}
+
+	function stopBusy( success ) {
+		refreshing = false;
+
+		if ( pollTimer ) {
+			clearInterval( pollTimer );
+			pollTimer = 0;
+		}
+
+		const unlock = function () {
+			if ( busyRaf ) {
+				cancelAnimationFrame( busyRaf );
+				busyRaf = 0;
+			}
+
+			if ( busyEl ) {
+				busyEl.hidden = true;
+			}
+
+			if ( mainEl ) {
+				mainEl.removeAttribute( 'aria-busy' );
+			}
+
+			if ( refresh ) {
+				refresh.disabled = false;
+			}
+
+			form.querySelectorAll( '.cdc-categories__actions button' ).forEach( function ( btn ) {
+				btn.disabled = false;
+			} );
+		};
+
+		if ( success ) {
+			finishing = true;
+
+			if ( ! busyRaf ) {
+				busyRaf = requestAnimationFrame( tickBusy );
+			}
+
+			window.setTimeout( unlock, 420 );
+		} else {
+			finishing = false;
+			unlock();
+		}
+	}
+
+	function progressToken() {
+		if ( window.crypto && typeof window.crypto.randomUUID === 'function' ) {
+			return window.crypto.randomUUID();
+		}
+
+		return 'cbc' + Date.now().toString( 36 ) + Math.random().toString( 36 ).slice( 2, 10 );
+	}
+
+	function pollProgress( token ) {
+		const body = new FormData();
+		body.set( 'action', 'cbc_test_progress' );
+		body.set( 'nonce', settings.nonce || '' );
+		body.set( 'progress', token );
+
+		pollTimer = window.setInterval( function () {
+			fetch( settings.ajaxUrl, { method: 'POST', body: body, credentials: 'same-origin' } )
+				.then( function ( response ) {
+					return response.json();
+				} )
+				.then( function ( result ) {
+					if ( ! result || ! result.success || ! result.data ) {
+						return;
+					}
+
+					const data = result.data;
+
+					if ( data.phase && busyStatus ) {
+						busyStatus.textContent = phaseLabel( data.phase );
+					}
+
+					const bytes = parseInt( data.bytes, 10 ) || 0;
+					const total = parseInt( data.total, 10 ) || 0;
+
+					if ( total > 0 && bytes > 0 ) {
+						serverPct = Math.min( 90, ( bytes / total ) * 90 );
+					} else if ( bytes > 0 ) {
+						serverPct = Math.min( 85, 20 + Math.log10( bytes ) * 12 );
+					}
+				} )
+				.catch( function () {} );
+		}, 400 );
+	}
+
+	function refreshCategories() {
+		if ( refreshing ) {
+			return;
+		}
+
+		const id = ( form.querySelector( '[name="cbc_supplier_id"]' ) || {} ).value || '';
+
+		if ( ! id || ! settings.ajaxUrl ) {
+			showCatNotice( errorNotice, settings.genericError || 'Osvježavanje kategorija nije uspjelo.' );
+			return;
+		}
+
+		hideCatNotices();
+
+		const token = progressToken();
+		const data  = new FormData();
+
+		data.set( 'action', 'cbc_refresh_categories' );
+		data.set( 'supplier_id', id );
+		data.set( 'nonce', settings.nonce || '' );
+		data.set( 'progress', token );
+
+		startBusy();
+		pollProgress( token );
+
+		fetch( settings.ajaxUrl, { method: 'POST', body: data, credentials: 'same-origin' } )
+			.then( function ( response ) {
+				return response.json();
+			} )
+			.then( function ( result ) {
+				if ( result && result.success ) {
+					stopBusy( true );
+					window.setTimeout( function () {
+						window.location.reload();
+					}, 420 );
+				} else {
+					stopBusy( false );
+					showCatNotice(
+						errorNotice,
+						( result && result.data && result.data.message ) || settings.genericError || 'Osvježavanje kategorija nije uspjelo.'
+					);
+				}
+			} )
+			.catch( function () {
+				stopBusy( false );
+				showCatNotice( errorNotice, settings.genericError || 'Osvježavanje kategorija nije uspjelo.' );
+			} );
+	}
+
+	if ( isTab && refresh ) {
+		refresh.addEventListener( 'click', function () {
+			refreshCategories();
+		} );
+	}
+
+	form.addEventListener( 'click', function ( e ) {
+		const close = e.target.closest( '.cdc-notice__close' );
+
+		if ( close ) {
+			const notice = close.closest( '.cdc-notice' );
+
+			if ( notice ) {
+				notice.style.display = 'none';
+			}
+		}
+
+		const proxy = e.target.closest( '[data-cbc-feed-refresh]' );
+
+		if ( proxy && refresh ) {
 			e.preventDefault();
+			refresh.click();
 		}
 	} );
 

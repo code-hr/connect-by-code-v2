@@ -160,11 +160,14 @@ if ( 'also' === $cbc_supplier->id() ) {
 	$cbc_fields = Indexer::label_microline_fields( $cbc_fields );
 }
 
+$cbc_fields = Indexer::drop_category_fields( $cbc_fields );
+
 $cbc_settings = is_array( $cbc_supplier_row['settings'] ?? null ) ? $cbc_supplier_row['settings'] : array();
 $cbc_field_map = is_array( $cbc_settings['field_map'] ?? null ) ? $cbc_settings['field_map'] : array();
 $cbc_has_map  = array() !== $cbc_field_map;
 $cbc_stock_mode    = Wizard_Controller::stock_mode( $cbc_settings );
 $cbc_stock_kind    = Wizard_Controller::stock_kind( $cbc_settings );
+$cbc_stock_saved   = '' !== $cbc_stock_kind;
 $cbc_stock_values  = Wizard_Controller::stock_values( $cbc_settings );
 $cbc_stock_visible = Wizard_Controller::field_map_has_stock( $cbc_field_map );
 $cbc_field_uniques = is_array( $cbc_catalog['field_uniques'] ?? null ) ? $cbc_catalog['field_uniques'] : array();
@@ -211,11 +214,16 @@ foreach ( Wizard_Controller::wc_product_fields() as $cbc_product_field ) {
 }
 
 foreach ( $cbc_wc_fields as $cbc_wc_field ) {
-	$cbc_wc_names[ (string) $cbc_wc_field['slug'] ] = (string) $cbc_wc_field['name'];
+	$cbc_wc_name = (string) $cbc_wc_field['name'];
+
+	if ( ! empty( $cbc_wc_field['required'] ) ) {
+		$cbc_wc_name .= ' *';
+	}
+
+	$cbc_wc_names[ (string) $cbc_wc_field['slug'] ] = $cbc_wc_name;
 }
 
 $cbc_label    = $cbc_supplier->label();
-$cbc_conn_url = admin_url( 'admin.php?page=connect-by-code-supplier&id=' . $cbc_supplier_id . '&tab=connection' );
 $cbc_total    = 0;
 $cbc_selected = 0;
 $cbc_sample   = array();
@@ -290,16 +298,16 @@ $cbc_render_xml_node = static function ( \SimpleXMLElement $node, int $depth = 0
 			++$shown;
 		}
 
-		echo '<div class="cdc-xml-close"><span class="cdc-xml-tag">&lt;/' . esc_html( $name ) . '&gt;</span></div>';
+		echo '<div class="cdc-xml-close' . ( 0 === $depth ? ' last-close' : '' ) . '"><span class="cdc-xml-tag">&lt;/' . esc_html( $name ) . '&gt;</span></div>';
 		echo '</details>';
 		return;
 	}
 
-	echo '<div class="cdc-xml-leaf">';
-	echo '<span class="cdc-xml-tag">&lt;' . esc_html( $name ) . '&gt;</span>';
-	echo '<span class="cdc-xml-value">' . esc_html( $text ) . '</span>';
-	echo '<span class="cdc-xml-tag">&lt;/' . esc_html( $name ) . '&gt;</span>';
-	echo '</div>';
+	echo '<details>';
+	echo '<summary><span class="cdc-xml-tag">&lt;' . esc_html( $name ) . '&gt;</span></summary>';
+	echo '<div class="cdc-xml-leaf"><span class="cdc-xml-value">' . esc_html( $text ) . '</span></div>';
+	echo '<div class="cdc-xml-close' . ( 0 === $depth ? ' last-close' : '' ) . '"><span class="cdc-xml-tag">&lt;/' . esc_html( $name ) . '&gt;</span></div>';
+	echo '</details>';
 };
 
 $cbc_xml_from_cache = null;
@@ -314,146 +322,129 @@ if ( '' !== $cbc_cache_xml ) {
 		$cbc_xml_from_cache = null;
 	}
 }
+
+$cbc_feed_problem = Indexer::last_feed_problem();
+
+if ( '' === $cbc_feed_problem ) {
+	$cbc_feed_problem = Indexer::feed_problem( $cbc_cache );
+}
 ?>
-<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
-	id="cbc-fields-form" class="cdc-fields">
+<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" id="cbc-fields-form"
+    class="cdc-fields">
 
-	<input type="hidden" name="action" value="cbc_save_fields">
-	<?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>
-	<input type="hidden" name="cbc_supplier_id" value="<?php echo esc_attr( (string) $cbc_supplier_id ); ?>">
-	<script type="application/json" id="cbc-stock-meta"><?php echo wp_json_encode( array( 'uniques' => $cbc_field_uniques, 'kinds' => $cbc_field_kinds ) ); ?></script>
+    <input type="hidden" name="action" value="cbc_save_fields">
+    <?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>
+    <input type="hidden" name="cbc_supplier_id" value="<?php echo esc_attr( (string) $cbc_supplier_id ); ?>">
+    <script type="application/json" id="cbc-stock-meta">
+    <?php echo wp_json_encode( array( 'uniques' => $cbc_field_uniques, 'kinds' => $cbc_field_kinds ) ); ?>
+    </script>
 
-	<div class="cdc-fields__main">
+    <div class="cdc-fields__main">
 
-		<div class="cdc-fields__busy" id="cbc-fields-busy" hidden>
-			<div class="cdc-fields__busy-card">
-				<span class="cdc-fields__spinner" aria-hidden="true"></span>
-				<p class="cdc-fields__busy-status" id="cbc-fields-busy-status" aria-live="polite">Spajanje…</p>
-				<div class="cdc-fields__progress">
-					<div class="cdc-overview__bar" aria-hidden="true">
-						<span class="cdc-overview__bar-fill" id="cbc-fields-busy-fill" style="width:0%"></span>
-					</div>
-					<span class="cdc-fields__pct" id="cbc-fields-busy-pct">0%</span>
-				</div>
-			</div>
-		</div>
+        <div class="cdc-fields__busy" id="cbc-fields-busy" hidden>
+            <div class="cdc-fields__busy-card">
+                <span class="cdc-fields__spinner" aria-hidden="true"></span>
+                <p class="cdc-fields__busy-status" id="cbc-fields-busy-status" aria-live="polite">Spajanje…</p>
+                <div class="cdc-fields__progress">
+                    <div class="cdc-overview__bar" aria-hidden="true">
+                        <span class="cdc-overview__bar-fill" id="cbc-fields-busy-fill" style="width:0%"></span>
+                    </div>
+                    <span class="cdc-fields__pct" id="cbc-fields-busy-pct">0%</span>
+                </div>
+            </div>
+        </div>
 
-		<div class="cdc-notice cdc-notice--error" id="cbc-fields-error" role="alert"
-			style="<?php echo '' !== $cbc_error ? 'display:flex;' : 'display:none;'; ?>">
-			<span class="cdc-notice__icon dashicons dashicons-warning"></span>
-			<p data-cbc-error-text><?php echo esc_html( $cbc_error ); ?></p>
-			<button type="button" class="cdc-notice__close" aria-label="Zatvori">
-				<span class="dashicons dashicons-no-alt"></span>
-			</button>
-		</div>
+        <div class="cdc-notice cdc-notice--error" id="cbc-fields-error" role="alert"
+            style="<?php echo '' !== $cbc_error ? 'display:flex;' : 'display:none;'; ?>">
+            <span class="cdc-notice__icon dashicons dashicons-warning"></span>
+            <p data-cbc-error-text><?php echo esc_html( $cbc_error ); ?></p>
+            <button type="button" class="cdc-notice__close" aria-label="Zatvori">
+                <span class="dashicons dashicons-no-alt"></span>
+            </button>
+        </div>
 
-		<div class="cdc-notice cdc-notice--success" id="cbc-fields-success" role="status"
-			style="<?php echo $cbc_saved ? 'display:flex;' : 'display:none;'; ?>">
-			<span class="cdc-notice__icon dashicons dashicons-yes"></span>
-			<p data-cbc-success-text><?php echo $cbc_saved ? esc_html__( 'Mapiranje polja je spremljeno.', 'connect-by-code' ) : ''; ?></p>
-			<button type="button" class="cdc-notice__close" aria-label="Zatvori">
-				<span class="dashicons dashicons-no-alt"></span>
-			</button>
-		</div>
+        <div class="cdc-notice cdc-notice--success" id="cbc-fields-success" role="status"
+            style="<?php echo $cbc_saved ? 'display:flex;' : 'display:none;'; ?>">
+            <span class="cdc-notice__icon dashicons dashicons-yes"></span>
+            <p data-cbc-success-text>
+                <?php echo $cbc_saved ? esc_html__( 'Mapiranje polja je spremljeno.', 'connect-by-code' ) : ''; ?></p>
+            <button type="button" class="cdc-notice__close" aria-label="Zatvori">
+                <span class="dashicons dashicons-no-alt"></span>
+            </button>
+        </div>
 
-		<div class="cdc-fields__head">
-			<div>
-				<h2>Mapiranje polja</h2>
-				<p>Povežite polja iz <?php echo esc_html( $cbc_label ); ?> kataloga s poljima u vašem WooCommerce webshopu.</p>
-			</div>
-		</div>
+        <div class="cdc-notice cdc-notice--warning" id="cbc-fields-feed-problem" role="status"
+            style="<?php echo '' !== $cbc_feed_problem ? 'display:flex;' : 'display:none;'; ?>">
+            <span class="cdc-notice__icon dashicons dashicons-warning"></span>
+            <p><?php echo '' !== $cbc_feed_problem
+				? esc_html( $cbc_feed_problem )
+				: esc_html__( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' ); ?></p>
+            <button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm cdc-notice__action" data-cbc-feed-refresh>
+                <span class="dashicons dashicons-update"></span>
+                Osvježi polja
+            </button>
+        </div>
 
-		<div class="cdc-field-filterbar">
-			<div class="cdc-search">
-				<input type="search" id="cbc-field-search" placeholder="Pretraži polja...">
-				<button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
-					<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-						<path d="M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z"
-							stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
-					</svg>
-				</button>
-			</div>
+        <div class="cdc-tab-head">
+            <span class="dashicons dashicons-tag cdc-tab-head__icon" aria-hidden="true"></span>
+            <div>
+                <h2>Mapiranje polja</h2>
+                <p>Povežite polja iz <?php echo esc_html( $cbc_label ); ?> kataloga s poljima u vašem WooCommerce
+                    webshopu. Obavezno mapirajte Naziv, Cijenu, EAN / GTIN i Zalihu (označeno *). Šifra (SKU) se postavlja automatski.</p>
+            </div>
+        </div>
 
-			<div class="cdc-dropdown" data-cbc-filter="status">
-				<input type="hidden" value="">
-				<button type="button" class="cdc-dropdown__trigger" aria-haspopup="listbox" aria-expanded="false">
-					<span class="cdc-dropdown__trigger-text">Svi statusi</span>
-					<?php echo $cbc_chevron; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-				</button>
-				<ul class="cdc-dropdown__menu" role="listbox">
-					<li class="cdc-dropdown__option is-selected" role="option" data-value="" aria-selected="true">Svi statusi</li>
-					<li class="cdc-dropdown__option" role="option" data-value="mapped" aria-selected="false">Mapirano</li>
-					<li class="cdc-dropdown__option" role="option" data-value="unmapped" aria-selected="false">Nije mapirano</li>
-				</ul>
-			</div>
-
-			<div class="cdc-dropdown" data-cbc-filter="type">
-				<input type="hidden" value="">
-				<button type="button" class="cdc-dropdown__trigger" aria-haspopup="listbox" aria-expanded="false">
-					<span class="cdc-dropdown__trigger-text">Svi tipovi</span>
-					<?php echo $cbc_chevron; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-				</button>
-				<ul class="cdc-dropdown__menu" role="listbox">
-					<li class="cdc-dropdown__option is-selected" role="option" data-value="" aria-selected="true">Svi tipovi</li>
-					<li class="cdc-dropdown__option" role="option" data-value="text" aria-selected="false">Tekst</li>
-					<li class="cdc-dropdown__option" role="option" data-value="variation" aria-selected="false">Varijacija</li>
-				</ul>
-			</div>
-
-			<div class="cdc-dropdown" data-cbc-filter="group">
-				<input type="hidden" value="">
-				<button type="button" class="cdc-dropdown__trigger" aria-haspopup="listbox" aria-expanded="false">
-					<span class="cdc-dropdown__trigger-text">Sve grupe</span>
-					<?php echo $cbc_chevron; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-				</button>
-				<ul class="cdc-dropdown__menu" role="listbox">
-					<li class="cdc-dropdown__option is-selected" role="option" data-value="" aria-selected="true">Sve grupe</li>
-					<li class="cdc-dropdown__option" role="option" data-value="product" aria-selected="false">Osnovni podaci</li>
-					<li class="cdc-dropdown__option" role="option" data-value="other" aria-selected="false">Ostala polja</li>
-					<li class="cdc-dropdown__option" role="option" data-value="pricing" aria-selected="false">Cijene</li>
-				</ul>
-			</div>
-
-			<button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm" id="cbc-field-refresh"
-				<?php echo $cbc_is_msan ? ' data-cbc-msan-sample="1"' : ''; ?>
-				<?php echo $cbc_is_msan && ! empty( $cbc_fields ) ? ' data-cbc-force="1"' : ''; ?>>
-				<span class="dashicons dashicons-update"></span>
-				<?php echo $cbc_is_msan && empty( $cbc_fields )
+        <div class="cdc-fields__tools">
+            <div class="cdc-search">
+                <input type="search" id="cbc-field-search" placeholder="Pretraži polja...">
+                <button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path
+                            d="M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z"
+                            stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+                    </svg>
+                </button>
+            </div>
+            <button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm" id="cbc-field-refresh"
+                <?php echo $cbc_is_msan ? ' data-cbc-msan-sample="1"' : ''; ?>>
+                <span class="dashicons dashicons-update"></span>
+                <?php echo $cbc_is_msan && empty( $cbc_fields )
 					? 'Učitaj uzorak proizvoda'
 					: 'Osvježi polja'; ?>
-			</button>
-		</div>
+            </button>
+        </div>
 
-		<div class="cdc-table">
-			<table class="cdc-data-table cdc-field-table">
-				<thead>
-					<tr>
-						<th class="cdc-data-table__checkbox"><input type="checkbox" id="cbc-field-check-all"<?php echo $cbc_total > 0 && $cbc_selected === $cbc_total ? ' checked' : ''; ?>></th>
-						<th class="cdc-field-table__source">Polje dobavljača</th>
-						<th class="cdc-field-table__woo">WooCommerce polje</th>
-						<th class="cdc-field-table__maptype">Tip mapiranja</th>
-						<th class="cdc-field-table__values">Vrijednosti</th>
-					</tr>
-				</thead>
-				<tbody id="cbc-field-rows">
-					<?php if ( empty( $cbc_fields ) ) : ?>
-					<tr class="cdc-fields__empty-row">
-						<td colspan="5">
-							<?php if ( $cbc_is_msan ) : ?>
-							MSAN Testiraj vezu donosi kategorije, ne katalog proizvoda.
-							<button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm" id="cbc-field-load-sample" data-cbc-msan-sample="1">
-								Učitaj uzorak proizvoda
-							</button>
-							<span class="cdc-fields__empty-hint">Kvota je 5 preuzimanja dnevno. Uzorak se sprema i ne zove se ponovno dok ne osvježiš.</span>
-							<?php else : ?>
-							Nema uzorka polja za mapiranje.
-							<a href="<?php echo esc_url( $cbc_conn_url ); ?>">Testirajte vezu</a>
-							na tabu Povezivanje da biste pripremili polja.
-							<?php endif; ?>
-						</td>
-					</tr>
-					<?php else : ?>
-						<?php
+        <div class="cdc-table">
+            <table class="cdc-data-table cdc-field-table">
+                <thead>
+                    <tr>
+                        <th class="cdc-data-table__checkbox"><input type="checkbox" id="cbc-field-check-all"
+                                <?php echo $cbc_total > 0 && $cbc_selected === $cbc_total ? ' checked' : ''; ?>></th>
+                        <th class="cdc-field-table__source">Polje dobavljača</th>
+                        <th class="cdc-field-table__values">Primjer vrijednosti</th>
+                        <th class="cdc-field-table__woo">WooCommerce polje</th>
+                        <th class="cdc-field-table__maptype">Tip mapiranja</th>
+                    </tr>
+                </thead>
+                <tbody id="cbc-field-rows">
+                    <?php if ( empty( $cbc_fields ) ) : ?>
+                    <tr class="cdc-fields__empty-row">
+                        <td colspan="5">
+                            <?php if ( $cbc_is_msan ) : ?>
+                            MSAN katalog proizvoda se ne preuzima pri Testiraj vezu na Povezivanju.
+                            <button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm" id="cbc-field-load-sample"
+                                data-cbc-msan-sample="1">
+                                Učitaj uzorak proizvoda
+                            </button>
+                            <span class="cdc-fields__empty-hint">Kvota je 5 preuzimanja dnevno. Uzorak se sprema i ne
+                                zove se ponovno dok ne osvježiš.</span>
+                            <?php else : ?>
+                            Nema uzorka polja za mapiranje. Koristite Osvježi polja.
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                    <?php else : ?>
+                    <?php
 						foreach ( $cbc_fields as $cbc_field ) :
 							$cbc_key = (string) ( $cbc_field['key'] ?? '' );
 
@@ -477,37 +468,41 @@ if ( '' !== $cbc_cache_xml ) {
 								$cbc_type = 'text';
 							}
 							?>
-					<tr data-field-key="<?php echo esc_attr( $cbc_key ); ?>"
-						data-group="<?php echo esc_attr( $cbc_group ); ?>"
-						data-type="<?php echo esc_attr( $cbc_type ); ?>"
-						data-mapped="<?php echo $cbc_mapped ? '1' : '0'; ?>"
-						class="<?php echo $cbc_on ? 'is-selected' : ''; ?>">
-						<td class="cdc-data-table__checkbox">
-							<input type="checkbox" name="cbc_field[<?php echo esc_attr( $cbc_key ); ?>][enabled]"
-								value="1"<?php checked( $cbc_on ); ?>>
-						</td>
-						<td class="cdc-field-table__source">
-							<span class="cdc-field-table__source-name"><?php echo esc_html( $cbc_name ); ?></span>
-							<span class="cdc-field-table__source-path"><?php echo esc_html( $cbc_key ); ?></span>
-							<input type="hidden" name="cbc_field[<?php echo esc_attr( $cbc_key ); ?>][label]"
-								value="<?php echo esc_attr( $cbc_name ); ?>">
-						</td>
-						<td class="cdc-field-table__woo">
-							<div class="cdc-dropdown">
-								<input type="hidden" name="cbc_field[<?php echo esc_attr( $cbc_key ); ?>][woo]"
-									value="<?php echo esc_attr( $cbc_woo ); ?>">
-								<button type="button" class="cdc-dropdown__trigger<?php echo '' === $cbc_woo ? ' is-empty' : ''; ?>"
-									aria-haspopup="listbox" aria-expanded="false">
-									<span class="cdc-dropdown__trigger-text"><?php echo esc_html( $cbc_woo_lbl ); ?></span>
-									<?php echo $cbc_chevron; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-								</button>
-								<ul class="cdc-dropdown__menu" role="listbox">
-									<li class="cdc-dropdown__option<?php echo '' === $cbc_woo ? ' is-selected' : ''; ?>"
-										role="option" data-value=""
-										aria-selected="<?php echo '' === $cbc_woo ? 'true' : 'false'; ?>">
-										— Nije mapirano —
-									</li>
-									<?php
+                    <tr data-field-key="<?php echo esc_attr( $cbc_key ); ?>"
+                        data-group="<?php echo esc_attr( $cbc_group ); ?>"
+                        data-type="<?php echo esc_attr( $cbc_type ); ?>"
+                        data-mapped="<?php echo $cbc_mapped ? '1' : '0'; ?>"
+                        class="<?php echo $cbc_on ? 'is-selected' : ''; ?>">
+                        <td class="cdc-data-table__checkbox">
+                            <input type="checkbox" name="cbc_field[<?php echo esc_attr( $cbc_key ); ?>][enabled]"
+                                value="1" <?php checked( $cbc_on ); ?>>
+                        </td>
+                        <td class="cdc-field-table__source">
+                            <span class="cdc-field-table__source-name"><?php echo esc_html( $cbc_key ); ?></span>
+                            <input type="hidden" name="cbc_field[<?php echo esc_attr( $cbc_key ); ?>][label]"
+                                value="<?php echo esc_attr( $cbc_name ); ?>">
+                        </td>
+                        <td class="cdc-field-table__values" data-cbc-sample="<?php echo esc_attr( $cbc_value ); ?>">
+                            <?php echo '' !== $cbc_value ? esc_html( $cbc_value ) : '—'; ?>
+                        </td>
+                        <td class="cdc-field-table__woo">
+                            <div class="cdc-dropdown">
+                                <input type="hidden" name="cbc_field[<?php echo esc_attr( $cbc_key ); ?>][woo]"
+                                    value="<?php echo esc_attr( $cbc_woo ); ?>">
+                                <button type="button"
+                                    class="cdc-dropdown__trigger<?php echo '' === $cbc_woo ? ' is-empty' : ''; ?>"
+                                    aria-haspopup="listbox" aria-expanded="false">
+                                    <span
+                                        class="cdc-dropdown__trigger-text"><?php echo esc_html( $cbc_woo_lbl ); ?></span>
+                                    <?php echo $cbc_chevron; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+                                </button>
+                                <ul class="cdc-dropdown__menu" role="listbox">
+                                    <li class="cdc-dropdown__option<?php echo '' === $cbc_woo ? ' is-selected' : ''; ?>"
+                                        role="option" data-value=""
+                                        aria-selected="<?php echo '' === $cbc_woo ? 'true' : 'false'; ?>">
+                                        — Nije mapirano —
+                                    </li>
+                                    <?php
 									$cbc_woo_group = '';
 
 									foreach ( $cbc_wc_fields as $cbc_wc_field ) :
@@ -517,115 +512,123 @@ if ( '' !== $cbc_cache_xml ) {
 
 										if ( $cbc_item_group !== $cbc_woo_group ) {
 											$cbc_woo_group = $cbc_item_group;
-											$cbc_hdr       = 'product' === $cbc_woo_group ? 'Polja proizvoda' : 'Ostala polja';
+											$cbc_hdr       = 'product' === $cbc_woo_group
+												? 'Polja proizvoda'
+												: ( 'attribute' === $cbc_woo_group ? 'Atributi' : 'Ostala polja' );
 											?>
-									<li class="cdc-dropdown__option is-header" role="presentation"><?php echo esc_html( $cbc_hdr ); ?></li>
-											<?php
+                                    <li class="cdc-dropdown__option is-header" role="presentation">
+                                        <?php echo esc_html( $cbc_hdr ); ?></li>
+                                    <?php
 										}
 										?>
-									<li class="cdc-dropdown__option<?php echo $cbc_hit ? ' is-selected' : ''; ?>"
-										role="option" data-value="<?php echo esc_attr( $cbc_slug ); ?>"
-										data-group="<?php echo esc_attr( $cbc_item_group ); ?>"
-										aria-selected="<?php echo $cbc_hit ? 'true' : 'false'; ?>">
-										<?php echo esc_html( (string) $cbc_wc_field['name'] ); ?>
-									</li>
-									<?php endforeach; ?>
-								</ul>
-							</div>
-						</td>
-						<td class="cdc-field-table__maptype">
-							<div class="cdc-dropdown<?php echo $cbc_type_locked ? ' is-disabled' : ''; ?>">
-								<input type="hidden" name="cbc_field[<?php echo esc_attr( $cbc_key ); ?>][type]"
-									value="<?php echo esc_attr( $cbc_type ); ?>">
-								<button type="button" class="cdc-dropdown__trigger" aria-haspopup="listbox" aria-expanded="false"
-									<?php disabled( $cbc_type_locked ); ?>>
-									<span class="cdc-dropdown__trigger-text"><?php echo esc_html( $cbc_type_label( $cbc_type ) ); ?></span>
-									<?php echo $cbc_chevron; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-								</button>
-								<ul class="cdc-dropdown__menu" role="listbox">
-									<li class="cdc-dropdown__option<?php echo 'text' === $cbc_type ? ' is-selected' : ''; ?>"
-										role="option" data-value="text"
-										aria-selected="<?php echo 'text' === $cbc_type ? 'true' : 'false'; ?>">
-										Tekst polje
-									</li>
-									<li class="cdc-dropdown__option<?php echo 'variation' === $cbc_type ? ' is-selected' : ''; ?>"
-										role="option" data-value="variation"
-										aria-selected="<?php echo 'variation' === $cbc_type ? 'true' : 'false'; ?>">
-										Polje za varijacije
-									</li>
-								</ul>
-							</div>
-						</td>
-						<td class="cdc-field-table__values" data-cbc-sample="<?php echo esc_attr( $cbc_value ); ?>">
-							<?php echo '' !== $cbc_value ? esc_html( $cbc_value ) : '—'; ?>
-						</td>
-					</tr>
-						<?php endforeach; ?>
-					<?php endif; ?>
-				</tbody>
-			</table>
-		</div>
+                                    <li class="cdc-dropdown__option<?php echo $cbc_hit ? ' is-selected' : ''; ?>"
+                                        role="option" data-value="<?php echo esc_attr( $cbc_slug ); ?>"
+                                        data-group="<?php echo esc_attr( $cbc_item_group ); ?>"
+                                        aria-selected="<?php echo $cbc_hit ? 'true' : 'false'; ?>">
+                                        <?php echo esc_html( $cbc_wc_names[ $cbc_slug ] ?? (string) $cbc_wc_field['name'] ); ?>
+                                    </li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            </div>
+                        </td>
+                        <td class="cdc-field-table__maptype">
+                            <div class="cdc-dropdown<?php echo $cbc_type_locked ? ' is-disabled' : ''; ?>">
+                                <input type="hidden" name="cbc_field[<?php echo esc_attr( $cbc_key ); ?>][type]"
+                                    value="<?php echo esc_attr( $cbc_type ); ?>">
+                                <button type="button" class="cdc-dropdown__trigger" aria-haspopup="listbox"
+                                    aria-expanded="false" <?php disabled( $cbc_type_locked ); ?>>
+                                    <span
+                                        class="cdc-dropdown__trigger-text"><?php echo esc_html( $cbc_type_label( $cbc_type ) ); ?></span>
+                                    <?php echo $cbc_chevron; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+                                </button>
+                                <ul class="cdc-dropdown__menu" role="listbox">
+                                    <li class="cdc-dropdown__option<?php echo 'text' === $cbc_type ? ' is-selected' : ''; ?>"
+                                        role="option" data-value="text"
+                                        aria-selected="<?php echo 'text' === $cbc_type ? 'true' : 'false'; ?>">
+                                        Tekst polje
+                                    </li>
+                                    <li class="cdc-dropdown__option<?php echo 'variation' === $cbc_type ? ' is-selected' : ''; ?>"
+                                        role="option" data-value="variation"
+                                        aria-selected="<?php echo 'variation' === $cbc_type ? 'true' : 'false'; ?>">
+                                        Polje za varijacije
+                                    </li>
+                                </ul>
+                            </div>
+                        </td>
+                    </tr>
+                    <?php endforeach; ?>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
 
-		<div class="cdc-fields__foot">
-			<span class="cdc-fields__count" id="cbc-field-count">Odabrano <?php echo (int) $cbc_selected; ?> od <?php echo (int) $cbc_total; ?> polja</span>
-		</div>
+        <div class="cdc-fields__foot">
+            <span class="cdc-fields__count" id="cbc-field-count">Odabrano <?php echo (int) $cbc_selected; ?> od
+                <?php echo (int) $cbc_total; ?> polja</span>
+        </div>
 
-		<?php include CBC_PATH . 'templates/partial-stock-card.php'; ?>
+        <?php include CBC_PATH . 'templates/partial-stock-card.php'; ?>
 
-		<div class="cdc-fields__actions">
-			<button type="submit" class="cdc-btn cdc-btn--primary"<?php disabled( empty( $cbc_fields ) ); ?>>
-				Spremi mapiranje
-			</button>
-		</div>
-	</div>
+        <div class="cdc-fields__actions">
+            <button type="submit" class="cdc-btn cdc-btn--primary" <?php disabled( empty( $cbc_fields ) ); ?>>
+                Spremi mapiranje
+            </button>
+        </div>
+    </div>
 
-	<aside class="cdc-fields__aside">
-		<div class="cdc-xml-viewer">
-			<div class="cdc-xml-viewer__head">
-				<div class="cdc-xml-viewer__tabs">
-					<button type="button" class="cdc-xml-viewer__tab is-active" data-xml-tab="xml">XML</button>
-					<button type="button" class="cdc-xml-viewer__tab" data-xml-tab="json">JSON</button>
-					<button type="button" class="cdc-xml-viewer__tab" data-xml-tab="example">Primjer proizvoda</button>
-				</div>
-				<button type="button" class="cdc-xml-viewer__copy" data-xml-copy title="Kopiraj u međuspremnik">
-					<span class="dashicons dashicons-clipboard"></span>
-					Kopiraj
-				</button>
-			</div>
+    <aside class="cdc-fields__aside">
+        <div class="cdc-xml-viewer">
+            <div class="cdc-xml-viewer__head">
+                <div class="cdc-xml-viewer__tabs">
+                    <button type="button" class="cdc-xml-viewer__tab is-active" data-xml-tab="xml">XML</button>
+                    <button type="button" class="cdc-xml-viewer__tab" data-xml-tab="json">JSON</button>
+                    <button type="button" class="cdc-xml-viewer__tab" data-xml-tab="example">Primjer proizvoda</button>
+                </div>
+                <button type="button" class="cdc-xml-viewer__copy" data-xml-copy title="Kopiraj u međuspremnik">
+                    <span class="dashicons dashicons-clipboard"></span>
+                    Kopiraj
+                </button>
+            </div>
 
-			<div class="cdc-xml-viewer__body is-active" data-xml-panel="xml">
-				<div class="cdc-xml-tree">
-					<?php if ( $cbc_xml_from_cache instanceof \SimpleXMLElement ) : ?>
-						<?php $cbc_render_xml_node( $cbc_xml_from_cache ); ?>
-					<?php elseif ( array() !== $cbc_sample ) : ?>
-					<details open>
-						<summary><span class="cdc-xml-tag">&lt;product&gt;</span></summary>
-						<?php foreach ( $cbc_sample as $cbc_xml_key => $cbc_xml_val ) : ?>
-						<div class="cdc-xml-leaf">
-							<span class="cdc-xml-tag">&lt;<?php echo esc_html( (string) $cbc_xml_key ); ?>&gt;</span>
-							<span class="cdc-xml-value"><?php echo esc_html( (string) $cbc_xml_val ); ?></span>
-							<span class="cdc-xml-tag">&lt;/<?php echo esc_html( (string) $cbc_xml_key ); ?>&gt;</span>
-						</div>
-						<?php endforeach; ?>
-						<div class="cdc-xml-close"><span class="cdc-xml-tag">&lt;/product&gt;</span></div>
-					</details>
-					<?php else : ?>
-					<p class="cdc-xml-viewer__empty"><?php echo $cbc_is_msan
+            <div class="cdc-xml-viewer__body is-active" data-xml-panel="xml">
+                <div class="cdc-xml-tree">
+                    <?php if ( $cbc_xml_from_cache instanceof \SimpleXMLElement ) : ?>
+                    <?php $cbc_render_xml_node( $cbc_xml_from_cache ); ?>
+                    <?php elseif ( array() !== $cbc_sample ) : ?>
+                    <details open>
+                        <summary><span class="cdc-xml-tag">&lt;product&gt;</span></summary>
+                        <?php foreach ( $cbc_sample as $cbc_xml_key => $cbc_xml_val ) : ?>
+                        <details>
+                            <summary><span
+                                    class="cdc-xml-tag">&lt;<?php echo esc_html( (string) $cbc_xml_key ); ?>&gt;</span>
+                            </summary>
+                            <div class="cdc-xml-leaf"><span
+                                    class="cdc-xml-value"><?php echo esc_html( (string) $cbc_xml_val ); ?></span></div>
+                            <div class="cdc-xml-close"><span
+                                    class="cdc-xml-tag">&lt;/<?php echo esc_html( (string) $cbc_xml_key ); ?>&gt;</span>
+                            </div>
+                        </details>
+                        <?php endforeach; ?>
+                        <div class="cdc-xml-close last-close"><span class="cdc-xml-tag">&lt;/product&gt;</span></div>
+                    </details>
+                    <?php else : ?>
+                    <p class="cdc-xml-viewer__empty"><?php echo $cbc_is_msan
 						? 'MSAN uzorak proizvoda se učitava s GetProductsList, ne iz kategorija.'
 						: 'Nema uzorka XML-a. Testirajte vezu da biste učitali katalog.'; ?></p>
-					<?php endif; ?>
-				</div>
-			</div>
+                    <?php endif; ?>
+                </div>
+            </div>
 
-			<div class="cdc-xml-viewer__body" data-xml-panel="json">
-				<pre class="cdc-xml-json"><?php echo esc_html( (string) wp_json_encode( $cbc_sample, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE ) ); ?></pre>
-			</div>
+            <div class="cdc-xml-viewer__body" data-xml-panel="json">
+                <pre
+                    class="cdc-xml-json"><?php echo esc_html( (string) wp_json_encode( $cbc_sample, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE ) ); ?></pre>
+            </div>
 
-			<div class="cdc-xml-viewer__body" data-xml-panel="example">
-				<div class="cdc-xml-example">
-					<p class="cdc-xml-example__intro">Mapirana polja iz uzorka proizvoda ovog dobavljača:</p>
-					<dl class="cdc-xml-example__list" id="cbc-field-example">
-						<?php
+            <div class="cdc-xml-viewer__body" data-xml-panel="example">
+                <div class="cdc-xml-example">
+                    <p class="cdc-xml-example__intro">Mapirana polja iz uzorka proizvoda ovog dobavljača:</p>
+                    <dl class="cdc-xml-example__list" id="cbc-field-example">
+                        <?php
 						$cbc_example_any = false;
 
 						foreach ( $cbc_fields as $cbc_field ) {
@@ -637,23 +640,23 @@ if ( '' !== $cbc_cache_xml ) {
 							}
 
 							$cbc_example_any = true;
-							$cbc_ex_label    = (string) ( $cbc_field['label'] ?? $cbc_key );
 							$cbc_ex_woo      = $cbc_wc_names[ sanitize_key( (string) $cbc_sel['woo'] ) ] ?? (string) $cbc_sel['woo'];
 							$cbc_ex_val      = (string) ( $cbc_field['sample'] ?? '' );
 							?>
-						<dt><?php echo esc_html( $cbc_ex_label ); ?> → <?php echo esc_html( (string) $cbc_ex_woo ); ?></dt>
-						<dd><?php echo '' !== $cbc_ex_val ? esc_html( $cbc_ex_val ) : '—'; ?></dd>
-							<?php
+                        <dt><?php echo esc_html( $cbc_key ); ?> → <?php echo esc_html( (string) $cbc_ex_woo ); ?>
+                        </dt>
+                        <dd><?php echo '' !== $cbc_ex_val ? esc_html( $cbc_ex_val ) : '—'; ?></dd>
+                        <?php
 						}
 
 						if ( ! $cbc_example_any ) :
 							?>
-						<dt class="is-empty"></dt>
-						<dd class="is-empty">Nema mapiranih polja.</dd>
-						<?php endif; ?>
-					</dl>
-				</div>
-			</div>
-		</div>
-	</aside>
+                        <dt class="is-empty"></dt>
+                        <dd class="is-empty">Nema mapiranih polja.</dd>
+                        <?php endif; ?>
+                    </dl>
+                </div>
+            </div>
+        </div>
+    </aside>
 </form>

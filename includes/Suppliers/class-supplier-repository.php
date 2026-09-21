@@ -95,19 +95,16 @@ class Supplier_Repository {
 			self::STATUS_INACTIVE  => 0,
 		);
 
-		$rows = $wpdb->get_results(
-			'SELECT status, COUNT(*) AS total FROM ' . $this->table() . ' GROUP BY status',
-			ARRAY_A
-		);
+		foreach ( $this->all() as $row ) {
+			if ( \ConnectByCode\Admin\Wizard_Controller::is_wizard_incomplete( $row ) ) {
+				continue;
+			}
 
-		foreach ( (array) $rows as $row ) {
-			$status = (string) ( $row['status'] ?? '' );
-			$total  = (int) ( $row['total'] ?? 0 );
-
-			$counts['total'] += $total;
+			$status = \ConnectByCode\Admin\Wizard_Controller::display_status( $row );
+			++$counts['total'];
 
 			if ( isset( $counts[ $status ] ) ) {
-				$counts[ $status ] += $total;
+				++$counts[ $status ];
 			}
 		}
 
@@ -238,6 +235,14 @@ class Supplier_Repository {
 		return (int) $wpdb->insert_id;
 	}
 
+	public function delete_incomplete(): void {
+		foreach ( $this->all() as $row ) {
+			if ( \ConnectByCode\Admin\Wizard_Controller::is_wizard_incomplete( $row ) ) {
+				$this->delete( (int) ( $row['id'] ?? 0 ) );
+			}
+		}
+	}
+
 	public function delete( int $id ): bool {
 		global $wpdb;
 
@@ -247,13 +252,17 @@ class Supplier_Repository {
 	/**
 	 * Record the outcome of a connection test.
 	 */
-	public function touch_connection( int $id, bool $ok, string $error = '' ): void {
+	public function touch_connection( int $id, bool $ok, string $error = '', ?string $status = null ): void {
 		global $wpdb;
+
+		if ( null === $status ) {
+			$status = $ok ? self::STATUS_CONNECTED : self::STATUS_ERROR;
+		}
 
 		$wpdb->update(
 			$this->table(),
 			array(
-				'status'         => $ok ? self::STATUS_CONNECTED : self::STATUS_ERROR,
+				'status'         => sanitize_key( $status ),
 				'last_error'     => $ok ? '' : $error,
 				'last_tested_at' => current_time( 'mysql' ),
 				'updated_at'     => current_time( 'mysql' ),

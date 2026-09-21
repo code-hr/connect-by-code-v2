@@ -6,6 +6,7 @@
   margin-bottom: 20px;
   border-radius: 8px;
   border: 1px solid #e2e4e7;
+  overflow: visible;
 
   thead {
     background-color: #fafafa;
@@ -15,11 +16,21 @@
       text-align: left;
       font-weight: 500;
       color: $text;
+      text-wrap: nowrap;
+
+      &:first-child {
+        border-radius: 8px 0 0 0;
+      }
+
+      &:last-child {
+        border-radius: 0 8px 0 0;
+      }
 
       &.cdc-data-table__checkbox {
         text-align: center;
         vertical-align: middle;
         line-height: 1;
+        padding: 0 0 0 10px !important;
         width: 40px;
 
         input {
@@ -64,6 +75,9 @@
       }
 
       &.cdc-data-table__mapping {
+        overflow: visible;
+        position: relative;
+
         .dashicons {
           font-size: 18px;
           color: $text;
@@ -73,6 +87,24 @@
           vertical-align: middle;
           display: inline-block;
           line-height: 1;
+        }
+
+        button.help {
+          border: 0;
+          box-shadow: none;
+          background: none;
+          min-height: 0;
+          line-height: 1;
+          margin: 0 0 0 2px;
+          padding: 0;
+          cursor: help;
+
+          &[data-tooltip]:hover::after,
+          &[data-tooltip]:focus-visible::after {
+            left: auto;
+            right: 0;
+            transform: none;
+          }
         }
       }
 
@@ -96,7 +128,7 @@
         &.cdc-data-table__checkbox {
           text-align: center;
           vertical-align: middle;
-          padding: 0 0 0 10px;
+          padding: 0 0 0 10px !important;
           line-height: 1;
 
           input {
@@ -201,8 +233,9 @@
                   background-color: #4caf50;
                   border-radius: 4px;
 
-                  &.is-warning {
-                    background-color: #f5a623;
+                  &.is-empty {
+                    width: 0;
+                    background: none;
                   }
                 }
               }
@@ -211,6 +244,8 @@
                 font-size: 12px;
                 color: $text;
                 text-align: right;
+                white-space: nowrap;
+                font-variant-numeric: tabular-nums;
               }
             }
           }
@@ -312,9 +347,79 @@
         &.cdc-data-table__actions {
           font-weight: 300;
           text-align: right;
+          overflow: visible;
+          vertical-align: middle;
 
-          button {
-            aspect-ratio: 1/1;
+          .cdc-table-actions {
+            display: inline-flex;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 6px;
+            position: relative;
+          }
+
+          .cdc-table-actions__btn {
+            position: relative;
+            width: 32px;
+            height: 32px;
+            min-height: 32px;
+            padding: 0;
+            flex-shrink: 0;
+            aspect-ratio: 1 / 1;
+
+            &[data-tooltip]:hover::after,
+            &[data-tooltip]:focus-visible::after {
+              content: attr(data-tooltip);
+              position: absolute;
+              left: auto;
+              right: 0;
+              top: calc(100% + 8px);
+              z-index: 50;
+              width: max-content;
+              max-width: 220px;
+              padding: 8px 10px;
+              border-radius: 6px;
+              background: $heading;
+              color: #fff;
+              font-size: 12px;
+              font-weight: 400;
+              line-height: 1.4;
+              white-space: normal;
+              text-align: left;
+              pointer-events: none;
+              box-shadow: 0 8px 20px rgba(29, 35, 39, 0.18);
+            }
+
+            .dashicons {
+              display: inline-flex;
+              align-items: center;
+              justify-content: center;
+              width: 16px;
+              height: 16px;
+              font-size: 16px;
+              line-height: 16px;
+            }
+
+            &:disabled,
+            &.is-running {
+              cursor: default;
+
+              &:hover,
+              &:focus,
+              &:focus-visible {
+                border-color: #dcdcde;
+                background: #fff;
+                color: #1d2327;
+              }
+            }
+
+            &.is-running .dashicons {
+              animation: cdc-spin 0.8s linear infinite;
+            }
+          }
+
+          button:not(.cdc-dropdown__option) {
+            aspect-ratio: 1 / 1;
             padding: 0;
           }
         }
@@ -325,10 +430,24 @@
           border-bottom: none;
         }
       }
+
+      &.is-clickable {
+        cursor: pointer;
+
+        &:hover td {
+          background-color: #fff8f6;
+        }
+      }
+
+      &:has(.cdc-dropdown.is-open) {
+        position: relative;
+        z-index: 4;
+      }
     }
   }
 
   &.cdc-category-table {
+    overflow: visible;
     margin-bottom: 0;
     border-radius: 8px 8px 0 0;
     border-bottom: none;
@@ -342,6 +461,35 @@
           }
 
           &.cdc-data-table__type {
+            overflow: visible;
+
+            .cdc-dropdown {
+              display: block;
+              width: 100%;
+              min-width: 180px;
+
+              &.is-open {
+                z-index: 20;
+              }
+            }
+
+            .cdc-dropdown__trigger {
+              height: 30px;
+              min-height: 30px;
+              font-size: 13px;
+              font-weight: 400;
+
+              &.is-empty {
+                color: $text;
+                font-weight: 300;
+              }
+            }
+
+            .cdc-dropdown__menu {
+              max-height: 400px;
+              overflow-y: auto;
+            }
+
             select {
               appearance: none;
               -webkit-appearance: none;
@@ -395,8 +543,7 @@
                 -moz-appearance: textfield;
               }
 
-              &[value=""],
-              &[value="0"] {
+              &:placeholder-shown {
                 background: #fafafa;
                 color: $text;
                 font-weight: 300;
@@ -443,44 +590,59 @@
   }
 
   &.cdc-field-table {
-    .cdc-field-table__woo {
-      .cdc-dropdown {
-        display: block;
+    overflow: visible;
 
-        .cdc-dropdown__trigger {
-          min-width: unset;
-          width: 100%;
-
-          &.is-empty {
-            color: #a7aaad;
-            font-style: italic;
-          }
-        }
-
-        .cdc-dropdown__menu {
-          min-width: 180px;
-        }
-      }
+    tbody tr.is-selected {
+      background: #fff3f1;
     }
 
+    .cdc-field-table__woo,
     .cdc-field-table__maptype {
+      overflow: visible;
+
+      .cdc-dropdown {
+        display: block;
+        width: 100%;
+        min-width: 160px;
+
+        &.is-open {
+          z-index: 20;
+        }
+
+        &.is-disabled {
+          opacity: 0.5;
+          pointer-events: none;
+
+          .cdc-dropdown__trigger {
+            cursor: not-allowed;
+          }
+        }
+      }
+
       .cdc-dropdown__trigger {
         min-width: unset;
         width: 100%;
+        height: 30px;
+        min-height: 30px;
+        font-size: 13px;
+        font-weight: 400;
 
         &.is-empty {
-          color: #a7aaad;
-          font-style: italic;
+          color: $text;
+          font-weight: 300;
+          font-style: normal;
         }
       }
 
       .cdc-dropdown__menu {
-        min-width: 160px;
+        min-width: 180px;
+        max-height: 280px;
+        overflow-y: auto;
       }
     }
 
     .cdc-field-table__values {
-      text-align: center;
+      text-align: left;
     }
 
     .cdc-field-table__actions {
@@ -508,6 +670,17 @@
 
 // Prazno stanje tablice dobavljača
 .cdc-data-table {
+  tbody tr[hidden] {
+    display: none !important;
+  }
+
+  .cdc-data-table__filter-empty td {
+    padding: 28px 10px;
+    text-align: center;
+    color: $text;
+    font-weight: 300;
+  }
+
   .cdc-data-table__empty-row td {
     padding: 0;
   }
@@ -583,11 +756,14 @@
       }
     }
   }
+}
 
-  .cdc-data-table__status-tested {
-    display: block;
-    margin-top: 2px;
-    font-size: 11px;
-    color: #646970;
+@keyframes cdc-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
   }
 }

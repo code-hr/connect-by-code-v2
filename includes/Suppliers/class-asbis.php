@@ -78,48 +78,103 @@ class Asbis extends Abstract_Supplier {
 			return $required;
 		}
 
-		$index = $this->index_catalog( $credentials );
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_CONNECTING );
 
-		return is_wp_error( $index ) ? $index : true;
+		return $this->ping_http( $credentials );
 	}
 
 	/**
 	 * @param array<string, mixed> $credentials
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	public function index_catalog( array $credentials ) {
-		$cached = Catalog_Store::recall_index( $this->id(), $credentials );
-		$path   = $this->ensure_catalog_file( $credentials );
+	public function index_catalog( array $credentials, bool $fresh = false, string $scope = 'all' ) {
+		$scope = $this->catalog_scope( $scope );
+
+		if ( ! $fresh ) {
+			$cached = Catalog_Store::recall_index( $this->id(), $credentials );
+
+			if ( is_array( $cached ) ) {
+				$cats_ok   = ! $this->scope_includes( $scope, 'categories' ) || ! empty( $cached['categories'] );
+				$fields_ok = ! $this->scope_includes( $scope, 'fields' ) || $this->index_has_content( $cached ) || ! empty( $cached['sample_fields'] );
+
+				if ( $cats_ok && $fields_ok ) {
+					return $cached;
+				}
+			}
+		} else {
+			$this->forget_catalog( $credentials );
+		}
+
+		$path = $this->ensure_catalog_file( $credentials, $fresh );
 
 		if ( is_wp_error( $path ) ) {
 			return $path;
 		}
 
-		if ( is_array( $cached ) && $this->index_has_content( $cached ) ) {
-			return $cached;
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
+
+		$index               = Indexer::asbis( $path );
+		$index['cache_file'] = $path;
+
+		if ( $this->scope_includes( $scope, 'fields' ) ) {
+			$index = $this->with_content_sample( $credentials, $index, $path, $fresh );
 		}
 
-		if ( ! is_array( $cached ) ) {
-			$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
-			$cached               = Indexer::asbis( $path );
-			$cached['cache_file'] = $path;
+		return $this->remember_scoped( $credentials, $index, $scope );
+	}
+
+	/**
+	 * Abort as soon as PriceAvail confirms login, without storing a truncated feed.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @return true|\WP_Error
+	 */
+	private function ping_http( array $credentials ) {
+		$url = $this->feed_url( $credentials, 'PriceAvail.xml' );
+
+		if ( is_wp_error( $url ) ) {
+			return $url;
 		}
 
-		return $this->with_content_sample( $credentials, $cached, $path );
+		$dest = $this->ping_temp_path();
+		$path = Http::download(
+			$url,
+			array(
+				'timeout'    => 45,
+				'dest'       => $dest,
+				'abort_when' => array( '<PRICE', '<WIC' ),
+				'progress'   => $this->progress_callback( $credentials, Catalog_Progress::PHASE_CONNECTING ),
+			)
+		);
+
+		$this->delete_file( $dest );
+
+		if ( is_wp_error( $path ) ) {
+			if ( $this->is_auth_http_error( $path ) ) {
+				return new \WP_Error(
+					'cbc_asbis_auth',
+					__( 'Prijava na ASBIS nije uspjela. Provjeri korisničko ime, lozinku i company code.', 'connect-by-code' )
+				);
+			}
+
+			return $path;
+		}
+
+		return true;
 	}
 
 	/**
 	 * @param array<string, mixed> $credentials
 	 * @return string|\WP_Error
 	 */
-	private function ensure_catalog_file( array $credentials ) {
-		$dest = Catalog_Store::path( $this->id(), Catalog_Store::fingerprint( $this->id(), $credentials ) );
+	private function ensure_catalog_file( array $credentials, bool $fresh = false ) {
+		$dest = $this->catalog_dest( $credentials, 'xml', $fresh );
 
 		if ( is_wp_error( $dest ) ) {
 			return $dest;
 		}
 
-		if ( is_file( $dest ) && filesize( $dest ) > 256 && Http::file_contains( $dest, '<PRICE' ) ) {
+		if ( ! $fresh && is_file( $dest ) && filesize( $dest ) > 256 && Http::file_contains( $dest, '<PRICE' ) ) {
 			return $dest;
 		}
 
@@ -258,12 +313,10 @@ class Asbis extends Abstract_Supplier {
 	 * @param array<string, mixed> $index
 	 * @return array<string, mixed>
 	 */
-	private function with_content_sample( array $credentials, array $index, string $catalog ): array {
-		$content = $this->ensure_content_file( $credentials );
+	private function with_content_sample( array $credentials, array $index, string $catalog, bool $fresh = false ): array {
+		$content = $this->ensure_content_file( $credentials, $fresh );
 
 		if ( is_wp_error( $content ) || ! is_readable( $content ) ) {
-			Catalog_Store::remember_index( $this->id(), $credentials, $index );
-
 			return $index;
 		}
 
@@ -277,8 +330,6 @@ class Asbis extends Abstract_Supplier {
 			)
 		);
 
-		Catalog_Store::remember_index( $this->id(), $credentials, $index );
-
 		return $index;
 	}
 
@@ -286,18 +337,14 @@ class Asbis extends Abstract_Supplier {
 	 * @param array<string, mixed> $credentials
 	 * @return string|\WP_Error
 	 */
-	private function ensure_content_file( array $credentials ) {
-		$dest = Catalog_Store::path(
-			$this->id(),
-			Catalog_Store::fingerprint( $this->id(), $credentials ),
-			'plist'
-		);
+	private function ensure_content_file( array $credentials, bool $fresh = false ) {
+		$dest = $this->catalog_dest( $credentials, 'plist', $fresh );
 
 		if ( is_wp_error( $dest ) ) {
 			return $dest;
 		}
 
-		if ( $this->is_content_file( $dest ) ) {
+		if ( ! $fresh && $this->is_content_file( $dest ) ) {
 			return $dest;
 		}
 

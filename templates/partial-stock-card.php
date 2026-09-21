@@ -17,7 +17,14 @@ defined( 'ABSPATH' ) || exit;
 $cbc_stock_mode    = Wizard_Controller::stock_mode( array( 'stock_mode' => $cbc_stock_mode ?? 'qty' ) );
 $cbc_stock_kind    = in_array( $cbc_stock_kind ?? '', array( 'quantity', 'values' ), true ) ? $cbc_stock_kind : 'quantity';
 $cbc_stock_values  = is_array( $cbc_stock_values ?? null ) ? $cbc_stock_values : array();
-$cbc_stock_visible = ! empty( $cbc_stock_visible );
+$cbc_stock_visible  = ! empty( $cbc_stock_visible );
+$cbc_stock_saved    = ! empty( $cbc_stock_saved );
+$cbc_stock_supplier = '';
+
+if ( isset( $cbc_supplier ) && is_object( $cbc_supplier ) && method_exists( $cbc_supplier, 'id' ) ) {
+	$cbc_stock_supplier = (string) $cbc_supplier->id();
+}
+
 $cbc_stock_rows    = array() !== $cbc_stock_values ? $cbc_stock_values : array( '' => 'instock' );
 $cbc_stock_i       = 0;
 
@@ -29,9 +36,9 @@ if ( 'quantity' === $cbc_stock_kind && 'values' === $cbc_stock_mode ) {
 	$cbc_stock_mode = 'qty';
 }
 ?>
-<div class="cdc-stock-card" id="cbc-stock-card" data-cbc-stock-kind="<?php echo esc_attr( $cbc_stock_kind ); ?>"<?php echo $cbc_stock_visible ? '' : ' hidden'; ?>>
+<div class="cdc-stock-card" id="cbc-stock-card" data-cbc-stock-kind="<?php echo esc_attr( $cbc_stock_kind ); ?>"<?php echo '' !== $cbc_stock_supplier ? ' data-cbc-supplier="' . esc_attr( $cbc_stock_supplier ) . '"' : ''; ?><?php echo $cbc_stock_saved ? ' data-cbc-stock-saved="1"' : ''; ?><?php echo $cbc_stock_visible ? '' : ' hidden'; ?>>
 	<h3 class="cdc-stock-card__title">Kako tumačiti zalihu ovog dobavljača?</h3>
-	<p class="cdc-stock-card__intro">Jedna odluka za cijeli katalog. Uvoz u WooCommerce kasnije koristi ovaj izbor.</p>
+	<p class="cdc-stock-card__intro" id="cbc-stock-intro">Jedna odluka za cijeli katalog. Uvoz u WooCommerce kasnije koristi ovaj izbor.</p>
 
 	<input type="hidden" name="cbc_stock_fallback" value="outofstock">
 	<input type="hidden" name="cbc_stock_kind" id="cbc-stock-kind" value="<?php echo esc_attr( $cbc_stock_kind ); ?>">

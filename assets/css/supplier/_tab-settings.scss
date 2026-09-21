@@ -1,0 +1,185 @@
+@use "../variables" as *;
+
+.cdc-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+  gap: 24px;
+  align-items: start;
+  margin-bottom: 20px;
+
+  @media (max-width: 1280px) {
+    grid-template-columns: 1fr;
+
+    .cdc-settings__aside {
+      position: static;
+    }
+  }
+
+  &__main {
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid #e2e4e7;
+    border-radius: 8px;
+  }
+
+  &__aside {
+    position: sticky;
+    top: 52px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  &__actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    padding: 20px 0 0;
+    margin-top: 20px;
+    border-top: 1px solid #e2e4e7;
+  }
+
+  &__hint {
+    margin: 6px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: $text;
+  }
+
+  &__toggle {
+    font-size: 13px;
+    color: $heading;
+  }
+
+  .cdc-wizard-card {
+    padding: 0;
+    border: 0;
+  }
+
+  .cdc-wizard-card__body-item-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: $heading;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .cdc-wizard-card__body-item-input-field {
+    width: 100%;
+  }
+}
+
+.cdc-settings-id {
+  &__brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+
+    img {
+      width: 40px;
+      height: 40px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+
+    strong {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: $heading;
+    }
+
+    span {
+      display: block;
+      margin-top: 2px;
+      font-size: 12px;
+      color: $text;
+    }
+  }
+
+  &__list {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 12px;
+    align-items: baseline;
+    margin: 0;
+    font-size: 13px;
+
+    dt {
+      color: $text;
+    }
+
+    dd {
+      margin: 0;
+      font-weight: 600;
+      color: $heading;
+      text-align: right;
+    }
+  }
+}
+
+.cdc-settings-danger {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid #e2e4e7;
+
+  h3 {
+    margin: 0 0 16px;
+    font-size: 13px;
+    font-weight: 600;
+    color: $heading;
+  }
+
+  &__row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px;
+    border: 1px solid #f0c6c6;
+    border-radius: 8px;
+    background: #fcf6f6;
+
+    & + & {
+      margin-top: 12px;
+    }
+
+    strong {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 13px;
+      font-weight: 600;
+      color: $heading;
+    }
+
+    p {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.5;
+      color: $text;
+    }
+
+    .cdc-btn {
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+  }
+
+  &__check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: $heading;
+    cursor: pointer;
+
+    input {
+      margin: 2px 0 0;
+    }
+  }
+}

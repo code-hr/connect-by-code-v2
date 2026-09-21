@@ -38,6 +38,8 @@ class Plugin {
 		Activator::maybe_upgrade();
 
 		( new Admin( $this->registry, $this->repository ) )->register();
+		Sync\Scheduler::register();
+		Sync\Images::register();
 	}
 
 	public function registry(): Supplier_Registry {

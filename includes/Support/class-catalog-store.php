@@ -158,4 +158,89 @@ class Catalog_Store {
 
 		return is_array( $stored ) && isset( $stored['categories'] ) ? $stored : null;
 	}
+
+	/**
+	 * Drop a remembered index so the next fetch is not served from cache.
+	 *
+	 * @param array<string, mixed> $credentials
+	 */
+	public static function forget_index( string $slug, array $credentials ): void {
+		delete_transient( 'cbc_idx_' . $slug . '_' . self::fingerprint( $slug, $credentials ) );
+	}
+
+	/**
+	 * Remove cached catalog files and index transients for one supplier slug.
+	 *
+	 * @param array<string, mixed> $catalog_meta
+	 */
+	public static function purge_slug( string $slug, array $catalog_meta = array() ): void {
+		$slug = sanitize_key( $slug );
+
+		if ( '' === $slug ) {
+			return;
+		}
+
+		$dir = self::dir();
+
+		if ( ! is_wp_error( $dir ) && is_dir( $dir ) ) {
+			$matches = glob( trailingslashit( $dir ) . $slug . '-*' );
+
+			foreach ( is_array( $matches ) ? $matches : array() as $file ) {
+				if ( is_string( $file ) && is_file( $file ) ) {
+					wp_delete_file( $file );
+				}
+			}
+		}
+
+		foreach ( array( 'cache_file', 'products_file', 'price_file', 'cnet_file', 'content_file', 'avail_file' ) as $key ) {
+			$path = (string) ( $catalog_meta[ $key ] ?? '' );
+
+			if ( '' !== $path && is_file( $path ) ) {
+				wp_delete_file( $path );
+			}
+		}
+
+		global $wpdb;
+
+		$like         = $wpdb->esc_like( '_transient_cbc_idx_' . $slug . '_' ) . '%';
+		$timeout_like = $wpdb->esc_like( '_transient_timeout_cbc_idx_' . $slug . '_' ) . '%';
+
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+				$like,
+				$timeout_like
+			)
+		);
+	}
+
+	/**
+	 * Bytes used by cached catalog files (skips index.php / .htaccess).
+	 */
+	public static function usage_bytes(): int {
+		$dir = self::dir();
+
+		if ( is_wp_error( $dir ) || ! is_dir( $dir ) ) {
+			return 0;
+		}
+
+		$bytes = 0;
+		$skip  = array( 'index.php', '.htaccess' );
+		$files = glob( trailingslashit( $dir ) . '*' );
+
+		foreach ( is_array( $files ) ? $files : array() as $file ) {
+			if ( ! is_string( $file ) || ! is_file( $file ) ) {
+				continue;
+			}
+
+			if ( in_array( basename( $file ), $skip, true ) ) {
+				continue;
+			}
+
+			$size = filesize( $file );
+			$bytes += false === $size ? 0 : (int) $size;
+		}
+
+		return $bytes;
+	}
 }

@@ -1,0 +1,270 @@
+<?php
+/**
+ * Pick one Woo product when several suppliers carry the same EAN.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Sync;
+
+use ConnectByCode\Settings\Plugin_Settings;
+
+defined( 'ABSPATH' ) || exit;
+
+class Offer_Matcher {
+
+	public const META_EAN        = '_cbc_ean';
+	public const META_OFFERS     = '_cbc_offers';
+	public const META_WINNER     = '_cbc_winner_id';
+	public const META_SUPPLIER   = '_cbc_supplier_id';
+	public const META_SOURCE_SKU = '_cbc_source_sku';
+	public const META_COST       = '_cbc_cost';
+	public const META_ACTION     = '_cbc_last_action';
+	public const META_FP_CATALOG = '_cbc_fp_catalog';
+	public const META_FP_PRICE   = '_cbc_fp_price';
+
+	public static function offer_meta_key( int $supplier_id ): string {
+		return '_cbc_offer_' . max( 0, $supplier_id );
+	}
+
+	public static function catalog_meta_key( int $supplier_id ): string {
+		return '_cbc_catalog_' . max( 0, $supplier_id );
+	}
+
+	public static function normalize_ean( string $raw ): string {
+		$digits = preg_replace( '/\D+/', '', $raw ) ?? '';
+
+		if ( ! in_array( strlen( $digits ), array( 8, 12, 13, 14 ), true ) ) {
+			return '';
+		}
+
+		return $digits;
+	}
+
+	/**
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function offers( \WC_Product $product ): array {
+		$raw = $product->get_meta( self::META_OFFERS, true );
+
+		if ( is_string( $raw ) && '' !== $raw ) {
+			$raw = json_decode( $raw, true );
+		}
+
+		if ( ! is_array( $raw ) ) {
+			return array();
+		}
+
+		$out = array();
+
+		foreach ( $raw as $offer ) {
+			if ( ! is_array( $offer ) ) {
+				continue;
+			}
+
+			$id = (int) ( $offer['supplier_id'] ?? 0 );
+
+			if ( $id < 1 ) {
+				continue;
+			}
+
+			$status = sanitize_key( (string) ( $offer['product_status'] ?? 'draft' ) );
+
+			$out[ $id ] = array(
+				'supplier_id'    => $id,
+				'source_sku'     => (string) ( $offer['source_sku'] ?? '' ),
+				'source_cat'     => (string) ( $offer['source_cat'] ?? '' ),
+				'cost'           => (float) ( $offer['cost'] ?? 0 ),
+				'sell'           => (float) ( $offer['sell'] ?? 0 ),
+				'stock_qty'      => (int) ( $offer['stock_qty'] ?? 0 ),
+				'stock_status'   => sanitize_key( (string) ( $offer['stock_status'] ?? 'outofstock' ) ),
+				'manage'         => ! empty( $offer['manage'] ),
+				'product_status' => in_array( $status, array( 'publish', 'draft' ), true ) ? $status : 'draft',
+				'updated'        => (string) ( $offer['updated'] ?? '' ),
+			);
+		}
+
+		return array_values( $out );
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $offers
+	 */
+	public static function winner_id( array $offers ): int {
+		if ( array() === $offers ) {
+			return 0;
+		}
+
+		$plugin   = Plugin_Settings::get();
+		$strategy = Plugin_Settings::sanitize_match_strategy( (string) ( $plugin['match_strategy'] ?? 'cheapest_in_stock' ) );
+		$pool     = $offers;
+
+		if ( 'cheapest_in_stock' === $strategy || 'expensive_in_stock' === $strategy ) {
+			$in_stock = array();
+
+			foreach ( $offers as $offer ) {
+				if ( self::offer_in_stock( $offer ) ) {
+					$in_stock[] = $offer;
+				}
+			}
+
+			if ( array() !== $in_stock ) {
+				$pool = $in_stock;
+			}
+		}
+
+		$best    = null;
+		$best_id = 0;
+
+		foreach ( $pool as $offer ) {
+			$id    = (int) $offer['supplier_id'];
+			$score = self::score( $offer, $strategy );
+
+			if ( null === $best || $score < $best || ( $score === $best && $id < $best_id ) ) {
+				$best    = $score;
+				$best_id = $id;
+			}
+		}
+
+		return $best_id;
+	}
+
+	/**
+	 * @param array<string, mixed> $offer
+	 */
+	public static function offer_in_stock( array $offer ): bool {
+		$qty    = (int) ( $offer['stock_qty'] ?? 0 );
+		$status = (string) ( $offer['stock_status'] ?? '' );
+
+		return $qty > 0 || 'instock' === $status;
+	}
+
+	/**
+	 * Lower is better. Price strategies use supplier cost, not Woo sell after margin.
+	 *
+	 * @param array<string, mixed> $offer
+	 */
+	private static function score( array $offer, string $strategy ): float {
+		$cost = (float) ( $offer['cost'] ?? 0 );
+		$qty  = (int) ( $offer['stock_qty'] ?? 0 );
+
+		if ( $qty < 1 && 'instock' === (string) ( $offer['stock_status'] ?? '' ) ) {
+			$qty = 1;
+		}
+
+		if ( 'expensive_in_stock' === $strategy ) {
+			return $cost > 0 ? ( 0 - $cost ) : PHP_FLOAT_MAX;
+		}
+
+		if ( 'most_stock' === $strategy ) {
+			return 0 - $qty;
+		}
+
+		return $cost > 0 ? $cost : PHP_FLOAT_MAX;
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $offers
+	 * @return array<string, mixed>|null
+	 */
+	public static function offer_for( array $offers, int $supplier_id ): ?array {
+		foreach ( $offers as $offer ) {
+			if ( (int) ( $offer['supplier_id'] ?? 0 ) === $supplier_id ) {
+				return $offer;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $offers
+	 * @param array<string, mixed>             $incoming
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function upsert( array $offers, array $incoming ): array {
+		$id  = (int) ( $incoming['supplier_id'] ?? 0 );
+		$out = array();
+
+		foreach ( $offers as $offer ) {
+			if ( (int) ( $offer['supplier_id'] ?? 0 ) !== $id ) {
+				$out[] = $offer;
+			}
+		}
+
+		if ( $id > 0 ) {
+			$out[] = $incoming;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $offers
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function remove( array $offers, int $supplier_id ): array {
+		$out = array();
+
+		foreach ( $offers as $offer ) {
+			if ( (int) ( $offer['supplier_id'] ?? 0 ) !== $supplier_id ) {
+				$out[] = $offer;
+			}
+		}
+
+		return $out;
+	}
+
+	public static function find_id_by_ean( string $ean ): int {
+		$ean = self::normalize_ean( $ean );
+
+		if ( '' === $ean ) {
+			return 0;
+		}
+
+		return self::find_product_id(
+			array(
+				'meta_key'   => self::META_EAN,
+				'meta_value' => $ean,
+			)
+		);
+	}
+
+	public static function find_id_by_source( int $supplier_id, string $source_sku ): int {
+		if ( $supplier_id < 1 || '' === $source_sku ) {
+			return 0;
+		}
+
+		return self::find_product_id(
+			array(
+				'meta_key'   => self::offer_meta_key( $supplier_id ),
+				'meta_value' => $source_sku,
+			)
+		);
+	}
+
+	/**
+	 * Includes draft and trash so one EAN never becomes two Woo products.
+	 *
+	 * @param array<string, mixed> $args
+	 */
+	private static function find_product_id( array $args ): int {
+		$ids = get_posts(
+			array_merge(
+				array(
+					'post_type'              => 'product',
+					'post_status'            => array( 'publish', 'pending', 'draft', 'private', 'future', 'trash' ),
+					'fields'                 => 'ids',
+					'posts_per_page'         => 1,
+					'suppress_filters'       => true,
+					'no_found_rows'          => true,
+					'update_post_meta_cache' => false,
+					'update_post_term_cache' => false,
+				),
+				$args
+			)
+		);
+
+		return isset( $ids[0] ) ? (int) $ids[0] : 0;
+	}
+}

@@ -1,6 +1,6 @@
 <?php
 /**
- * Postavke — hardkodirana stranica.
+ * Postavke — obavijesti, pravila uvoza, logovi i tko smije u plugin.
  *
  * @package ConnectByCode
  */
@@ -8,7 +8,7 @@
 defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title    = 'Postavke';
-$cbc_head_subtitle = 'Globalne postavke plugina.';
+$cbc_head_subtitle = 'Obavijesti, uvoz, logovi i tko smije u plugin.';
 $cbc_head_new_url  = '';
 ?>
 <div class="wrap">
@@ -16,7 +16,7 @@ $cbc_head_new_url  = '';
 
 	<hr class="wp-header-end">
 
-	<!-- Ovdje dolazi tvoj HTML za Postavke stranicu -->
+	<?php include CBC_PATH . 'templates/settings/tab-general.php'; ?>
 
 	<?php include CBC_PATH . 'templates/partial-footer.php'; ?>
 </div>

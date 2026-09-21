@@ -101,7 +101,7 @@ class Also extends Abstract_Supplier {
 	}
 
 	/**
-	 * ALSO needs both channels working, so the test covers HTTP and SFTP.
+	 * ALSO needs both channels working, so the ping covers HTTP login and SFTP.
 	 *
 	 * @param array<string, mixed> $credentials
 	 * @return true|\WP_Error
@@ -130,9 +130,7 @@ class Also extends Abstract_Supplier {
 			return $sftp;
 		}
 
-		$index = $this->index_catalog( $credentials );
-
-		return is_wp_error( $index ) ? $index : true;
+		return $this->ping_http( $credentials );
 	}
 
 	/**
@@ -141,45 +139,114 @@ class Also extends Abstract_Supplier {
 	 * @param array<string, mixed> $credentials
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	public function index_catalog( array $credentials ) {
+	public function index_catalog( array $credentials, bool $fresh = false, string $scope = 'all' ) {
 		$credentials = $this->hydrate_from_catalog_url( $credentials );
 
 		if ( is_wp_error( $credentials ) ) {
 			return $credentials;
 		}
 
-		$cached = Catalog_Store::recall_index( $this->id(), $credentials );
-		$path   = $this->ensure_catalog_file( $credentials );
+		$scope = $this->catalog_scope( $scope );
+
+		if ( ! $fresh ) {
+			$cached = Catalog_Store::recall_index( $this->id(), $credentials );
+
+			if ( is_array( $cached ) ) {
+				$cats_ok   = ! $this->scope_includes( $scope, 'categories' ) || ! empty( $cached['categories'] );
+				$fields_ok = ! $this->scope_includes( $scope, 'fields' ) || $this->index_has_cnet( $cached ) || ! empty( $cached['sample_fields'] );
+
+				if ( $cats_ok && $fields_ok ) {
+					return $cached;
+				}
+			}
+		} else {
+			$this->forget_catalog( $credentials );
+		}
+
+		$path = $this->ensure_catalog_file( $credentials, $fresh );
 
 		if ( is_wp_error( $path ) ) {
 			return $path;
 		}
 
-		if ( is_array( $cached ) && $this->index_has_cnet( $cached ) ) {
-			return $cached;
+		$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
+
+		$index               = Indexer::also( $path );
+		$index['cache_file'] = $path;
+
+		if ( $this->scope_includes( $scope, 'fields' ) ) {
+			$index = $this->with_cnet_sample( $credentials, $index, $path, $fresh );
 		}
 
-		if ( ! is_array( $cached ) ) {
-			$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
-			$cached              = Indexer::also( $path );
-			$cached['cache_file'] = $path;
+		return $this->remember_scoped( $credentials, $index, $scope );
+	}
+
+	/**
+	 * Abort as soon as ALSO confirms the feed, without storing a truncated catalog.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @return true|\WP_Error
+	 */
+	private function ping_http( array $credentials ) {
+		$url = $this->http_url( $credentials );
+
+		if ( is_wp_error( $url ) ) {
+			return $url;
 		}
 
-		return $this->with_cnet_sample( $credentials, $cached, $path );
+		$dest = $this->ping_temp_path();
+		$path = Http::download(
+			$url,
+			array(
+				'timeout'    => 45,
+				'dest'       => $dest,
+				'headers'    => array( 'Accept' => 'application/xml, text/xml, */*' ),
+				'fail_when'  => array( 'Login error' ),
+				'abort_when' => array( '<viewCustomerDiscount', '<RecroKatalog' ),
+				'progress'   => $this->progress_callback( $credentials, Catalog_Progress::PHASE_CONNECTING ),
+			)
+		);
+
+		$this->delete_file( $dest );
+
+		if ( is_wp_error( $path ) ) {
+			if ( 'cbc_http_status' === $path->get_error_code() ) {
+				$data   = $path->get_error_data();
+				$status = (int) ( is_array( $data ) ? ( $data['status'] ?? 0 ) : 0 );
+
+				if ( $status >= 500 ) {
+					return new \WP_Error(
+						'cbc_also_busy',
+						__( 'ALSO trenutno ne prima nove zahtjeve — često nakon preuzimanja kataloga ili više pokušaja zaredom. Pričekaj par minuta pa testiraj samo jednom.', 'connect-by-code' )
+					);
+				}
+			}
+
+			if ( 'cbc_http_rejected' === $path->get_error_code() ) {
+				return new \WP_Error(
+					'cbc_also_auth',
+					__( 'Prijava na ALSO HTTP katalog nije uspjela. Provjeri katalog URL.', 'connect-by-code' )
+				);
+			}
+
+			return $path;
+		}
+
+		return true;
 	}
 
 	/**
 	 * @param array<string, mixed> $credentials
 	 * @return string|\WP_Error
 	 */
-	private function ensure_catalog_file( array $credentials ) {
-		$dest = Catalog_Store::path( $this->id(), Catalog_Store::fingerprint( $this->id(), $credentials ) );
+	private function ensure_catalog_file( array $credentials, bool $fresh = false ) {
+		$dest = $this->catalog_dest( $credentials, 'xml', $fresh );
 
 		if ( is_wp_error( $dest ) ) {
 			return $dest;
 		}
 
-		if ( is_file( $dest ) && filesize( $dest ) > 1024 && Http::file_contains( $dest, '<viewCustomerDiscount' ) ) {
+		if ( ! $fresh && is_file( $dest ) && filesize( $dest ) > 1024 && Http::file_contains( $dest, '<viewCustomerDiscount' ) ) {
 			return $dest;
 		}
 
@@ -394,12 +461,10 @@ class Also extends Abstract_Supplier {
 	 * @param array<string, mixed> $index
 	 * @return array<string, mixed>
 	 */
-	private function with_cnet_sample( array $credentials, array $index, string $catalog ): array {
-		$cnet = $this->ensure_cnet_file( $credentials );
+	private function with_cnet_sample( array $credentials, array $index, string $catalog, bool $fresh = false ): array {
+		$cnet = $this->ensure_cnet_file( $credentials, $fresh );
 
 		if ( is_wp_error( $cnet ) || ! is_readable( $cnet ) ) {
-			Catalog_Store::remember_index( $this->id(), $credentials, $index );
-
 			return $index;
 		}
 
@@ -413,8 +478,6 @@ class Also extends Abstract_Supplier {
 			)
 		);
 
-		Catalog_Store::remember_index( $this->id(), $credentials, $index );
-
 		return $index;
 	}
 
@@ -422,18 +485,14 @@ class Also extends Abstract_Supplier {
 	 * @param array<string, mixed> $credentials
 	 * @return string|\WP_Error
 	 */
-	private function ensure_cnet_file( array $credentials ) {
-		$dest = Catalog_Store::path(
-			$this->id(),
-			Catalog_Store::fingerprint( $this->id(), $credentials ),
-			'cnet'
-		);
+	private function ensure_cnet_file( array $credentials, bool $fresh = false ) {
+		$dest = $this->catalog_dest( $credentials, 'cnet', $fresh );
 
 		if ( is_wp_error( $dest ) ) {
 			return $dest;
 		}
 
-		if ( $this->is_cnet_file( $dest ) ) {
+		if ( ! $fresh && $this->is_cnet_file( $dest ) ) {
 			return $dest;
 		}
 

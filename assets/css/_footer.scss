@@ -63,6 +63,10 @@
   color: $heading;
   font-size: 13px;
 
+  &[hidden] {
+    display: none !important;
+  }
+
   p {
     flex: 1;
     margin: 0;
@@ -107,6 +111,16 @@
     }
   }
 
+  // Success
+  &--success {
+    border-color: #b8d4b8;
+    background: #edf7ed;
+
+    .cdc-notice__icon {
+      background: #00a32a;
+    }
+  }
+
   // Gumb za zatvaranje (warning i error)
   .cdc-notice__close {
     padding: 0;
@@ -131,6 +145,11 @@
       height: 18px;
       font-size: 18px;
     }
+  }
+
+  .cdc-notice__action {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 }
 

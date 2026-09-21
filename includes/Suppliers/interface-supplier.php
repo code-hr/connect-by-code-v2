@@ -62,7 +62,9 @@ interface Supplier_Interface {
 	 * One paid fetch (or a cheap type API) turned into a local category index.
 	 *
 	 * @param array<string, mixed> $credentials
+	 * @param bool                 $fresh Skip disk/transient cache and re-download.
+	 * @param string               $scope categories | fields | all.
 	 * @return array{categories: array<int, array<string, mixed>>, sample_fields: array<int, array<string, string>>, cache_file?: string}|\WP_Error
 	 */
-	public function index_catalog( array $credentials );
+	public function index_catalog( array $credentials, bool $fresh = false, string $scope = 'all' );
 }

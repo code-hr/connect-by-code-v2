@@ -1,0 +1,133 @@
+@use "variables" as *;
+
+.cdc-plugin-settings {
+  margin-bottom: 20px;
+
+  .cdc-plugin-settings__layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+    gap: 24px;
+    align-items: start;
+    margin-bottom: 20px;
+
+    @media (max-width: 1100px) {
+      grid-template-columns: 1fr;
+
+      .cdc-stats {
+        position: static;
+      }
+    }
+  }
+
+  .cdc-stats {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    margin-bottom: 0;
+    height: 100%;
+
+    .cdc-stats__foot a {
+      color: inherit;
+      text-decoration: none;
+
+      &:hover {
+        color: #f84525;
+        text-decoration: underline;
+      }
+    }
+  }
+
+  .cdc-plugin-settings__panel {
+    position: relative;
+    padding: 16px;
+    border: 1px solid #e2e4e7;
+    border-radius: 8px;
+    min-width: 0;
+
+    .cdc-wizard-card {
+      padding: 0;
+      border: 0;
+    }
+  }
+
+  .cdc-tab-head {
+    .cdc-btn {
+      flex-shrink: 0;
+      margin-top: 4px;
+    }
+  }
+
+  .cdc-plugin-settings__split {
+    display: grid;
+    grid-template-columns: 1.5fr 1fr 1fr;
+    gap: 16px;
+    align-items: stretch;
+
+    .cdc-wizard-card {
+      margin-top: 0;
+      min-width: 0;
+    }
+
+    .cdc-wizard-card + .cdc-wizard-card {
+      margin-top: 0;
+    }
+
+    .cdc-wizard-card .cdc-wizard-card__body-item {
+      grid-template-columns: minmax(0, 1fr);
+      align-items: start;
+      gap: 6px;
+    }
+
+    .cdc-wizard-card__group--full .cdc-wizard-card__body-item {
+      grid-template-columns: minmax(0, 1.2fr) minmax(220px, 1fr);
+      align-items: center;
+    }
+
+    @media (max-width: 1100px) {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .cdc-plugin-settings__policy {
+    margin-top: 8px;
+  }
+
+  .cdc-wizard-card + .cdc-wizard-card {
+    margin-top: 16px;
+  }
+
+  .cdc-wizard-card__body-item {
+    grid-template-columns: minmax(0, 1.2fr) minmax(160px, 1fr);
+
+    &[hidden] {
+      display: none !important;
+    }
+  }
+
+  .cdc-wizard-card__body-item-input-field {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .cdc-dropdown {
+    display: block;
+    width: 100%;
+  }
+
+  .cdc-toggle {
+    justify-self: start;
+  }
+
+  .cdc-settings__actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    padding: 20px 0 0;
+    margin-top: 20px;
+    border-top: 1px solid #e2e4e7;
+  }
+
+  .cdc-settings-danger {
+    margin-top: 28px;
+  }
+}

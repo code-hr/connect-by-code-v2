@@ -304,6 +304,7 @@
 		data.set( 'action', 'cbc_test_connection' );
 		data.set( 'supplier', slug );
 		data.set( 'supplier_id', id );
+		data.set( 'context', 'connection' );
 		data.set( 'nonce', settings.nonce );
 		data.set( 'progress', token );
 

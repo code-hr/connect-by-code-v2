@@ -75,7 +75,8 @@ if ( ! $cbc_supplier ) {
 			</button>
 		</div>
 
-		<div class="cdc-connection__head">
+		<div class="cdc-tab-head">
+			<span class="dashicons dashicons-admin-network cdc-tab-head__icon" aria-hidden="true"></span>
 			<div>
 				<h2>Podaci za povezivanje</h2>
 				<p>Unesite pristupne podatke koje ste dobili od dobavljača. Ako niste sigurni koje podatke
@@ -119,7 +120,7 @@ if ( ! $cbc_supplier ) {
 				<li>Izmijenite pristupne podatke ako ih je dobavljač promijenio.</li>
 				<li>Učitajte novi certifikat samo ako ga mijenjate — postojeći ostaje spremljen.</li>
 				<li>Spremi izmjene pohranjuje podatke bez novog poziva prema dobavljaču.</li>
-				<li>Testiraj vezu provjerava podatke i ponovno priprema katalog.</li>
+				<li>Testiraj vezu samo provjerava prijavu dok se podaci za povezivanje ne promijene. Ako promijeniš korisničko ime, lozinku ili certifikat, ponovno se preuzimaju kategorije i polja.</li>
 			</ol>
 		</div>
 	</aside>

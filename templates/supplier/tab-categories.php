@@ -10,6 +10,7 @@
 
 use ConnectByCode\Admin\Wizard_Controller;
 use ConnectByCode\Catalog\Indexer;
+use ConnectByCode\Pricing\Calculator;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -42,6 +43,8 @@ foreach ( $cbc_wc_cats as $cbc_term ) {
 
 $cbc_label      = $cbc_supplier->label();
 $cbc_connect    = $cbc_supplier->connection_type();
+$cbc_cache      = (string) ( $cbc_catalog['cache_file'] ?? '' );
+$cbc_feed_problem = Indexer::feed_problem( $cbc_cache );
 $cbc_total      = count( $cbc_items );
 $cbc_selected   = 0;
 $cbc_conn_url   = admin_url( 'admin.php?page=connect-by-code-supplier&id=' . $cbc_supplier_id . '&tab=connection' );
@@ -99,6 +102,19 @@ foreach ( $cbc_items as $cbc_item ) {
 
 	<div class="cdc-categories__main">
 
+		<div class="cdc-categories__busy" id="cbc-categories-busy" hidden>
+			<div class="cdc-categories__busy-card">
+				<span class="cdc-categories__spinner" aria-hidden="true"></span>
+				<p class="cdc-categories__busy-status" id="cbc-categories-busy-status" aria-live="polite">Spajanje…</p>
+				<div class="cdc-categories__progress">
+					<div class="cdc-overview__bar" aria-hidden="true">
+						<span class="cdc-overview__bar-fill" id="cbc-categories-busy-fill" style="width:0%"></span>
+					</div>
+					<span class="cdc-categories__pct" id="cbc-categories-busy-pct">0%</span>
+				</div>
+			</div>
+		</div>
+
 		<div class="cdc-notice cdc-notice--error" id="cbc-categories-error" role="alert"
 			style="<?php echo '' !== $cbc_error ? 'display:flex;' : 'display:none;'; ?>">
 			<span class="cdc-notice__icon dashicons dashicons-warning"></span>
@@ -117,11 +133,27 @@ foreach ( $cbc_items as $cbc_item ) {
 			</button>
 		</div>
 
-		<div class="cdc-categories__head">
+		<div class="cdc-notice cdc-notice--warning" id="cbc-categories-feed-problem" role="status"
+			style="<?php echo '' !== $cbc_feed_problem ? 'display:flex;' : 'display:none;'; ?>">
+			<span class="cdc-notice__icon dashicons dashicons-warning"></span>
+			<p><?php echo '' !== $cbc_feed_problem
+				? esc_html( $cbc_feed_problem )
+				: esc_html__( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' ); ?></p>
+			<button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm cdc-notice__action" data-cbc-feed-refresh>
+				<span class="dashicons dashicons-update"></span>
+				Osvježi kategorije
+			</button>
+		</div>
+
+		<div class="cdc-tab-head">
+			<span class="dashicons dashicons-category cdc-tab-head__icon" aria-hidden="true"></span>
 			<div>
 				<h2>Odaberite kategorije proizvoda</h2>
 				<p>Odaberite kategorije iz <?php echo esc_html( $cbc_label ); ?> kataloga koje želite uvesti u svoj webshop.</p>
 			</div>
+		</div>
+
+		<div class="cdc-categories__tools">
 			<div class="cdc-search">
 				<input type="search" id="cbc-cat-search" placeholder="Pretraži kategorije...">
 				<button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
@@ -132,6 +164,10 @@ foreach ( $cbc_items as $cbc_item ) {
 					</svg>
 				</button>
 			</div>
+			<button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm" id="cbc-cat-refresh">
+				<span class="dashicons dashicons-update"></span>
+				Osvježi kategorije
+			</button>
 		</div>
 
 		<div class="cdc-table">
@@ -142,7 +178,7 @@ foreach ( $cbc_items as $cbc_item ) {
 						<th class="cdc-data-table__name">Kategorija (<?php echo esc_html( $cbc_label ); ?>)</th>
 						<th class="cdc-data-table__products">Proizvoda</th>
 						<th class="cdc-data-table__type">WooCommerce kategorija</th>
-						<th class="cdc-data-table__mapping">Marža</th>
+						<th class="cdc-data-table__mapping">Marža <button type="button" class="help dashicons dashicons-editor-help" data-tooltip="Prazno: zadana marža dobavljača, ili iz postavki dodatka. 0: cijena bez marže." aria-label="Prazno: zadana marža dobavljača, ili iz postavki dodatka. 0: cijena bez marže."></button></th>
 						<th class="cdc-data-table__status">Status</th>
 					</tr>
 				</thead>
@@ -151,8 +187,12 @@ foreach ( $cbc_items as $cbc_item ) {
 					<tr class="cdc-categories__empty-row">
 						<td colspan="6">
 							Nema kataloga za mapiranje.
-							<a href="<?php echo esc_url( $cbc_conn_url ); ?>">Testirajte vezu</a>
-							na tabu Povezivanje da biste pripremili kategorije.
+							<?php if ( $cbc_has_map ) : ?>
+								Mapiranja su sačuvana — pritisnite <strong>Osveži kategorije</strong> da se tablica vrati.
+							<?php else : ?>
+								<a href="<?php echo esc_url( $cbc_conn_url ); ?>">Testirajte vezu</a>
+								na tabu Povezivanje da biste pripremili kategorije.
+							<?php endif; ?>
 						</td>
 					</tr>
 					<?php else : ?>
@@ -170,9 +210,7 @@ foreach ( $cbc_items as $cbc_item ) {
 								? ( array_key_exists( 'selected', $cbc_sel ) ? ! empty( $cbc_sel['selected'] ) : $cbc_enabled )
 								: false;
 							$cbc_term_id  = (int) ( $cbc_sel['term_id'] ?? 0 );
-							$cbc_row_m    = ( isset( $cbc_sel['margin'] ) && is_numeric( $cbc_sel['margin'] ) && (float) $cbc_sel['margin'] != 0.0 )
-								? (string) (float) $cbc_sel['margin']
-								: '';
+							$cbc_row_m    = Calculator::margin_input_value( is_array( $cbc_sel ) ? $cbc_sel : array() );
 							$cbc_name     = (string) ( $cbc_item['label'] ?? $cbc_item['code'] ?? $cbc_cat_id );
 							$cbc_count    = isset( $cbc_item['count'] ) && is_numeric( $cbc_item['count'] ) ? (string) (int) $cbc_item['count'] : '—';
 							$cbc_parent   = (string) ( $cbc_item['parent'] ?? '' );

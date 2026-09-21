@@ -345,4 +345,23 @@ class Http {
 
 		return is_string( $chunk ) ? $chunk : '';
 	}
+
+	/**
+	 * HTML or a SOAP fault saved in place of a catalog. Not a usable feed.
+	 */
+	public static function looks_like_feed_error( string $path ): bool {
+		$head = strtolower( ltrim( self::peek( $path, 2048 ) ) );
+
+		if ( '' === $head ) {
+			return false;
+		}
+
+		if ( str_starts_with( $head, '<html' ) || str_starts_with( $head, '<!doctype' ) ) {
+			return true;
+		}
+
+		return str_contains( $head, 'b2bexception' )
+			|| str_contains( $head, 'faultstring' )
+			|| str_contains( $head, 'too many request' );
+	}
 }

@@ -5,6 +5,14 @@
     display: none !important;
   }
 
+  thead {
+    overflow: visible;
+
+    th.cdc-data-table__mapping {
+      overflow: visible;
+    }
+  }
+
   .cdc-tree-cell {
     display: flex;
     align-items: center;
@@ -77,7 +85,7 @@
 
   tbody tr.is-selected,
   tbody tr.has-selected-child {
-    background: #f6f7f7;
+    background: #fff3f1;
   }
 }
 
@@ -89,6 +97,7 @@
   margin-bottom: 20px;
 
   &__main {
+    position: relative;
     min-width: 0;
     padding: 16px;
     border: 1px solid #e2e4e7;
@@ -103,25 +112,85 @@
     top: 52px;
   }
 
-  &__head {
+  &__tools {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 20px;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
     margin-bottom: 16px;
+  }
 
-    h2 {
-      font-size: 16px;
-      font-weight: 600;
-      color: $heading;
-      margin-bottom: 4px;
+  &__busy {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.5);
+    border-radius: 8px;
+    pointer-events: auto;
+
+    &[hidden] {
+      display: none !important;
+    }
+  }
+
+  &__busy-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: min(360px, calc(100% - 48px));
+    padding: 8px 12px;
+  }
+
+  &__spinner {
+    width: 32px;
+    height: 32px;
+    border: 3px solid #f0f0f1;
+    border-top-color: #f84525;
+    border-radius: 50%;
+    animation: cdc-spin 0.7s linear infinite;
+  }
+
+  &__busy-status {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: $heading;
+    text-align: center;
+  }
+
+  &__progress {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    width: 100%;
+
+    .cdc-overview__bar {
+      height: 6px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: #f0f0f1;
     }
 
-    p {
-      font-size: 13px;
-      color: $text;
-      font-weight: 300;
+    .cdc-overview__bar-fill {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: #f84525;
+      min-width: 0;
     }
+  }
+
+  &__pct {
+    font-size: 13px;
+    font-weight: 600;
+    color: $heading;
+    min-width: 3ch;
+    text-align: right;
   }
 
   &__foot {

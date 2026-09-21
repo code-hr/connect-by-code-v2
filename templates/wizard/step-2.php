@@ -75,8 +75,8 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
                     Nazad
                 </button>
                 <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="test">
-                    <span class="dashicons dashicons-admin-settings"></span>
-                    Testiraj vezu
+                    <span class="dashicons dashicons-download"></span>
+                    Pripremi katalog
                 </button>
             </div>
         </div>
@@ -100,7 +100,7 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
             <ol class="cdc-help-box__list">
                 <li>Unesite pristupne podatke koje ste dobili od dobavljača.</li>
                 <li>Učitajte certifikat ako ga vaš dobavljač zahtijeva.</li>
-                <li>Kliknite na "Testiraj vezu" kako bismo provjerili ispravnost podataka i pripremili katalog.</li>
+                <li>Kliknite na "Pripremi katalog" kako bismo provjerili pristupne podatke i učitali kategorije i polja.</li>
                 <li>Nakon uspješne provjere mapirajte kategorije i polja, pa spremite dobavljača.</li>
             </ol>
         </div>

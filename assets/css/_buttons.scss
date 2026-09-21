@@ -90,6 +90,15 @@
       border-radius: 8px;
       box-shadow: none;
     }
+
+    &:disabled,
+    &:disabled:hover,
+    &:disabled:focus,
+    &:disabled:focus-visible {
+      background: #e2e4e7;
+      color: #a7aaad;
+      cursor: not-allowed;
+    }
   }
 
   &--block {

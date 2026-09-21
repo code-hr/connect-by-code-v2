@@ -15,7 +15,7 @@ class Activator {
 	 * Bumped whenever the schema changes so upgrades run on plugin update,
 	 * not just on activation.
 	 */
-	public const DB_VERSION = '1.1.0';
+	public const DB_VERSION = '1.3.0';
 
 	private const OPTION = 'cbc_db_version';
 
@@ -65,6 +65,27 @@ class Activator {
 		) {$charset_collate};";
 
 		dbDelta( $sql );
+
+		$logs = $wpdb->prefix . 'cbc_logs';
+
+		$logs_sql = "CREATE TABLE {$logs} (
+			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+			created_at datetime NOT NULL,
+			supplier_id bigint(20) unsigned NOT NULL DEFAULT 0,
+			supplier_slug varchar(64) NOT NULL DEFAULT '',
+			supplier_name varchar(191) NOT NULL DEFAULT '',
+			level varchar(20) NOT NULL DEFAULT 'info',
+			event varchar(64) NOT NULL,
+			message text NOT NULL,
+			context longtext NULL,
+			PRIMARY KEY  (id),
+			KEY created_at (created_at),
+			KEY supplier_id (supplier_id),
+			KEY level (level),
+			KEY event (event)
+		) {$charset_collate};";
+
+		dbDelta( $logs_sql );
 
 		update_option( self::OPTION, self::DB_VERSION );
 	}

@@ -512,7 +512,91 @@
 		return Math.max.apply( null, nums ) > 4 ? 'quantity' : 'values';
 	}
 
+	function supplierSlug() {
+		const meta = stockMeta();
+
+		if ( meta.slug ) {
+			return String( meta.slug );
+		}
+
+		const el = card();
+
+		if ( el && el.dataset.cbcSupplier ) {
+			return el.dataset.cbcSupplier;
+		}
+
+		const radio = document.querySelector( 'input[name="cbc_supplier"]:checked' );
+
+		return radio ? radio.value : '';
+	}
+
+	function isKnownField( key, name ) {
+		return key === name || key.slice( -name.length - 1 ) === '.' + name;
+	}
+
+	function stockProfile() {
+		const src  = stockSource();
+		const key  = src ? src.key : '';
+		const slug = supplierSlug();
+
+		if ( 'asbis' === slug && isKnownField( key, 'AVAIL' ) ) {
+			return {
+				kind: 'quantity',
+				hint: 'ASBIS u polju AVAIL šalje stvarni broj komada (u katalogu od 0 do više stotina). Zadano je upisati broj komada: 0 znači nema na zalihi.',
+			};
+		}
+
+		if ( 'microline' === slug && isKnownField( key, 'quantityAvailable' ) ) {
+			return {
+				kind: 'quantity',
+				hint: 'Microline u quantityAvailable šalje broj komada. 0 i -1 znače da nema raspoloživog broja, pa uvoz stavlja nema na zalihi. Tekstualno polje availability (Enough, By order…) nije broj komada.',
+			};
+		}
+
+		if ( 'microline' === slug && isKnownField( key, 'availability' ) ) {
+			return {
+				kind: 'values',
+				skipPrefill: true,
+				hint: 'Polje availability je tekst (Enough, By order, Not on the way…), ne broj komada. Za količinu mapiraj quantityAvailable. Ovdje možeš ručno dodati vrijednosti; nepoznata ide u nema na zalihi.',
+			};
+		}
+
+		if ( 'msan' === slug && isKnownField( key, 'ProductAvailability' ) ) {
+			return {
+				kind: 'values',
+				rows: [
+					[ '0', 'outofstock' ],
+					[ '1', 'instock' ],
+					[ '2', 'instock' ],
+					[ '3', 'instock' ],
+				],
+				hint: 'MSAN u ProductAvailability ne šalje broj komada. U katalogu su samo šifre 0, 1, 2 i 3. Zadano: 0 = nema na zalihi, 1, 2 i 3 = na zalihi. Stupnjeve možeš razdvojiti.',
+			};
+		}
+
+		if ( 'also' === slug && isKnownField( key, 'Status' ) ) {
+			return {
+				kind: 'values',
+				hint: 'ALSO u polju Status šalje tekst raspoloživosti (npr. Dostupno), ne broj komada. Poznate riječi dobiju status, ostale iz uzorka su u tablici. Nepoznata vrijednost ide u nema na zalihi.',
+			};
+		}
+
+		return null;
+	}
+
+	function isSaved() {
+		const el = card();
+
+		return !!( el && el.dataset.cbcStockSaved === '1' );
+	}
+
 	function detectKind() {
+		const profile = stockProfile();
+
+		if ( profile ) {
+			return profile.kind;
+		}
+
 		const src  = stockSource();
 		const meta = stockMeta();
 		const key  = src ? src.key : '';
@@ -525,6 +609,25 @@
 		const sample = src && src.sample ? [ src.sample ] : [];
 
 		return classifyValues( extras.concat( sample ) );
+	}
+
+	function writeIntro() {
+		const intro = document.getElementById( 'cbc-stock-intro' );
+
+		if ( ! intro ) {
+			return;
+		}
+
+		const profile = stockProfile();
+
+		if ( profile && profile.hint ) {
+			intro.textContent = profile.hint;
+			return;
+		}
+
+		intro.textContent = 'quantity' === detectKind()
+			? 'Ovo polje izgleda kao broj komada. Zadano je upisati količinu. 0 znači nema na zalihi. Uvoz kasnije koristi ovaj izbor.'
+			: 'Ovo polje nije broj komada. Vrijednosti iz uzorka idu u tablicu. Ako vrijednost nije u tablici, uvoz stavlja nema na zalihi.';
 	}
 
 	function applyKind( kind ) {
@@ -560,6 +663,14 @@
 			valMode.disabled = kind !== 'values';
 		}
 
+		if ( kind === 'quantity' && ! el._cbcStockTouched ) {
+			const qty = qtyBox && qtyBox.querySelector( 'input[value="qty"]' );
+
+			if ( qty ) {
+				qty.checked = true;
+			}
+		}
+
 		if ( kind === 'values' ) {
 			prefillValues();
 		}
@@ -584,13 +695,21 @@
 	}
 
 	function prefillValues() {
-		const tbody = document.getElementById( 'cbc-stock-value-rows' );
-		const src   = stockSource();
-		const meta  = stockMeta();
-		const key   = src ? src.key : '';
-		const vals  = key && meta.uniques && meta.uniques[ key ] ? meta.uniques[ key ] : [];
+		const tbody   = document.getElementById( 'cbc-stock-value-rows' );
+		const profile = stockProfile();
 
-		if ( ! tbody || ! vals.length ) {
+		if ( ! tbody || ( profile && profile.skipPrefill ) ) {
+			return;
+		}
+
+		const src  = stockSource();
+		const meta = stockMeta();
+		const key  = src ? src.key : '';
+		const vals = profile && profile.rows
+			? profile.rows
+			: ( key && meta.uniques && meta.uniques[ key ] ? meta.uniques[ key ] : [] );
+
+		if ( ! vals.length ) {
 			return;
 		}
 
@@ -599,28 +718,48 @@
 			return input.value.trim() !== '';
 		} );
 
-		if ( hasVal ) {
+		if ( card()._cbcStockTouched ) {
+			return;
+		}
+
+		if ( hasVal && !( profile && profile.rows ) ) {
 			return;
 		}
 
 		tbody.innerHTML = '';
 		vals.forEach( function ( value ) {
+			if ( Array.isArray( value ) ) {
+				addRow( String( value[ 0 ] ), value[ 1 ] );
+				return;
+			}
+
 			addRow( String( value ), defaultStatus( value ) );
 		} );
 	}
 
-	function syncVisibility() {
+	function syncVisibility( scroll ) {
 		const el = card();
 
 		if ( ! el ) {
 			return;
 		}
 
-		const show = hasStockTarget();
-		el.hidden = ! show;
+		const wasHidden = el.hidden;
+		const show      = hasStockTarget();
+		el.hidden       = ! show;
 
-		if ( show ) {
+		if ( ! show ) {
+			return;
+		}
+
+		writeIntro();
+
+		if ( ! isSaved() ) {
 			applyKind( detectKind() );
+		}
+
+		if ( scroll && wasHidden ) {
+			el.scrollIntoView( { behavior: 'smooth', block: 'nearest' } );
 		}
 	}
 
@@ -666,8 +805,15 @@
 		el._cbcStockBound = true;
 
 		el.addEventListener( 'change', function ( e ) {
-			if ( e.target && e.target.name === 'cbc_stock_mode' ) {
+			if ( e.target && ( e.target.name === 'cbc_stock_mode' || e.target.name && e.target.name.indexOf( 'cbc_stock_values' ) === 0 ) ) {
+				el._cbcStockTouched = true;
 				syncMode();
+			}
+		} );
+
+		el.addEventListener( 'input', function ( e ) {
+			if ( e.target && e.target.name && e.target.name.indexOf( 'cbc_stock_values' ) === 0 ) {
+				el._cbcStockTouched = true;
 			}
 		} );
 
@@ -676,6 +822,7 @@
 
 			if ( add ) {
 				e.preventDefault();
+				el._cbcStockTouched = true;
 				addRow();
 				return;
 			}
@@ -687,6 +834,7 @@
 			}
 
 			e.preventDefault();
+			el._cbcStockTouched = true;
 
 			const row   = remove.closest( 'tr' );
 			const tbody = document.getElementById( 'cbc-stock-value-rows' );
@@ -705,8 +853,8 @@
 		} );
 
 		document.addEventListener( 'change', function ( e ) {
-			if ( e.target && e.target.matches( '#cbc-field-rows select[name*="[woo]"]' ) ) {
-				syncVisibility();
+			if ( e.target && e.target.matches( '#cbc-field-rows select[name*="[woo]"], #cbc-field-rows input[type="hidden"][name*="[woo]"]' ) ) {
+				syncVisibility( true );
 			}
 		} );
 
@@ -716,14 +864,262 @@
 
 	window.cbcStockCard = {
 		bind: bind,
+		addRow: addRow,
 		sync: function () {
 			syncVisibility();
 		},
 		setMeta: function ( meta ) {
 			window.cbcStockMeta = meta || { uniques: {}, kinds: {} };
-			syncVisibility();
+
+			const el = card();
+
+			if ( el && meta && meta.slug ) {
+				el.dataset.cbcSupplier = String( meta.slug );
+			}
+
+			syncVisibility( false );
 		},
 	};
 
 	bind();
+} )();
+
+( function () {
+	'use strict';
+
+	document.addEventListener( 'click', function ( e ) {
+		const row = e.target.closest( '.cdc-data-table tbody tr.is-clickable[data-href]' );
+
+		if ( ! row ) {
+			return;
+		}
+
+		if ( e.target.closest( 'a, button, input, label, .cdc-data-table__checkbox, .cdc-data-table__actions' ) ) {
+			return;
+		}
+
+		if ( window.getSelection && String( window.getSelection() ).length > 0 ) {
+			return;
+		}
+
+		const url = row.getAttribute( 'data-href' );
+
+		if ( ! url ) {
+			return;
+		}
+
+		if ( e.metaKey || e.ctrlKey ) {
+			window.open( url, '_blank' );
+			return;
+		}
+
+		window.location.href = url;
+	} );
+} )();
+
+( function () {
+	'use strict';
+
+	function bindSupplierFilterBar( bar ) {
+		const table = bar.nextElementSibling && bar.nextElementSibling.querySelector
+			? bar.nextElementSibling.querySelector( 'table.cdc-data-table' )
+			: null;
+
+		if ( ! table ) {
+			return;
+		}
+
+		const buttons = bar.querySelectorAll( '[data-filter]' );
+		const search  = bar.querySelector( '.cdc-search input' );
+		const rows    = table.querySelectorAll( 'tbody tr.is-clickable' );
+		const empty   = table.querySelector( 'tbody tr.cdc-data-table__filter-empty' );
+		let filter    = 'all';
+
+		function apply() {
+			const query = search ? search.value.trim().toLowerCase() : '';
+			let visible = 0;
+
+			rows.forEach( function ( row ) {
+				const status = ( row.getAttribute( 'data-status' ) || '' ).toLowerCase();
+				const name   = ( row.getAttribute( 'data-name' ) || '' ).toLowerCase();
+				const statusOk = 'all' === filter || status === filter;
+				const searchOk = '' === query || name.indexOf( query ) !== -1;
+				const show = statusOk && searchOk;
+
+				row.hidden = ! show;
+
+				if ( show ) {
+					visible += 1;
+				} else {
+					const box = row.querySelector( '.cdc-data-table__checkbox input[type="checkbox"]' );
+
+					if ( box ) {
+						box.checked = false;
+					}
+				}
+			} );
+
+			if ( empty ) {
+				empty.hidden = visible > 0;
+			}
+		}
+
+		buttons.forEach( function ( button ) {
+			button.addEventListener( 'click', function ( e ) {
+				e.preventDefault();
+				filter = button.getAttribute( 'data-filter' ) || 'all';
+
+				buttons.forEach( function ( other ) {
+					const on = other === button;
+					other.classList.toggle( 'active', on );
+					other.setAttribute( 'aria-pressed', on ? 'true' : 'false' );
+				} );
+
+				apply();
+			} );
+		} );
+
+		if ( search ) {
+			search.addEventListener( 'input', apply );
+		}
+	}
+
+	document.querySelectorAll( '.cdc-filter-bar' ).forEach( bindSupplierFilterBar );
+} )();
+
+( function () {
+	'use strict';
+
+	const form = document.querySelector( '.cdc-logs__tools' );
+
+	if ( ! form || ! window.cbcDropdown ) {
+		return;
+	}
+
+	form.addEventListener( 'click', function ( e ) {
+		const trigger = e.target.closest( '.cdc-dropdown__trigger' );
+
+		if ( trigger ) {
+			e.stopPropagation();
+			const dropdown = trigger.closest( '.cdc-dropdown' );
+			const wasOpen  = dropdown && dropdown.classList.contains( 'is-open' );
+
+			form.querySelectorAll( '.cdc-dropdown.is-open' ).forEach( function ( d ) {
+				window.cbcDropdown.close( d );
+			} );
+
+			if ( dropdown && ! wasOpen ) {
+				dropdown.classList.add( 'is-open' );
+				trigger.setAttribute( 'aria-expanded', 'true' );
+				window.cbcDropdown.place( dropdown );
+			}
+
+			return;
+		}
+
+		const option = e.target.closest( '.cdc-dropdown__option' );
+
+		if ( ! option ) {
+			return;
+		}
+
+		const dropdown    = option.closest( '.cdc-dropdown' );
+		const menu        = option.closest( '.cdc-dropdown__menu' );
+		const hiddenInput = dropdown && dropdown.querySelector( 'input[type="hidden"]' );
+		const triggerText = dropdown && dropdown.querySelector( '.cdc-dropdown__trigger-text' );
+		const nextValue   = option.dataset.value || '0';
+		const prevValue   = hiddenInput ? hiddenInput.value : '';
+
+		if ( menu ) {
+			menu.querySelectorAll( '.cdc-dropdown__option' ).forEach( function ( o ) {
+				o.classList.remove( 'is-selected' );
+				o.setAttribute( 'aria-selected', 'false' );
+			} );
+		}
+
+		option.classList.add( 'is-selected' );
+		option.setAttribute( 'aria-selected', 'true' );
+
+		if ( hiddenInput ) {
+			hiddenInput.value = nextValue;
+		}
+
+		if ( triggerText ) {
+			triggerText.textContent = option.textContent.trim();
+		}
+
+		if ( dropdown ) {
+			window.cbcDropdown.close( dropdown );
+		}
+
+		if ( nextValue !== prevValue ) {
+			form.submit();
+		}
+	} );
+
+	document.addEventListener( 'click', function ( e ) {
+		if ( e.target.closest( '.cdc-dropdown' ) ) {
+			return;
+		}
+
+		form.querySelectorAll( '.cdc-dropdown.is-open' ).forEach( function ( d ) {
+			window.cbcDropdown.close( d );
+		} );
+	} );
+} )();
+
+( function () {
+	'use strict';
+
+	function emptyLabel( nameEl ) {
+		return ( nameEl && nameEl.getAttribute( 'data-empty' ) ) || 'Nije odabrana datoteka';
+	}
+
+	function syncFilePicker( input ) {
+		const wrap = input.closest( '.cdc-form-file' );
+
+		if ( ! wrap ) {
+			return;
+		}
+
+		const nameEl = wrap.querySelector( '.cdc-form-file__name' );
+		const remove = wrap.querySelector( '.cdc-form-file-remove' );
+		const file   = input.files && input.files[ 0 ];
+
+		if ( nameEl ) {
+			nameEl.textContent = file ? file.name : emptyLabel( nameEl );
+		}
+
+		wrap.classList.toggle( 'has-file', !! file );
+
+		if ( remove ) {
+			remove.hidden = ! file;
+		}
+	}
+
+	document.addEventListener( 'change', function ( e ) {
+		if ( e.target.classList.contains( 'cdc-form-file-input' ) ) {
+			syncFilePicker( e.target );
+		}
+	} );
+
+	document.addEventListener( 'click', function ( e ) {
+		const remove = e.target.closest( '.cdc-form-file-remove' );
+
+		if ( ! remove ) {
+			return;
+		}
+
+		e.preventDefault();
+
+		const wrap  = remove.closest( '.cdc-form-file' );
+		const input = wrap && wrap.querySelector( '.cdc-form-file-input' );
+
+		if ( ! input ) {
+			return;
+		}
+
+		input.value = '';
+		syncFilePicker( input );
+	} );
 } )();
