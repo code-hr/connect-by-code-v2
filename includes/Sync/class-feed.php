@@ -38,7 +38,37 @@ class Feed {
 		}
 
 		if ( array() === $selections ) {
-			return new \WP_Error( 'cbc_sync_cats', __( 'Nema odabranih kategorija s Woo mapiranjem.', 'connect-by-code' ) );
+			// Catalog with every category unchecked is a prune-only job: empty feed,
+			// then Product_Writer::prune applies removed_category_action.
+			if ( 'catalog' !== $type ) {
+				return new \WP_Error( 'cbc_sync_cats', __( 'Nema odabranih kategorija s Woo mapiranjem.', 'connect-by-code' ) );
+			}
+
+			// #region agent log
+			file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-feed.php:prepare', 'message' => 'empty selections prune-only catalog', 'hypothesisId' => 'H-CAT', 'data' => [ 'slug' => $slug, 'id' => $id, 'type' => $type ] ] ) . "\n", FILE_APPEND | LOCK_EX );
+			// #endregion
+
+			$path = self::jsonl_path( $id, $type );
+
+			if ( is_wp_error( $path ) ) {
+				return $path;
+			}
+
+			$handle = fopen( $path, 'wb' );
+
+			if ( ! $handle ) {
+				return new \WP_Error( 'cbc_sync_jsonl', __( 'JSONL datoteka nije stvorena.', 'connect-by-code' ) );
+			}
+
+			fclose( $handle );
+
+			$seen = self::seen_path( $id, $type );
+
+			if ( ! is_wp_error( $seen ) ) {
+				file_put_contents( $seen, '' );
+			}
+
+			return $path;
 		}
 
 		$path = self::jsonl_path( $id, $type );

@@ -205,7 +205,7 @@ abstract class Abstract_Supplier implements Supplier_Interface {
 	}
 
 	/**
-	 * Stable catalog dest; deletes the file first when $fresh.
+	 * Stable catalog dest. Existing files stay on disk until a new download replaces them.
 	 *
 	 * @param array<string, mixed> $credentials
 	 * @return string|\WP_Error
@@ -221,9 +221,7 @@ abstract class Abstract_Supplier implements Supplier_Interface {
 			return $dest;
 		}
 
-		if ( $fresh ) {
-			$this->delete_file( $dest );
-		}
+		unset( $fresh );
 
 		return $dest;
 	}

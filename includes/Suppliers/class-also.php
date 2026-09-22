@@ -12,6 +12,7 @@ use ConnectByCode\Support\Catalog_Progress;
 use ConnectByCode\Support\Catalog_Store;
 use ConnectByCode\Support\Http;
 use ConnectByCode\Support\Sftp_Client;
+use ConnectByCode\Sync\Quotas;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -266,11 +267,14 @@ class Also extends Abstract_Supplier {
 
 		$this->report_progress( $credentials, Catalog_Progress::PHASE_CONNECTING );
 
+		Quotas::mark_attempt( 'also' );
+
+		$part = $dest . '.part';
 		$path = Http::download(
 			$url,
 			array(
 				'timeout'  => 300,
-				'dest'     => $dest,
+				'dest'     => $part,
 				'headers'  => array( 'Accept' => 'application/xml, text/xml, */*' ),
 				'fail_when' => array( 'Login error' ),
 				'progress' => $this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING ),
@@ -278,6 +282,7 @@ class Also extends Abstract_Supplier {
 		);
 
 		if ( is_wp_error( $path ) ) {
+			$this->delete_file( $part );
 			if ( 'cbc_http_status' === $path->get_error_code() ) {
 				$data   = $path->get_error_data();
 				$status = (int) ( is_array( $data ) ? ( $data['status'] ?? 0 ) : 0 );
@@ -318,6 +323,22 @@ class Also extends Abstract_Supplier {
 				'cbc_also_unexpected',
 				__( 'Prijava na ALSO HTTP katalog nije uspjela. Provjeri katalog URL.', 'connect-by-code' )
 			);
+		}
+
+		if ( $path !== $dest ) {
+			if ( is_file( $dest ) ) {
+				wp_delete_file( $dest );
+			}
+
+			if ( ! @rename( $path, $dest ) ) {
+				if ( ! @copy( $path, $dest ) ) {
+					return $path;
+				}
+
+				wp_delete_file( $path );
+			}
+
+			$path = $dest;
 		}
 
 		return $path;

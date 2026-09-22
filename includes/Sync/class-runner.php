@@ -174,6 +174,9 @@ class Runner {
 		$file   = (string) ( $state['file'] ?? '' );
 		$cursor = (int) ( $state['cursor'] ?? 0 );
 		$total  = (int) ( $state['total'] ?? 0 );
+		// #region agent log
+		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:batch', 'message' => 'batch entry', 'hypothesisId' => 'H-CAT', 'data' => [ 'supplier_id' => $supplier_id, 'type' => $type, 'status' => $status, 'total' => $total, 'cursor' => $cursor, 'file_readable' => is_readable( $file ), 'file_size' => ( '' !== $file && is_readable( $file ) ) ? filesize( $file ) : -1 ] ] ) . "\n", FILE_APPEND | LOCK_EX );
+		// #endregion
 		$limit  = 'prices' === $type ? self::BATCH_PRICES : self::BATCH_CATALOG;
 		$stats  = is_array( $state['stats'] ?? null ) ? $state['stats'] : self::empty_stats();
 
@@ -601,7 +604,7 @@ class Runner {
 			return false;
 		}
 
-		$queued = Scheduler::enqueue( $supplier_id, 'prices', true );
+		$queued = Scheduler::enqueue( $supplier_id, 'prices', false );
 
 		return ! is_wp_error( $queued );
 	}
@@ -768,8 +771,18 @@ class Runner {
 			return true;
 		}
 
-		$may = $force || Quotas::may_download( $slug, $type, $meta );
+		// Unchecking every category is a prune-only catalog: no supplier download needed.
+		if ( 'catalog' === $type && array() === Feed::active_selection_ids( $row ) ) {
+			// #region agent log
+			file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:maybe_download', 'message' => 'skip download prune-only', 'hypothesisId' => 'H-CAT', 'data' => [ 'slug' => $slug, 'type' => $type ] ] ) . "\n", FILE_APPEND | LOCK_EX );
+			// #endregion
 
+			return true;
+		}
+
+		// MSAN: if the products file already exists, skip the quota/guard check entirely
+		// and just ensure offer sidecars are up-to-date. The guard must NOT be acquired
+		// here because no HTTP download will happen.
 		if ( 'msan' === $slug ) {
 			$plist = (string) ( $meta['products_file'] ?? '' );
 			$ready = '' !== $plist && is_readable( $plist ) && filesize( $plist ) > 256;
@@ -789,8 +802,33 @@ class Runner {
 			}
 		}
 
+		// #region agent log
+		$_dbg_cache_file = (string) ( $meta['cache_file'] ?? '' );
+		$_dbg_mtime      = ( '' !== $_dbg_cache_file && file_exists( $_dbg_cache_file ) ) ? filemtime( $_dbg_cache_file ) : 0;
+		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:maybe_download', 'message' => 'maybe_download entry', 'hypothesisId' => 'H-A,H-B,H-C', 'data' => [ 'slug' => $slug, 'type' => $type, 'force' => $force, 'cache_file' => $_dbg_cache_file, 'cache_file_exists' => file_exists( $_dbg_cache_file ), 'cache_file_mtime' => $_dbg_mtime, 'age_seconds' => $_dbg_mtime > 0 ? ( time() - $_dbg_mtime ) : -1, 'meta_keys' => array_keys( $meta ) ] ] ) . "\n", FILE_APPEND | LOCK_EX );
+		// #endregion
+
+		$may = Quotas::may_download( $slug, $type, $row, $force );
+
+		// #region agent log
+		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:maybe_download', 'message' => 'after may_download', 'hypothesisId' => 'H-A,H-C,H-E', 'data' => [ 'slug' => $slug, 'type' => $type, 'force' => $force, 'may' => $may, 'guard_transient' => get_transient( 'cbc_dl_guard_' . $slug ) ] ] ) . "\n", FILE_APPEND | LOCK_EX );
+		// #endregion
+
 		if ( ! $may ) {
-			return true;
+			$cache = (string) ( $meta['cache_file'] ?? $meta['products_file'] ?? '' );
+
+			// #region agent log
+			file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:maybe_download', 'message' => 'skip download', 'hypothesisId' => 'H-B', 'data' => [ 'slug' => $slug, 'type' => $type, 'cache_readable' => is_readable( $cache ) ] ] ) . "\n", FILE_APPEND | LOCK_EX );
+			// #endregion
+
+			if ( '' !== $cache && is_readable( $cache ) ) {
+				return true;
+			}
+
+			return new \WP_Error(
+				'cbc_sync_quota',
+				__( 'Katalog još nije na disku, a novi download trenutno nije dozvoljen. Pričekaj sat vremena pa pokreni katalog još jednom.', 'connect-by-code' )
+			);
 		}
 
 		$credentials = $plugin->repository()->credentials( (int) $row['id'] );
@@ -805,6 +843,7 @@ class Runner {
 		}
 
 		$result = $supplier->index_catalog( $credentials, true, $scope );
+		Quotas::release_guard( $slug, $type ); // Always release — success or failure.
 
 		if ( is_wp_error( $result ) ) {
 			$cache = (string) ( $meta['cache_file'] ?? $meta['products_file'] ?? '' );

@@ -63,6 +63,13 @@ class Product_Writer {
 				$product = self::revive( $product );
 			}
 		} else {
+			// Price sync only refreshes existing products — never creates new ones.
+			// A prices feed contains no name or category data; creating here would
+			// produce blank products with no title.
+			if ( 'prices' === $type ) {
+				return array( 'action' => 'skipped', 'product_id' => 0 );
+			}
+
 			if ( ! Wizard_Controller::import_flag( $policy, 'create_new', true ) ) {
 				return array( 'action' => 'skipped', 'product_id' => 0 );
 			}
@@ -224,15 +231,31 @@ class Product_Writer {
 
 		$lookup = array_fill_keys( $seen, true );
 		$active = Feed::active_selection_ids( $row );
+		// #region agent log
+		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-product-writer.php:prune', 'message' => 'prune start', 'hypothesisId' => 'H-CAT', 'data' => [ 'supplier_id' => $supplier_id, 'seen' => count( $seen ), 'active' => array_keys( $active ), 'missing' => $missing, 'removed' => $removed ] ] ) . "\n", FILE_APPEND | LOCK_EX );
+		// #endregion
+
+		$_dbg_prune = array(
+			'empty_cat' => 0,
+			'dropped'   => 0,
+			'scanned'   => 0,
+		);
 
 		self::each_offer_product(
 			$supplier_id,
-			static function ( \WC_Product $product ) use ( $supplier_id, $missing, $removed, $lookup, $active, &$stats ): void {
+			static function ( \WC_Product $product ) use ( $supplier_id, $missing, $removed, $lookup, $active, &$stats, &$_dbg_prune ): void {
 				$offers = Offer_Matcher::offers( $product );
 				$offer  = Offer_Matcher::offer_for( $offers, $supplier_id );
 				$source = (string) ( $offer['source_sku'] ?? $product->get_meta( Offer_Matcher::offer_meta_key( $supplier_id ), true ) );
 				$cat    = (string) ( $offer['source_cat'] ?? '' );
 				$dropped = '' !== $cat && ! isset( $active[ $cat ] );
+				++$_dbg_prune['scanned'];
+				if ( '' === $cat ) {
+					++$_dbg_prune['empty_cat'];
+				}
+				if ( $dropped ) {
+					++$_dbg_prune['dropped'];
+				}
 
 				if ( $dropped ) {
 					if ( 'leave' === $removed ) {
@@ -289,6 +312,10 @@ class Product_Writer {
 				$product->save();
 			}
 		);
+
+		// #region agent log
+		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-product-writer.php:prune', 'message' => 'prune done', 'hypothesisId' => 'H-CAT', 'data' => $stats + [ 'supplier_id' => $supplier_id ] + $_dbg_prune ] ) . "\n", FILE_APPEND | LOCK_EX );
+		// #endregion
 
 		return $stats;
 	}

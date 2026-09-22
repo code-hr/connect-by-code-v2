@@ -310,7 +310,10 @@ class Wizard_Controller {
 
 		$id     = (int) ( $_POST['supplier_id'] ?? 0 );
 		$type   = 'prices' === sanitize_key( (string) ( $_POST['type'] ?? '' ) ) ? 'prices' : 'catalog';
-		$result = Scheduler::enqueue( $id, $type, true );
+		// #region agent log
+		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-wizard-controller.php:ajax_start_sync', 'message' => 'overview/table start sync', 'hypothesisId' => 'H-A', 'data' => [ 'supplier_id' => $id, 'type' => $type, 'force_posted' => ! empty( $_POST['force'] ), 'enqueue_force' => false ] ] ) . "\n", FILE_APPEND | LOCK_EX );
+		// #endregion
+		$result = Scheduler::enqueue( $id, $type, false );
 
 		if ( is_wp_error( $result ) ) {
 			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
