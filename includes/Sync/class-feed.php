@@ -38,16 +38,7 @@ class Feed {
 		}
 
 		if ( array() === $selections ) {
-			// Catalog with every category unchecked is a prune-only job: empty feed,
-			// then Product_Writer::prune applies removed_category_action.
-			if ( 'catalog' !== $type ) {
-				return new \WP_Error( 'cbc_sync_cats', __( 'Nema odabranih kategorija s Woo mapiranjem.', 'connect-by-code' ) );
-			}
-
-			// #region agent log
-			file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-feed.php:prepare', 'message' => 'empty selections prune-only catalog', 'hypothesisId' => 'H-CAT', 'data' => [ 'slug' => $slug, 'id' => $id, 'type' => $type ] ] ) . "\n", FILE_APPEND | LOCK_EX );
-			// #endregion
-
+			// No enabled categories: catalog is prune-only, prices is a no-op empty feed.
 			$path = self::jsonl_path( $id, $type );
 
 			if ( is_wp_error( $path ) ) {
@@ -803,7 +794,7 @@ class Feed {
 	private static function msan_offer_index( array $meta ): array {
 		$out = array();
 
-		foreach ( array( 'price', 'avail', 'ean' ) as $ext ) {
+		foreach ( array( 'price', 'ean' ) as $ext ) {
 			$path = self::msan_sidecar_path( $meta, $ext );
 
 			if ( '' === $path ) {

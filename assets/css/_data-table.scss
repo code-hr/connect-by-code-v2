@@ -358,6 +358,34 @@
             position: relative;
           }
 
+          .cdc-table-actions__hit {
+            position: relative;
+            display: inline-flex;
+
+            &[data-tooltip]:hover::after,
+            &[data-tooltip]:focus-within::after {
+              content: attr(data-tooltip);
+              position: absolute;
+              left: auto;
+              right: 0;
+              top: calc(100% + 8px);
+              z-index: 50;
+              width: max-content;
+              max-width: 240px;
+              padding: 8px 10px;
+              border-radius: 6px;
+              background: $heading;
+              color: #fff;
+              font-size: 12px;
+              font-weight: 400;
+              line-height: 1.4;
+              white-space: normal;
+              text-align: left;
+              pointer-events: none;
+              box-shadow: 0 8px 20px rgba(29, 35, 39, 0.18);
+            }
+          }
+
           .cdc-table-actions__btn {
             position: relative;
             width: 32px;
@@ -376,7 +404,7 @@
               top: calc(100% + 8px);
               z-index: 50;
               width: max-content;
-              max-width: 220px;
+              max-width: 240px;
               padding: 8px 10px;
               border-radius: 6px;
               background: $heading;
@@ -410,6 +438,23 @@
                 border-color: #dcdcde;
                 background: #fff;
                 color: #1d2327;
+              }
+            }
+
+            &:disabled:not(.is-running) {
+              opacity: 0.5;
+              cursor: not-allowed;
+
+              &:hover,
+              &:focus,
+              &:focus-visible {
+                border-color: #dcdcde;
+                background: #fff;
+                color: #1d2327;
+
+                .dashicons {
+                  color: #1d2327;
+                }
               }
             }
 

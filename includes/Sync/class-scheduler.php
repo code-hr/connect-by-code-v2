@@ -62,6 +62,10 @@ class Scheduler {
 			return;
 		}
 
+		if ( Runner::catalog_needs_categories_error( $row, $type ) ) {
+			return;
+		}
+
 		$busy = Runner::sibling_busy_error( $row, $type );
 
 		if ( $busy ) {
@@ -152,6 +156,12 @@ class Scheduler {
 			return $need_catalog;
 		}
 
+		$need_categories = Runner::catalog_needs_categories_error( $row, $type );
+
+		if ( $need_categories ) {
+			return $need_categories;
+		}
+
 		$busy = Runner::sibling_busy_error( $row, $type );
 
 		if ( $busy ) {
@@ -228,7 +238,7 @@ class Scheduler {
 		}
 
 		foreach ( array( 'catalog', 'prices' ) as $type ) {
-			if ( 'prices' === $type && ! Runner::catalog_completed( $row ) ) {
+			if ( 'prices' === $type && ! Runner::prices_ready( $row ) ) {
 				continue;
 			}
 
@@ -267,7 +277,7 @@ class Scheduler {
 		if ( 'catalog' === $type ) {
 			$fresh = Plugin::instance()->repository()->get( $supplier_id ) ?: $row;
 
-			if ( Runner::catalog_completed( $fresh ) && self::next_scheduled( $supplier_id, 'prices' ) < 1 ) {
+			if ( Runner::prices_ready( $fresh ) && self::next_scheduled( $supplier_id, 'prices' ) < 1 ) {
 				self::schedule_type( $supplier_id, 'prices', $settings );
 			}
 		}
@@ -309,6 +319,8 @@ class Scheduler {
 			return;
 		}
 
+		self::reschedule_hourly_prices();
+
 		if ( get_transient( 'cbc_sync_schedules' ) ) {
 			return;
 		}
@@ -329,7 +341,7 @@ class Scheduler {
 			}
 
 			foreach ( array( 'catalog', 'prices' ) as $type ) {
-				if ( 'prices' === $type && ! Runner::catalog_completed( $row ) ) {
+				if ( 'prices' === $type && ! Runner::prices_ready( $row ) ) {
 					continue;
 				}
 
@@ -340,6 +352,44 @@ class Scheduler {
 				self::schedule_type( $id, $type, $settings );
 			}
 		}
+	}
+
+	/**
+	 * One-shot: rebuild recurring jobs so "svaki sat" becomes 70 minutes.
+	 */
+	private static function reschedule_hourly_prices(): void {
+		if ( get_option( 'cbc_sync_interval_70' ) ) {
+			return;
+		}
+
+		foreach ( Plugin::instance()->repository()->all() as $row ) {
+			$id = (int) ( $row['id'] ?? 0 );
+
+			if ( $id < 1 || Wizard_Controller::is_wizard_incomplete( $row ) ) {
+				continue;
+			}
+
+			$settings = Plugin_Settings::supplier_settings( is_array( $row['settings'] ?? null ) ? $row['settings'] : array() );
+
+			if ( ! Wizard_Controller::is_enabled( $settings ) ) {
+				continue;
+			}
+
+			foreach ( array( 'catalog', 'prices' ) as $type ) {
+				if ( 'prices' === $type && ! Runner::prices_ready( $row ) ) {
+					continue;
+				}
+
+				if ( function_exists( 'as_unschedule_all_actions' ) ) {
+					as_unschedule_all_actions( self::HOOK_START, array( $id, $type, false ), self::GROUP );
+				}
+
+				self::schedule_type( $id, $type, $settings );
+			}
+		}
+
+		update_option( 'cbc_sync_interval_70', 1, false );
+		delete_option( 'cbc_sync_quotas' );
 	}
 
 	public static function next_scheduled( int $supplier_id, string $type ): int {
@@ -385,7 +435,7 @@ class Scheduler {
 		$key = Wizard_Controller::sanitize_sync_interval( $key, $type );
 
 		$map = array(
-			'1h'   => HOUR_IN_SECONDS,
+			'1h'   => HOUR_IN_SECONDS + 10 * MINUTE_IN_SECONDS,
 			'2h'   => 2 * HOUR_IN_SECONDS,
 			'4d'   => 6 * HOUR_IN_SECONDS,
 			'1d'   => DAY_IN_SECONDS,

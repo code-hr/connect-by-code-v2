@@ -13,6 +13,7 @@ use ConnectByCode\Plugin;
 use ConnectByCode\Settings\Plugin_Settings;
 use ConnectByCode\Suppliers\Msan;
 use ConnectByCode\Suppliers\Supplier_Repository;
+use ConnectByCode\Support\Trace;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -56,6 +57,12 @@ class Runner {
 			return $need_catalog;
 		}
 
+		$need_categories = self::catalog_needs_categories_error( $row, $type );
+
+		if ( $need_categories ) {
+			return $need_categories;
+		}
+
 		$busy = self::sibling_busy_error( $row, $type );
 
 		if ( $busy ) {
@@ -66,6 +73,7 @@ class Runner {
 			return self::public_state( $row, $type );
 		}
 
+		Trace::begin( $row, $type );
 		self::put_state(
 			$row,
 			$type,
@@ -77,24 +85,32 @@ class Runner {
 				'last_run' => current_time( 'mysql' ),
 				'stats'    => self::empty_stats(),
 				'error'    => '',
+				'source'   => '',
 			)
 		);
+		Trace::write( 'sync.start', array() );
 
-		$downloaded = self::maybe_download( $row, $type, $force_download );
+		$source = self::maybe_download( $row, $type, $force_download );
 
-		if ( is_wp_error( $downloaded ) ) {
-			self::fail( $row, $type, $downloaded->get_error_message() );
+		if ( is_wp_error( $source ) ) {
+			self::fail( $row, $type, $source->get_error_message() );
+			Trace::end();
 
-			return $downloaded;
+			return $source;
 		}
 
 		$row = self::row( $supplier_id );
 
 		if ( ! $row ) {
+			Trace::end();
+
 			return new \WP_Error( 'cbc_sync_missing', __( 'Dobavljač nije pronađen.', 'connect-by-code' ) );
 		}
 
-		self::put_state( $row, $type, array( 'status' => 'preparing' ) );
+		self::log_feed_source( $row, $type, $source );
+		Trace::write( 'download.source', array( 'source' => $source ) );
+		self::put_state( $row, $type, array( 'status' => 'preparing', 'source' => $source ) );
+		Trace::end();
 
 		return self::public_state( self::row( $supplier_id ) ?: $row, $type );
 	}
@@ -126,12 +142,15 @@ class Runner {
 			return self::public_state( $row, $type );
 		}
 
+		Trace::begin( $row, $type );
 		self::put_state( $row, $type, array( 'status' => 'preparing' ) );
+		Trace::write( 'sync.prepare', array( 'status' => $status ) );
 
 		$jsonl = Feed::prepare( $row, $type );
 
 		if ( is_wp_error( $jsonl ) ) {
 			self::fail( $row, $type, $jsonl->get_error_message() );
+			Trace::end();
 
 			return $jsonl;
 		}
@@ -151,6 +170,7 @@ class Runner {
 				'error'  => '',
 			)
 		);
+		Trace::end();
 
 		return self::public_state( self::row( $supplier_id ) ?: $row, $type );
 	}
@@ -174,9 +194,6 @@ class Runner {
 		$file   = (string) ( $state['file'] ?? '' );
 		$cursor = (int) ( $state['cursor'] ?? 0 );
 		$total  = (int) ( $state['total'] ?? 0 );
-		// #region agent log
-		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:batch', 'message' => 'batch entry', 'hypothesisId' => 'H-CAT', 'data' => [ 'supplier_id' => $supplier_id, 'type' => $type, 'status' => $status, 'total' => $total, 'cursor' => $cursor, 'file_readable' => is_readable( $file ), 'file_size' => ( '' !== $file && is_readable( $file ) ) ? filesize( $file ) : -1 ] ] ) . "\n", FILE_APPEND | LOCK_EX );
-		// #endregion
 		$limit  = 'prices' === $type ? self::BATCH_PRICES : self::BATCH_CATALOG;
 		$stats  = is_array( $state['stats'] ?? null ) ? $state['stats'] : self::empty_stats();
 
@@ -189,10 +206,14 @@ class Runner {
 		}
 
 		if ( '' === $file || ! is_readable( $file ) ) {
+			Trace::begin( $row, $type );
 			self::fail( $row, $type, __( 'Pripremljena datoteka nije pronađena.', 'connect-by-code' ) );
+			Trace::end();
 
 			return new \WP_Error( 'cbc_sync_file', __( 'Pripremljena datoteka nije pronađena.', 'connect-by-code' ) );
 		}
+
+		Trace::begin( $row, $type );
 
 		$items = Feed::read_batch( $file, $cursor, $limit );
 
@@ -267,6 +288,15 @@ class Runner {
 		self::put_state( $row, $type, $patch );
 
 		if ( $done ) {
+			Trace::write(
+				'sync.done',
+				array(
+					'source' => (string) ( $state['source'] ?? '' ),
+					'cursor' => $cursor,
+					'total'  => $total,
+					'stats'  => $stats,
+				)
+			);
 			Scheduler::bump_schedule( $supplier_id, $type );
 			Scheduler::release_lock( $supplier_id, $type );
 			self::log_done( $row, $type, $stats );
@@ -276,6 +306,8 @@ class Runner {
 				self::consume_prepared_catalog( $supplier_id );
 			}
 		}
+
+		Trace::end();
 
 		return self::public_state( self::row( $supplier_id ) ?: $row, $type );
 	}
@@ -289,26 +321,40 @@ class Runner {
 		$last    = (string) ( $state['last_run'] ?? '' );
 		$next_ts = Scheduler::next_scheduled( (int) ( $row['id'] ?? 0 ), $type );
 		$next    = $next_ts > 0 ? wp_date( 'Y-m-d H:i:s', $next_ts ) : '';
-
-		return array(
-			'status'         => (string) ( $state['status'] ?? 'idle' ),
-			'cursor'         => (int) ( $state['cursor'] ?? 0 ),
-			'total'          => (int) ( $state['total'] ?? 0 ),
-			'last_run'       => $last,
-			'last_run_label' => self::format_when( $last ),
-			'next_run'       => $next,
-			'stats'          => is_array( $state['stats'] ?? null ) ? $state['stats'] : self::empty_stats(),
-			'error'          => (string) ( $state['error'] ?? '' ),
-			'pct'            => self::display_pct(
-				(string) ( $state['status'] ?? 'idle' ),
+		$badge   = Wizard_Controller::display_status_view( $row );
+		$status  = (string) ( $state['status'] ?? 'idle' );
+		$out     = array(
+			'status'           => $status,
+			'cursor'           => (int) ( $state['cursor'] ?? 0 ),
+			'total'            => (int) ( $state['total'] ?? 0 ),
+			'last_run'         => $last,
+			'last_run_label'   => self::format_when( $last ),
+			'next_run'         => $next,
+			'next_run_label'   => self::format_when( $next ),
+			'row_status'       => (string) $badge['key'],
+			'row_status_class' => (string) $badge['class'],
+			'row_status_label' => (string) $badge['label'],
+			'row_status_error' => (string) ( $row['last_error'] ?? '' ),
+			'stats'            => is_array( $state['stats'] ?? null ) ? $state['stats'] : self::empty_stats(),
+			'error'            => (string) ( $state['error'] ?? '' ),
+			'pct'              => self::display_pct(
+				$status,
 				(int) ( $state['cursor'] ?? 0 ),
 				(int) ( $state['total'] ?? 0 ),
 				(int) ( $state['started_at'] ?? 0 )
 			),
-			'has_as'         => Scheduler::available(),
-			'catalog_done'   => self::catalog_completed( $row ),
-			'started_at'     => (int) ( $state['started_at'] ?? 0 ),
+			'has_as'           => Scheduler::available(),
+			'catalog_done'     => self::catalog_completed( $row ),
+			'product_count'    => self::product_count( $row ),
+			'prices_ready'     => self::prices_ready( $row ),
+			'started_at'       => (int) ( $state['started_at'] ?? 0 ),
 		);
+
+		if ( in_array( $status, array( 'idle', 'error' ), true ) ) {
+			$out['recent_activity'] = Log_Store::card_items( 0, 4 );
+		}
+
+		return $out;
 	}
 
 	/**
@@ -343,6 +389,24 @@ class Runner {
 	}
 
 	/**
+	 * @param array<string, mixed> $row
+	 */
+	public static function product_count( array $row ): int {
+		$id = (int) ( $row['id'] ?? 0 );
+
+		return $id > 0 ? Product_Writer::count_for_supplier( $id ) : 0;
+	}
+
+	/**
+	 * Prices/stock may run only when this supplier already has imported products.
+	 *
+	 * @param array<string, mixed> $row
+	 */
+	public static function prices_ready( array $row ): bool {
+		return self::product_count( $row ) > 0;
+	}
+
+	/**
 	 * First successful catalog must finish before prices may run.
 	 *
 	 * @param array<string, mixed> $row
@@ -354,16 +418,14 @@ class Runner {
 			return true;
 		}
 
-		$id = (int) ( $row['id'] ?? 0 );
-
-		return $id > 0 && Product_Writer::count_for_supplier( $id ) > 0;
+		return self::prices_ready( $row );
 	}
 
 	/**
 	 * @return \WP_Error|null
 	 */
 	public static function prices_need_catalog_error( array $row, string $type ) {
-		if ( 'prices' !== $type || self::catalog_completed( $row ) ) {
+		if ( 'prices' !== $type || self::prices_ready( $row ) ) {
 			return null;
 		}
 
@@ -371,7 +433,31 @@ class Runner {
 	}
 
 	public static function catalog_first_message(): string {
-		return __( 'Prvo sinkronizirajte katalog.', 'connect-by-code' );
+		return __( 'Prvo pokreni sinkronizaciju kataloga. Tek tada se mogu ažurirati cijene i zalihe.', 'connect-by-code' );
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 */
+	public static function selected_category_count( array $row ): int {
+		return (int) ( Wizard_Controller::sync_readiness( $row )['selected'] ?? 0 );
+	}
+
+	/**
+	 * Catalog with zero selections is a no-op unless imported products still need pruning.
+	 *
+	 * @return \WP_Error|null
+	 */
+	public static function catalog_needs_categories_error( array $row, string $type ) {
+		if ( 'catalog' !== $type || self::selected_category_count( $row ) > 0 || self::prices_ready( $row ) ) {
+			return null;
+		}
+
+		return new \WP_Error( 'cbc_sync_no_categories', self::no_categories_message() );
+	}
+
+	public static function no_categories_message(): string {
+		return __( 'Nema odabranih kategorija za uvoz. Odaberite barem jednu kategoriju pa pokrenite katalog.', 'connect-by-code' );
 	}
 
 	/**
@@ -399,21 +485,36 @@ class Runner {
 					continue;
 				}
 
-				$state = self::state( $row, $type );
-				$pub   = self::public_state( $row, $type );
+				$state  = self::state( $row, $type );
+				$pub    = self::public_state( $row, $type );
+				$stats  = is_array( $pub['stats'] ?? null ) ? $pub['stats'] : self::empty_stats();
+				$status = (string) ( $pub['status'] ?? '' );
+				$source = (string) ( $state['source'] ?? '' );
+				$name   = (string) ( $row['name'] ?? '' );
 
 				$jobs[] = array(
 					'id'             => $id,
-					'name'           => (string) ( $row['name'] ?? '' ),
+					'name'           => $name,
 					'type'           => $type,
-					'status'         => (string) ( $pub['status'] ?? '' ),
+					'status'         => $status,
 					'pct'            => (int) ( $pub['pct'] ?? 0 ),
 					'cursor'         => (int) ( $state['cursor'] ?? 0 ),
 					'total'          => (int) ( $state['total'] ?? 0 ),
 					'started_at'     => (int) ( $state['started_at'] ?? 0 ),
-					'stats'          => is_array( $pub['stats'] ?? null ) ? $pub['stats'] : self::empty_stats(),
-					'phase_label'    => self::job_label( $type, (string) ( $pub['status'] ?? '' ), is_array( $pub['stats'] ?? null ) ? $pub['stats'] : self::empty_stats() ),
+					'stats'          => $stats,
+					'source'         => $source,
+					'phase_label'    => self::job_label(
+						$type,
+						$status,
+						$stats,
+						$source,
+						$name,
+						(int) ( $state['cursor'] ?? 0 ),
+						(int) ( $state['total'] ?? 0 )
+					),
 					'catalog_done'   => ! empty( $pub['catalog_done'] ),
+					'product_count'  => (int) ( $pub['product_count'] ?? 0 ),
+					'prices_ready'   => ! empty( $pub['prices_ready'] ),
 					'last_run_label' => (string) ( $pub['last_run_label'] ?? '' ),
 				);
 			}
@@ -504,11 +605,7 @@ class Runner {
 		}
 
 		$label = is_array( $lead )
-			? self::job_label(
-				(string) ( $lead['type'] ?? 'catalog' ),
-				(string) ( $lead['status'] ?? $phase ),
-				is_array( $lead['stats'] ?? null ) ? $lead['stats'] : self::empty_stats()
-			)
+			? (string) ( $lead['phase_label'] ?? '' )
 			: self::job_label( 'catalog', $phase, self::empty_stats() );
 
 		return array(
@@ -528,35 +625,85 @@ class Runner {
 	/**
 	 * @param array<string, mixed> $stats
 	 */
-	private static function job_label( string $type, string $status, array $stats ): string {
-		$type = 'prices' === $type ? 'prices' : 'catalog';
+	private static function job_label( string $type, string $status, array $stats, string $source = '', string $name = '', int $cursor = 0, int $total = 0 ): string {
+		$type   = 'prices' === $type ? 'prices' : 'catalog';
+		$who    = '' !== $name ? $name : __( 'dobavljača', 'connect-by-code' );
+		$kind   = 'prices' === $type ? __( 'cijene i zalihe', 'connect-by-code' ) : __( 'katalog', 'connect-by-code' );
 
 		if ( 'queued' === $status ) {
-			return __( 'Pokrećem sinkronizaciju…', 'connect-by-code' );
+			return sprintf(
+				/* translators: 1: supplier name, 2: catalog or prices */
+				__( 'Čekam red za %1$s — %2$s…', 'connect-by-code' ),
+				$who,
+				$kind
+			);
 		}
 
 		if ( 'downloading' === $status ) {
+			if ( 'cache' === $source ) {
+				return 'prices' === $type
+					? sprintf( __( 'Čitam postojeće cijene i zalihe za %s…', 'connect-by-code' ), $who )
+					: sprintf( __( 'Čitam postojeći katalog za %s…', 'connect-by-code' ), $who );
+			}
+
+			if ( 'fallback' === $source || 'failed' === $source ) {
+				return 'prices' === $type
+					? sprintf( __( 'Novi cjenik nije preuzet. Koristim stari za %s…', 'connect-by-code' ), $who )
+					: sprintf( __( 'Novi katalog nije preuzet. Koristim stari za %s…', 'connect-by-code' ), $who );
+			}
+
+			if ( 'skip' === $source ) {
+				return __( 'Nema odabranih kategorija — preskačem download…', 'connect-by-code' );
+			}
+
+			if ( 'download' === $source ) {
+				return 'prices' === $type
+					? sprintf( __( 'Preuzimam novi cjenik i zalihe od %s…', 'connect-by-code' ), $who )
+					: sprintf( __( 'Preuzimam novi katalog od %s…', 'connect-by-code' ), $who );
+			}
+
 			return 'prices' === $type
-				? __( 'Preuzimam cijene i zalihe od dobavljača', 'connect-by-code' )
-				: __( 'Preuzimam katalog od dobavljača', 'connect-by-code' );
+				? sprintf( __( 'Provjeravam cijene za %s — preuzimam novo samo ako je starije od 1h…', 'connect-by-code' ), $who )
+				: sprintf( __( 'Provjeravam katalog za %s — preuzimam novo samo ako je stariji od 1h…', 'connect-by-code' ), $who );
 		}
 
 		if ( 'preparing' === $status ) {
-			return __( 'Pripremam proizvode za uvoz u trgovinu', 'connect-by-code' );
+			if ( 'skip' === $source ) {
+				return __( 'Nema odabranih kategorija — pripremam čišćenje proizvoda…', 'connect-by-code' );
+			}
+
+			if ( 'cache' === $source ) {
+				return sprintf( __( 'Pripremam proizvode iz postojećeg kataloga (%s)…', 'connect-by-code' ), $who );
+			}
+
+			if ( 'fallback' === $source || 'failed' === $source ) {
+				return sprintf( __( 'Pripremam proizvode iz starog kataloga (%s)…', 'connect-by-code' ), $who );
+			}
+
+			return sprintf( __( 'Pripremam proizvode iz novog kataloga (%s) za uvoz…', 'connect-by-code' ), $who );
 		}
 
 		if ( 'running' !== $status ) {
-			return __( 'Sinkroniziram proizvode…', 'connect-by-code' );
+			return sprintf( __( 'Sinkroniziram %1$s za %2$s…', 'connect-by-code' ), $kind, $who );
 		}
+
+		$progress = $total > 0
+			? sprintf(
+				/* translators: 1: done count, 2: total */
+				__( ' (%1$d / %2$d)', 'connect-by-code' ),
+				$cursor,
+				$total
+			)
+			: '';
 
 		$drafted = (int) ( $stats['drafted'] ?? 0 ) + (int) ( $stats['trashed'] ?? 0 );
 
 		if ( 'prices' === $type ) {
 			if ( $drafted > 0 ) {
-				return __( 'Označavam proizvode kojih više nema na zalihi', 'connect-by-code' );
+				return sprintf( __( '%1$s: označavam proizvode kojih više nema na zalihi%2$s', 'connect-by-code' ), $who, $progress );
 			}
 
-			return __( 'Ažuriram cijene i zalihe u trgovini', 'connect-by-code' );
+			return sprintf( __( '%1$s: ažuriram cijene i zalihe u trgovini%2$s', 'connect-by-code' ), $who, $progress );
 		}
 
 		$created = (int) ( $stats['created'] ?? 0 );
@@ -565,26 +712,26 @@ class Runner {
 		$errors  = (int) ( $stats['errors'] ?? 0 );
 
 		if ( $drafted > 0 && $drafted >= $created && $drafted >= $updated ) {
-			return __( 'Uklanjam proizvode kojih više nema u katalogu', 'connect-by-code' );
+			return sprintf( __( '%1$s: uklanjam proizvode kojih više nema u katalogu%2$s', 'connect-by-code' ), $who, $progress );
 		}
 
 		if ( $created > 0 && $created >= $updated ) {
-			return __( 'Dodajem nove proizvode u trgovinu', 'connect-by-code' );
+			return sprintf( __( '%1$s: dodajem nove proizvode u trgovinu%2$s', 'connect-by-code' ), $who, $progress );
 		}
 
 		if ( $updated > 0 ) {
-			return __( 'Ažuriram postojeće proizvode', 'connect-by-code' );
+			return sprintf( __( '%1$s: ažuriram postojeće proizvode%2$s', 'connect-by-code' ), $who, $progress );
 		}
 
 		if ( $errors > 0 && $created < 1 && $updated < 1 ) {
-			return __( 'Neki proizvodi nisu uspjeli — nastavljam s ostalima', 'connect-by-code' );
+			return sprintf( __( '%1$s: neki proizvodi nisu uspjeli — nastavljam s ostalima%2$s', 'connect-by-code' ), $who, $progress );
 		}
 
 		if ( $skipped > 0 ) {
-			return __( 'Provjeravam proizvode — bez izmjena', 'connect-by-code' );
+			return sprintf( __( '%1$s: provjeravam proizvode — bez izmjena%2$s', 'connect-by-code' ), $who, $progress );
 		}
 
-		return __( 'Upisujem proizvode u trgovinu', 'connect-by-code' );
+		return sprintf( __( '%1$s: upisujem proizvode u trgovinu%2$s', 'connect-by-code' ), $who, $progress );
 	}
 
 	private static function maybe_enqueue_first_prices( int $supplier_id, string $type ): bool {
@@ -594,7 +741,7 @@ class Runner {
 
 		$row = self::row( $supplier_id );
 
-		if ( ! $row || self::is_running( $row, 'prices' ) ) {
+		if ( ! $row || ! self::prices_ready( $row ) || self::is_running( $row, 'prices' ) ) {
 			return false;
 		}
 
@@ -657,6 +804,18 @@ class Runner {
 		if ( ( time() - $hb ) <= $limit ) {
 			return false;
 		}
+
+		Trace::write(
+			'sync.recover_stuck',
+			array(
+				'id'              => (int) ( $row['id'] ?? 0 ),
+				'slug'            => sanitize_key( (string) ( $row['slug'] ?? '' ) ),
+				'type'            => $type,
+				'status'          => $status,
+				'heartbeat_age_s' => time() - $hb,
+				'limit_s'         => $limit,
+			)
+		);
 
 		self::fail( $row, $type, __( 'Sinkronizacija je prekinuta (timeout).', 'connect-by-code' ) );
 
@@ -757,7 +916,12 @@ class Runner {
 	/**
 	 * @param array<string, mixed> $row
 	 */
-	private static function maybe_download( array $row, string $type, bool $force ): \WP_Error|true {
+	/**
+	 * @return string|\WP_Error download|cache|fallback|failed|skip
+	 */
+	private static function maybe_download( array $row, string $type, bool $force ): \WP_Error|string {
+		unset( $force );
+
 		$slug = sanitize_key( (string) ( $row['slug'] ?? '' ) );
 		$meta = is_array( $row['catalog_meta'] ?? null ) ? $row['catalog_meta'] : array();
 		$plugin = Plugin::instance();
@@ -768,61 +932,26 @@ class Runner {
 		}
 
 		if ( self::prepared_files_ready( $slug, $meta ) ) {
-			return true;
+			return 'cache';
 		}
 
-		// Unchecking every category is a prune-only catalog: no supplier download needed.
-		if ( 'catalog' === $type && array() === Feed::active_selection_ids( $row ) ) {
-			// #region agent log
-			file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:maybe_download', 'message' => 'skip download prune-only', 'hypothesisId' => 'H-CAT', 'data' => [ 'slug' => $slug, 'type' => $type ] ] ) . "\n", FILE_APPEND | LOCK_EX );
-			// #endregion
-
-			return true;
+		// No enabled categories: catalog prune-only / prices no-op — no supplier download.
+		if ( array() === Feed::active_selection_ids( $row ) ) {
+			return 'skip';
 		}
 
-		// MSAN: if the products file already exists, skip the quota/guard check entirely
-		// and just ensure offer sidecars are up-to-date. The guard must NOT be acquired
-		// here because no HTTP download will happen.
-		if ( 'msan' === $slug ) {
-			$plist = (string) ( $meta['products_file'] ?? '' );
-			$ready = '' !== $plist && is_readable( $plist ) && filesize( $plist ) > 256;
-
-			if ( $ready ) {
-				$credentials = $plugin->repository()->credentials( (int) ( $row['id'] ?? 0 ) );
-
-				if ( $supplier instanceof Msan && is_array( $credentials ) ) {
-					$sidecars = $supplier->ensure_offer_sidecars( $credentials );
-
-					if ( is_wp_error( $sidecars ) ) {
-						return $sidecars;
-					}
-				}
-
-				return true;
-			}
+		// MSAN prices use GetProductsPriceList, never GetProductsList, when the plist exists.
+		if ( 'msan' === $slug && 'prices' === $type && $supplier instanceof Msan ) {
+			return self::maybe_download_msan_prices( $row, $meta, $supplier );
 		}
 
-		// #region agent log
-		$_dbg_cache_file = (string) ( $meta['cache_file'] ?? '' );
-		$_dbg_mtime      = ( '' !== $_dbg_cache_file && file_exists( $_dbg_cache_file ) ) ? filemtime( $_dbg_cache_file ) : 0;
-		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:maybe_download', 'message' => 'maybe_download entry', 'hypothesisId' => 'H-A,H-B,H-C', 'data' => [ 'slug' => $slug, 'type' => $type, 'force' => $force, 'cache_file' => $_dbg_cache_file, 'cache_file_exists' => file_exists( $_dbg_cache_file ), 'cache_file_mtime' => $_dbg_mtime, 'age_seconds' => $_dbg_mtime > 0 ? ( time() - $_dbg_mtime ) : -1, 'meta_keys' => array_keys( $meta ) ] ] ) . "\n", FILE_APPEND | LOCK_EX );
-		// #endregion
-
-		$may = Quotas::may_download( $slug, $type, $row, $force );
-
-		// #region agent log
-		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:maybe_download', 'message' => 'after may_download', 'hypothesisId' => 'H-A,H-C,H-E', 'data' => [ 'slug' => $slug, 'type' => $type, 'force' => $force, 'may' => $may, 'guard_transient' => get_transient( 'cbc_dl_guard_' . $slug ) ] ] ) . "\n", FILE_APPEND | LOCK_EX );
-		// #endregion
+		$may = Quotas::may_download( $slug, $type, $row );
 
 		if ( ! $may ) {
-			$cache = (string) ( $meta['cache_file'] ?? $meta['products_file'] ?? '' );
+			$cache = self::readable_cache_path( $slug, $type, $meta );
 
-			// #region agent log
-			file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-runner.php:maybe_download', 'message' => 'skip download', 'hypothesisId' => 'H-B', 'data' => [ 'slug' => $slug, 'type' => $type, 'cache_readable' => is_readable( $cache ) ] ] ) . "\n", FILE_APPEND | LOCK_EX );
-			// #endregion
-
-			if ( '' !== $cache && is_readable( $cache ) ) {
-				return true;
+			if ( '' !== $cache ) {
+				return Quotas::file_fresh( $cache, HOUR_IN_SECONDS ) ? 'cache' : 'fallback';
 			}
 
 			return new \WP_Error(
@@ -842,26 +971,239 @@ class Runner {
 			$scope = 'fields';
 		}
 
+		Quotas::mark_attempt( Quotas::endpoint_key( $slug, $type ) );
 		$result = $supplier->index_catalog( $credentials, true, $scope );
-		Quotas::release_guard( $slug, $type ); // Always release — success or failure.
+		Quotas::release_guard( $slug, $type );
 
 		if ( is_wp_error( $result ) ) {
-			$cache = (string) ( $meta['cache_file'] ?? $meta['products_file'] ?? '' );
+			$cache = self::readable_cache_path( $slug, $type, $meta );
 
-			if ( '' !== $cache && is_readable( $cache ) ) {
-				return true;
+			if ( '' !== $cache ) {
+				return 'failed';
 			}
 
 			return $result;
 		}
 
-		Quotas::mark_download( $slug, $type );
-
 		$merged = self::merge_download_meta( $meta, is_array( $result ) ? $result : array(), $scope );
 
 		self::save_meta( $row, $merged );
 
-		return true;
+		return 'download';
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $meta
+	 * @return string|\WP_Error download|cache|fallback
+	 */
+	private static function maybe_download_msan_prices( array $row, array $meta, Msan $supplier ): \WP_Error|string {
+		$plist = (string) ( $meta['products_file'] ?? '' );
+		$ready = '' !== $plist && is_readable( $plist ) && filesize( $plist ) > 256;
+
+		if ( ! $ready ) {
+			$need = self::prices_need_catalog_error( $row, 'prices' );
+
+			return $need instanceof \WP_Error
+				? $need
+				: new \WP_Error( 'cbc_sync_catalog', self::catalog_first_message() );
+		}
+
+		$may = Quotas::may_download( 'msan', 'prices', $row );
+
+		if ( ! $may ) {
+			$price = Quotas::endpoint_path( 'msan', 'prices', $meta );
+
+			return Quotas::file_fresh( $price, HOUR_IN_SECONDS ) ? 'cache' : 'fallback';
+		}
+
+		$credentials = Plugin::instance()->repository()->credentials( (int) ( $row['id'] ?? 0 ) );
+
+		if ( ! is_array( $credentials ) ) {
+			Quotas::release_guard( 'msan', 'prices' );
+
+			return new \WP_Error( 'cbc_sync_creds', __( 'Podaci za prijavu nisu spremljeni.', 'connect-by-code' ) );
+		}
+
+		Quotas::mark_attempt( Quotas::endpoint_key( 'msan', 'prices' ) );
+		$result = $supplier->refresh_price_list( $credentials );
+		Quotas::release_guard( 'msan', 'prices' );
+
+		if ( is_wp_error( $result ) ) {
+			$price = Quotas::endpoint_path( 'msan', 'prices', $meta );
+
+			if ( '' !== $price && is_readable( $price ) ) {
+				return 'failed';
+			}
+
+			return $result;
+		}
+
+		return 'download';
+	}
+
+	/**
+	 * @param array<string, mixed> $meta
+	 */
+	private static function readable_cache_path( string $slug, string $type, array $meta ): string {
+		$cache = Quotas::endpoint_path( $slug, $type, $meta );
+
+		if ( '' === $cache ) {
+			$cache = (string) ( $meta['cache_file'] ?? $meta['products_file'] ?? '' );
+		}
+
+		return ( '' !== $cache && is_readable( $cache ) ) ? $cache : '';
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 */
+	private static function log_feed_source( array $row, string $type, string $source ): void {
+		$event = 'download' === $source ? 'catalog.download' : 'catalog.reuse';
+
+		Log_Store::write(
+			array(
+				'supplier_id'   => (int) ( $row['id'] ?? 0 ),
+				'supplier_slug' => (string) ( $row['slug'] ?? '' ),
+				'supplier_name' => (string) ( $row['name'] ?? '' ),
+				'event'         => $event,
+				'message'       => self::feed_source_message( $row, $type, $source ),
+				'context'       => array(
+					'type'   => $type,
+					'source' => $source,
+				),
+			)
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 */
+	private static function feed_source_message( array $row, string $type, string $source ): string {
+		$prices = 'prices' === $type;
+		$age    = self::feed_age_label( $row, $type );
+
+		if ( 'download' === $source ) {
+			return $prices
+				? __( 'Preuzet je novi cjenik i zalihe. Uvoz ide iz svježe datoteke.', 'connect-by-code' )
+				: __( 'Preuzet je novi katalog. Uvoz ide iz svježe datoteke.', 'connect-by-code' );
+		}
+
+		if ( 'skip' === $source ) {
+			return $prices
+				? __( 'Cijene nisu preuzete — nijedna kategorija nije odabrana.', 'connect-by-code' )
+				: __( 'Katalog nije preuzet — nijedna kategorija nije odabrana. Radi se samo čišćenje proizvoda.', 'connect-by-code' );
+		}
+
+		if ( 'failed' === $source ) {
+			$who = (string) ( $row['name'] ?? '' );
+			$who = '' !== $who ? $who : __( 'Dobavljač', 'connect-by-code' );
+
+			if ( $prices ) {
+				return '' !== $age
+					? sprintf(
+						/* translators: 1: supplier name, 2: relative age */
+						__( '%1$s nije vratio cjenik. Uvoz ide iz stare datoteke (%2$s).', 'connect-by-code' ),
+						$who,
+						$age
+					)
+					: sprintf(
+						/* translators: %s: supplier name */
+						__( '%s nije vratio cjenik. Uvoz ide iz stare datoteke.', 'connect-by-code' ),
+						$who
+					);
+			}
+
+			return '' !== $age
+				? sprintf(
+					/* translators: 1: supplier name, 2: relative age */
+					__( '%1$s nije vratio katalog. Uvoz ide iz starog XML-a (%2$s).', 'connect-by-code' ),
+					$who,
+					$age
+				)
+				: sprintf(
+					/* translators: %s: supplier name */
+					__( '%s nije vratio katalog. Uvoz ide iz starog XML-a.', 'connect-by-code' ),
+					$who
+				);
+		}
+
+		if ( 'fallback' === $source ) {
+			if ( $prices ) {
+				return '' !== $age
+					? sprintf(
+						/* translators: %s: relative age, e.g. "prije 2 h" */
+						__( 'Novi cjenik nije preuzet (limit 1h). Uvoz ide iz starih cijena i zaliha (%s).', 'connect-by-code' ),
+						$age
+					)
+					: __( 'Novi cjenik nije preuzet (limit 1h). Uvoz ide iz starih cijena i zaliha.', 'connect-by-code' );
+			}
+
+			return '' !== $age
+				? sprintf(
+					/* translators: %s: relative age */
+					__( 'Novi katalog nije preuzet (limit 1h). Uvoz ide iz starog kataloga (%s).', 'connect-by-code' ),
+					$age
+				)
+				: __( 'Novi katalog nije preuzet (limit 1h). Uvoz ide iz starog kataloga.', 'connect-by-code' );
+		}
+
+		if ( $prices ) {
+			return '' !== $age
+				? sprintf(
+					/* translators: %s: relative age */
+					__( 'Korištene su postojeće cijene i zalihe (%s). Nije bilo novog downloada.', 'connect-by-code' ),
+					$age
+				)
+				: __( 'Korištene su postojeće cijene i zalihe. Nije bilo novog downloada.', 'connect-by-code' );
+		}
+
+		return '' !== $age
+			? sprintf(
+				/* translators: %s: relative age */
+				__( 'Korišten je postojeći katalog (%s). Nije bilo novog downloada.', 'connect-by-code' ),
+				$age
+			)
+			: __( 'Korišten je postojeći katalog. Nije bilo novog downloada.', 'connect-by-code' );
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 */
+	private static function feed_age_label( array $row, string $type ): string {
+		$slug = sanitize_key( (string) ( $row['slug'] ?? '' ) );
+		$meta = is_array( $row['catalog_meta'] ?? null ) ? $row['catalog_meta'] : array();
+		$path = self::readable_cache_path( $slug, $type, $meta );
+
+		if ( '' === $path ) {
+			return '';
+		}
+
+		$mtime = filemtime( $path );
+
+		if ( false === $mtime ) {
+			return '';
+		}
+
+		$sec = max( 0, time() - (int) $mtime );
+
+		if ( $sec < 90 ) {
+			return __( 'preuzet prije manje od minute', 'connect-by-code' );
+		}
+
+		if ( $sec < HOUR_IN_SECONDS ) {
+			return sprintf(
+				/* translators: %d: minutes */
+				__( 'preuzet prije %d min', 'connect-by-code' ),
+				(int) max( 1, (int) round( $sec / MINUTE_IN_SECONDS ) )
+			);
+		}
+
+		return sprintf(
+			/* translators: %d: hours */
+			__( 'preuzet prije %d h', 'connect-by-code' ),
+			(int) max( 1, (int) round( $sec / HOUR_IN_SECONDS ) )
+		);
 	}
 
 	/**
@@ -1003,6 +1345,22 @@ class Runner {
 	 * @param array<string, mixed> $row
 	 */
 	private static function fail( array $row, string $type, string $message ): void {
+		$prev = self::state( $row, $type );
+
+		Trace::write(
+			'sync.fail',
+			array(
+				'id'      => (int) ( $row['id'] ?? 0 ),
+				'slug'    => sanitize_key( (string) ( $row['slug'] ?? '' ) ),
+				'type'    => $type,
+				'message' => $message,
+				'status'  => (string) ( $prev['status'] ?? '' ),
+				'cursor'  => (int) ( $prev['cursor'] ?? 0 ),
+				'total'   => (int) ( $prev['total'] ?? 0 ),
+				'source'  => (string) ( $prev['source'] ?? '' ),
+			)
+		);
+
 		self::put_state(
 			$row,
 			$type,
@@ -1043,6 +1401,17 @@ class Runner {
 		$label   = 'prices' === $type
 			? __( 'Cijene i zalihe', 'connect-by-code' )
 			: __( 'Katalog', 'connect-by-code' );
+		$source  = (string) ( self::state( $row, $type )['source'] ?? '' );
+		$suffix  = self::source_import_suffix( $source );
+		$summary = sprintf(
+			/* translators: 1: job label, 2: created, 3: updated, 4: skipped, 5: errors */
+			__( '%1$s: kreirano %2$d, ažurirano %3$d, preskočeno %4$d, grešaka %5$d.', 'connect-by-code' ),
+			$label,
+			$created,
+			$updated,
+			$skipped,
+			$errors
+		);
 
 		Log_Store::write(
 			array(
@@ -1051,18 +1420,37 @@ class Runner {
 				'supplier_name' => (string) ( $row['name'] ?? '' ),
 				'event'         => $errors > 0 ? 'import.error' : 'import.ok',
 				'level'         => $errors > 0 ? Log_Store::LEVEL_ERROR : Log_Store::LEVEL_INFO,
-				'message'       => sprintf(
-					/* translators: 1: job label, 2: created, 3: updated, 4: skipped, 5: errors */
-					__( '%1$s: kreirano %2$d, ažurirano %3$d, preskočeno %4$d, grešaka %5$d.', 'connect-by-code' ),
-					$label,
-					$created,
-					$updated,
-					$skipped,
-					$errors
+				'message'       => '' !== $suffix ? $summary . ' ' . $suffix : $summary,
+				'context'       => $stats + array(
+					'type'   => $type,
+					'source' => $source,
 				),
-				'context'       => $stats + array( 'type' => $type ),
 			)
 		);
+	}
+
+	private static function source_import_suffix( string $source ): string {
+		if ( 'download' === $source ) {
+			return __( 'Novo preuzimanje.', 'connect-by-code' );
+		}
+
+		if ( 'fallback' === $source ) {
+			return __( 'Stara datoteka (download preskočen).', 'connect-by-code' );
+		}
+
+		if ( 'failed' === $source ) {
+			return __( 'Stara datoteka (download nije uspio).', 'connect-by-code' );
+		}
+
+		if ( 'skip' === $source ) {
+			return __( 'Bez downloada.', 'connect-by-code' );
+		}
+
+		if ( 'cache' === $source ) {
+			return __( 'Postojeća datoteka.', 'connect-by-code' );
+		}
+
+		return '';
 	}
 
 	private static function pct( int $cursor, int $total ): int {

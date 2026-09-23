@@ -494,8 +494,8 @@
 
 					const data = result.data;
 
-					if ( data.phase && busyStatus ) {
-						busyStatus.textContent = phaseLabel( data.phase );
+					if ( busyStatus && ( data.message || data.phase ) ) {
+						busyStatus.textContent = data.message || phaseLabel( data.phase );
 					}
 
 					const bytes = parseInt( data.bytes, 10 ) || 0;

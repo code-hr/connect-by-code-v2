@@ -177,11 +177,15 @@ class Microline_Client {
 
 		$decoded = html_entity_decode( $inner, ENT_QUOTES | ENT_XML1, 'UTF-8' );
 
-		if ( false === file_put_contents( $dest, $decoded ) ) {
+		$part = $dest . '.part';
+
+		if ( false === file_put_contents( $part, $decoded ) ) {
 			return new \WP_Error( 'cbc_microline_result', __( 'Lista artikala nije spremljena.', 'connect-by-code' ) );
 		}
 
-		return $dest;
+		$published = Http::publish( $part, $dest );
+
+		return is_wp_error( $published ) ? $published : $dest;
 	}
 
 	/**

@@ -16,6 +16,7 @@ use ConnectByCode\Support\Catalog_Store;
 use ConnectByCode\Support\Http;
 use ConnectByCode\Suppliers\Supplier_Registry;
 use ConnectByCode\Suppliers\Supplier_Repository;
+use ConnectByCode\Sync\Quotas;
 use ConnectByCode\Sync\Runner;
 use ConnectByCode\Sync\Scheduler;
 
@@ -145,28 +146,23 @@ class Wizard_Controller {
 		}
 
 		$index    = null;
-		$download = true;
-
-		if ( ! $is_connection ) {
-			$download = null === $this->fresh_catalog_mtime( $slug, $prepared, 'all' );
-
-			if ( ! $download ) {
-				Catalog_Store::forget_index( $slug, $prepared );
-			}
-		}
+		$download = false;
 
 		if ( ! $is_connection || $creds_changed ) {
 			if ( '' !== $token ) {
 				Catalog_Progress::set( $token, array( 'phase' => Catalog_Progress::PHASE_INDEXING ) );
 			}
 
-			$index = $supplier->index_catalog( $prepared, $download, 'all' );
+			$prepared_index = $this->index_with_quota( $supplier, $slug, $prepared, $existing, 'all' );
 
-			if ( is_wp_error( $index ) ) {
+			if ( is_wp_error( $prepared_index['index'] ) ) {
 				$this->fail_progress( $token );
-				$this->log_event( $log_row, 'catalog.error', $index->get_error_message(), 'error', array( 'scope' => 'all' ) );
-				wp_send_json_error( array( 'message' => $index->get_error_message() ) );
+				$this->log_event( $log_row, 'catalog.error', $prepared_index['index']->get_error_message(), 'error', array( 'scope' => 'all' ) );
+				wp_send_json_error( array( 'message' => $prepared_index['index']->get_error_message() ) );
 			}
+
+			$index    = $prepared_index['index'];
+			$download = $prepared_index['downloaded'];
 		}
 
 		unset( $prepared['_progress'] );
@@ -226,15 +222,22 @@ class Wizard_Controller {
 		if ( is_array( $index ) ) {
 			$this->log_event(
 				$saved_row,
-				'catalog.ok',
-				sprintf(
-					/* translators: %s: supplier name */
-					__( 'Katalog osvježen (%s)', 'connect-by-code' ),
-					$supplier->label()
-				),
+				$download ? 'catalog.download' : 'catalog.reuse',
+				$download
+					? sprintf(
+						/* translators: %s: supplier name */
+						__( 'Pripremljen je novi katalog (%s).', 'connect-by-code' ),
+						$supplier->label()
+					)
+					: sprintf(
+						/* translators: %s: supplier name */
+						__( 'Priprema koristi postojeći katalog (%s). Nije stariji od 1h.', 'connect-by-code' ),
+						$supplier->label()
+					),
 				'info',
 				array(
 					'scope'      => 'all',
+					'source'     => $download ? 'download' : 'cache',
 					'categories' => count( (array) ( $index['categories'] ?? array() ) ),
 					'fields'     => count( (array) ( $index['sample_fields'] ?? array() ) ),
 				)
@@ -310,9 +313,6 @@ class Wizard_Controller {
 
 		$id     = (int) ( $_POST['supplier_id'] ?? 0 );
 		$type   = 'prices' === sanitize_key( (string) ( $_POST['type'] ?? '' ) ) ? 'prices' : 'catalog';
-		// #region agent log
-		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-wizard-controller.php:ajax_start_sync', 'message' => 'overview/table start sync', 'hypothesisId' => 'H-A', 'data' => [ 'supplier_id' => $id, 'type' => $type, 'force_posted' => ! empty( $_POST['force'] ), 'enqueue_force' => false ] ] ) . "\n", FILE_APPEND | LOCK_EX );
-		// #endregion
 		$result = Scheduler::enqueue( $id, $type, false );
 
 		if ( is_wp_error( $result ) ) {
@@ -463,13 +463,8 @@ class Wizard_Controller {
 			Catalog_Progress::set( $token, array( 'phase' => Catalog_Progress::PHASE_INDEXING ) );
 		}
 
-		$fresh = null === $this->fresh_catalog_mtime( $slug, $prepared, $scope );
-
-		if ( ! $fresh ) {
-			Catalog_Store::forget_index( $slug, $prepared );
-		}
-
-		$index = $supplier->index_catalog( $prepared, $fresh, $scope );
+		$prepared_index = $this->index_with_quota( $supplier, $slug, $prepared, $existing, $scope );
+		$index          = $prepared_index['index'];
 
 		if ( is_wp_error( $index ) ) {
 			$this->fail_progress( $token );
@@ -528,32 +523,39 @@ class Wizard_Controller {
 		}
 
 		if ( 'all' === $scope ) {
-			$message = 'msan' === $slug
-				? __( 'Katalog je osvježen. MSAN dopušta 5 preuzimanja kataloga dnevno.', 'connect-by-code' )
-				: __( 'Katalog je osvježen.', 'connect-by-code' );
+			$message = __( 'Katalog je osvježen.', 'connect-by-code' );
 			$count   = count( (array) ( $catalog_meta['categories'] ?? array() ) );
 		} elseif ( 'categories' === $scope ) {
 			$message = __( 'Kategorije su osvježene.', 'connect-by-code' );
 			$count   = count( (array) ( $catalog_meta['categories'] ?? array() ) );
 		} elseif ( 'msan' === $slug ) {
-			$message = __( 'Uzorak proizvoda je učitan. MSAN dopušta 5 preuzimanja kataloga dnevno.', 'connect-by-code' );
+			$message = __( 'Uzorak proizvoda je učitan.', 'connect-by-code' );
 			$count   = count( (array) ( $catalog_meta['sample_fields'] ?? array() ) );
 		} else {
 			$message = __( 'Polja su osvježena.', 'connect-by-code' );
 			$count   = count( (array) ( $catalog_meta['sample_fields'] ?? array() ) );
 		}
 
+		$downloaded = ! empty( $prepared_index['downloaded'] );
+
 		$this->log_event(
 			$log_row,
-			'catalog.ok',
-			sprintf(
-				/* translators: %s: supplier name */
-				__( 'Katalog osvježen (%s)', 'connect-by-code' ),
-				$supplier->label()
-			),
+			$downloaded ? 'catalog.download' : 'catalog.reuse',
+			$downloaded
+				? sprintf(
+					/* translators: %s: supplier name */
+					__( 'Preuzet je novi katalog (%s).', 'connect-by-code' ),
+					$supplier->label()
+				)
+				: sprintf(
+					/* translators: %s: supplier name */
+					__( 'Korišten je postojeći katalog (%s). Nije stariji od 1h.', 'connect-by-code' ),
+					$supplier->label()
+				),
 			'info',
 			array(
 				'scope'      => $scope,
+				'source'     => $downloaded ? 'download' : 'cache',
 				'categories' => count( (array) ( $catalog_meta['categories'] ?? array() ) ),
 				'fields'     => count( (array) ( $catalog_meta['sample_fields'] ?? array() ) ),
 			)
@@ -1258,6 +1260,33 @@ class Wizard_Controller {
 	}
 
 	/**
+	 * @param array<string, mixed> $row
+	 * @return array{key: string, class: string, label: string}
+	 */
+	public static function display_status_view( array $row ): array {
+		$key  = self::display_status( $row );
+		$badges = array(
+			Supplier_Repository::STATUS_CONNECTED => array(
+				'key'   => Supplier_Repository::STATUS_CONNECTED,
+				'class' => 'is-active',
+				'label' => __( 'Aktivan', 'connect-by-code' ),
+			),
+			Supplier_Repository::STATUS_ERROR     => array(
+				'key'   => Supplier_Repository::STATUS_ERROR,
+				'class' => 'is-error',
+				'label' => __( 'Greška', 'connect-by-code' ),
+			),
+			Supplier_Repository::STATUS_INACTIVE  => array(
+				'key'   => Supplier_Repository::STATUS_INACTIVE,
+				'class' => 'is-inactive',
+				'label' => __( 'Neaktivan', 'connect-by-code' ),
+			),
+		);
+
+		return $badges[ $key ] ?? $badges[ Supplier_Repository::STATUS_INACTIVE ];
+	}
+
+	/**
 	 * Connection health without unpausing a disabled supplier.
 	 *
 	 * @param array<string, mixed> $existing
@@ -1408,7 +1437,7 @@ class Wizard_Controller {
 	}
 
 	/**
-	 * Draft created by Testiraj vezu before the wizard finishes mappings.
+	 * Draft created by Pripremi katalog before the wizard finishes mappings.
 	 *
 	 * @param array<string, mixed> $row
 	 */
@@ -1625,7 +1654,7 @@ class Wizard_Controller {
 		$catalog_meta = $this->wizard_catalog( $slug );
 
 		if ( ! is_array( $catalog_meta ) ) {
-			$this->redirect_back( $slug, __( 'Testirajte vezu prije spremanja.', 'connect-by-code' ) );
+			$this->redirect_back( $slug, __( 'Pripremite katalog prije spremanja.', 'connect-by-code' ) );
 		}
 
 		$catalog_meta['selections']      = $this->collect_category_selections();
@@ -1676,7 +1705,7 @@ class Wizard_Controller {
 		$after = sanitize_key( (string) ( $_POST['cbc_after_save'] ?? 'later' ) );
 
 		if ( 'sync' === $after ) {
-			Scheduler::enqueue( (int) $saved, 'catalog', true );
+			Scheduler::enqueue( (int) $saved, 'catalog', false );
 
 			wp_safe_redirect(
 				add_query_arg(
@@ -1733,7 +1762,7 @@ class Wizard_Controller {
 	}
 
 	/**
-	 * Catalog from Testiraj vezu, kept until the wizard finishes. Not a supplier row.
+	 * Catalog from Pripremi katalog, kept until the wizard finishes. Not a supplier row.
 	 *
 	 * @param array<string, mixed> $index
 	 */
@@ -1832,12 +1861,143 @@ class Wizard_Controller {
 	}
 
 	/**
+	 * Same 1h floor as Runner: reuse disk when fresh or last attempt is inside the hour.
+	 *
+	 * @param array<string, mixed>      $credentials
+	 * @param array<string, mixed>|null $existing
+	 * @return array{index: array<string, mixed>|\WP_Error, downloaded: bool}
+	 */
+	private function index_with_quota( $supplier, string $slug, array $credentials, ?array $existing, string $scope ): array {
+		$scope = in_array( $scope, array( 'categories', 'fields' ), true ) ? $scope : 'all';
+		$row   = $this->quota_row( $existing, $slug );
+		$token = Catalog_Progress::sanitize_token( (string) ( $credentials['_progress'] ?? '' ) );
+
+		if ( '' !== $token ) {
+			Catalog_Progress::set(
+				$token,
+				array(
+					'phase'   => Catalog_Progress::PHASE_CONNECTING,
+					'message' => __( 'Provjeravam postoji li svjež katalog…', 'connect-by-code' ),
+				)
+			);
+		}
+
+		if ( null !== $this->fresh_catalog_mtime( $slug, $credentials, $scope ) ) {
+			if ( '' !== $token ) {
+				Catalog_Progress::set(
+					$token,
+					array(
+						'phase'   => Catalog_Progress::PHASE_REUSING,
+						'message' => __( 'Čitam postojeći katalog s diska. Nije stariji od 1h.', 'connect-by-code' ),
+					)
+				);
+			}
+
+			Catalog_Store::forget_index( $slug, $credentials );
+
+			return array(
+				'index'      => $supplier->index_catalog( $credentials, false, $scope ),
+				'downloaded' => false,
+			);
+		}
+
+		$may = Quotas::may_download( $slug, 'catalog', $row );
+
+		if ( ! $may ) {
+			if ( $this->catalog_on_disk( $slug, $credentials, $scope ) ) {
+				if ( '' !== $token ) {
+					Catalog_Progress::set(
+						$token,
+						array(
+							'phase'   => Catalog_Progress::PHASE_REUSING,
+							'message' => __( 'Novi download nije dozvoljen (limit 1h). Čitam stari katalog s diska.', 'connect-by-code' ),
+						)
+					);
+				}
+
+				Catalog_Store::forget_index( $slug, $credentials );
+
+				return array(
+					'index'      => $supplier->index_catalog( $credentials, false, $scope ),
+					'downloaded' => false,
+				);
+			}
+
+			return array(
+				'index'      => new \WP_Error(
+					'cbc_sync_quota',
+					__( 'Katalog još nije na disku, a novi download trenutno nije dozvoljen. Pričekaj sat vremena pa pokreni pripremu još jednom.', 'connect-by-code' )
+				),
+				'downloaded' => false,
+			);
+		}
+
+		if ( '' !== $token ) {
+			Catalog_Progress::set(
+				$token,
+				array(
+					'phase'   => Catalog_Progress::PHASE_CONNECTING,
+					'message' => __( 'Spajam se na dobavljača i preuzimam novi katalog…', 'connect-by-code' ),
+				)
+			);
+		}
+
+		Quotas::mark_attempt( Quotas::endpoint_key( $slug, 'catalog' ) );
+		$index = $supplier->index_catalog( $credentials, true, $scope );
+		Quotas::release_guard( $slug, 'catalog' );
+
+		return array(
+			'index'      => $index,
+			'downloaded' => ! is_wp_error( $index ),
+		);
+	}
+
+	/**
+	 * @param array<string, mixed>|null $existing
+	 * @return array<string, mixed>
+	 */
+	private function quota_row( ?array $existing, string $slug ): array {
+		$meta = is_array( $existing ) && is_array( $existing['catalog_meta'] ?? null )
+			? $existing['catalog_meta']
+			: array();
+
+		if ( array() === $meta ) {
+			$draft = $this->wizard_catalog( $slug );
+			$meta  = is_array( $draft ) ? $draft : array();
+		}
+
+		return array(
+			'id'           => is_array( $existing ) ? (int) ( $existing['id'] ?? 0 ) : 0,
+			'slug'         => $slug,
+			'name'         => is_array( $existing ) ? (string) ( $existing['name'] ?? '' ) : '',
+			'catalog_meta' => $meta,
+			'settings'     => is_array( $existing ) && is_array( $existing['settings'] ?? null )
+				? $existing['settings']
+				: array(),
+		);
+	}
+
+	/**
 	 * Mtime of a real catalog younger than one hour for these credentials.
 	 * Null means the next prepare or refresh should download again.
 	 *
 	 * @param array<string, mixed> $credentials
 	 */
 	private function fresh_catalog_mtime( string $slug, array $credentials, string $scope ): ?int {
+		return $this->catalog_file_mtime( $slug, $credentials, $scope, true );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 */
+	private function catalog_on_disk( string $slug, array $credentials, string $scope ): bool {
+		return null !== $this->catalog_file_mtime( $slug, $credentials, $scope, false );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 */
+	private function catalog_file_mtime( string $slug, array $credentials, string $scope, bool $fresh_only ): ?int {
 		$scope = in_array( $scope, array( 'categories', 'fields' ), true ) ? $scope : 'all';
 		$file  = function ( string $ext ) use ( $slug, $credentials ): string {
 			$path = Catalog_Store::path( $slug, Catalog_Store::fingerprint( $slug, $credentials ), $ext );
@@ -1846,20 +2006,20 @@ class Wizard_Controller {
 		};
 
 		if ( 'asbis' === $slug ) {
-			return $this->real_catalog_mtime( $file( 'xml' ), array( '<PRICE' ), 256 );
+			return $this->real_catalog_mtime( $file( 'xml' ), array( '<PRICE' ), 256, $fresh_only );
 		}
 
 		if ( 'also' === $slug ) {
-			return $this->real_catalog_mtime( $file( 'xml' ), array( '<viewCustomerDiscount' ), 1024 );
+			return $this->real_catalog_mtime( $file( 'xml' ), array( '<viewCustomerDiscount' ), 1024, $fresh_only );
 		}
 
 		if ( 'microline' === $slug ) {
-			return $this->real_catalog_mtime( $file( 'xml' ), array( '<item', '<ITEM' ), 256 );
+			return $this->real_catalog_mtime( $file( 'xml' ), array( '<item', '<ITEM' ), 256, $fresh_only );
 		}
 
 		if ( 'msan' === $slug ) {
-			$categories = $this->real_catalog_mtime( $file( 'xml' ), array( 'Category', '<Table' ), 64 );
-			$products   = $this->real_catalog_mtime( $file( 'plist' ), array( '<ProductCode>' ), 256 );
+			$categories = $this->real_catalog_mtime( $file( 'xml' ), array( 'Category', '<Table' ), 64, $fresh_only );
+			$products   = $this->real_catalog_mtime( $file( 'plist' ), array( '<ProductCode>' ), 256, $fresh_only );
 
 			if ( 'categories' === $scope ) {
 				return $categories;
@@ -1882,14 +2042,14 @@ class Wizard_Controller {
 	/**
 	 * @param array<int, string> $markers
 	 */
-	private function real_catalog_mtime( string $path, array $markers, int $min_bytes ): ?int {
+	private function real_catalog_mtime( string $path, array $markers, int $min_bytes, bool $fresh_only = true ): ?int {
 		if ( '' === $path || ! is_file( $path ) || filesize( $path ) <= $min_bytes ) {
 			return null;
 		}
 
 		$mtime = filemtime( $path );
 
-		if ( false === $mtime || ( time() - (int) $mtime ) >= HOUR_IN_SECONDS ) {
+		if ( false === $mtime || ( $fresh_only && ( time() - (int) $mtime ) >= HOUR_IN_SECONDS ) ) {
 			return null;
 		}
 

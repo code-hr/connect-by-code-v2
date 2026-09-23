@@ -169,11 +169,11 @@ $cbc_log_entries = Log_Store::recent( $cbc_supplier_id, 5 );
 		</div>
 		<?php endif; ?>
 
-		<?php if ( ! $cbc_paused && ! Runner::catalog_completed( $cbc_supplier_row ) ) : ?>
+		<?php if ( ! $cbc_paused && ! Runner::prices_ready( $cbc_supplier_row ) ) : ?>
 		<div class="cdc-notice cdc-notice--info" role="status">
 			<span class="cdc-notice__icon dashicons dashicons-info"></span>
 			<p>
-				<?php echo esc_html__( 'Prvi uvoz: katalog, zatim cijene i zalihe. Gumb cijena ostaje zaključan dok katalog ne završi.', 'connect-by-code' ); ?>
+				<?php echo esc_html__( 'Cijene i zalihe ostaju zaključane dok nema uvezenih proizvoda. Prvo pokreni sinkronizaciju kataloga.', 'connect-by-code' ); ?>
 				<a href="<?php echo esc_url( $cbc_sync_url ); ?>"><?php echo esc_html__( 'Sinkronizacija', 'connect-by-code' ); ?></a>
 			</p>
 		</div>

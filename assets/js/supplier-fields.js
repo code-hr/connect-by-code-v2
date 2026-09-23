@@ -441,8 +441,8 @@
 
 					const data = result.data;
 
-					if ( data.phase && busyStatus ) {
-						busyStatus.textContent = phaseLabel( data.phase );
+					if ( busyStatus && ( data.message || data.phase ) ) {
+						busyStatus.textContent = data.message || phaseLabel( data.phase );
 					}
 
 					const bytes = parseInt( data.bytes, 10 ) || 0;
@@ -463,7 +463,7 @@
 			return;
 		}
 
-		if ( confirmQuota && ! window.confirm( settings.msanQuota || 'MSAN dopušta 5 preuzimanja kataloga dnevno. Osvježiti uzorak?' ) ) {
+		if ( confirmQuota && ! window.confirm( settings.msanQuota || 'Osvježiti uzorak proizvoda s MSAN-a?' ) ) {
 			return;
 		}
 

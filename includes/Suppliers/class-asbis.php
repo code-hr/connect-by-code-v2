@@ -148,6 +148,9 @@ class Asbis extends Abstract_Supplier {
 		);
 
 		$this->delete_file( $dest );
+		if ( is_string( $path ) ) {
+			$this->delete_file( $path );
+		}
 
 		if ( is_wp_error( $path ) ) {
 			if ( $this->is_auth_http_error( $path ) ) {
@@ -225,7 +228,7 @@ class Asbis extends Abstract_Supplier {
 			);
 		}
 
-		return $path;
+		return Http::publish( $path, $dest );
 	}
 
 	/**
@@ -403,7 +406,7 @@ class Asbis extends Abstract_Supplier {
 				: $path;
 		}
 
-		return $path;
+		return Http::publish( $path, $dest );
 	}
 
 	private function is_content_file( string $path ): bool {

@@ -8,20 +8,14 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Admin\Wizard_Controller;
 use ConnectByCode\Settings\Plugin_Settings;
-use ConnectByCode\Suppliers\Supplier_Repository;
 use ConnectByCode\Sync\Product_Writer;
 use ConnectByCode\Sync\Runner;
 
 defined( 'ABSPATH' ) || exit;
 
 $cbc_rows = $cbc_repository->all();
-
-$cbc_statuses = array(
-	Supplier_Repository::STATUS_CONNECTED => array( 'is-active', 'Aktivan' ),
-	Supplier_Repository::STATUS_ERROR     => array( 'is-error', 'Greška' ),
-	Supplier_Repository::STATUS_INACTIVE  => array( 'is-inactive', 'Neaktivan' ),
-);
 ?>
 <div class="cdc-table">
     <div class="cdc-notice cdc-notice--error" data-cbc-table-notice hidden role="alert">
@@ -91,13 +85,13 @@ $cbc_statuses = array(
 
             <?php
             foreach ( $cbc_rows as $cbc_row ) :
-				if ( \ConnectByCode\Admin\Wizard_Controller::is_wizard_incomplete( $cbc_row ) ) {
+				if ( Wizard_Controller::is_wizard_incomplete( $cbc_row ) ) {
 					continue;
 				}
 
 				$cbc_supplier = $cbc_registry->get( $cbc_row['slug'] );
-				$cbc_row_status = \ConnectByCode\Admin\Wizard_Controller::display_status( $cbc_row );
-				$cbc_status     = $cbc_statuses[ $cbc_row_status ] ?? $cbc_statuses[ Supplier_Repository::STATUS_INACTIVE ];
+				$cbc_status     = Wizard_Controller::display_status_view( $cbc_row );
+				$cbc_row_status = (string) $cbc_status['key'];
 				$cbc_detail_url = admin_url( 'admin.php?page=connect-by-code-supplier&id=' . (int) $cbc_row['id'] );
 				$cbc_prod_count = Product_Writer::count_for_supplier( (int) $cbc_row['id'] );
 				$cbc_cat_state  = Runner::public_state( $cbc_row, 'catalog' );
@@ -136,10 +130,11 @@ $cbc_statuses = array(
                     <?php endif; ?>
                 </td>
                 <td class="cdc-data-table__last-sync" data-cbc-last-sync="catalog"><?php echo esc_html( '' !== $cbc_last ? $cbc_last : '—' ); ?></td>
-                <td class="cdc-data-table__next-sync"><?php echo esc_html( '' !== $cbc_next ? $cbc_next : '—' ); ?></td>
-                <td class="cdc-data-table__status <?php echo esc_attr( $cbc_status[0] ); ?>"
+                <td class="cdc-data-table__next-sync" data-cbc-next-sync><?php echo esc_html( '' !== $cbc_next ? $cbc_next : '—' ); ?></td>
+                <td class="cdc-data-table__status <?php echo esc_attr( (string) $cbc_status['class'] ); ?>"
+                    data-cbc-row-status
                     <?php echo '' !== $cbc_row['last_error'] ? 'title="' . esc_attr( $cbc_row['last_error'] ) . '"' : ''; ?>>
-                    <span><?php echo esc_html( $cbc_status[1] ); ?></span>
+                    <span><?php echo esc_html( (string) $cbc_status['label'] ); ?></span>
                 </td>
                 <td class="cdc-data-table__actions">
                     <?php

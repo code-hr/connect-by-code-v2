@@ -231,31 +231,15 @@ class Product_Writer {
 
 		$lookup = array_fill_keys( $seen, true );
 		$active = Feed::active_selection_ids( $row );
-		// #region agent log
-		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-product-writer.php:prune', 'message' => 'prune start', 'hypothesisId' => 'H-CAT', 'data' => [ 'supplier_id' => $supplier_id, 'seen' => count( $seen ), 'active' => array_keys( $active ), 'missing' => $missing, 'removed' => $removed ] ] ) . "\n", FILE_APPEND | LOCK_EX );
-		// #endregion
-
-		$_dbg_prune = array(
-			'empty_cat' => 0,
-			'dropped'   => 0,
-			'scanned'   => 0,
-		);
 
 		self::each_offer_product(
 			$supplier_id,
-			static function ( \WC_Product $product ) use ( $supplier_id, $missing, $removed, $lookup, $active, &$stats, &$_dbg_prune ): void {
+			static function ( \WC_Product $product ) use ( $supplier_id, $missing, $removed, $lookup, $active, &$stats ): void {
 				$offers = Offer_Matcher::offers( $product );
 				$offer  = Offer_Matcher::offer_for( $offers, $supplier_id );
 				$source = (string) ( $offer['source_sku'] ?? $product->get_meta( Offer_Matcher::offer_meta_key( $supplier_id ), true ) );
 				$cat    = (string) ( $offer['source_cat'] ?? '' );
 				$dropped = '' !== $cat && ! isset( $active[ $cat ] );
-				++$_dbg_prune['scanned'];
-				if ( '' === $cat ) {
-					++$_dbg_prune['empty_cat'];
-				}
-				if ( $dropped ) {
-					++$_dbg_prune['dropped'];
-				}
 
 				if ( $dropped ) {
 					if ( 'leave' === $removed ) {
@@ -312,10 +296,6 @@ class Product_Writer {
 				$product->save();
 			}
 		);
-
-		// #region agent log
-		file_put_contents( '/Users/Robert/Local Sites/b2b-webshop/app/public/wp-content/plugins/connect-by-code/.cursor/debug-b686dd.log', json_encode( [ 'sessionId' => 'b686dd', 'timestamp' => time() * 1000, 'location' => 'class-product-writer.php:prune', 'message' => 'prune done', 'hypothesisId' => 'H-CAT', 'data' => $stats + [ 'supplier_id' => $supplier_id ] + $_dbg_prune ] ) . "\n", FILE_APPEND | LOCK_EX );
-		// #endregion
 
 		return $stats;
 	}
@@ -421,56 +401,41 @@ class Product_Writer {
 	 * @param callable(\WC_Product): void $callback
 	 */
 	private static function each_offer_product( int $supplier_id, callable $callback ): void {
-		$last_id = 0;
-		$where   = static function ( $sql ) use ( &$last_id ) {
-			global $wpdb;
+		global $wpdb;
 
-			if ( $last_id > 0 ) {
-				$sql .= $wpdb->prepare( " AND {$wpdb->posts}.ID > %d", $last_id );
+		$last_id = 0;
+		$key     = Offer_Matcher::offer_meta_key( $supplier_id );
+
+		do {
+			$ids = $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT DISTINCT pm.post_id
+					FROM {$wpdb->postmeta} pm
+					INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+					WHERE pm.meta_key = %s
+					AND p.post_type IN ('product', 'product_variation')
+					AND p.ID > %d
+					ORDER BY p.ID ASC
+					LIMIT 100",
+					$key,
+					$last_id
+				)
+			);
+
+			if ( ! is_array( $ids ) || array() === $ids ) {
+				break;
 			}
 
-			return $sql;
-		};
+			foreach ( $ids as $id ) {
+				$id      = (int) $id;
+				$last_id = max( $last_id, $id );
+				$product = wc_get_product( $id );
 
-		add_filter( 'posts_where', $where );
-
-		try {
-			do {
-				$ids = get_posts(
-					array(
-						'post_type'              => 'product',
-						'post_status'            => 'any',
-						'fields'                 => 'ids',
-						'posts_per_page'         => 100,
-						'paged'                  => 1,
-						'orderby'                => 'ID',
-						'order'                  => 'ASC',
-						'no_found_rows'          => true,
-						'suppress_filters'       => false,
-						'update_post_meta_cache' => false,
-						'update_post_term_cache' => false,
-						'meta_key'               => Offer_Matcher::offer_meta_key( $supplier_id ),
-						'meta_compare'           => 'EXISTS',
-					)
-				);
-
-				if ( ! is_array( $ids ) || array() === $ids ) {
-					break;
+				if ( $product instanceof \WC_Product ) {
+					$callback( $product );
 				}
-
-				foreach ( $ids as $id ) {
-					$id      = (int) $id;
-					$last_id = max( $last_id, $id );
-					$product = wc_get_product( $id );
-
-					if ( $product instanceof \WC_Product ) {
-						$callback( $product );
-					}
-				}
-			} while ( 100 === count( $ids ) );
-		} finally {
-			remove_filter( 'posts_where', $where );
-		}
+			}
+		} while ( 100 === count( $ids ) );
 	}
 
 	/**

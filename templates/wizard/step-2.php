@@ -22,7 +22,7 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
         <div class="cdc-wizard-busy" id="cbc-wizard-busy" hidden>
             <div class="cdc-wizard-busy__card">
                 <span class="cdc-wizard-busy__spinner" aria-hidden="true"></span>
-                <p class="cdc-wizard-busy__status" id="cbc-wizard-busy-status" aria-live="polite">Spajanje…</p>
+                <p class="cdc-wizard-busy__status" id="cbc-wizard-busy-status" aria-live="polite">Provjeravam pristupne podatke…</p>
                 <div class="cdc-wizard-busy__progress">
                     <div class="cdc-overview__bar" aria-hidden="true">
                         <span class="cdc-overview__bar-fill" id="cbc-wizard-busy-fill" style="width:0%"></span>

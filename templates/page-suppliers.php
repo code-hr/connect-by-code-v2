@@ -19,7 +19,7 @@ $cbc_saved         = isset( $_GET['cbc_saved'] ) ? sanitize_key( wp_unslash( $_G
 $cbc_deleted       = isset( $_GET['cbc_deleted'] );
 $cbc_counts        = $cbc_repository->status_counts();
 $cbc_saved_row     = '' !== $cbc_saved ? $cbc_repository->find_by_slug( $cbc_saved ) : null;
-$cbc_need_catalog  = is_array( $cbc_saved_row ) && ! Runner::catalog_completed( $cbc_saved_row );
+$cbc_need_catalog  = is_array( $cbc_saved_row ) && ! Runner::prices_ready( $cbc_saved_row );
 ?>
 <div class="wrap">
     <?php include CBC_PATH . 'templates/partial-header.php'; ?>
@@ -56,7 +56,7 @@ $cbc_need_catalog  = is_array( $cbc_saved_row ) && ! Runner::catalog_completed( 
         <div class="cdc-notice cdc-notice--info" role="status">
             <span class="cdc-notice__icon dashicons dashicons-info"></span>
             <p>
-                <?php echo esc_html__( 'Automatika cijena čeka prvi uvoz kataloga. Pokrenite katalog, zatim cijene i zalihe.', 'connect-by-code' ); ?>
+                <?php echo esc_html__( 'Cijene i zalihe čekaju prvi uvoz proizvoda. Prvo pokreni sinkronizaciju kataloga.', 'connect-by-code' ); ?>
                 <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-sync' ) ); ?>"><?php echo esc_html__( 'Sinkronizacija', 'connect-by-code' ); ?></a>
             </p>
             <button type="button" class="cdc-notice__close" aria-label="Zatvori">

@@ -25,8 +25,15 @@
 			return;
 		}
 
-		button.setAttribute( 'data-tooltip', text );
 		button.setAttribute( 'aria-label', text );
+
+		const wrap = button.closest( '.cdc-table-actions__hit' );
+
+		if ( wrap ) {
+			wrap.setAttribute( 'data-tooltip', text );
+		} else {
+			button.setAttribute( 'data-tooltip', text );
+		}
 	}
 
 	function idleTip( type ) {
@@ -43,29 +50,57 @@
 		return !!button && button.getAttribute( 'data-cbc-need-catalog' ) === '1';
 	}
 
-	function markCatalogReady( id ) {
+	function hideCatalogFirstBanner() {
+		if ( document.querySelector( '[data-cbc-need-catalog="1"]' ) ) {
+			return;
+		}
+
+		const banner = document.getElementById( 'cbc-catalog-first-notice' );
+
+		if ( banner ) {
+			banner.style.display = 'none';
+		}
+	}
+
+	function applyPricesGate( id, payload ) {
 		const prices = buttonFor( id, 'prices' );
 
 		if ( ! prices ) {
 			return;
 		}
 
-		prices.removeAttribute( 'data-cbc-need-catalog' );
+		const ready = !!( payload && ( payload.prices_ready === true || Number( payload.product_count ) > 0 ) );
 
-		if ( prices.getAttribute( 'data-cbc-paused' ) === '1' || prices.getAttribute( 'data-cbc-locked-by' ) ) {
+		if ( ready ) {
+			prices.removeAttribute( 'data-cbc-need-catalog' );
+			hideCatalogFirstBanner();
+
+			if ( prices.getAttribute( 'data-cbc-paused' ) === '1' || prices.getAttribute( 'data-cbc-locked-by' ) ) {
+				return;
+			}
+
+			if ( running[ jobKey( id, 'prices' ) ] || prices.classList.contains( 'is-running' ) ) {
+				return;
+			}
+
+			prices.disabled = false;
+			setTip( prices, idleTip( 'prices' ) );
 			return;
 		}
 
-		prices.disabled = false;
-		setTip( prices, idleTip( 'prices' ) );
+		prices.setAttribute( 'data-cbc-need-catalog', '1' );
 
-		if ( ! document.querySelector( '[data-cbc-need-catalog="1"]' ) ) {
-			const banner = document.getElementById( 'cbc-catalog-first-notice' );
-
-			if ( banner ) {
-				banner.style.display = 'none';
-			}
+		if ( prices.getAttribute( 'data-cbc-paused' ) === '1' ) {
+			return;
 		}
+
+		if ( running[ jobKey( id, 'prices' ) ] || prices.classList.contains( 'is-running' ) ) {
+			return;
+		}
+
+		prices.disabled = true;
+		prices.removeAttribute( 'data-cbc-locked-by' );
+		setTip( prices, catalogFirstTip() );
 	}
 
 	function busyTip( type ) {
@@ -182,9 +217,22 @@
 		unlock( button );
 		unlockSibling( id, type );
 
+		if ( payload && Array.isArray( payload.recent_activity ) ) {
+			paintOverviewActivity( payload.recent_activity );
+		}
+
+		if ( payload && payload.last_run_label ) {
+			paintOverviewLastSync( String( payload.last_run_label ) );
+
+			if ( type === 'catalog' ) {
+				paintOverviewLastCatalog( String( payload.last_run_label ) );
+			}
+		}
+
 		const row = button && button.closest( 'tr' );
 
 		if ( ! row ) {
+			refreshOverviewStatusCards();
 			return;
 		}
 
@@ -194,6 +242,234 @@
 		if ( last && label ) {
 			last.textContent = label;
 		}
+
+		const next = row.querySelector( '[data-cbc-next-sync]' );
+		const nextLabel = payload && payload.next_run_label ? String( payload.next_run_label ) : '';
+
+		if ( next && type === 'catalog' && nextLabel ) {
+			next.textContent = nextLabel;
+		}
+
+		if ( payload && payload.product_count !== undefined ) {
+			const products = row.querySelector( '[data-cbc-products]' );
+			const count = parseInt( payload.product_count, 10 ) || 0;
+
+			if ( products ) {
+				products.textContent = count > 0 ? String( count ) : '—';
+			}
+
+			refreshOverviewProductTotals();
+		}
+
+		if ( payload && payload.row_status_label ) {
+			const status = row.querySelector( '[data-cbc-row-status]' );
+
+			if ( status ) {
+				status.classList.remove( 'is-active', 'is-error', 'is-inactive', 'is-warning' );
+
+				if ( payload.row_status_class ) {
+					status.classList.add( String( payload.row_status_class ) );
+				}
+
+				const badge = status.querySelector( 'span' );
+
+				if ( badge ) {
+					badge.textContent = String( payload.row_status_label );
+				}
+
+				if ( payload.row_status_error ) {
+					status.setAttribute( 'title', String( payload.row_status_error ) );
+				} else {
+					status.removeAttribute( 'title' );
+				}
+			}
+
+			if ( payload.row_status ) {
+				row.setAttribute( 'data-status', String( payload.row_status ) );
+			}
+		}
+
+		refreshOverviewStatusCards();
+	}
+
+	function refreshOverviewProductTotals() {
+		let total = 0;
+
+		document.querySelectorAll( '[data-cbc-products]' ).forEach( function ( cell ) {
+			total += parseInt( cell.textContent, 10 ) || 0;
+		} );
+
+		const label = total > 0 ? String( total ) : '—';
+
+		document.querySelectorAll( '[data-cbc-woo-total], [data-cbc-woo-total-card]' ).forEach( function ( el ) {
+			el.textContent = label;
+			el.classList.toggle( 'is-empty', total < 1 );
+		} );
+	}
+
+	function paintOverviewLastCatalog( label ) {
+		if ( ! label ) {
+			return;
+		}
+
+		document.querySelectorAll( '[data-cbc-last-catalog]' ).forEach( function ( el ) {
+			el.textContent = label;
+			el.classList.remove( 'is-empty' );
+		} );
+	}
+
+	function paintOverviewLastSync( label ) {
+		if ( ! label ) {
+			return;
+		}
+
+		document.querySelectorAll( '[data-cbc-last-sync-any]' ).forEach( function ( el ) {
+			el.textContent = label;
+			el.classList.remove( 'is-empty' );
+		} );
+	}
+
+	function refreshOverviewStatusCards() {
+		const rows = document.querySelectorAll( '.cdc-data-table tbody tr[data-supplier-id]' );
+
+		if ( ! document.querySelector( '[data-cbc-stat-suppliers], [data-cbc-stat-problems]' ) ) {
+			return;
+		}
+
+		let total = 0;
+		let connected = 0;
+		let inactive = 0;
+		let errors = 0;
+
+		rows.forEach( function ( row ) {
+			total += 1;
+			const status = row.getAttribute( 'data-status' ) || '';
+
+			if ( status === 'error' ) {
+				errors += 1;
+			} else if ( status === 'inactive' ) {
+				inactive += 1;
+			} else {
+				connected += 1;
+			}
+		} );
+
+		const suppliersTotal = document.querySelector( '[data-cbc-stat-suppliers-total]' );
+		const suppliersFoot = document.querySelector( '[data-cbc-stat-suppliers-foot]' );
+
+		if ( suppliersTotal ) {
+			suppliersTotal.textContent = String( total );
+		}
+
+		if ( suppliersFoot ) {
+			if ( total < 1 ) {
+				setStatFoot( suppliersFoot, 'muted', 'Još nema povezanih dobavljača' );
+			} else if ( errors > 0 ) {
+				setStatFoot( suppliersFoot, 'error', '', errors );
+			} else {
+				setStatFoot( suppliersFoot, 'ok', 'Svi dobavljači su aktivni' );
+			}
+		}
+
+		const problemsTotal = document.querySelector( '[data-cbc-stat-problems-total]' );
+		const problemsFoot = document.querySelector( '[data-cbc-stat-problems-foot]' );
+
+		if ( problemsTotal ) {
+			problemsTotal.textContent = String( errors );
+		}
+
+		if ( problemsFoot ) {
+			if ( errors > 0 ) {
+				setStatFoot( problemsFoot, 'error', 'Provjeri postavke veze' );
+			} else {
+				setStatFoot( problemsFoot, 'ok', 'Bez problema' );
+			}
+		}
+
+		setFilterCount( 'all', total );
+		setFilterCount( 'connected', connected );
+		setFilterCount( 'inactive', inactive );
+		setFilterCount( 'error', errors );
+	}
+
+	function setFilterCount( filter, count ) {
+		const label = document.querySelector( '[data-filter="' + filter + '"] small' );
+
+		if ( label ) {
+			label.textContent = '(' + count + ')';
+		}
+	}
+
+	function setStatFoot( foot, kind, text, amount ) {
+		const mark = document.createElement( 'span' );
+		const copy = document.createElement( 'span' );
+
+		if ( kind === 'ok' ) {
+			foot.className = 'cdc-stats__foot is-ok';
+			mark.className = 'cdc-stats__mark is-ok dashicons dashicons-yes';
+		} else if ( kind === 'error' ) {
+			foot.className = 'cdc-stats__foot';
+			mark.className = 'cdc-stats__mark is-error dashicons dashicons-warning';
+		} else {
+			foot.className = 'cdc-stats__foot is-muted';
+			mark.className = 'dashicons dashicons-info';
+		}
+
+		if ( typeof amount === 'number' ) {
+			const strong = document.createElement( 'strong' );
+			strong.textContent = String( amount );
+			copy.appendChild( strong );
+			copy.appendChild( document.createTextNode( ' s greškom' ) );
+		} else {
+			copy.textContent = text;
+		}
+
+		foot.replaceChildren( mark, copy );
+	}
+
+	function paintOverviewActivity( items ) {
+		const root = document.querySelector( '[data-cbc-overview-activity]' );
+
+		if ( ! root ) {
+			return;
+		}
+
+		if ( ! items.length ) {
+			const empty = document.createElement( 'p' );
+			empty.className = 'cdc-overview__empty';
+			empty.textContent = root.getAttribute( 'data-cbc-empty' ) || 'Još nema zapisa. Provjere veze pojavit će se ovdje.';
+			root.replaceChildren( empty );
+			return;
+		}
+
+		const list = document.createElement( 'ul' );
+		list.className = 'cdc-overview__logs';
+
+		items.forEach( function ( item ) {
+			const row = document.createElement( 'li' );
+			const icon = document.createElement( 'span' );
+			const label = document.createElement( 'span' );
+			const title = document.createElement( 'span' );
+			const sub = document.createElement( 'span' );
+			const time = document.createElement( 'strong' );
+
+			icon.className = 'cdc-overview__log-icon dashicons ' + ( item && item.is_error ? 'is-error dashicons-warning' : 'is-ok dashicons-yes' );
+			label.className = 'cdc-overview__log-label';
+			title.className = 'cdc-overview__log-title';
+			title.textContent = item && item.title ? String( item.title ) : '';
+			sub.className = 'cdc-overview__log-sub';
+			sub.textContent = item && item.subtitle ? String( item.subtitle ) : '';
+			time.textContent = item && item.time ? String( item.time ) : '';
+
+			label.appendChild( title );
+			label.appendChild( sub );
+			row.appendChild( icon );
+			row.appendChild( label );
+			row.appendChild( time );
+			list.appendChild( row );
+		} );
+
+		root.replaceChildren( list );
 	}
 
 	function post( action, id, type ) {
@@ -594,8 +870,8 @@
 					stats: payload.stats || {}
 				} );
 
-				if ( type === 'catalog' && payload.catalog_done ) {
-					markCatalogReady( id );
+				if ( type === 'catalog' ) {
+					applyPricesGate( id, payload );
 				}
 
 				applyIdle( id, type, payload );
@@ -689,13 +965,7 @@
 			rememberOutcome( id, type, { error: error, stats: ( payload && payload.stats ) || {} } );
 			unlock( buttonFor( id, type ) );
 			unlockSibling( id, type );
-
-			const card = progressCard();
-
-			if ( ! card || card.hidden ) {
-				showError( error );
-			}
-
+			showError( error );
 			return;
 		}
 
@@ -703,8 +973,8 @@
 			rememberOutcome( id, type, { error: payload.error || '', stats: payload.stats || {} } );
 		}
 
-		if ( type === 'catalog' && payload && payload.catalog_done ) {
-			markCatalogReady( id );
+		if ( type === 'catalog' ) {
+			applyPricesGate( id, payload || {} );
 		}
 
 		applyIdle( id, type, payload || {} );
@@ -797,6 +1067,11 @@
 		const blocked = !!button.disabled || !!running[ jobKey( id, type ) ] || !!running[ jobKey( id, siblingType( type ) ) ];
 
 		if ( blocked || ! id ) {
+			return;
+		}
+
+		if ( type === 'catalog' && button.getAttribute( 'data-cbc-no-categories' ) === '1' ) {
+			showError( settings.noCategories || 'Nema odabranih kategorija za uvoz.' );
 			return;
 		}
 

@@ -11,6 +11,7 @@ use ConnectByCode\Catalog\Indexer;
 use ConnectByCode\Support\Catalog_Progress;
 use ConnectByCode\Support\Catalog_Store;
 use ConnectByCode\Support\Http;
+use ConnectByCode\Sync\Quotas;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -391,6 +392,7 @@ class Msan extends Abstract_Supplier {
 
 			if ( Http::file_contains( $path, 'Category' ) || Http::file_contains( $path, '<Table' ) ) {
 				$this->delete_file( $dest );
+				$this->delete_file( $path );
 
 				return true;
 			}
@@ -402,6 +404,7 @@ class Msan extends Abstract_Supplier {
 		}
 
 		$this->delete_file( $dest );
+		$this->delete_file( $dest . '.part' );
 
 		return $last instanceof \WP_Error
 			? $last
@@ -461,7 +464,7 @@ class Msan extends Abstract_Supplier {
 	}
 
 	/**
-	 * One GetProductsList call (5/day). Not part of Testiraj vezu.
+	 * One GetProductsList call when the local plist is missing or older than 1h.
 	 *
 	 * @param array<string, mixed> $credentials
 	 * @return array<string, mixed>|\WP_Error
@@ -469,11 +472,13 @@ class Msan extends Abstract_Supplier {
 	public function fetch_product_sample( array $credentials, bool $force = false ) {
 		$cached = Catalog_Store::recall_index( $this->id(), $credentials );
 		$cached = is_array( $cached ) ? $cached : array();
+		$plist  = $this->products_list_path( $credentials );
+		$fresh  = ! is_wp_error( $plist ) && Quotas::file_fresh( (string) $plist, HOUR_IN_SECONDS );
 
-		if ( ! $force ) {
+		if ( ! $force || $fresh ) {
 			$from_disk = $this->sample_from_cached_list( $credentials );
 
-			if ( is_array( $from_disk ) && $this->has_sidecars( $credentials ) && $this->has_spec( $credentials ) ) {
+			if ( is_array( $from_disk ) && ( $fresh || ( $this->has_sidecars( $credentials ) && $this->has_spec( $credentials ) ) ) ) {
 				$index = $this->with_cached_product_sample( $credentials, $cached );
 				Catalog_Store::remember_index( $this->id(), $credentials, $index );
 
@@ -586,8 +591,10 @@ class Msan extends Abstract_Supplier {
 			}
 
 			if ( Http::file_contains( $path, 'Category' ) || Http::file_contains( $path, '<Table' ) ) {
-				return $path;
+				return Http::publish( $path, $dest );
 			}
+
+			wp_delete_file( $path );
 
 			$last = new \WP_Error(
 				'cbc_msan_unexpected',
@@ -616,10 +623,6 @@ class Msan extends Abstract_Supplier {
 
 		if ( ! $fresh && $this->is_product_map_file( $dest ) ) {
 			return $dest;
-		}
-
-		if ( is_file( $dest ) ) {
-			wp_delete_file( $dest );
 		}
 
 		$last = null;
@@ -653,21 +656,7 @@ class Msan extends Abstract_Supplier {
 				continue;
 			}
 
-			if ( $path !== $dest ) {
-				if ( is_file( $dest ) ) {
-					wp_delete_file( $dest );
-				}
-
-				if ( ! @rename( $path, $dest ) ) {
-					if ( ! @copy( $path, $dest ) ) {
-						return $path;
-					}
-
-					wp_delete_file( $path );
-				}
-			}
-
-			return $dest;
+			return Http::publish( $path, $dest );
 		}
 
 		return $last instanceof \WP_Error
@@ -719,26 +708,12 @@ class Msan extends Abstract_Supplier {
 				wp_delete_file( $path );
 				$last = new \WP_Error(
 					'cbc_msan_products',
-					__( 'MSAN nije vratio katalog proizvoda. Kvota je 5 preuzimanja dnevno.', 'connect-by-code' )
+					__( 'MSAN nije vratio katalog proizvoda.', 'connect-by-code' )
 				);
 				continue;
 			}
 
-			if ( $path !== $dest ) {
-				if ( is_file( $dest ) ) {
-					wp_delete_file( $dest );
-				}
-
-				if ( ! @rename( $path, $dest ) ) {
-					if ( ! @copy( $path, $dest ) ) {
-						return $path;
-					}
-
-					wp_delete_file( $path );
-				}
-			}
-
-			return $dest;
+			return Http::publish( $path, $dest );
 		}
 
 		return $last instanceof \WP_Error
@@ -865,7 +840,7 @@ class Msan extends Abstract_Supplier {
 	 * @param array<string, mixed> $credentials
 	 */
 	private function has_sidecars( array $credentials ): bool {
-		foreach ( array( 'price', 'avail', 'ean' ) as $ext ) {
+		foreach ( array( 'price', 'ean' ) as $ext ) {
 			$path = $this->sidecar_path( $credentials, $ext );
 
 			if ( is_wp_error( $path ) || ! $this->is_full_sidecar( (string) $path ) ) {
@@ -911,6 +886,43 @@ class Msan extends Abstract_Supplier {
 	}
 
 	/**
+	 * Fresh GetProductsPriceList only. Price list already includes ProductAvailability.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error Published sidecar path.
+	 */
+	public function refresh_price_list( array $credentials ) {
+		$expiry = $this->certificate_error( $credentials );
+
+		if ( is_wp_error( $expiry ) ) {
+			return $expiry;
+		}
+
+		$files = $this->write_pem_files( $credentials );
+
+		if ( is_wp_error( $files ) ) {
+			return $files;
+		}
+
+		$result = $this->download_sidecar(
+			$credentials,
+			$this->ssl_curl_options( $files, $credentials ),
+			'GetProductsPriceList.aspx',
+			'price',
+			'',
+			true
+		);
+
+		foreach ( $files as $file ) {
+			if ( '' !== $file && is_file( $file ) ) {
+				wp_delete_file( $file );
+			}
+		}
+
+		return $result;
+	}
+
+	/**
 	 * Download a B2B URL with the supplier client certificate.
 	 *
 	 * @param array<string, mixed> $credentials
@@ -938,7 +950,7 @@ class Msan extends Abstract_Supplier {
 			}
 		}
 
-		return $path;
+		return is_wp_error( $path ) ? $path : Http::publish( $path, $dest );
 	}
 
 	private function is_full_sidecar( string $path ): bool {
@@ -954,7 +966,6 @@ class Msan extends Abstract_Supplier {
 
 		foreach ( array(
 			'price' => 'GetProductsPriceList.aspx',
-			'avail' => 'GetProductsAvailability.aspx',
 			'ean'   => 'GetProductsBarcodes.aspx',
 			'spec'  => 'GetProductsSpecification.aspx',
 		) as $ext => $file ) {
@@ -1052,21 +1063,7 @@ class Msan extends Abstract_Supplier {
 				continue;
 			}
 
-			if ( $path !== $dest ) {
-				if ( is_file( $dest ) ) {
-					wp_delete_file( $dest );
-				}
-
-				if ( ! @rename( $path, $dest ) ) {
-					if ( ! @copy( $path, $dest ) ) {
-						return $path;
-					}
-
-					wp_delete_file( $path );
-				}
-			}
-
-			return $dest;
+			return Http::publish( $path, $dest );
 		}
 
 		return $last instanceof \WP_Error

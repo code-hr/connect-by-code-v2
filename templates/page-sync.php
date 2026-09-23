@@ -51,7 +51,7 @@ $cbc_head_extra    = '<a class="cdc-btn cdc-btn--ghost" href="' . esc_url( $cbc_
 $cbc_need_first = false;
 
 foreach ( $cbc_rows as $cbc_need_row ) {
-	if ( Wizard_Controller::is_enabled( is_array( $cbc_need_row['settings'] ?? null ) ? $cbc_need_row['settings'] : array() ) && ! Runner::catalog_completed( $cbc_need_row ) ) {
+	if ( Wizard_Controller::is_enabled( is_array( $cbc_need_row['settings'] ?? null ) ? $cbc_need_row['settings'] : array() ) && ! Runner::prices_ready( $cbc_need_row ) ) {
 		$cbc_need_first = true;
 		break;
 	}
@@ -85,7 +85,7 @@ $cbc_chevron = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill
 	<?php if ( $cbc_need_first ) : ?>
 	<div class="cdc-notice cdc-notice--info" id="cbc-catalog-first-notice" role="status">
 		<span class="cdc-notice__icon dashicons dashicons-info"></span>
-		<p><?php echo esc_html__( 'Novi dobavljač: prvo katalog, zatim cijene i zalihe. Gumb cijena je zaključan dok katalog ne završi.', 'connect-by-code' ); ?></p>
+		<p><?php echo esc_html__( 'Cijene i zalihe ostaju zaključane dok dobavljač nema uvezenih proizvoda. Prvo pokreni katalog.', 'connect-by-code' ); ?></p>
 		<button type="button" class="cdc-notice__close" aria-label="Zatvori">
 			<span class="dashicons dashicons-no-alt"></span>
 		</button>

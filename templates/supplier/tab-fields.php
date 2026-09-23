@@ -436,8 +436,8 @@ if ( '' === $cbc_feed_problem ) {
                                 data-cbc-msan-sample="1">
                                 Učitaj uzorak proizvoda
                             </button>
-                            <span class="cdc-fields__empty-hint">Kvota je 5 preuzimanja dnevno. Uzorak se sprema i ne
-                                zove se ponovno dok ne osvježiš.</span>
+                            <span class="cdc-fields__empty-hint">Uzorak se sprema lokalno. Novi download ide samo ako je
+                                stariji od jednog sata.</span>
                             <?php else : ?>
                             Nema uzorka polja za mapiranje. Koristite Osvježi polja.
                             <?php endif; ?>

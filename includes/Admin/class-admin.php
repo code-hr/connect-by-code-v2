@@ -170,13 +170,14 @@ class Admin {
 			'requiredWooLabels'     => Wizard_Controller::required_woo_fields(),
 			'genericError'          => __( 'Test veze nije uspio. Pokušajte ponovno.', 'connect-by-code' ),
 			'phases'        => array(
-				'connecting'  => __( 'Spajanje…', 'connect-by-code' ),
-				'downloading' => __( 'Preuzimanje kataloga…', 'connect-by-code' ),
-				'indexing'    => __( 'Priprema za uvoz…', 'connect-by-code' ),
-				'preparing'   => __( 'Priprema proizvoda…', 'connect-by-code' ),
-				'queued'      => __( 'U redu čekanja…', 'connect-by-code' ),
-				'running'     => __( 'Uvoz u WooCommerce…', 'connect-by-code' ),
-				'done'        => __( 'Priprema za uvoz…', 'connect-by-code' ),
+				'connecting'  => __( 'Provjeravam pristupne podatke…', 'connect-by-code' ),
+				'downloading' => __( 'Preuzimam katalog s dobavljača…', 'connect-by-code' ),
+				'reusing'     => __( 'Čitam postojeći katalog s diska…', 'connect-by-code' ),
+				'indexing'    => __( 'Obrađujem katalog — kategorije i polja…', 'connect-by-code' ),
+				'preparing'   => __( 'Pripremam proizvode za uvoz…', 'connect-by-code' ),
+				'queued'      => __( 'Čekam red za sinkronizaciju…', 'connect-by-code' ),
+				'running'     => __( 'Upisujem proizvode u trgovinu…', 'connect-by-code' ),
+				'done'        => __( 'Katalog je spreman.', 'connect-by-code' ),
 			),
 		);
 
@@ -194,7 +195,7 @@ class Admin {
 
 		if ( 'connect-by-code-supplier' === $page && 'fields' === $tab ) {
 			wp_enqueue_script( 'cbc-fields', CBC_URL . 'assets/js/supplier-fields.js', array( 'cbc-admin' ), CBC_VERSION, true );
-			$localize['msanQuota'] = __( 'MSAN dopušta 5 preuzimanja kataloga dnevno. Osvježiti uzorak?', 'connect-by-code' );
+			$localize['msanQuota'] = __( 'Osvježiti uzorak proizvoda s MSAN-a?', 'connect-by-code' );
 			wp_localize_script( 'cbc-fields', 'cbcFields', $localize );
 			return;
 		}
@@ -213,6 +214,7 @@ class Admin {
 			$table_localize['catalogIdle']  = __( 'Sinkroniziraj katalog', 'connect-by-code' );
 			$table_localize['pricesIdle']   = __( 'Sinkroniziraj cijene i zalihe', 'connect-by-code' );
 			$table_localize['pricesNeedCatalog'] = Runner::catalog_first_message();
+			$table_localize['noCategories']     = Runner::no_categories_message();
 			wp_enqueue_script(
 				'cbc-suppliers-table',
 				CBC_URL . 'assets/js/suppliers-table.js',
@@ -256,7 +258,7 @@ class Admin {
 		wp_localize_script( 'cbc-categories', 'cbcCategories', $localize );
 
 		$field_localize             = $localize;
-		$field_localize['msanQuota'] = __( 'MSAN dopušta 5 preuzimanja kataloga dnevno. Osvježiti uzorak?', 'connect-by-code' );
+		$field_localize['msanQuota'] = __( 'Osvježiti uzorak proizvoda s MSAN-a?', 'connect-by-code' );
 		wp_enqueue_script( 'cbc-fields', CBC_URL . 'assets/js/supplier-fields.js', array( 'cbc-admin' ), CBC_VERSION, true );
 		wp_localize_script( 'cbc-fields', 'cbcFields', $field_localize );
 

@@ -82,6 +82,9 @@ class Http {
 
 		if ( '' === $path ) {
 			$path = $dir . '/cbc-dl-' . wp_generate_password( 12, false, false ) . '.tmp';
+		} elseif ( ! str_ends_with( $path, '.part' ) ) {
+			// Never truncate an existing catalog file. Write beside it, caller publishes on success.
+			$path = $path . '.part';
 		}
 
 		$handle = fopen( $path, 'wb' );
@@ -206,6 +209,19 @@ class Http {
 
 		curl_setopt_array( $curl, $options );
 
+		$timeout = max( 5, (int) ( $args['timeout'] ?? self::DEFAULT_TIMEOUT ) );
+		$safe    = Trace::url( $url );
+		$t0      = microtime( true );
+
+		Trace::write(
+			'http.start',
+			array(
+				'url'     => $safe,
+				'timeout' => $timeout,
+				'dest'    => basename( $path ),
+			)
+		);
+
 		$ok    = curl_exec( $curl );
 		$error = curl_error( $curl );
 		$errno = curl_errno( $curl );
@@ -213,12 +229,24 @@ class Http {
 		curl_close( $curl );
 		fclose( $handle );
 
+		$http_ctx = array(
+			'url'        => $safe,
+			'status'     => $status,
+			'bytes'      => $bytes > 0 ? $bytes : (int) ( is_file( $path ) ? filesize( $path ) : 0 ),
+			'elapsed_ms' => (int) round( ( microtime( true ) - $t0 ) * 1000 ),
+			'timeout'    => $timeout,
+			'dest'       => basename( $path ),
+		);
+
 		if ( is_callable( $progress ) && $bytes > 0 ) {
 			$progress( $bytes, $total );
 		}
 
 		if ( false === $ok && ! $abort_found && ! $fail_found ) {
 			wp_delete_file( $path );
+			$http_ctx['errno'] = $errno;
+			$http_ctx['error'] = $error;
+			Trace::write( 'http.fail', $http_ctx );
 
 			return new \WP_Error(
 				'cbc_http_curl',
@@ -233,6 +261,8 @@ class Http {
 
 		if ( $fail_found ) {
 			wp_delete_file( $path );
+			$http_ctx['error'] = 'rejected';
+			Trace::write( 'http.fail', $http_ctx );
 
 			return new \WP_Error(
 				'cbc_http_rejected',
@@ -242,6 +272,8 @@ class Http {
 
 		if ( $status >= 400 ) {
 			wp_delete_file( $path );
+			$http_ctx['error'] = 'http_status';
+			Trace::write( 'http.fail', $http_ctx );
 
 			return new \WP_Error(
 				'cbc_http_status',
@@ -252,11 +284,50 @@ class Http {
 
 		if ( ! is_file( $path ) || filesize( $path ) === 0 ) {
 			wp_delete_file( $path );
+			$http_ctx['error'] = 'empty';
+			Trace::write( 'http.fail', $http_ctx );
 
 			return new \WP_Error( 'cbc_http_empty', __( 'Server je vratio prazan odgovor.', 'connect-by-code' ) );
 		}
 
+		Trace::write( 'http.ok', $http_ctx );
+
 		return $path;
+	}
+
+	/**
+	 * Replace $dest with a completed download. Leaves $dest untouched when $from is unreadable.
+	 *
+	 * @return string|\WP_Error
+	 */
+	public static function publish( string $from, string $dest ) {
+		if ( '' === $from || '' === $dest ) {
+			return new \WP_Error( 'cbc_http_commit', __( 'Preuzeta datoteka nije spremljena.', 'connect-by-code' ) );
+		}
+
+		if ( $from === $dest ) {
+			return $dest;
+		}
+
+		if ( ! is_file( $from ) ) {
+			return new \WP_Error( 'cbc_http_commit', __( 'Preuzeta datoteka nije spremljena.', 'connect-by-code' ) );
+		}
+
+		if ( is_file( $dest ) ) {
+			wp_delete_file( $dest );
+		}
+
+		if ( @rename( $from, $dest ) ) {
+			return $dest;
+		}
+
+		if ( @copy( $from, $dest ) ) {
+			wp_delete_file( $from );
+
+			return $dest;
+		}
+
+		return new \WP_Error( 'cbc_http_commit', __( 'Preuzeta datoteka nije spremljena.', 'connect-by-code' ) );
 	}
 
 	/**

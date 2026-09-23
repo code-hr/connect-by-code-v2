@@ -174,7 +174,9 @@ body[class*=admin_page_connect-by-code] #wpbody-content {
 .cdc-confirm {
   position: fixed;
   inset: 0;
+  width: -moz-fit-content;
   width: fit-content;
+  height: -moz-fit-content;
   height: fit-content;
   max-width: calc(100vw - 32px);
   margin: auto;
@@ -559,7 +561,8 @@ textarea:focus-visible {
   max-width: 140px;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  -o-object-fit: contain;
+     object-fit: contain;
 }
 @media (max-width: 600px) {
   .cdc-head {
@@ -1356,6 +1359,10 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   box-shadow: none !important;
   border-radius: 6px !important;
 }
+.cdc-license .cdc-license__hero .cdc-license__key-field::-moz-placeholder {
+  color: #646970;
+  font-weight: 400;
+}
 .cdc-license .cdc-license__hero .cdc-license__key-field::placeholder {
   color: #646970;
   font-weight: 400;
@@ -1979,7 +1986,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-data-table tbody tr td.cdc-data-table__name img {
   vertical-align: middle;
-  object-fit: contain;
+  -o-object-fit: contain;
+     object-fit: contain;
   margin-right: 15px;
   width: 60px;
   height: 32px;
@@ -2115,6 +2123,32 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   gap: 6px;
   position: relative;
 }
+.cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__hit {
+  position: relative;
+  display: inline-flex;
+}
+.cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__hit[data-tooltip]:hover::after, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__hit[data-tooltip]:focus-within::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: auto;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 50;
+  width: -moz-max-content;
+  width: max-content;
+  max-width: 240px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #333;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: left;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(29, 35, 39, 0.18);
+}
 .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn {
   position: relative;
   width: 32px;
@@ -2131,8 +2165,9 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   right: 0;
   top: calc(100% + 8px);
   z-index: 50;
+  width: -moz-max-content;
   width: max-content;
-  max-width: 220px;
+  max-width: 240px;
   padding: 8px 10px;
   border-radius: 6px;
   background: #333;
@@ -2160,6 +2195,18 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:hover, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:focus, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:focus-visible, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn.is-running:hover, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn.is-running:focus, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn.is-running:focus-visible {
   border-color: #dcdcde;
   background: #fff;
+  color: #1d2327;
+}
+.cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:not(.is-running) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:not(.is-running):hover, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:not(.is-running):focus, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:not(.is-running):focus-visible {
+  border-color: #dcdcde;
+  background: #fff;
+  color: #1d2327;
+}
+.cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:not(.is-running):hover .dashicons, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:not(.is-running):focus .dashicons, .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn:disabled:not(.is-running):focus-visible .dashicons {
   color: #1d2327;
 }
 .cdc-data-table tbody tr td.cdc-data-table__actions .cdc-table-actions__btn.is-running .dashicons {
@@ -2220,7 +2267,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   overflow-y: auto;
 }
 .cdc-data-table.cdc-category-table tbody tr td.cdc-data-table__type select {
-  appearance: none;
+  -moz-appearance: none;
+       appearance: none;
   -webkit-appearance: none;
   width: 100%;
   min-width: 180px;
@@ -2264,6 +2312,11 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-data-table.cdc-category-table tbody tr td.cdc-data-table__mapping input[type=number] {
   -moz-appearance: textfield;
 }
+.cdc-data-table.cdc-category-table tbody tr td.cdc-data-table__mapping input:-moz-placeholder {
+  background: #fafafa;
+  color: #646970;
+  font-weight: 300;
+}
 .cdc-data-table.cdc-category-table tbody tr td.cdc-data-table__mapping input:placeholder-shown {
   background: #fafafa;
   color: #646970;
@@ -2273,6 +2326,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   position: relative;
   display: flex;
   align-items: center;
+  width: -moz-max-content;
   width: max-content;
 }
 .cdc-data-table.cdc-category-table tbody tr td.cdc-data-table__mapping .cdc-form-input-group .cdc-form-input-suffix {
@@ -2387,7 +2441,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-data-table .cdc-data-table__empty img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  -o-object-fit: contain;
+     object-fit: contain;
   max-width: 500px;
 }
 .cdc-data-table .cdc-data-table__empty .cdc-data-table__empty-content {
@@ -2753,7 +2808,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-sync-table__who img {
   width: 28px;
   height: 28px;
-  object-fit: contain;
+  -o-object-fit: contain;
+     object-fit: contain;
   flex-shrink: 0;
 }
 .cdc-sync-table__who a {
@@ -2866,6 +2922,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   left: 0;
   top: calc(100% + 8px);
   z-index: 50;
+  width: -moz-max-content;
   width: max-content;
   max-width: 220px;
   padding: 8px 10px;
@@ -2990,10 +3047,6 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   margin-top: 10px;
   font-size: 13px;
   color: #646970;
-}
-.cdc-sync-progress__meta > span:first-child {
-  color: #333;
-  font-weight: 500;
 }
 
 .cdc-sync-progress__times {
@@ -3276,6 +3329,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   top: calc(100% + 8px);
   transform: none;
   z-index: 50;
+  width: -moz-max-content;
   width: max-content;
   max-width: 240px;
   padding: 8px 10px;
@@ -3711,7 +3765,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   top: 10px;
   right: 10px;
   margin: 0;
-  appearance: none;
+  -moz-appearance: none;
+       appearance: none;
   -webkit-appearance: none;
   width: 18px;
   height: 18px;
@@ -3776,7 +3831,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-supplier-grid .cdc-supplier-card .cdc-supplier-card__logo img {
   max-height: 100%;
   max-width: 100px;
-  object-fit: contain;
+  -o-object-fit: contain;
+     object-fit: contain;
 }
 .cdc-supplier-grid .cdc-supplier-card .cdc-supplier-card__logo .dashicons {
   font-size: 32px;
@@ -3831,7 +3887,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   top: 10px;
   right: 10px;
   margin: 0;
-  appearance: none;
+  -moz-appearance: none;
+       appearance: none;
   -webkit-appearance: none;
   width: 18px;
   height: 18px;
@@ -3971,7 +4028,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   color: #d63638;
 }
 .cdc-wizard-form .cdc-form-select {
-  appearance: none;
+  -moz-appearance: none;
+       appearance: none;
   -webkit-appearance: none;
   padding: 6px 32px 6px 10px;
   border: 1px solid #c8cace;
@@ -4027,6 +4085,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   position: relative;
   display: flex;
   align-items: center;
+  width: -moz-max-content;
   width: max-content;
   gap: 6px;
 }
@@ -4093,7 +4152,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-wizard-connect-head .cdc-wizard-connect-logo {
   max-height: 32px;
   max-width: 120px;
-  object-fit: contain;
+  -o-object-fit: contain;
+     object-fit: contain;
   flex-shrink: 0;
 }
 .cdc-wizard-connect-head .cdc-wizard-connect-logo[hidden] {
@@ -4734,7 +4794,9 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   align-items: flex-start;
   gap: 4px;
   padding: 1px 0;
-  user-select: none;
+  -webkit-user-select: none;
+     -moz-user-select: none;
+          user-select: none;
   white-space: normal;
 }
 .cdc-xml-tree summary::-webkit-details-marker {
@@ -4895,7 +4957,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   flex-direction: column;
   align-items: center;
   gap: 14px;
-  width: min(360px, 100% - 48px);
+  width: min(420px, 100% - 48px);
   padding: 8px 12px;
 }
 .cdc-wizard-busy__spinner {
@@ -4910,8 +4972,10 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   margin: 0;
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.4;
   color: #333;
   text-align: center;
+  max-width: 100%;
 }
 .cdc-wizard-busy__progress {
   display: grid;
@@ -4942,7 +5006,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 
 .cdc-data-table .cdc-form-select {
-  appearance: none;
+  -moz-appearance: none;
+       appearance: none;
   -webkit-appearance: none;
   width: 100%;
   max-width: 240px;
@@ -5018,7 +5083,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-connection__logo {
   max-height: 32px;
   max-width: 120px;
-  object-fit: contain;
+  -o-object-fit: contain;
+     object-fit: contain;
   flex-shrink: 0;
 }
 .cdc-connection__form {
@@ -5207,7 +5273,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   padding-left: calc(var(--cdc-depth, 0) * 16px);
 }
 .cdc-category-table .cdc-tree-toggle {
-  appearance: none;
+  -moz-appearance: none;
+       appearance: none;
   -webkit-appearance: none;
   flex-shrink: 0;
   display: inline-flex;
@@ -5804,7 +5871,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   box-shadow: none;
 }
 .cdc-stock-card__table .cdc-form-select {
-  appearance: none;
+  -moz-appearance: none;
+       appearance: none;
   -webkit-appearance: none;
   padding-right: 32px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
@@ -6302,7 +6370,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-settings-id__brand img {
   width: 40px;
   height: 40px;
-  object-fit: contain;
+  -o-object-fit: contain;
+     object-fit: contain;
   flex-shrink: 0;
 }
 .cdc-settings-id__brand strong {
@@ -6471,7 +6540,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   width: 48px;
   height: 48px;
   margin-right: 0;
-  object-fit: contain;
+  -o-object-fit: contain;
+     object-fit: contain;
   border-radius: 6px;
   background: #f6f7f7;
 }
@@ -6640,6 +6710,4 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-supplier-overview .cdc-overview .cdc-overview__dl dd.is-total {
   font-size: 15px;
-}
-
-/*# sourceMappingURL=admin.css.map */
+}/*# sourceMappingURL=admin.css.map */

@@ -460,8 +460,8 @@
 				.then( function ( result ) {
 					if ( ! result || ! result.success || ! result.data ) return;
 					const data = result.data;
-					if ( data.phase && busyStatus ) {
-						busyStatus.textContent = phaseLabel( data.phase );
+					if ( busyStatus && ( data.message || data.phase ) ) {
+						busyStatus.textContent = data.message || phaseLabel( data.phase );
 					}
 					const bytes = parseInt( data.bytes, 10 ) || 0;
 					const total = parseInt( data.total, 10 ) || 0;

@@ -16,6 +16,7 @@ class Catalog_Progress {
 
 	public const PHASE_CONNECTING  = 'connecting';
 	public const PHASE_DOWNLOADING = 'downloading';
+	public const PHASE_REUSING     = 'reusing';
 	public const PHASE_INDEXING    = 'indexing';
 	public const PHASE_DONE        = 'done';
 
@@ -29,7 +30,12 @@ class Catalog_Progress {
 			return;
 		}
 
-		$current = self::get( $token );
+		$stored = get_transient( self::key( $token ) );
+		$current = is_array( $stored ) ? $stored : array();
+
+		if ( isset( $payload['phase'] ) && ! array_key_exists( 'message', $payload ) ) {
+			$payload['message'] = '';
+		}
 
 		set_transient(
 			self::key( $token ),
@@ -64,12 +70,77 @@ class Catalog_Progress {
 			return $empty;
 		}
 
+		$phase   = sanitize_key( (string) ( $stored['phase'] ?? self::PHASE_CONNECTING ) );
+		$bytes   = max( 0, (int) ( $stored['bytes'] ?? 0 ) );
+		$total   = max( 0, (int) ( $stored['total'] ?? 0 ) );
+		$message = (string) ( $stored['message'] ?? '' );
+
 		return array(
-			'phase'   => sanitize_key( (string) ( $stored['phase'] ?? self::PHASE_CONNECTING ) ),
-			'bytes'   => max( 0, (int) ( $stored['bytes'] ?? 0 ) ),
-			'total'   => max( 0, (int) ( $stored['total'] ?? 0 ) ),
-			'message' => (string) ( $stored['message'] ?? '' ),
+			'phase'   => $phase,
+			'bytes'   => $bytes,
+			'total'   => $total,
+			'message' => self::describe( $phase, $bytes, $total, $message ),
 		);
+	}
+
+	public static function describe( string $phase, int $bytes = 0, int $total = 0, string $message = '' ): string {
+		$message = trim( wp_strip_all_tags( $message ) );
+
+		if ( '' !== $message && self::PHASE_DOWNLOADING !== $phase ) {
+			return $message;
+		}
+
+		if ( self::PHASE_DOWNLOADING === $phase ) {
+			$base = '' !== $message
+				? $message
+				: __( 'Preuzimam katalog s dobavljača…', 'connect-by-code' );
+
+			if ( $bytes < 1 ) {
+				return $base;
+			}
+
+			if ( $total > 0 ) {
+				return sprintf(
+					/* translators: 1: downloaded size, 2: total size */
+					__( 'Preuzimam katalog… %1$s od %2$s.', 'connect-by-code' ),
+					self::format_bytes( $bytes ),
+					self::format_bytes( $total )
+				);
+			}
+
+			return sprintf(
+				/* translators: %s: downloaded size */
+				__( 'Preuzimam katalog… %s.', 'connect-by-code' ),
+				self::format_bytes( $bytes )
+			);
+		}
+
+		if ( '' !== $message ) {
+			return $message;
+		}
+
+		$defaults = array(
+			self::PHASE_CONNECTING => __( 'Provjeravam pristupne podatke…', 'connect-by-code' ),
+			self::PHASE_REUSING    => __( 'Čitam postojeći katalog s diska…', 'connect-by-code' ),
+			self::PHASE_INDEXING   => __( 'Obrađujem katalog — kategorije i polja…', 'connect-by-code' ),
+			self::PHASE_DONE       => __( 'Katalog je spreman.', 'connect-by-code' ),
+		);
+
+		return $defaults[ $phase ] ?? __( 'Pripremam katalog…', 'connect-by-code' );
+	}
+
+	public static function format_bytes( int $bytes ): string {
+		$bytes = max( 0, $bytes );
+
+		if ( $bytes < 1024 ) {
+			return $bytes . ' B';
+		}
+
+		if ( $bytes < 1024 * 1024 ) {
+			return (string) round( $bytes / 1024, 1 ) . ' KB';
+		}
+
+		return (string) round( $bytes / ( 1024 * 1024 ), 1 ) . ' MB';
 	}
 
 	public static function clear( string $token ): void {

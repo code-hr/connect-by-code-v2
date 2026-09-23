@@ -24,6 +24,8 @@ class Log_Store {
 		'connection.ok',
 		'connection.error',
 		'catalog.ok',
+		'catalog.download',
+		'catalog.reuse',
 		'catalog.error',
 		'catalog.cleared',
 		'supplier.created',
@@ -210,6 +212,41 @@ class Log_Store {
 	}
 
 	/**
+	 * Compact rows for the Pregled activity card.
+	 *
+	 * @return array<int, array{title: string, subtitle: string, is_error: bool, time: string}>
+	 */
+	public static function card_items( int $supplier_id = 0, int $limit = 4 ): array {
+		$items = array();
+
+		foreach ( self::recent( $supplier_id, $limit ) as $entry ) {
+			$name    = (string) ( $entry['supplier_name'] ?? '' );
+			$message = (string) ( $entry['message'] ?? '' );
+			$error   = ! empty( $entry['is_error'] );
+			$sub     = $name;
+
+			if ( $error && '' !== $message ) {
+				$sub = ( '' !== $name ? $name . ' — ' : '' ) . $message;
+			}
+
+			if ( '' === $sub ) {
+				$sub = $message;
+			}
+
+			$time = mysql2date( 'H:i', (string) ( $entry['created_at'] ?? '' ) );
+
+			$items[] = array(
+				'title'    => (string) ( $entry['title'] ?? '' ),
+				'subtitle' => $sub,
+				'is_error' => $error,
+				'time'     => is_string( $time ) ? $time : '',
+			);
+		}
+
+		return $items;
+	}
+
+	/**
 	 * @return array{today: int, errors_7d: int, last_catalog: string, types: array<string, int>}
 	 */
 	public static function counts(): array {
@@ -236,8 +273,10 @@ class Log_Store {
 
 		$last_catalog = (string) $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT created_at FROM {$table} WHERE event = %s ORDER BY created_at DESC LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-				'catalog.ok'
+				"SELECT created_at FROM {$table} WHERE event IN (%s, %s, %s) ORDER BY created_at DESC LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				'catalog.ok',
+				'catalog.download',
+				'catalog.reuse'
 			)
 		);
 
@@ -332,6 +371,8 @@ class Log_Store {
 			'connection.ok'    => __( 'Veza provjerena', 'connect-by-code' ),
 			'connection.error' => __( 'Greška pri spajanju', 'connect-by-code' ),
 			'catalog.ok'       => __( 'Katalog osvježen', 'connect-by-code' ),
+			'catalog.download' => __( 'Novo preuzimanje', 'connect-by-code' ),
+			'catalog.reuse'    => __( 'Postojeća datoteka', 'connect-by-code' ),
 			'catalog.error'    => __( 'Greška kataloga', 'connect-by-code' ),
 			'catalog.cleared'  => __( 'Predmemorija obrisana', 'connect-by-code' ),
 			'supplier.created' => __( 'Dobavljač dodan', 'connect-by-code' ),

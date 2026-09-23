@@ -209,6 +209,9 @@ class Also extends Abstract_Supplier {
 		);
 
 		$this->delete_file( $dest );
+		if ( is_string( $path ) ) {
+			$this->delete_file( $path );
+		}
 
 		if ( is_wp_error( $path ) ) {
 			if ( 'cbc_http_status' === $path->get_error_code() ) {
@@ -269,12 +272,11 @@ class Also extends Abstract_Supplier {
 
 		Quotas::mark_attempt( 'also' );
 
-		$part = $dest . '.part';
 		$path = Http::download(
 			$url,
 			array(
 				'timeout'  => 300,
-				'dest'     => $part,
+				'dest'     => $dest,
 				'headers'  => array( 'Accept' => 'application/xml, text/xml, */*' ),
 				'fail_when' => array( 'Login error' ),
 				'progress' => $this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING ),
@@ -282,7 +284,6 @@ class Also extends Abstract_Supplier {
 		);
 
 		if ( is_wp_error( $path ) ) {
-			$this->delete_file( $part );
 			if ( 'cbc_http_status' === $path->get_error_code() ) {
 				$data   = $path->get_error_data();
 				$status = (int) ( is_array( $data ) ? ( $data['status'] ?? 0 ) : 0 );
@@ -325,23 +326,7 @@ class Also extends Abstract_Supplier {
 			);
 		}
 
-		if ( $path !== $dest ) {
-			if ( is_file( $dest ) ) {
-				wp_delete_file( $dest );
-			}
-
-			if ( ! @rename( $path, $dest ) ) {
-				if ( ! @copy( $path, $dest ) ) {
-					return $path;
-				}
-
-				wp_delete_file( $path );
-			}
-
-			$path = $dest;
-		}
-
-		return $path;
+		return Http::publish( $path, $dest );
 	}
 
 	/**

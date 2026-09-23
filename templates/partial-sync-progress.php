@@ -22,7 +22,7 @@ $cbc_sync_on   = ! empty( $cbc_sync_jobs );
 		</span>
 		<div class="cdc-sync-progress__copy">
 			<h2><?php echo esc_html__( 'Sinkronizacija u tijeku', 'connect-by-code' ); ?></h2>
-			<p><?php echo esc_html__( 'Sinkronizacija se izvršava u pozadini.', 'connect-by-code' ); ?></p>
+			<p data-cbc-sync-phase><?php echo esc_html( (string) ( $cbc_sync['phase_label'] ?? __( 'Pokrećem sinkronizaciju…', 'connect-by-code' ) ) ); ?></p>
 		</div>
 	</div>
 	<div class="cdc-sync-progress__bar-row">
@@ -34,7 +34,6 @@ $cbc_sync_on   = ! empty( $cbc_sync_jobs );
 		<strong class="cdc-sync-progress__pct" data-cbc-sync-pct><?php echo $cbc_sync_pct; ?>%</strong>
 	</div>
 	<div class="cdc-sync-progress__meta">
-		<span data-cbc-sync-phase><?php echo esc_html( (string) ( $cbc_sync['phase_label'] ?? '' ) ); ?></span>
 		<span class="cdc-sync-progress__times">
 			<?php echo esc_html__( 'Prošlo vremena:', 'connect-by-code' ); ?>
 			<strong data-cbc-sync-elapsed><?php echo esc_html( (string) ( $cbc_sync['elapsed_label'] ?? '0 s' ) ); ?></strong>

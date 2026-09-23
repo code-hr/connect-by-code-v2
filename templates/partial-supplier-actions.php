@@ -22,7 +22,8 @@ $cbc_actions_ready   = Wizard_Controller::sync_readiness( $cbc_row );
 $cbc_actions_paused  = ! empty( $cbc_actions_ready['paused'] );
 $cbc_cat_running     = Runner::is_running( $cbc_row, 'catalog' );
 $cbc_price_running   = Runner::is_running( $cbc_row, 'prices' );
-$cbc_need_catalog    = ! Runner::catalog_completed( $cbc_row );
+$cbc_need_catalog    = ! Runner::prices_ready( $cbc_row );
+$cbc_no_categories   = (bool) Runner::catalog_needs_categories_error( $cbc_row, 'catalog' );
 $cbc_pair_busy       = $cbc_cat_running || $cbc_price_running;
 $cbc_cat_lock        = $cbc_actions_paused || $cbc_pair_busy;
 $cbc_price_lock      = $cbc_actions_paused || $cbc_pair_busy || $cbc_need_catalog;
@@ -59,27 +60,30 @@ $cbc_fourth_lbl = $cbc_actions_on_sync
 	: __( 'Sinkronizacija', 'connect-by-code' );
 ?>
 <div class="cdc-table-actions">
-	<button type="button"
-		class="cdc-btn cdc-btn--ghost cdc-table-actions__btn<?php echo $cbc_cat_running ? ' is-running' : ''; ?>"
-		data-cbc-sync-run="catalog"
-		data-supplier-id="<?php echo esc_attr( (string) $cbc_actions_id ); ?>"
-		<?php echo $cbc_actions_paused ? 'data-cbc-paused="1"' : ''; ?>
-		data-tooltip="<?php echo esc_attr( $cbc_cat_tip ); ?>"
-		aria-label="<?php echo esc_attr( $cbc_cat_tip ); ?>"
-		<?php disabled( $cbc_cat_lock ); ?>>
-		<span class="dashicons dashicons-update" aria-hidden="true"></span>
-	</button>
-	<button type="button"
-		class="cdc-btn cdc-btn--ghost cdc-table-actions__btn<?php echo $cbc_price_running ? ' is-running' : ''; ?>"
-		data-cbc-sync-run="prices"
-		data-supplier-id="<?php echo esc_attr( (string) $cbc_actions_id ); ?>"
-		<?php echo $cbc_actions_paused ? 'data-cbc-paused="1"' : ''; ?>
-		<?php echo $cbc_need_catalog ? 'data-cbc-need-catalog="1"' : ''; ?>
-		data-tooltip="<?php echo esc_attr( $cbc_price_tip ); ?>"
-		aria-label="<?php echo esc_attr( $cbc_price_tip ); ?>"
-		<?php disabled( $cbc_price_lock ); ?>>
-		<span class="dashicons dashicons-tag" aria-hidden="true"></span>
-	</button>
+	<span class="cdc-table-actions__hit" data-tooltip="<?php echo esc_attr( $cbc_cat_tip ); ?>">
+		<button type="button"
+			class="cdc-btn cdc-btn--ghost cdc-table-actions__btn<?php echo $cbc_cat_running ? ' is-running' : ''; ?>"
+			data-cbc-sync-run="catalog"
+			data-supplier-id="<?php echo esc_attr( (string) $cbc_actions_id ); ?>"
+			<?php echo $cbc_actions_paused ? 'data-cbc-paused="1"' : ''; ?>
+			<?php echo $cbc_no_categories ? 'data-cbc-no-categories="1"' : ''; ?>
+			aria-label="<?php echo esc_attr( $cbc_cat_tip ); ?>"
+			<?php disabled( $cbc_cat_lock ); ?>>
+			<span class="dashicons dashicons-update" aria-hidden="true"></span>
+		</button>
+	</span>
+	<span class="cdc-table-actions__hit" data-tooltip="<?php echo esc_attr( $cbc_price_tip ); ?>">
+		<button type="button"
+			class="cdc-btn cdc-btn--ghost cdc-table-actions__btn<?php echo $cbc_price_running ? ' is-running' : ''; ?>"
+			data-cbc-sync-run="prices"
+			data-supplier-id="<?php echo esc_attr( (string) $cbc_actions_id ); ?>"
+			<?php echo $cbc_actions_paused ? 'data-cbc-paused="1"' : ''; ?>
+			<?php echo $cbc_need_catalog ? 'data-cbc-need-catalog="1"' : ''; ?>
+			aria-label="<?php echo esc_attr( $cbc_price_tip ); ?>"
+			<?php disabled( $cbc_price_lock ); ?>>
+			<span class="dashicons dashicons-tag" aria-hidden="true"></span>
+		</button>
+	</span>
 	<div class="cdc-dropdown cdc-dropdown--icon">
 		<button type="button" class="cdc-dropdown__trigger cdc-btn cdc-btn--ghost cdc-table-actions__btn"
 			aria-haspopup="true" aria-expanded="false"
