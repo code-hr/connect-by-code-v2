@@ -131,9 +131,9 @@ class Product_Writer {
 			);
 		}
 
-		$winner_id      = Offer_Matcher::winner_id( $offers );
+		$winner_id = Offer_Matcher::winner_id( $offers );
 
-		if ( $winner_id < 1 ) {
+		if ( $winner_id < 1 || ! \ConnectByCode\License\License_Service::allows_offer_rule() ) {
 			$winner_id = $supplier_id;
 		}
 
@@ -495,8 +495,10 @@ class Product_Writer {
 	private static function find_product( int $supplier_id, string $source_sku, string $ean, string $prefix ): ?\WC_Product {
 		$id = 0;
 
-		if ( '' !== $ean ) {
-			$id = Offer_Matcher::find_id_by_ean( $ean );
+		$lookup_ean = \ConnectByCode\License\License_Service::allows_shared_barcode() ? $ean : '';
+
+		if ( '' !== $lookup_ean ) {
+			$id = Offer_Matcher::find_id_by_ean( $lookup_ean );
 		}
 
 		if ( $id < 1 ) {

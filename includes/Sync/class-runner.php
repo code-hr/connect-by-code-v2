@@ -8,6 +8,7 @@
 namespace ConnectByCode\Sync;
 
 use ConnectByCode\Admin\Wizard_Controller;
+use ConnectByCode\License\License_Service;
 use ConnectByCode\Logs\Log_Store;
 use ConnectByCode\Plugin;
 use ConnectByCode\Settings\Plugin_Settings;
@@ -31,8 +32,14 @@ class Runner {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function start( int $supplier_id, string $type, bool $force_download = false ) {
-		$type = 'prices' === $type ? 'prices' : 'catalog';
-		$row  = self::row( $supplier_id );
+		$type  = 'prices' === $type ? 'prices' : 'catalog';
+		$block = License_Service::sync_block();
+
+		if ( is_wp_error( $block ) ) {
+			return $block;
+		}
+
+		$row = self::row( $supplier_id );
 
 		if ( ! $row ) {
 			return new \WP_Error( 'cbc_sync_missing', __( 'Dobavljač nije pronađen.', 'connect-by-code' ) );

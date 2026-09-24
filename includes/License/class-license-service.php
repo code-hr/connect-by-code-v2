@@ -54,11 +54,16 @@ class License_Service {
 		}
 
 		return array(
-			'key'           => (string) $stored['key'],
-			'status'        => self::STATUS_EXPIRED === ( $stored['status'] ?? '' ) ? self::STATUS_EXPIRED : self::STATUS_ACTIVE,
-			'activated_at'  => (int) ( $stored['activated_at'] ?? 0 ),
-			'expires_at'    => (int) ( $stored['expires_at'] ?? 0 ),
-			'plan'          => '' !== (string) ( $stored['plan'] ?? '' ) ? (string) $stored['plan'] : self::PLAN,
+			'key'             => (string) $stored['key'],
+			'status'          => self::STATUS_EXPIRED === ( $stored['status'] ?? '' ) ? self::STATUS_EXPIRED : self::STATUS_ACTIVE,
+			'activated_at'    => (int) ( $stored['activated_at'] ?? 0 ),
+			'expires_at'      => (int) ( $stored['expires_at'] ?? 0 ),
+			'plan'            => '' !== (string) ( $stored['plan'] ?? '' ) ? (string) $stored['plan'] : self::PLAN,
+			'suppliers_limit' => (int) ( $stored['suppliers_limit'] ?? self::SUPPLIERS_LIMIT ),
+			'allows_ean'      => ! empty( $stored['allows_ean'] ),
+			'allows_offers'   => ! empty( $stored['allows_offers'] ),
+			'checked_at'      => (int) ( $stored['checked_at'] ?? 0 ),
+			'last_ok_at'      => (int) ( $stored['last_ok_at'] ?? 0 ),
 		);
 	}
 
@@ -107,27 +112,13 @@ class License_Service {
 			return new \WP_Error( 'cbc_license_empty', __( 'Unesi licencni ključ.', 'connect-by-code' ) );
 		}
 
-		if ( self::VALID_KEY !== $key ) {
-			return new \WP_Error(
-				'cbc_license_invalid',
-				__( 'Licenca nije valjana. Provjeri licencni ključ i pokušaj ponovno.', 'connect-by-code' )
-			);
+		$remote = self::remote( 'activate', $key );
+
+		if ( is_wp_error( $remote ) ) {
+			return $remote;
 		}
 
-		$activated = time();
-		$expires   = self::expires_timestamp();
-
-		update_option(
-			self::OPTION,
-			array(
-				'key'          => $key,
-				'status'       => self::STATUS_ACTIVE,
-				'activated_at' => $activated,
-				'expires_at'   => $expires,
-				'plan'         => self::PLAN,
-			),
-			false
-		);
+		self::store_remote( $key, $remote, time() );
 
 		return true;
 	}
@@ -224,7 +215,7 @@ class License_Service {
 		}
 
 		$suppliers_used  = isset( $flags['supplier_count'] ) ? max( 0, (int) $flags['supplier_count'] ) : 0;
-		$suppliers_limit = self::SUPPLIERS_LIMIT;
+		$suppliers_limit = self::suppliers_limit();
 
 		if ( $suppliers_limit <= 0 ) {
 			$suppliers_note = __( 'Neograničeno', 'connect-by-code' );
@@ -309,6 +300,156 @@ class License_Service {
 		}
 
 		return (int) $counts->publish + (int) $counts->private;
+	}
+
+	public static function suppliers_limit(): int {
+		$data = self::get();
+
+		if ( array() === $data ) {
+			return 0;
+		}
+
+		return max( 0, (int) ( $data['suppliers_limit'] ?? self::SUPPLIERS_LIMIT ) );
+	}
+
+	public static function allows_shared_barcode(): bool {
+		$data = self::get();
+
+		return array() !== $data && ! empty( $data['allows_ean'] ) && self::sync_allowed();
+	}
+
+	public static function allows_offer_rule(): bool {
+		$data = self::get();
+
+		return array() !== $data && ! empty( $data['allows_offers'] ) && self::sync_allowed();
+	}
+
+	public static function sync_allowed(): bool {
+		self::refresh_if_due();
+
+		if ( ! self::is_active() ) {
+			return false;
+		}
+
+		$ok = (int) ( self::get()['last_ok_at'] ?? 0 );
+
+		return $ok > 0 && ( time() - $ok ) <= 7 * DAY_IN_SECONDS;
+	}
+
+	/**
+	 * @return true|\WP_Error
+	 */
+	public static function sync_block() {
+		if ( self::sync_allowed() ) {
+			return true;
+		}
+
+		if ( ! self::has_license() ) {
+			return new \WP_Error( 'cbc_license_none', __( 'Upiši licencni ključ prije sinkronizacije.', 'connect-by-code' ) );
+		}
+
+		return new \WP_Error( 'cbc_license_expired', __( 'Licenca nije aktivna. Osvježavanje cijena stoji, artikli u shopu ostaju.', 'connect-by-code' ) );
+	}
+
+	private static function refresh_if_due(): void {
+		$data = self::get();
+
+		if ( array() === $data ) {
+			return;
+		}
+
+		$checked = (int) ( $data['checked_at'] ?? 0 );
+
+		if ( $checked > 0 && ( time() - $checked ) < DAY_IN_SECONDS ) {
+			return;
+		}
+
+		$remote = self::remote( 'check', (string) $data['key'] );
+
+		if ( is_wp_error( $remote ) ) {
+			$code = $remote->get_error_code();
+
+			if ( 'cbc_license_invalid' === $code || 'cbc_license_expired' === $code || 'cbc_license_site' === $code ) {
+				$stored = get_option( self::OPTION, array() );
+
+				if ( is_array( $stored ) ) {
+					$stored['status']     = self::STATUS_EXPIRED;
+					$stored['checked_at'] = time();
+					update_option( self::OPTION, $stored, false );
+				}
+			}
+
+			return;
+		}
+
+		self::store_remote( (string) $data['key'], $remote, (int) ( $data['activated_at'] ?? time() ) );
+	}
+
+	/**
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private static function remote( string $action, string $key ) {
+		$base = defined( 'CBC_LICENSE_URL' ) ? untrailingslashit( (string) CBC_LICENSE_URL ) : 'https://connect.code.hr';
+		$url  = $base . '/wp-json/cbc/v1/license/' . ( 'activate' === $action ? 'activate' : 'check' );
+
+		$response = wp_remote_post(
+			$url,
+			array(
+				'timeout' => 15,
+				'body'    => array(
+					'key'  => $key,
+					'site' => home_url( '/' ),
+				),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return new \WP_Error( 'cbc_license_offline', __( 'Poslužitelj licence ne odgovara. Pokušaj ponovo.', 'connect-by-code' ) );
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$data = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+		$data = is_array( $data ) ? $data : array();
+
+		if ( 404 === $code ) {
+			return new \WP_Error( 'cbc_license_invalid', __( 'Licenca nije valjana. Provjeri licencni ključ i pokušaj ponovno.', 'connect-by-code' ) );
+		}
+
+		if ( 409 === $code ) {
+			return new \WP_Error( 'cbc_license_site', __( 'Ključ je već vezan uz drugi webshop.', 'connect-by-code' ) );
+		}
+
+		if ( 403 === $code ) {
+			return new \WP_Error( 'cbc_license_expired', __( 'Licenca je istekla.', 'connect-by-code' ) );
+		}
+
+		if ( 200 !== $code || empty( $data['ok'] ) ) {
+			return new \WP_Error( 'cbc_license_offline', __( 'Poslužitelj licence ne odgovara. Pokušaj ponovo.', 'connect-by-code' ) );
+		}
+
+		return $data;
+	}
+
+	/**
+	 * @param array<string, mixed> $remote
+	 */
+	private static function store_remote( string $key, array $remote, int $activated ): void {
+		update_option(
+			self::OPTION,
+			array(
+				'key'              => $key,
+				'status'           => self::STATUS_ACTIVE,
+				'activated_at'     => $activated,
+				'expires_at'       => (int) ( $remote['expires_at'] ?? 0 ),
+				'plan'             => ucfirst( (string) ( $remote['plan'] ?? self::PLAN ) ),
+				'suppliers_limit'  => (int) ( $remote['suppliers'] ?? 1 ),
+				'allows_ean'       => ! empty( $remote['ean'] ),
+				'allows_offers'    => ! empty( $remote['offers'] ),
+				'checked_at'       => time(),
+				'last_ok_at'       => time(),
+			),
+			false
+		);
 	}
 
 	private static function expires_timestamp(): int {

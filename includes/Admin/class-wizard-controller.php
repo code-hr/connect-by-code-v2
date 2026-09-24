@@ -1836,6 +1836,19 @@ class Wizard_Controller {
 			$this->redirect_back( $slug, __( 'Ovaj dobavljač je već dodan.', 'connect-by-code' ) );
 		}
 
+		$limit = \ConnectByCode\License\License_Service::suppliers_limit();
+
+		if ( $limit > 0 && ! is_array( $by_slug ) && $this->repository->count() >= $limit ) {
+			$this->redirect_back(
+				$slug,
+				sprintf(
+					/* translators: %d: supplier limit */
+					__( 'Plan dopušta %d dobavljača. Viši plan ili dodatni dobavljač dogovara se na connect.code.hr.', 'connect-by-code' ),
+					$limit
+				)
+			);
+		}
+
 		if ( is_array( $by_slug ) ) {
 			$this->repository->delete( (int) ( $by_slug['id'] ?? 0 ) );
 		}
