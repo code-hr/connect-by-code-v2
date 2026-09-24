@@ -275,11 +275,14 @@ class Microline extends Abstract_Supplier {
 
 		$index['price_file']    = $path;
 		$index['index_ver']     = 6;
-		$index['sample_fields'] = Indexer::label_microline_fields(
-			Indexer::merge_sample_fields(
-				(array) ( $index['sample_fields'] ?? array() ),
-				Indexer::microline_stock_fields( $path )
-			)
+		$index['sample_fields'] = Indexer::microline_brand_sample(
+			Indexer::label_microline_fields(
+				Indexer::merge_sample_fields(
+					(array) ( $index['sample_fields'] ?? array() ),
+					Indexer::microline_stock_fields( $path )
+				)
+			),
+			$path
 		);
 
 		$uniques = array();

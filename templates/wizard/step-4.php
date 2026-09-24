@@ -1,6 +1,6 @@
 <?php
 /**
- * Wizard — Korak 4: Mapiranje polja
+ * Wizard — Korak 5: Mapiranje polja
  *
  * @package ConnectByCode
  */
@@ -8,9 +8,9 @@
 defined( 'ABSPATH' ) || exit;
 ?>
 <!-- ===================================================================
-     KORAK 4 — Mapiranje polja
+     KORAK 5 — Mapiranje polja
      =================================================================== -->
-<div class="cdc-wizard-panel step-4" data-step="4">
+<div class="cdc-wizard-panel step-4" data-step="5">
 
     <div class="cdc-fields">
     <div class="cdc-fields__main">
@@ -69,7 +69,7 @@ defined( 'ABSPATH' ) || exit;
         ?>
 
         <div class="cdc-wizard-footer">
-            <div class="cdc-wizard-footer__step" data-footer-step="4">
+            <div class="cdc-wizard-footer__step" data-footer-step="5">
                 <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="prev">
                     <span class="dashicons dashicons-arrow-left-alt"></span>
                     Natrag

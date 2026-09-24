@@ -16,13 +16,15 @@ defined( 'ABSPATH' ) || exit;
 $cbc_wizard_step        = isset( $cbc_wizard_step )        ? (int) $cbc_wizard_step        : 1;
 $cbc_wizard_step2_label = isset( $cbc_wizard_step2_label ) ? (string) $cbc_wizard_step2_label : 'Unesite podatke za povezivanje';
 $cbc_wizard_step3_label = isset( $cbc_wizard_step3_label ) ? (string) $cbc_wizard_step3_label : 'Kategorije, mapiranja i sinkronizacija';
-$cbc_wizard_step4_label = isset( $cbc_wizard_step4_label ) ? (string) $cbc_wizard_step4_label : 'Povežite polja s WooCommerceom';
+$cbc_wizard_step4_label = isset( $cbc_wizard_step4_label ) ? (string) $cbc_wizard_step4_label : 'Postotak po brendu, ako se razlikuje od kategorije';
+$cbc_wizard_step5_label = isset( $cbc_wizard_step5_label ) ? (string) $cbc_wizard_step5_label : 'Povežite polja s WooCommerceom';
 
 $steps = array(
 	1 => array( 'title' => 'Odabir dobavljača',  'sub' => 'Odaberite dobavljača i tip povezivanja' ),
 	2 => array( 'title' => 'Povezivanje',         'sub' => $cbc_wizard_step2_label ),
 	3 => array( 'title' => 'Mapiranje kategorija',         'sub' => $cbc_wizard_step3_label ),
-	4 => array( 'title' => 'Mapiranje polja',  'sub' => $cbc_wizard_step4_label ),
+	4 => array( 'title' => 'Marža po brendu',  'sub' => $cbc_wizard_step4_label ),
+	5 => array( 'title' => 'Mapiranje polja',  'sub' => $cbc_wizard_step5_label ),
 );
 
 if ( isset( $cbc_wizard_steps ) ) {

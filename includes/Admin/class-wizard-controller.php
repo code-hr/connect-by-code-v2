@@ -7,6 +7,8 @@
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Catalog\Articles;
+use ConnectByCode\Catalog\Brands;
 use ConnectByCode\Catalog\Indexer;
 use ConnectByCode\Logs\Log_Store;
 use ConnectByCode\Pricing\Calculator;
@@ -51,7 +53,12 @@ class Wizard_Controller {
 		add_action( 'wp_ajax_cbc_sync_board', array( $this, 'ajax_sync_board' ) );
 		add_action( 'admin_post_cbc_save_supplier', array( $this, 'save_supplier' ) );
 		add_action( 'admin_post_cbc_save_connection', array( $this, 'save_connection' ) );
+		add_action( 'wp_ajax_cbc_brand_list', array( $this, 'ajax_brand_list' ) );
+		add_action( 'wp_ajax_cbc_refresh_brands', array( $this, 'ajax_refresh_brands' ) );
 		add_action( 'admin_post_cbc_save_categories', array( $this, 'save_categories' ) );
+		add_action( 'wp_ajax_cbc_article_search', array( $this, 'ajax_article_search' ) );
+		add_action( 'admin_post_cbc_save_brands', array( $this, 'save_brands' ) );
+		add_action( 'admin_post_cbc_save_articles', array( $this, 'save_articles' ) );
 		add_action( 'admin_post_cbc_save_fields', array( $this, 'save_fields' ) );
 		add_action( 'admin_post_cbc_save_pricing', array( $this, 'save_pricing' ) );
 		add_action( 'admin_post_cbc_save_settings', array( $this, 'save_settings' ) );
@@ -945,6 +952,216 @@ class Wizard_Controller {
 	}
 
 	/**
+	 * Brands in the categories checked on the current wizard step.
+	 */
+	public function ajax_brand_list(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_send_json_error( array( 'message' => __( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ) ), 403 );
+		}
+
+		check_ajax_referer( self::NONCE, 'nonce' );
+
+		$slug = isset( $_POST['supplier'] ) ? sanitize_key( wp_unslash( $_POST['supplier'] ) ) : '';
+		$meta = $this->wizard_catalog( $slug );
+
+		if ( ! is_array( $meta ) ) {
+			wp_send_json_error( array( 'message' => __( 'Pripremite katalog prije marže po brendu.', 'connect-by-code' ) ), 400 );
+		}
+
+		$ids      = isset( $_POST['cat_id'] ) && is_array( $_POST['cat_id'] ) ? wp_unslash( $_POST['cat_id'] ) : array();
+		$labels   = isset( $_POST['cat_label'] ) && is_array( $_POST['cat_label'] ) ? wp_unslash( $_POST['cat_label'] ) : array();
+		$margins  = isset( $_POST['cat_margin'] ) && is_array( $_POST['cat_margin'] ) ? wp_unslash( $_POST['cat_margin'] ) : array();
+		$selected = array();
+		$choices  = array();
+
+		foreach ( $ids as $index => $id ) {
+			$id = sanitize_text_field( (string) $id );
+
+			if ( '' === $id ) {
+				continue;
+			}
+
+			$raw = isset( $margins[ $index ] ) && is_scalar( $margins[ $index ] ) ? trim( (string) $margins[ $index ] ) : '';
+			$set = '' !== $raw && is_numeric( str_replace( ',', '.', $raw ) );
+
+			$selected[ $id ] = true;
+			$choices[ $id ]  = array(
+				'label'      => sanitize_text_field( (string) ( $labels[ $index ] ?? '' ) ),
+				'margin'     => $set ? (float) str_replace( ',', '.', $raw ) : null,
+				'margin_set' => $set,
+			);
+		}
+
+		$default = isset( $_POST['default_margin'] ) ? (float) str_replace( ',', '.', (string) wp_unslash( $_POST['default_margin'] ) ) : 0.0;
+
+		wp_send_json_success(
+			array(
+				'brands' => Brands::list_for( $slug, $meta, $selected, $choices, $default ),
+			)
+		);
+	}
+
+	/**
+	 * Re-read brands from the catalog file already on disk. Does not download.
+	 */
+	public function ajax_refresh_brands(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_send_json_error( array( 'message' => __( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ) ), 403 );
+		}
+
+		check_ajax_referer( self::NONCE, 'nonce' );
+
+		$id       = (int) ( $_POST['supplier_id'] ?? 0 );
+		$existing = $id > 0 ? $this->repository->get( $id ) : null;
+
+		if ( ! $existing ) {
+			wp_send_json_error( array( 'message' => __( 'Dobavljač nije pronađen.', 'connect-by-code' ) ), 404 );
+		}
+
+		$meta     = is_array( $existing['catalog_meta'] ?? null ) ? $existing['catalog_meta'] : array();
+		$choices  = is_array( $meta['selections'] ?? null ) ? $meta['selections'] : array();
+		$settings = is_array( $existing['settings'] ?? null ) ? $existing['settings'] : array();
+		$priced   = Plugin_Settings::supplier_settings( $settings );
+
+		wp_send_json_success(
+			array(
+				'brands' => Brands::list_for(
+					sanitize_key( (string) ( $existing['slug'] ?? '' ) ),
+					$meta,
+					Brands::selected_ids( $choices ),
+					$choices,
+					(float) ( $priced['margin'] ?? 0 )
+				),
+			)
+		);
+	}
+
+	/**
+	 * Save brand margins without hitting the supplier API.
+	 */
+	public function save_brands(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( self::NONCE, 'cbc_nonce' );
+
+		$id       = (int) ( $_POST['cbc_supplier_id'] ?? 0 );
+		$existing = $id > 0 ? $this->repository->get( $id ) : null;
+
+		if ( ! $existing ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-suppliers' ) );
+			exit;
+		}
+
+		$settings                   = is_array( $existing['settings'] ?? null ) ? $existing['settings'] : array();
+		$settings['brand_margins'] = $this->collect_brand_margins();
+
+		$saved = $this->repository->save(
+			array(
+				'id'          => $id,
+				'slug'        => sanitize_key( (string) ( $existing['slug'] ?? '' ) ),
+				'name'        => (string) ( $existing['name'] ?? '' ),
+				'credentials' => $this->repository->credentials( $id ),
+				'status'      => (string) ( $existing['status'] ?? Supplier_Repository::STATUS_INACTIVE ),
+				'last_error'  => (string) ( $existing['last_error'] ?? '' ),
+				'settings'    => $settings,
+			)
+		);
+
+		if ( is_wp_error( $saved ) ) {
+			$this->redirect_supplier_tab( $id, 'brands', $saved->get_error_message() );
+		}
+
+		$this->redirect_supplier_tab( $id, 'brands', '', true );
+	}
+
+	/**
+	 * @return array<string, array{label: string, margin: float, margin_set: bool}>
+	 */
+	private function collect_brand_margins(): array {
+		$raw = isset( $_POST['cbc_brand'] ) && is_array( $_POST['cbc_brand'] ) ? wp_unslash( $_POST['cbc_brand'] ) : array();
+
+		return Brands::from_post( $raw );
+	}
+
+	/**
+	 * Catalog matches for one article-margin exception.
+	 */
+	public function ajax_article_search(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_send_json_error( array( 'message' => __( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ) ), 403 );
+		}
+
+		check_ajax_referer( self::NONCE, 'nonce' );
+
+		$id       = (int) ( $_POST['supplier_id'] ?? 0 );
+		$existing = $id > 0 ? $this->repository->get( $id ) : null;
+
+		if ( ! $existing ) {
+			wp_send_json_error( array( 'message' => __( 'Dobavljač nije pronađen.', 'connect-by-code' ) ), 404 );
+		}
+
+		$meta  = is_array( $existing['catalog_meta'] ?? null ) ? $existing['catalog_meta'] : array();
+		$query = isset( $_POST['query'] ) ? sanitize_text_field( wp_unslash( $_POST['query'] ) ) : '';
+
+		wp_send_json_success(
+			array(
+				'articles' => Articles::search( sanitize_key( (string) ( $existing['slug'] ?? '' ) ), $meta, $query ),
+			)
+		);
+	}
+
+	/**
+	 * Save per-article margins without hitting the supplier API.
+	 */
+	public function save_articles(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( self::NONCE, 'cbc_nonce' );
+
+		$id       = (int) ( $_POST['cbc_supplier_id'] ?? 0 );
+		$existing = $id > 0 ? $this->repository->get( $id ) : null;
+
+		if ( ! $existing ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-suppliers' ) );
+			exit;
+		}
+
+		$settings                     = is_array( $existing['settings'] ?? null ) ? $existing['settings'] : array();
+		$settings['article_margins'] = $this->collect_article_margins();
+
+		$saved = $this->repository->save(
+			array(
+				'id'          => $id,
+				'slug'        => sanitize_key( (string) ( $existing['slug'] ?? '' ) ),
+				'name'        => (string) ( $existing['name'] ?? '' ),
+				'credentials' => $this->repository->credentials( $id ),
+				'status'      => (string) ( $existing['status'] ?? Supplier_Repository::STATUS_INACTIVE ),
+				'last_error'  => (string) ( $existing['last_error'] ?? '' ),
+				'settings'    => $settings,
+			)
+		);
+
+		if ( is_wp_error( $saved ) ) {
+			$this->redirect_supplier_tab( $id, 'articles', $saved->get_error_message() );
+		}
+
+		$this->redirect_supplier_tab( $id, 'articles', '', true );
+	}
+
+	/**
+	 * @return array<string, array{label: string, margin: float, margin_set: bool, image: string}>
+	 */
+	private function collect_article_margins(): array {
+		$raw = isset( $_POST['cbc_article'] ) && is_array( $_POST['cbc_article'] ) ? wp_unslash( $_POST['cbc_article'] ) : array();
+
+		return Articles::from_post( $raw );
+	}
+
+	/**
 	 * Save field mapping without hitting the supplier API.
 	 */
 	public function save_fields(): void {
@@ -1805,7 +2022,20 @@ class Wizard_Controller {
 		}
 
 		$fields = is_array( $catalog['sample_fields'] ?? null ) ? $catalog['sample_fields'] : array();
-		$out    = $catalog;
+		$price  = (string) ( $catalog['price_file'] ?? '' );
+
+		if ( '' === $price || ! Indexer::is_microline_price_file( $price ) ) {
+			$cache = (string) ( $catalog['cache_file'] ?? '' );
+			$maybe = '' !== $cache ? preg_replace( '/\.xml$/', '.price', $cache ) : '';
+			$price = is_string( $maybe ) && Indexer::is_microline_price_file( $maybe ) ? $maybe : '';
+		}
+
+		if ( '' !== $price ) {
+			$fields = Indexer::microline_brand_sample( $fields, $price );
+		}
+
+		$out                  = $catalog;
+		$out['sample_fields'] = $fields;
 		unset( $out['sample_xml'] );
 		$out['sample_tree'] = Indexer::viewer_tree( $xml, $fields );
 
@@ -2330,7 +2560,7 @@ class Wizard_Controller {
 
 		$step = (int) ( $_POST['cbc_wizard_step'] ?? 0 );
 
-		if ( $step < 2 || $step > 4 ) {
+		if ( $step < 2 || $step > 5 ) {
 			$step = (int) ( $draft['step'] ?? 3 );
 		}
 
@@ -2339,6 +2569,7 @@ class Wizard_Controller {
 		$draft['has_choices'] = true;
 		$draft['choices']     = array(
 			'categories' => $this->collect_category_selections(),
+			'brands'     => $this->collect_brand_margins(),
 			'fields'     => $this->collect_field_map(),
 			'pricing'    => $this->collect_pricing_settings(),
 			'sku_prefix' => $this->collect_sku_prefix()['sku_prefix'],
@@ -2728,7 +2959,8 @@ class Wizard_Controller {
 			$this->collect_sync_settings(),
 			$this->collect_sku_prefix(),
 			array(
-				'field_map' => $this->collect_field_map(),
+				'field_map'      => $this->collect_field_map(),
+				'brand_margins' => $this->collect_brand_margins(),
 			),
 			$this->collect_stock_settings()
 		);

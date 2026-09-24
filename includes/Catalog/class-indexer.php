@@ -1144,6 +1144,90 @@ class Indexer {
 		return self::label_microline_fields( self::fields_from_map( $pick ) );
 	}
 
+	/**
+	 * Catalog tradeMark is a code. The price file has the name for the same item.
+	 *
+	 * @param array<int, array<string, string>> $fields
+	 * @return array<int, array<string, string>>
+	 */
+	public static function microline_brand_sample( array $fields, string $price_path ): array {
+		$item = '';
+
+		foreach ( $fields as $field ) {
+			$key = (string) ( $field['key'] ?? '' );
+
+			if ( ! in_array( $key, array( 'key', 'itemKey', 'itemkey' ), true ) ) {
+				continue;
+			}
+
+			$item = trim( (string) ( $field['sample'] ?? '' ) );
+
+			if ( '' !== $item ) {
+				break;
+			}
+		}
+
+		$name = self::microline_trade_mark_name( $price_path, $item );
+
+		if ( '' === $name ) {
+			return $fields;
+		}
+
+		foreach ( $fields as &$field ) {
+			if ( 'tradeMark' === (string) ( $field['key'] ?? '' ) ) {
+				$field['sample'] = self::sample_preview( $name );
+			}
+		}
+
+		unset( $field );
+
+		return $fields;
+	}
+
+	/**
+	 * Display name from a price-list item. Empty when the file only has the code.
+	 */
+	public static function microline_trade_mark_name( string $path, string $item_key = '' ): string {
+		if ( '' === $path || ! is_readable( $path ) ) {
+			return '';
+		}
+
+		$xml = file_get_contents( $path );
+
+		if ( ! is_string( $xml ) || ! preg_match_all( '/<item\b([^>]*)>/i', $xml, $matches ) ) {
+			return '';
+		}
+
+		foreach ( $matches[1] as $attrs ) {
+			if ( ! preg_match( '/\bkey="([^"]*)"/i', (string) $attrs, $key_match ) ) {
+				continue;
+			}
+
+			if ( '' !== $item_key && trim( (string) $key_match[1] ) !== $item_key ) {
+				continue;
+			}
+
+			if ( ! preg_match( '/\btradeMark="([^"]*)"/i', (string) $attrs, $name_match ) ) {
+				continue;
+			}
+
+			if ( ! preg_match( '/\btradeMarkKey="([^"]*)"/i', (string) $attrs, $code_match ) ) {
+				continue;
+			}
+
+			$name = trim( (string) $name_match[1] );
+			$code = trim( (string) $code_match[1] );
+
+			if ( '' === $name || '' === $code || 0 === strcasecmp( $name, $code ) ) {
+				continue;
+			}
+
+			return $name;
+		}
+
+		return '';
+	}
+
 	public static function is_microline_price_file( string $path ): bool {
 		if ( ! is_file( $path ) || filesize( $path ) < 64 ) {
 			return false;

@@ -200,6 +200,20 @@ class Admin {
 			return;
 		}
 
+		if ( 'connect-by-code-supplier' === $page && 'brands' === $tab ) {
+			$localize['supplierId'] = isset( $_GET['id'] ) ? (int) $_GET['id'] : 0;
+			wp_enqueue_script( 'cbc-brands', CBC_URL . 'assets/js/supplier-brands.js', array(), CBC_VERSION, true );
+			wp_localize_script( 'cbc-brands', 'cbcBrands', $localize );
+			return;
+		}
+
+		if ( 'connect-by-code-supplier' === $page && 'articles' === $tab ) {
+			$localize['supplierId'] = isset( $_GET['id'] ) ? (int) $_GET['id'] : 0;
+			wp_enqueue_script( 'cbc-articles', CBC_URL . 'assets/js/supplier-articles.js', array(), CBC_VERSION, true );
+			wp_localize_script( 'cbc-articles', 'cbcArticles', $localize );
+			return;
+		}
+
 		if ( 'connect-by-code-supplier' === $page && 'pricing' === $tab ) {
 			wp_enqueue_script( 'cbc-pricing', CBC_URL . 'assets/js/supplier-pricing.js', array( 'cbc-admin' ), CBC_VERSION, true );
 			return;
@@ -305,7 +319,7 @@ class Admin {
 			exit;
 		}
 
-		$tabs = array( 'overview', 'connection', 'categories', 'fields', 'pricing', 'settings' );
+		$tabs = array( 'overview', 'connection', 'categories', 'brands', 'articles', 'fields', 'pricing', 'settings' );
 		$cbc_supplier_row = $row;
 		$cbc_registry     = $this->registry;
 		$cbc_supplier_tab = in_array( $tab, $tabs, true ) ? $tab : 'overview';

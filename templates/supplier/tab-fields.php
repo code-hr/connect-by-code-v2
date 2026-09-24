@@ -155,6 +155,7 @@ if ( 'also' === $cbc_supplier->id() ) {
 			$cbc_fields,
 			Indexer::microline_stock_fields( $cbc_price )
 		);
+		$cbc_fields = Indexer::microline_brand_sample( $cbc_fields, $cbc_price );
 	}
 
 	$cbc_fields = Indexer::label_microline_fields( $cbc_fields );

@@ -55,6 +55,10 @@
 
 		window.scrollTo( { top: 0, behavior: 'smooth' } );
 
+		if ( 4 === targetStep ) {
+			loadBrandTable();
+		}
+
 		if ( ! suspendDraft ) {
 			scheduleDraftSave( true );
 		}
@@ -66,6 +70,130 @@
 	function currentStep() {
 		const active = document.querySelector( '.cdc-wizard-panel.is-active' );
 		return active ? parseInt( active.dataset.step, 10 ) : 1;
+	}
+
+	let brandRequest = 0;
+	let pendingBrands = {};
+
+	const brandSearch = document.getElementById( 'cbc-brand-search' );
+
+	if ( brandSearch ) {
+		brandSearch.addEventListener( 'input', function () {
+			const needle = brandSearch.value.trim().toLowerCase();
+			const rows   = document.querySelectorAll( '#cbc-brand-rows tr[data-brand]' );
+
+			rows.forEach( function ( row ) {
+				const text = row.textContent ? row.textContent.toLowerCase() : '';
+				row.hidden = needle !== '' && text.indexOf( needle ) === -1;
+			} );
+		} );
+	}
+
+	function loadBrandTable() {
+		const body = document.getElementById( 'cbc-brand-rows' );
+		const form = document.getElementById( 'cbc-wizard-form' );
+
+		if ( ! body || ! form ) {
+			return;
+		}
+
+		const kept = {};
+
+		body.querySelectorAll( 'input[name$="[margin]"]' ).forEach( function ( input ) {
+			const row = input.closest( 'tr' );
+			const key = row ? row.getAttribute( 'data-brand' ) : '';
+
+			if ( key ) {
+				kept[ key ] = input.value;
+			}
+		} );
+
+		const seen = {};
+
+		body.innerHTML = '<tr><td colspan="4">Učitavam brendove…</td></tr>';
+
+		const token = ++brandRequest;
+		const data  = new FormData();
+		const marginField = document.getElementById( 'cbc_margin' );
+		const pluginMargin = form.getAttribute( 'data-plugin-margin' ) || '0';
+
+		data.set( 'action', 'cbc_brand_list' );
+		data.set( 'nonce', ( window.cbcWizard || {} ).nonce || '' );
+		data.set( 'supplier', selectedSupplier() );
+		data.set( 'default_margin', marginField && marginField.value !== '' ? marginField.value : pluginMargin );
+
+		form.querySelectorAll( '#cbc-category-rows tr[data-cat-id]' ).forEach( function ( row ) {
+			const selected = row.querySelector( 'input[name$="[selected]"]' );
+			const enabled  = row.querySelector( 'input[name$="[enabled]"]' );
+
+			if ( ! ( ( selected && selected.checked ) || ( enabled && enabled.checked ) ) ) {
+				return;
+			}
+
+			const id = row.getAttribute( 'data-cat-id' ) || '';
+
+			if ( '' === id || seen[ id ] ) {
+				return;
+			}
+
+			seen[ id ] = true;
+
+			const label  = row.querySelector( 'input[name$="[label]"]' );
+			const margin = row.querySelector( 'input[name$="[margin]"]' );
+
+			data.append( 'cat_id[]', id );
+			data.append( 'cat_label[]', label ? label.value : '' );
+			data.append( 'cat_margin[]', margin ? margin.value : '' );
+		} );
+
+		fetch( ( window.cbcWizard || {} ).ajaxUrl, {
+			method: 'POST',
+			body: data,
+			credentials: 'same-origin',
+		} )
+			.then( function ( response ) {
+				return response.json();
+			} )
+			.then( function ( payload ) {
+				if ( token !== brandRequest ) {
+					return;
+				}
+
+				const brands = payload && payload.success && payload.data ? payload.data.brands : [];
+
+				if ( ! brands || ! brands.length ) {
+					body.innerHTML = '<tr><td colspan="4">Nema brendova u označenim kategorijama. Možete nastaviti.</td></tr>';
+					return;
+				}
+
+				body.innerHTML = brands.map( function ( brand ) {
+					const key   = String( brand.key || '' );
+					const label = String( brand.label || '' );
+					let value = '';
+
+					if ( Object.prototype.hasOwnProperty.call( kept, key ) ) {
+						value = kept[ key ];
+					} else if ( pendingBrands[ key ] && pendingBrands[ key ].margin_set ) {
+						value = String( pendingBrands[ key ].margin );
+					}
+
+					return '<tr data-brand="' + escapeHtml( key ) + '">' +
+						'<td>' + escapeHtml( label ) +
+						'<input type="hidden" name="cbc_brand[' + escapeHtml( key ) + '][label]" value="' + escapeHtml( label ) + '"></td>' +
+						'<td class="cdc-data-table__products">' + escapeHtml( String( brand.count || 0 ) ) + '</td>' +
+						'<td class="cdc-data-table__type">' + escapeHtml( String( brand.inherit || '' ) ) + '</td>' +
+						'<td class="cdc-data-table__mapping"><div class="cdc-form-input-group">' +
+						'<input type="number" class="cdc-form-input is-small" step="any" name="cbc_brand[' + escapeHtml( key ) + '][margin]" value="' + escapeHtml( value ) + '" placeholder="0">' +
+						'<span class="cdc-form-input-suffix">%</span></div></td></tr>';
+				} ).join( '' );
+			} )
+			.catch( function () {
+				if ( token !== brandRequest ) {
+					return;
+				}
+
+				body.innerHTML = '<tr><td colspan="4">Brendovi se nisu učitali. Možete nastaviti bez marže po brendu.</td></tr>';
+			} );
 	}
 
 	const supplierNotice = document.getElementById( 'cbc-supplier-notice' );
@@ -1278,7 +1406,7 @@
 			return;
 		}
 
-		if ( currentStep() !== 4 ) {
+		if ( currentStep() !== 5 ) {
 			e.preventDefault();
 			return;
 		}
@@ -1584,6 +1712,7 @@
 			}
 		}
 
+		pendingBrands = choices.brands || {};
 		applyStockChoices( choices.stock || {} );
 		updateSummary();
 	}

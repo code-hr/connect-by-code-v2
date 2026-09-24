@@ -19,7 +19,7 @@ $cbc_head_title     = 'Novi dobavljač';
 $cbc_head_subtitle  = 'Dodajte novog dobavljača...';
 $cbc_head_new_url   = '';
 $cbc_wizard_step    = 1;
-$cbc_wizard_steps   = 4;
+$cbc_wizard_steps   = 5;
 $cbc_selected_slug  = isset( $_GET['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_GET['cbc_supplier'] ) ) : '';
 $cbc_plugin         = Plugin_Settings::get();
 ?>
@@ -43,6 +43,7 @@ $cbc_plugin         = Plugin_Settings::get();
         <?php include CBC_PATH . 'templates/wizard/step-1.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-2.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-3.php'; ?>
+        <?php include CBC_PATH . 'templates/wizard/step-brands.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-4.php'; ?>
 
     </form>

@@ -8,6 +8,7 @@
 namespace ConnectByCode\Sync;
 
 use ConnectByCode\Admin\Wizard_Controller;
+use ConnectByCode\Catalog\Brands;
 use ConnectByCode\Catalog\Indexer;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Settings\Plugin_Settings;
@@ -84,6 +85,8 @@ class Feed {
 			'settings'   => $settings,
 			'selections' => $selections,
 			'default_m'  => (float) ( $settings['margin'] ?? 0 ),
+			'brands'     => is_array( $settings['brand_margins'] ?? null ) ? $settings['brand_margins'] : array(),
+			'articles'   => is_array( $settings['article_margins'] ?? null ) ? $settings['article_margins'] : array(),
 			'joins'      => array(),
 			'cats'       => array(),
 			'base'       => '',
@@ -355,7 +358,7 @@ class Feed {
 			'ean'        => $ean,
 			'term'       => (int) $picked['term_id'],
 			'source_cat' => (string) ( $picked['source_cat'] ?? '' ),
-			'margin'     => Calculator::effective_margin( $picked, (float) $ctx['default_m'] ),
+			'margin'     => self::offer_margin( $row, $picked, $ctx ),
 			'woo'        => $mapped['woo'],
 			'attr'       => $mapped['attr'],
 			'img'        => $images,
@@ -382,8 +385,40 @@ class Feed {
 	}
 
 	/**
-	 * @param array<string, string>               $row
-	 * @param array<string, mixed>                $ctx
+	 * Brand margin wins over the category margin. An empty brand rule keeps the category.
+	 *
+	 * @param array<string, string> $row
+	 * @param array<string, mixed>  $picked
+	 * @param array<string, mixed>  $ctx
+	 */
+	private static function offer_margin( array $row, array $picked, array $ctx ): float {
+		$category = Calculator::effective_margin( $picked, (float) $ctx['default_m'] );
+		$label    = Brands::from_row( (string) $ctx['slug'], $row );
+		$brand    = $category;
+
+		if ( '' !== $label ) {
+			$rules = is_array( $ctx['brands'] ?? null ) ? $ctx['brands'] : array();
+			$rule  = $rules[ Brands::key( $label ) ] ?? null;
+
+			if ( is_array( $rule ) ) {
+				$brand = Calculator::effective_margin( $rule, $category );
+			}
+		}
+
+		$sku      = self::source_sku( $row, (string) $ctx['slug'] );
+		$articles = is_array( $ctx['articles'] ?? null ) ? $ctx['articles'] : array();
+		$article  = $articles[ $sku ] ?? null;
+
+		if ( ! is_array( $article ) ) {
+			return $brand;
+		}
+
+		return Calculator::effective_margin( $article, $brand );
+	}
+
+	/**
+	 * @param array<string, string> $row
+	 * @param array<string, mixed>  $ctx
 	 * @return array<string, mixed>|null
 	 */
 	private static function pick_selection( array $row, array $ctx ): ?array {
@@ -673,7 +708,7 @@ class Feed {
 				$key  = trim( (string) $key_match[1] );
 				$pick = array();
 
-				foreach ( array( 'freeOnStock', 'quantityAvailable', 'qty', 'quantity', 'stock', 'price', 'Price', 'netPrice', 'sp' ) as $field ) {
+				foreach ( array( 'freeOnStock', 'quantityAvailable', 'qty', 'quantity', 'stock', 'price', 'Price', 'netPrice', 'sp', 'tradeMark', 'tradeMarkKey' ) as $field ) {
 					if ( preg_match( '/\b' . preg_quote( $field, '/' ) . '="([^"]*)"/i', (string) $attrs, $val_match ) ) {
 						$val = trim( (string) $val_match[1] );
 
@@ -705,7 +740,7 @@ class Feed {
 
 				$pick = array();
 
-				foreach ( array( 'freeOnStock', 'quantityAvailable', 'qty', 'quantity', 'stock', 'price', 'Price', 'netPrice' ) as $field ) {
+				foreach ( array( 'freeOnStock', 'quantityAvailable', 'qty', 'quantity', 'stock', 'price', 'Price', 'netPrice', 'tradeMark', 'tradeMarkKey' ) as $field ) {
 					if ( '' !== trim( (string) ( $row[ $field ] ?? '' ) ) ) {
 						$pick[ $field ] = trim( (string) $row[ $field ] );
 					}

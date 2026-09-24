@@ -574,6 +574,20 @@
             }
           }
 
+          &.cbc-article-product {
+            text-align: left;
+            vertical-align: middle;
+          }
+
+          &.cbc-article-actions {
+            width: 32px;
+            padding-left: 0;
+            padding-right: 8px;
+            text-align: right;
+            vertical-align: middle;
+            white-space: nowrap;
+          }
+
           &.cdc-data-table__mapping {
             input {
               height: 30px;
@@ -799,6 +813,28 @@
           }
         }
       }
+    }
+  }
+}
+
+#cbc-brands-form,
+#cbc-articles-form {
+  .cdc-category-table {
+    th.cdc-data-table__mapping,
+    td.cdc-data-table__mapping {
+      width: 1%;
+      white-space: nowrap;
+      text-align: right;
+      padding-right: 4px;
+
+      .cdc-form-input-group {
+        margin-left: auto;
+      }
+    }
+
+    th.cbc-article-actions,
+    td.cbc-article-actions {
+      width: 32px;
     }
   }
 }
