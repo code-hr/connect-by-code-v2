@@ -202,6 +202,8 @@ class License_Service {
 	 * @return array<string, mixed>
 	 */
 	public static function view( array $flags = array() ): array {
+		self::refresh_if_due( true );
+
 		$data           = self::get();
 		$has_license    = array() !== $data;
 		$is_expired     = self::is_expired();
@@ -419,7 +421,7 @@ class License_Service {
 		return new \WP_Error( 'cbc_license_expired', __( 'Licenca nije aktivna. Osvježavanje cijena stoji, artikli u shopu ostaju.', 'connect-by-code' ) );
 	}
 
-	private static function refresh_if_due(): void {
+	private static function refresh_if_due( bool $force = false ): void {
 		$data = self::get();
 
 		if ( array() === $data ) {
@@ -428,7 +430,7 @@ class License_Service {
 
 		$checked = (int) ( $data['checked_at'] ?? 0 );
 
-		if ( $checked > 0 && ( time() - $checked ) < DAY_IN_SECONDS ) {
+		if ( ! $force && $checked > 0 && ( time() - $checked ) < DAY_IN_SECONDS ) {
 			return;
 		}
 

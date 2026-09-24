@@ -220,7 +220,7 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
             <?php elseif ( ! empty( $cbc_license['is_expired'] ) ) : ?>
             <p class="cdc-overview__empty">Licenca je istekla. Obnovite ključ kako biste nastavili sinkronizaciju.</p>
             <a class="cdc-btn cdc-btn--ghost cdc-btn--block cdc-overview__renew"
-                href="<?php echo esc_url( (string) ( $cbc_license['renew_url'] ?? $cbc_license_url ) ); ?>">
+                href="<?php echo esc_url( (string) ( $cbc_license['renew_url'] ?? $cbc_license_url ) ); ?>" target="_blank" rel="noopener noreferrer">
                 <span class="dashicons dashicons-admin-network"></span>
                 Obnovi licencu
             </a>
