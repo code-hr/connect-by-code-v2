@@ -41,7 +41,7 @@ if ( isset( $cbc_wizard_steps ) ) {
 			$state_class = '';
 		}
 	?>
-    <div class="cdc-wizard-step <?php echo esc_attr( $state_class ); ?>">
+    <div class="cdc-wizard-step <?php echo esc_attr( $state_class . ( 4 === (int) $num && ! \ConnectByCode\License\License_Service::allows_brand_margin() ? ' is-skipped' : '' ) ); ?>">
         <div class="cdc-wizard-step__num">
             <?php echo (int) $num; ?>
         </div>

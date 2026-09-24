@@ -77,10 +77,16 @@ $cbc_need_catalog  = is_array( $cbc_saved_row ) && ! Runner::prices_ready( $cbc_
             </div>
 
             <div class="cdc-new-suppliers__item-actions">
+                <?php if ( \ConnectByCode\License\License_Service::is_active() ) : ?>
                 <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-add-supplier' ) ); ?>" class="cdc-btn cdc-btn--primary">
                     <span class="dashicons dashicons-plus-alt2"></span>
                     <span>Dodaj dobavljača</span>
                 </a>
+                <?php else : ?>
+                <a href="<?php echo esc_url( \ConnectByCode\License\License_Service::page_url() ); ?>" class="cdc-btn cdc-btn--primary">
+                    <span>Licenca</span>
+                </a>
+                <?php endif; ?>
                 <button class="cdc-btn cdc-btn--link">
                     Pogledaj podržane dobavljače
                 </button>

@@ -1054,6 +1054,10 @@ class Wizard_Controller {
 			exit;
 		}
 
+		if ( ! \ConnectByCode\License\License_Service::allows_brand_margin() ) {
+			$this->redirect_supplier_tab( $id, 'overview' );
+		}
+
 		$settings                   = is_array( $existing['settings'] ?? null ) ? $existing['settings'] : array();
 		$settings['brand_margins'] = $this->collect_brand_margins();
 
@@ -1128,6 +1132,10 @@ class Wizard_Controller {
 		if ( ! $existing ) {
 			wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-suppliers' ) );
 			exit;
+		}
+
+		if ( ! \ConnectByCode\License\License_Service::allows_article_margin() ) {
+			$this->redirect_supplier_tab( $id, 'overview' );
 		}
 
 		$settings                     = is_array( $existing['settings'] ?? null ) ? $existing['settings'] : array();
@@ -2580,9 +2588,10 @@ class Wizard_Controller {
 		$draft['step']        = $step;
 		$draft['updated_at']  = time();
 		$draft['has_choices'] = true;
+		$kept_brands = is_array( $draft['choices']['brands'] ?? null ) ? $draft['choices']['brands'] : array();
 		$draft['choices']     = array(
 			'categories' => $this->collect_category_selections(),
-			'brands'     => $this->collect_brand_margins(),
+			'brands'     => \ConnectByCode\License\License_Service::allows_brand_margin() ? $this->collect_brand_margins() : $kept_brands,
 			'fields'     => $this->collect_field_map(),
 			'pricing'    => $this->collect_pricing_settings(),
 			'sku_prefix' => $this->collect_sku_prefix()['sku_prefix'],
@@ -2972,9 +2981,11 @@ class Wizard_Controller {
 			$this->collect_sync_settings(),
 			$this->collect_sku_prefix(),
 			array(
-				'field_map'      => $this->collect_field_map(),
-				'brand_margins' => $this->collect_brand_margins(),
+				'field_map' => $this->collect_field_map(),
 			),
+			\ConnectByCode\License\License_Service::allows_brand_margin()
+				? array( 'brand_margins' => $this->collect_brand_margins() )
+				: array(),
 			$this->collect_stock_settings()
 		);
 	}

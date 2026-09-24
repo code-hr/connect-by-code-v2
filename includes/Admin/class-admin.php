@@ -37,6 +37,7 @@ class Admin {
 
 	public function register(): void {
 		add_action( 'admin_menu', array( $this, 'register_menu' ) );
+		add_action( 'admin_init', array( $this, 'lock_without_license' ) );
 		add_action( 'admin_init', array( Plugin_Settings::class, 'sync_menu_cap' ) );
 		add_action( 'admin_head', array( $this, 'hide_supplier_submenu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
@@ -45,11 +46,58 @@ class Admin {
 		add_action( 'admin_post_cbc_save_sync_schedules', array( $this, 'save_sync_schedules' ) );
 		add_action( 'admin_post_cbc_clear_all_catalogs', array( $this, 'clear_all_catalogs' ) );
 		add_action( 'admin_post_cbc_license_activate', array( $this, 'activate_license' ) );
+		add_action( 'admin_post_cbc_license_renew', array( $this, 'renew_license' ) );
 		add_action( 'admin_post_cbc_license_deactivate', array( $this, 'deactivate_license' ) );
 		add_filter( 'submenu_file', array( $this, 'highlight_suppliers_menu' ) );
 		add_filter( 'parent_file', array( $this, 'highlight_suppliers_parent' ) );
 
 		( new Wizard_Controller( $this->registry, $this->repository ) )->register();
+	}
+
+	public function lock_without_license(): void {
+		if ( License_Service::is_active() ) {
+			return;
+		}
+
+		$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
+		$locked = array(
+			'cbc_test_connection',
+			'cbc_save_wizard_draft',
+			'cbc_refresh_categories',
+			'cbc_refresh_fields',
+			'cbc_refresh_catalog',
+			'cbc_msan_product_sample',
+			'cbc_start_sync',
+			'cbc_sync_tick',
+			'cbc_refresh_brands',
+			'cbc_save_supplier',
+			'cbc_save_connection',
+			'cbc_save_categories',
+			'cbc_save_brands',
+			'cbc_save_articles',
+			'cbc_save_fields',
+			'cbc_save_pricing',
+			'cbc_save_settings',
+			'cbc_clear_catalog',
+			'cbc_delete_supplier',
+			'cbc_save_plugin_settings',
+			'cbc_save_sync_schedules',
+			'cbc_clear_all_catalogs',
+			'cbc_clear_logs',
+		);
+
+		if ( ! in_array( $action, $locked, true ) ) {
+			return;
+		}
+
+		$message = License_Service::lock_message();
+
+		if ( wp_doing_ajax() ) {
+			wp_send_json_error( array( 'message' => $message ), 403 );
+		}
+
+		wp_safe_redirect( License_Service::page_url() );
+		exit;
 	}
 
 	public function register_menu(): void {
@@ -280,8 +328,9 @@ class Admin {
 		$preferred = isset( $_GET['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_GET['cbc_supplier'] ) ) : '';
 		$resume    = ( new Wizard_Controller( $this->registry, $this->repository ) )->resume_for_script( $preferred );
 		$wizard_localize               = $localize;
-		$wizard_localize['draft']      = $resume['draft'];
-		$wizard_localize['draftSteps'] = $resume['steps'];
+		$wizard_localize['draft']       = $resume['draft'];
+		$wizard_localize['draftSteps']  = $resume['steps'];
+		$wizard_localize['brandMargin'] = License_Service::allows_brand_margin();
 		wp_localize_script( 'cbc-wizard', 'cbcWizard', $wizard_localize );
 	}
 
@@ -319,6 +368,16 @@ class Admin {
 			exit;
 		}
 
+		if ( 'brands' === $tab && ! License_Service::allows_brand_margin() ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-supplier&id=' . $id ) );
+			exit;
+		}
+
+		if ( 'articles' === $tab && ! License_Service::allows_article_margin() ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-supplier&id=' . $id ) );
+			exit;
+		}
+
 		$tabs = array( 'overview', 'connection', 'categories', 'brands', 'articles', 'fields', 'pricing', 'settings' );
 		$cbc_supplier_row = $row;
 		$cbc_registry     = $this->registry;
@@ -347,6 +406,11 @@ class Admin {
 	}
 
 	public function render_add_supplier(): void {
+		if ( ! License_Service::is_active() ) {
+			wp_safe_redirect( License_Service::page_url() );
+			exit;
+		}
+
 		$this->repository->delete_incomplete();
 
 		$cbc_registry    = $this->registry;
@@ -384,8 +448,8 @@ class Admin {
 
 	public function render_license(): void {
 		$flash  = isset( $_GET['cbc_license'] ) ? sanitize_key( wp_unslash( $_GET['cbc_license'] ) ) : '';
-		$error  = in_array( $flash, array( 'invalid', 'empty' ), true ) ? $flash : '';
-		$posted = '' !== $error ? License_Service::take_posted_key() : '';
+		$error  = in_array( $flash, array( 'invalid', 'empty', 'renew' ), true ) ? $flash : '';
+		$posted = in_array( $error, array( 'invalid', 'empty' ), true ) ? License_Service::take_posted_key() : '';
 
 		$cbc_license = License_Service::view(
 			array(
@@ -413,8 +477,15 @@ class Admin {
 		if ( is_wp_error( $result ) ) {
 			License_Service::remember_posted_key( $key );
 
+			$codes = array(
+				'cbc_license_empty'   => 'empty',
+				'cbc_license_expired' => 'expired',
+				'cbc_license_site'    => 'site',
+				'cbc_license_local'   => 'local',
+			);
+
 			$args = array(
-				'cbc_license' => 'cbc_license_empty' === $result->get_error_code() ? 'empty' : 'invalid',
+				'cbc_license' => $codes[ $result->get_error_code() ] ?? 'invalid',
 			);
 
 			if ( License_Service::has_license() ) {
@@ -426,6 +497,24 @@ class Admin {
 		}
 
 		wp_safe_redirect( License_Service::page_url( array( 'cbc_license' => 'activated' ) ) );
+		exit;
+	}
+
+	public function renew_license(): void {
+		if ( ! Plugin_Settings::user_can() ) {
+			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( Wizard_Controller::NONCE, 'cbc_nonce' );
+
+		$url = License_Service::portal_url();
+
+		if ( is_wp_error( $url ) ) {
+			wp_safe_redirect( License_Service::page_url( array( 'cbc_license' => 'renew' ) ) );
+			exit;
+		}
+
+		wp_redirect( $url );
 		exit;
 	}
 

@@ -147,7 +147,7 @@ $cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE licencu za automatske sink
 			<span>Sinkronizacija je pauzirana dok ne obnoviš licencu. Proizvodi u trgovini ostaju.</span>
 		</div>
 		<div class="cdc-banner__actions">
-			<a class="cdc-btn cdc-btn--primary" href="<?php echo esc_url( $new_key_url ); ?>">
+			<a class="cdc-btn cdc-btn--primary" href="<?php echo esc_url( (string) ( $cbc_license['renew_url'] ?? $new_key_url ) ); ?>">
 				Obnovi licencu
 			</a>
 		</div>
@@ -348,7 +348,10 @@ $cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE licencu za automatske sink
 				<?php endif; ?>
 			</p>
 			<div class="cdc-license__renew-actions">
-				<a class="cdc-btn cdc-btn--primary cdc-btn--block" href="<?php echo esc_url( $is_expired ? $new_key_url : 'https://code.hr/' ); ?>"<?php echo $is_expired ? '' : ' target="_blank" rel="noopener noreferrer"'; ?>>
+				<?php if ( '' !== (string) ( $cbc_license['renew_error'] ?? '' ) ) : ?>
+				<p><?php echo esc_html( (string) $cbc_license['renew_error'] ); ?></p>
+				<?php endif; ?>
+				<a class="cdc-btn cdc-btn--primary cdc-btn--block" href="<?php echo esc_url( (string) ( $cbc_license['renew_url'] ?? '' ) ); ?>">
 					<span class="dashicons dashicons-calendar-alt"></span>
 					<?php echo esc_html__( 'Obnovi licencu', 'connect-by-code' ); ?>
 				</a>

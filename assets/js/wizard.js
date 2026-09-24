@@ -17,6 +17,10 @@
 	 * Prelazi na zadani korak: ažurira panele i stepper.
 	 */
 	function goToStep( targetStep ) {
+		if ( window.cbcWizard && cbcWizard.brandMargin === false && 4 === targetStep ) {
+			targetStep = currentStep() > 4 ? 3 : 5;
+		}
+
 		// Prikaži/sakrij panele
 		panels.forEach( function ( panel ) {
 			const step = parseInt( panel.dataset.step, 10 );

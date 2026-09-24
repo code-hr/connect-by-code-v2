@@ -10,6 +10,7 @@ namespace ConnectByCode\Sync;
 use ConnectByCode\Admin\Wizard_Controller;
 use ConnectByCode\Catalog\Brands;
 use ConnectByCode\Catalog\Indexer;
+use ConnectByCode\License\License_Service;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Settings\Plugin_Settings;
 use ConnectByCode\Support\Catalog_Store;
@@ -396,13 +397,17 @@ class Feed {
 		$label    = Brands::from_row( (string) $ctx['slug'], $row );
 		$brand    = $category;
 
-		if ( '' !== $label ) {
+		if ( '' !== $label && License_Service::allows_brand_margin() ) {
 			$rules = is_array( $ctx['brands'] ?? null ) ? $ctx['brands'] : array();
 			$rule  = $rules[ Brands::key( $label ) ] ?? null;
 
 			if ( is_array( $rule ) ) {
 				$brand = Calculator::effective_margin( $rule, $category );
 			}
+		}
+
+		if ( ! License_Service::allows_article_margin() ) {
+			return $brand;
 		}
 
 		$sku      = self::source_sku( $row, (string) $ctx['slug'] );

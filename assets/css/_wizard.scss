@@ -20,6 +20,10 @@
     gap: 12px;
     flex-shrink: 0;
 
+    &.is-skipped {
+      display: none;
+    }
+
     .cdc-wizard-step__num {
       display: inline-flex;
       align-items: center;

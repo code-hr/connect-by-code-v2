@@ -87,6 +87,30 @@ class License_Service {
 		return self::has_license() && ! self::is_expired();
 	}
 
+	public static function plan_slug(): string {
+		if ( ! self::is_active() ) {
+			return '';
+		}
+
+		return strtolower( (string) ( self::get()['plan'] ?? '' ) );
+	}
+
+	public static function allows_brand_margin(): bool {
+		return in_array( self::plan_slug(), array( 'pro', 'business' ), true );
+	}
+
+	public static function allows_article_margin(): bool {
+		return 'business' === self::plan_slug();
+	}
+
+	public static function lock_message(): string {
+		if ( self::is_expired() ) {
+			return __( 'Licenca je istekla.', 'connect-by-code' );
+		}
+
+		return __( 'Upiši licencni ključ prije nastavka.', 'connect-by-code' );
+	}
+
 	public static function status(): string {
 		if ( ! self::has_license() ) {
 			return self::STATUS_NONE;
@@ -196,6 +220,18 @@ class License_Service {
 		if ( 'empty' === $error ) {
 			$activate_state = 'invalid';
 			$activate_field = __( 'Unesi licencni ključ.', 'connect-by-code' );
+		} elseif ( 'expired' === $error ) {
+			$activate_state = 'invalid';
+			$activate_alert = __( 'Licenca je istekla.', 'connect-by-code' );
+			$activate_field = __( 'Licenca je istekla.', 'connect-by-code' );
+		} elseif ( 'site' === $error ) {
+			$activate_state = 'invalid';
+			$activate_alert = __( 'Ključ je već vezan uz drugi webshop.', 'connect-by-code' );
+			$activate_field = __( 'Ključ je već vezan uz drugi webshop.', 'connect-by-code' );
+		} elseif ( 'local' === $error ) {
+			$activate_state = 'invalid';
+			$activate_alert = __( 'Licenca je već aktivna na drugom lokalnom serveru.', 'connect-by-code' );
+			$activate_field = __( 'Licenca je već aktivna na drugom lokalnom serveru.', 'connect-by-code' );
 		} elseif ( 'invalid' === $error ) {
 			$activate_state = 'invalid';
 			$activate_alert = __( 'Licenca nije valjana. Provjeri licencni ključ i pokušaj ponovno.', 'connect-by-code' );
@@ -216,6 +252,42 @@ class License_Service {
 
 		$suppliers_used  = isset( $flags['supplier_count'] ) ? max( 0, (int) $flags['supplier_count'] ) : 0;
 		$suppliers_limit = self::suppliers_limit();
+		$plan_name       = $has_license ? strtolower( (string) $data['plan'] ) : '';
+		$includes        = array(
+			__( 'Automatska sinkronizacija kataloga, cijena i zaliha', 'connect-by-code' ),
+			__( 'Odabir kategorija za uvoz', 'connect-by-code' ),
+			__( 'Zadana marža i marža po kategorijama', 'connect-by-code' ),
+		);
+
+		if ( self::allows_brand_margin() ) {
+			$includes[] = __( 'Postavljanje marže po brendu', 'connect-by-code' );
+		}
+
+		if ( self::allows_article_margin() ) {
+			$includes[] = __( 'Postavljanje marže na pojedinačnom artiklu', 'connect-by-code' );
+		}
+
+		if ( 4 === $suppliers_limit ) {
+			$includes[] = __( 'Uvoz sa sva 4 dobavljača', 'connect-by-code' );
+		} elseif ( $suppliers_limit > 0 ) {
+			$includes[] = sprintf(
+				/* translators: %d: number of suppliers in the plan */
+				__( 'Uvoz s %d dobavljača', 'connect-by-code' ),
+				$suppliers_limit
+			);
+		}
+
+		if ( $has_license && ! empty( $data['allows_ean'] ) ) {
+			$includes[] = __( 'Isti barkod ostaje jedan artikl', 'connect-by-code' );
+		}
+
+		if ( $has_license && ! empty( $data['allows_offers'] ) ) {
+			$includes[] = __( 'Odabir pobjednika za uvoz po EAN-u', 'connect-by-code' );
+		}
+
+		if ( 'business' === $plan_name ) {
+			$includes[] = __( 'Prioritetna podrška', 'connect-by-code' );
+		}
 
 		if ( $suppliers_limit <= 0 ) {
 			$suppliers_note = __( 'Neograničeno', 'connect-by-code' );
@@ -237,6 +309,8 @@ class License_Service {
 			'show_activate_form' => ! $has_license || $force_new_key,
 			'force_new_key'      => $force_new_key,
 			'new_key_url'        => self::page_url( array( 'cbc_new_key' => '1' ) ),
+			'renew_url'          => self::renew_url(),
+			'renew_error'        => 'renew' === $error ? __( 'Obnova nije uspjela. Pokušaj ponovo ili javi se na info@code.hr.', 'connect-by-code' ) : '',
 			'license_url'        => self::page_url(),
 			'key'                => $key,
 			'key_masked'         => '' !== $key ? self::mask_key( $key ) : '',
@@ -258,13 +332,7 @@ class License_Service {
 			'suppliers_limit'    => $suppliers_limit,
 			'suppliers_note'     => $suppliers_note,
 			'sync_30d'           => Log_Store::count_since( 30, array( 'catalog.ok', 'catalog.error' ) ),
-			'includes'           => array(
-				__( 'Sinkronizacija kataloga, cijena i zaliha', 'connect-by-code' ),
-				__( 'Mapiranje polja i kategorija', 'connect-by-code' ),
-				__( 'Automatske periodičke sinkronizacije', 'connect-by-code' ),
-				__( 'Pristup svim konektorima', 'connect-by-code' ),
-				__( 'Prioritetna podrška', 'connect-by-code' ),
-			),
+			'includes'           => $includes,
 		);
 	}
 
@@ -385,6 +453,49 @@ class License_Service {
 		self::store_remote( (string) $data['key'], $remote, (int) ( $data['activated_at'] ?? time() ) );
 	}
 
+	public static function renew_url(): string {
+		return wp_nonce_url( admin_url( 'admin-post.php?action=cbc_license_renew' ), 'cbc_wizard', 'cbc_nonce' );
+	}
+
+	/**
+	 * @return string|\WP_Error
+	 */
+	public static function portal_url() {
+		$data = self::get();
+		$key  = (string) ( $data['key'] ?? '' );
+
+		if ( '' === $key ) {
+			return new \WP_Error( 'cbc_license_none', self::lock_message() );
+		}
+
+		$base     = defined( 'CBC_LICENSE_URL' ) ? untrailingslashit( (string) CBC_LICENSE_URL ) : 'https://connect.code.hr';
+		$response = wp_remote_post(
+			$base . '/wp-json/cbc/v1/license/renew',
+			array(
+				'timeout' => 15,
+				'body'    => array(
+					'key'    => $key,
+					'site'   => home_url( '/' ),
+					'return' => self::page_url(),
+				),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return new \WP_Error( 'cbc_license_offline', __( 'Poslužitelj licence ne odgovara. Pokušaj ponovo.', 'connect-by-code' ) );
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+		$url  = is_array( $body ) ? (string) ( $body['url'] ?? '' ) : '';
+
+		if ( 200 !== $code || '' === $url ) {
+			return new \WP_Error( 'cbc_license_renew', __( 'Obnova nije uspjela. Pokušaj ponovo ili javi se na info@code.hr.', 'connect-by-code' ) );
+		}
+
+		return $url;
+	}
+
 	/**
 	 * @return array<string, mixed>|\WP_Error
 	 */
@@ -413,6 +524,10 @@ class License_Service {
 
 		if ( 404 === $code ) {
 			return new \WP_Error( 'cbc_license_invalid', __( 'Licenca nije valjana. Provjeri licencni ključ i pokušaj ponovno.', 'connect-by-code' ) );
+		}
+
+		if ( 409 === $code && 'local' === (string) ( $data['error'] ?? '' ) ) {
+			return new \WP_Error( 'cbc_license_local', __( 'Licenca je već aktivna na drugom lokalnom serveru.', 'connect-by-code' ) );
 		}
 
 		if ( 409 === $code ) {

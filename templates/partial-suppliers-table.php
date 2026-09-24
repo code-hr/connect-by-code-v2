@@ -52,6 +52,7 @@ $cbc_rows = $cbc_repository->all();
                             <p>Dodajte svog prvog dobavljača kako bi Connect by CODE. mogao sinkronizirati katalog,
                                 cijene i zalihe s Vašom WooCommerce trgovinom.</p>
                             <div class="cdc-data-table__actions">
+                                <?php if ( \ConnectByCode\License\License_Service::is_active() ) : ?>
                                 <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-add-supplier' ) ); ?>"
                                     class="cdc-btn cdc-btn--primary">
                                     <span class="dashicons dashicons-plus-alt2"></span>
@@ -61,6 +62,12 @@ $cbc_rows = $cbc_repository->all();
                                     class="cdc-btn cdc-btn--ghost">
                                     <span>Pokreni čarobnjak</span>
                                 </a>
+                                <?php else : ?>
+                                <a href="<?php echo esc_url( \ConnectByCode\License\License_Service::page_url() ); ?>"
+                                    class="cdc-btn cdc-btn--primary">
+                                    <span>Licenca</span>
+                                </a>
+                                <?php endif; ?>
                             </div>
 
                             <div class="info-sections">

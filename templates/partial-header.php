@@ -45,7 +45,7 @@ $cbc_head_brand_alt  = isset( $cbc_head_brand_alt )  ? (string) $cbc_head_brand_
         <?php if ( '' !== $cbc_head_extra ) : ?>
         <?php echo $cbc_head_extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
         <?php endif; ?>
-        <?php if ( '' !== $cbc_head_new_url ) : ?>
+        <?php if ( '' !== $cbc_head_new_url && \ConnectByCode\License\License_Service::is_active() ) : ?>
         <a class="cdc-btn cdc-btn--primary" href="<?php echo esc_url( $cbc_head_new_url ); ?>">
             <span class="dashicons dashicons-plus-alt2"></span>
             Novi dobavljač

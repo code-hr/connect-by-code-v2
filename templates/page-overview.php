@@ -54,10 +54,12 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
 
     <?php
 	if ( empty( $cbc_license['is_active'] ) ) {
-		$cbc_notice_type       = 'warning';
-		$cbc_notice_message    = __( 'Upiši licencni ključ prije sinkronizacije.', 'connect-by-code' );
-		$cbc_notice_url        = License_Service::page_url();
-		$cbc_notice_url_label  = __( 'Licenca', 'connect-by-code' );
+		$cbc_notice_type      = 'warning';
+		$cbc_notice_message   = ! empty( $cbc_license['is_expired'] )
+			? __( 'Licenca je istekla. Dok je ne obnoviš, dobavljači i sinkronizacija su zaključani.', 'connect-by-code' )
+			: __( 'Upiši licencni ključ. Dok licenca nije aktivna, dobavljači i sinkronizacija su zaključani.', 'connect-by-code' );
+		$cbc_notice_url       = License_Service::page_url();
+		$cbc_notice_url_label = __( 'Licenca', 'connect-by-code' );
 		include CBC_PATH . 'templates/partial-notice.php';
 	}
 	?>
@@ -218,7 +220,7 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
             <?php elseif ( ! empty( $cbc_license['is_expired'] ) ) : ?>
             <p class="cdc-overview__empty">Licenca je istekla. Obnovite ključ kako biste nastavili sinkronizaciju.</p>
             <a class="cdc-btn cdc-btn--ghost cdc-btn--block cdc-overview__renew"
-                href="<?php echo esc_url( $cbc_license_new ); ?>">
+                href="<?php echo esc_url( (string) ( $cbc_license['renew_url'] ?? $cbc_license_url ) ); ?>">
                 <span class="dashicons dashicons-admin-network"></span>
                 Obnovi licencu
             </a>

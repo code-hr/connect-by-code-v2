@@ -3681,6 +3681,9 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   gap: 12px;
   flex-shrink: 0;
 }
+.cdc-wizard-steps .cdc-wizard-step.is-skipped {
+  display: none;
+}
 .cdc-wizard-steps .cdc-wizard-step .cdc-wizard-step__num {
   display: inline-flex;
   align-items: center;
@@ -5174,6 +5177,25 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .navigation .navigation__item.active {
   border-bottom: 2px solid #f84525;
+}
+.navigation .navigation__item.is-disabled .navigation__lock {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #a7aaad;
+  font-weight: 500;
+  cursor: default;
+}
+.navigation .navigation__badge {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f0f0f1;
+  color: #646970;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.6;
 }
 
 .cdc-connection {
