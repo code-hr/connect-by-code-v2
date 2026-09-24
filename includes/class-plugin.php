@@ -40,6 +40,7 @@ class Plugin {
 		( new Admin( $this->registry, $this->repository ) )->register();
 		Sync\Scheduler::register();
 		Sync\Images::register();
+		Update\Updater::register();
 	}
 
 	public function registry(): Supplier_Registry {

@@ -1,0 +1,5 @@
+.gitattributes export-ignore
+.github export-ignore
+.githooks export-ignore
+.gitignore export-ignore
+bin export-ignore

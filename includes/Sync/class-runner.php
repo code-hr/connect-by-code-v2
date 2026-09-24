@@ -468,12 +468,20 @@ class Runner {
 	}
 
 	/**
+	 * @param array<string, mixed> $row
+	 */
+	public static function halt( array $row, string $type, string $message ): void {
+		self::fail( $row, $type, $message );
+	}
+
+	/**
 	 * Active catalog/price jobs plus one combined progress payload.
 	 *
 	 * @return array{jobs: array<int, array<string, mixed>>, combined: array<string, mixed>}
 	 */
 	public static function board(): array {
-		$jobs = array();
+		$block = License_Service::sync_block();
+		$jobs  = array();
 
 		foreach ( Plugin::instance()->repository()->all() as $row ) {
 			$id = (int) ( $row['id'] ?? 0 );
@@ -486,6 +494,17 @@ class Runner {
 			$row = self::row( $id ) ?: $row;
 			self::recover_stuck( $row, 'prices' );
 			$row = self::row( $id ) ?: $row;
+
+			if ( is_wp_error( $block ) ) {
+				foreach ( array( 'catalog', 'prices' ) as $type ) {
+					if ( self::is_running( $row, $type ) ) {
+						self::fail( $row, $type, $block->get_error_message() );
+						$row = self::row( $id ) ?: $row;
+					}
+				}
+
+				continue;
+			}
 
 			foreach ( array( 'catalog', 'prices' ) as $type ) {
 				if ( ! self::is_running( $row, $type ) ) {

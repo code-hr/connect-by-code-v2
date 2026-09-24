@@ -1,0 +1,138 @@
+<?php
+/**
+ * Tells WordPress about a newer plugin zip on connect.code.hr.
+ *
+ * Does not send the license key.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Update;
+
+defined( 'ABSPATH' ) || exit;
+
+class Updater {
+
+	private const TRANSIENT = 'cbc_plugin_update';
+
+	private const ENDPOINT = 'https://connect.code.hr/wp-json/cbc/v1/plugin';
+
+	public static function register(): void {
+		add_filter( 'pre_set_site_transient_update_plugins', array( self::class, 'inject' ) );
+		add_filter( 'plugins_api', array( self::class, 'info' ), 20, 3 );
+	}
+
+	/**
+	 * @param object $transient
+	 * @return object
+	 */
+	public static function inject( $transient ) {
+		if ( ! is_object( $transient ) ) {
+			return $transient;
+		}
+
+		$remote = self::remote();
+		$plugin = plugin_basename( CBC_FILE );
+
+		if ( null === $remote || version_compare( CBC_VERSION, $remote['version'], '>=' ) ) {
+			return $transient;
+		}
+
+		if ( ! isset( $transient->response ) || ! is_array( $transient->response ) ) {
+			$transient->response = array();
+		}
+
+		$transient->response[ $plugin ] = (object) array(
+			'slug'         => 'connect-by-code',
+			'plugin'       => $plugin,
+			'new_version'  => $remote['version'],
+			'url'          => $remote['homepage'],
+			'package'      => $remote['download'],
+			'tested'       => $remote['tested'],
+			'requires'     => $remote['requires'],
+			'requires_php' => $remote['requires_php'],
+		);
+
+		return $transient;
+	}
+
+	/**
+	 * @param mixed  $result
+	 * @param string $action
+	 * @param object $args
+	 * @return mixed
+	 */
+	public static function info( $result, $action, $args ) {
+		if ( 'plugin_information' !== $action || ! isset( $args->slug ) || 'connect-by-code' !== $args->slug ) {
+			return $result;
+		}
+
+		$remote = self::remote();
+
+		if ( null === $remote ) {
+			return $result;
+		}
+
+		return (object) array(
+			'name'          => 'Connect by CODE',
+			'slug'          => 'connect-by-code',
+			'version'       => $remote['version'],
+			'author'        => 'CODE. d.o.o.',
+			'homepage'      => $remote['homepage'],
+			'download_link' => $remote['download'],
+			'requires'      => $remote['requires'],
+			'requires_php'  => $remote['requires_php'],
+			'tested'        => $remote['tested'],
+			'sections'      => array(
+				'description' => 'Ažuriranje Connect by CODE plugina.',
+			),
+		);
+	}
+
+	/**
+	 * @return array{version: string, download: string, requires: string, requires_php: string, tested: string, homepage: string}|null
+	 */
+	private static function remote(): ?array {
+		$cached = get_site_transient( self::TRANSIENT );
+
+		if ( is_array( $cached ) ) {
+			return '' === (string) ( $cached['version'] ?? '' ) ? null : $cached;
+		}
+
+		$response = wp_remote_get(
+			add_query_arg( 'version', rawurlencode( CBC_VERSION ), self::ENDPOINT ),
+			array( 'timeout' => 10 )
+		);
+
+		$empty = array(
+			'version'      => '',
+			'download'     => '',
+			'requires'     => '6.5',
+			'requires_php' => '8.0',
+			'tested'       => '',
+			'homepage'     => 'https://connect.code.hr/',
+		);
+
+		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+			set_site_transient( self::TRANSIENT, $empty, HOUR_IN_SECONDS );
+
+			return null;
+		}
+
+		$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+		$data = $empty;
+
+		if ( is_array( $body ) ) {
+			$data['version']      = sanitize_text_field( (string) ( $body['version'] ?? '' ) );
+			$data['download']     = esc_url_raw( (string) ( $body['download'] ?? '' ) );
+			$data['requires']     = sanitize_text_field( (string) ( $body['requires'] ?? '6.5' ) );
+			$data['requires_php'] = sanitize_text_field( (string) ( $body['requires_php'] ?? '8.0' ) );
+			$data['tested']       = sanitize_text_field( (string) ( $body['tested'] ?? '' ) );
+			$data['homepage']     = esc_url_raw( (string) ( $body['homepage'] ?? 'https://connect.code.hr/' ) );
+		}
+
+		set_site_transient( self::TRANSIENT, $data, 12 * HOUR_IN_SECONDS );
+
+		return '' === $data['version'] || '' === $data['download'] ? null : $data;
+	}
+}

@@ -53,9 +53,13 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
     <?php include CBC_PATH . 'templates/partial-header.php'; ?>
 
     <?php
-	$cbc_notice_type    = 'info';
-	$cbc_notice_message = 'Ovo je staging okruženje. Ne troši site slot licence.';
-	include CBC_PATH . 'templates/partial-notice.php';
+	if ( empty( $cbc_license['is_active'] ) ) {
+		$cbc_notice_type       = 'warning';
+		$cbc_notice_message    = __( 'Upiši licencni ključ prije sinkronizacije.', 'connect-by-code' );
+		$cbc_notice_url        = License_Service::page_url();
+		$cbc_notice_url_label  = __( 'Licenca', 'connect-by-code' );
+		include CBC_PATH . 'templates/partial-notice.php';
+	}
 	?>
 
     <hr class="wp-header-end">

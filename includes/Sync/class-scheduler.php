@@ -8,6 +8,7 @@
 namespace ConnectByCode\Sync;
 
 use ConnectByCode\Admin\Wizard_Controller;
+use ConnectByCode\License\License_Service;
 use ConnectByCode\Plugin;
 use ConnectByCode\Settings\Plugin_Settings;
 
@@ -81,6 +82,10 @@ class Scheduler {
 		$result = Runner::start( $supplier_id, $type, (bool) $force );
 
 		if ( is_wp_error( $result ) ) {
+			if ( in_array( $result->get_error_code(), array( 'cbc_license_none', 'cbc_license_expired' ), true ) ) {
+				Runner::halt( $row, $type, $result->get_error_message() );
+			}
+
 			return;
 		}
 
@@ -132,6 +137,12 @@ class Scheduler {
 
 		if ( ! $row ) {
 			return new \WP_Error( 'cbc_sync_missing', __( 'Dobavljač nije pronađen.', 'connect-by-code' ) );
+		}
+
+		$block = License_Service::sync_block();
+
+		if ( is_wp_error( $block ) ) {
+			return $block;
 		}
 
 		Runner::recover_stuck( $row, $type );
