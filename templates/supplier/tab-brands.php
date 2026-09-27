@@ -108,17 +108,20 @@ $cbc_default = floor( $cbc_default ) === $cbc_default ? (string) (int) $cbc_defa
 					<?php else : ?>
 						<?php foreach ( $cbc_brands as $cbc_brand ) : ?>
 							<?php
-							$cbc_key   = (string) $cbc_brand['key'];
-							$cbc_rule  = is_array( $cbc_saved_rules[ $cbc_key ] ?? null ) ? $cbc_saved_rules[ $cbc_key ] : array();
-							$cbc_value = Calculator::margin_input_value( $cbc_rule );
+							$cbc_key     = (string) $cbc_brand['key'];
+							$cbc_rule    = is_array( $cbc_saved_rules[ $cbc_key ] ?? null ) ? $cbc_saved_rules[ $cbc_key ] : array();
+							$cbc_value   = Calculator::margin_input_value( $cbc_rule );
+							$cbc_inherit = (string) ( $cbc_brand['inherit'] ?? '' );
+							$cbc_custom  = '' !== $cbc_value;
+							$cbc_shown   = $cbc_custom ? 'Koristi se ' . str_replace( '.', ',', $cbc_value ) . '%' : $cbc_inherit;
 							?>
-						<tr data-key="<?php echo esc_attr( $cbc_key ); ?>" data-label="<?php echo esc_attr( (string) $cbc_brand['label'] ); ?>">
+						<tr data-key="<?php echo esc_attr( $cbc_key ); ?>" data-label="<?php echo esc_attr( (string) $cbc_brand['label'] ); ?>" data-inherit="<?php echo esc_attr( $cbc_inherit ); ?>"<?php echo $cbc_custom ? ' class="is-selected"' : ''; ?>>
 							<td>
 								<?php echo esc_html( (string) $cbc_brand['label'] ); ?>
 								<input type="hidden" name="cbc_brand[<?php echo esc_attr( $cbc_key ); ?>][label]" value="<?php echo esc_attr( (string) $cbc_brand['label'] ); ?>">
 							</td>
 							<td class="cdc-data-table__products"><?php echo (int) $cbc_brand['count']; ?></td>
-							<td class="cdc-data-table__type"><?php echo esc_html( (string) ( $cbc_brand['inherit'] ?? '' ) ); ?></td>
+							<td class="cdc-data-table__type"><?php echo esc_html( $cbc_shown ); ?></td>
 							<td class="cdc-data-table__mapping">
 								<div class="cdc-form-input-group">
 									<input type="number" class="cdc-form-input is-small" step="any"

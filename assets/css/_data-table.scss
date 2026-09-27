@@ -494,8 +494,6 @@
   &.cdc-category-table {
     overflow: visible;
     margin-bottom: 0;
-    border-radius: 8px 8px 0 0;
-    border-bottom: none;
     tbody {
       tr {
         td {
@@ -652,7 +650,7 @@
     overflow: visible;
 
     tbody tr.is-selected {
-      background: #fff3f1;
+      background: #f0f0f0;
     }
 
     .cdc-field-table__woo,
@@ -702,6 +700,7 @@
 
     .cdc-field-table__values {
       text-align: left;
+      max-width: 300px;
     }
 
     .cdc-field-table__actions {

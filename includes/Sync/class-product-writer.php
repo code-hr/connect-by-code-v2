@@ -56,6 +56,14 @@ class Product_Writer {
 		$policy     = Plugin_Settings::import_policy();
 		$oos_action = Wizard_Controller::sanitize_missing_action( (string) ( $policy['out_of_stock_action'] ?? 'leave' ) );
 		$product    = self::find_product( $supplier_id, $source_sku, $ean, (string) ( $settings['sku_prefix'] ?? '' ) );
+
+		if ( $product instanceof \WC_Product && self::skips_sync( $product ) ) {
+			return array(
+				'action'     => 'skipped',
+				'product_id' => (int) $product->get_id(),
+			);
+		}
+
 		$was_trash  = $product instanceof \WC_Product && 'trash' === $product->get_status();
 
 		if ( $product ) {
@@ -235,6 +243,10 @@ class Product_Writer {
 		self::each_offer_product(
 			$supplier_id,
 			static function ( \WC_Product $product ) use ( $supplier_id, $missing, $removed, $lookup, $active, &$stats ): void {
+				if ( self::skips_sync( $product ) ) {
+					return;
+				}
+
 				$offers = Offer_Matcher::offers( $product );
 				$offer  = Offer_Matcher::offer_for( $offers, $supplier_id );
 				$source = (string) ( $offer['source_sku'] ?? $product->get_meta( Offer_Matcher::offer_meta_key( $supplier_id ), true ) );
@@ -284,6 +296,7 @@ class Product_Writer {
 						self::apply_winner_sku( $product, $winner, $offers );
 						self::apply_status( $product, self::status_for_winner( $winner, $offers, 'publish' ) );
 						$product->update_meta_data( Offer_Matcher::META_WINNER, $winner );
+						self::store_winner_name( $product, $winner );
 						$product->update_meta_data( Offer_Matcher::META_SUPPLIER, $winner );
 						$product->update_meta_data( Offer_Matcher::META_SOURCE_SKU, (string) $next['source_sku'] );
 						$product->update_meta_data( Offer_Matcher::META_COST, (float) $next['cost'] );
@@ -895,6 +908,9 @@ class Product_Writer {
 
 		if ( $winner_id > 0 ) {
 			$product->update_meta_data( Offer_Matcher::META_WINNER, $winner_id );
+			self::store_winner_name( $product, $winner_id );
+		} else {
+			self::store_winner_name( $product, $supplier_id );
 		}
 
 		$winner_offer = Offer_Matcher::offer_for( $offers, $winner_id > 0 ? $winner_id : $supplier_id );
@@ -911,6 +927,18 @@ class Product_Writer {
 
 		if ( '' !== $ean ) {
 			$product->update_meta_data( Offer_Matcher::META_EAN, $ean );
+		}
+	}
+
+	private static function skips_sync( \WC_Product $product ): bool {
+		return 'yes' === (string) $product->get_meta( Offer_Matcher::META_SKIP_SYNC, true );
+	}
+
+	private static function store_winner_name( \WC_Product $product, int $supplier_id ): void {
+		$name = Offer_Matcher::supplier_name( $supplier_id );
+
+		if ( '' !== $name ) {
+			$product->update_meta_data( Offer_Matcher::META_WINNER_NAME, $name );
 		}
 	}
 }

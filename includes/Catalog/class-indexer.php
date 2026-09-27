@@ -17,8 +17,23 @@ class Indexer {
 	/** @var string */
 	private static $last_feed_problem = '';
 
+	/** @var string */
+	private static $fatal_feed_problem = '';
+
 	public static function last_feed_problem(): string {
 		return self::$last_feed_problem;
+	}
+
+	/**
+	 * Fatal XML error from the latest read. A warning on one article does not count.
+	 */
+	public static function fatal_feed_problem(): string {
+		return self::$fatal_feed_problem;
+	}
+
+	public static function reset_feed_problem(): void {
+		self::$last_feed_problem  = '';
+		self::$fatal_feed_problem = '';
 	}
 
 	/**
@@ -66,19 +81,33 @@ class Indexer {
 	}
 
 	private static function begin_xml_read(): void {
-		self::$xml_errors_prev = libxml_use_internal_errors( true );
+		self::$xml_errors_prev    = libxml_use_internal_errors( true );
+		self::$fatal_feed_problem = '';
 		libxml_clear_errors();
 	}
 
 	private static function end_xml_read(): void {
-		$err = libxml_get_last_error();
+		$errors = libxml_get_errors();
 
-		if ( false !== $err ) {
+		if ( array() !== $errors ) {
 			self::$last_feed_problem = __( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' );
+		}
+
+		foreach ( $errors as $err ) {
+			if ( $err instanceof \LibXMLError && LIBXML_ERR_FATAL === (int) $err->level ) {
+				self::$fatal_feed_problem = __( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' );
+				break;
+			}
 		}
 
 		libxml_clear_errors();
 		libxml_use_internal_errors( self::$xml_errors_prev );
+	}
+
+	private static function mark_unreadable_feed(): void {
+		if ( '' === self::$fatal_feed_problem ) {
+			self::$fatal_feed_problem = __( 'Problem s feedom dobavljača. Katalog nije moguće pročitati.', 'connect-by-code' );
+		}
 	}
 
 	/**
@@ -1365,6 +1394,7 @@ class Indexer {
 	 */
 	public static function each_map( string $path, array $element_names, callable $callback ): void {
 		if ( ! is_readable( $path ) ) {
+			self::mark_unreadable_feed();
 			return;
 		}
 
@@ -1373,6 +1403,7 @@ class Indexer {
 
 		if ( ! $reader->open( $path, null, LIBXML_NONET | LIBXML_COMPACT ) ) {
 			self::end_xml_read();
+			self::mark_unreadable_feed();
 			return;
 		}
 

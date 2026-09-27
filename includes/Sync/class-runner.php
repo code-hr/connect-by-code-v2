@@ -164,6 +164,14 @@ class Runner {
 
 		$total = Feed::line_count( $jsonl );
 		$row   = self::row( $supplier_id ) ?: $row;
+		$guard = self::feed_guard_message( $row, $type, $total );
+
+		if ( '' !== $guard ) {
+			self::fail( $row, $type, $guard );
+			Trace::end();
+
+			return new \WP_Error( 'cbc_sync_short', $guard );
+		}
 
 		self::put_state(
 			$row,
@@ -256,12 +264,19 @@ class Runner {
 
 		$cursor += count( $items );
 		$done    = $cursor >= $total || array() === $items;
+		$guard   = '';
+		$seen    = array();
 
-		if ( $done && 'catalog' === $type ) {
+		if ( $done ) {
+			$seen  = Feed::seen_skus( $supplier_id, $type );
+			$guard = self::feed_guard_message( $row, $type, count( $seen ) );
+		}
+
+		if ( $done && '' === $guard && 'catalog' === $type ) {
 			$policy = Plugin_Settings::import_policy();
 			$prune  = Product_Writer::prune(
 				$row,
-				Feed::seen_skus( $supplier_id, $type ),
+				$seen,
 				(string) ( $policy['missing_action'] ?? 'leave' )
 			);
 			$stats['drafted']        = (int) ( $prune['drafted'] ?? 0 );
@@ -269,11 +284,8 @@ class Runner {
 			$stats['offers_removed'] = (int) ( $prune['offers_removed'] ?? 0 );
 		}
 
-		if ( $done && 'prices' === $type ) {
-			$absent = Product_Writer::mark_absent_from_prices(
-				$row,
-				Feed::seen_skus( $supplier_id, $type )
-			);
+		if ( $done && '' === $guard && 'prices' === $type ) {
+			$absent = Product_Writer::mark_absent_from_prices( $row, $seen );
 			$stats['drafted'] = (int) ( $stats['drafted'] ?? 0 ) + (int) ( $absent['drafted'] ?? 0 );
 			$stats['trashed'] = (int) ( $stats['trashed'] ?? 0 ) + (int) ( $absent['trashed'] ?? 0 );
 		}
@@ -284,12 +296,17 @@ class Runner {
 			'total'    => $total,
 			'stats'    => $stats,
 			'last_run' => current_time( 'mysql' ),
-			'error'    => '',
+			'error'    => $guard,
 			'file'     => $file,
 		);
 
 		if ( $done && 'catalog' === $type ) {
 			$patch['completed'] = current_time( 'mysql' );
+		}
+
+		if ( $done && '' === $guard ) {
+			$patch['trusted_total']     = $total;
+			$patch['trusted_selection'] = self::selection_signature( $row );
 		}
 
 		self::put_state( $row, $type, $patch );
@@ -306,7 +323,12 @@ class Runner {
 			);
 			Scheduler::bump_schedule( $supplier_id, $type );
 			Scheduler::release_lock( $supplier_id, $type );
-			self::log_done( $row, $type, $stats );
+
+			if ( '' !== $guard ) {
+				self::log_feed_guard( $row, $type, $guard );
+			} else {
+				self::log_done( $row, $type, $stats );
+			}
 			$prices_follow = self::maybe_enqueue_first_prices( $supplier_id, $type );
 
 			if ( ! $prices_follow ) {
@@ -1363,6 +1385,76 @@ class Runner {
 				'last_error'   => (string) ( $fresh['last_error'] ?? '' ),
 				'catalog_meta' => $meta,
 				'settings'     => is_array( $fresh['settings'] ?? null ) ? $fresh['settings'] : array(),
+			)
+		);
+	}
+
+	/**
+	 * Stop a destructive pass when this feed is empty or far smaller than the last good one.
+	 * An intentional category change is not blocked.
+	 *
+	 * @param array<string, mixed> $row
+	 */
+	private static function feed_guard_message( array $row, string $type, int $count ): string {
+		if ( $count < 1 && array() !== Feed::active_selection_ids( $row ) ) {
+			return self::empty_feed_message( $type );
+		}
+
+		$state    = self::state( $row, $type );
+		$trusted  = (int) ( $state['trusted_total'] ?? 0 );
+		$saved    = (string) ( $state['trusted_selection'] ?? '' );
+		$current  = self::selection_signature( $row );
+
+		if ( $trusted < 10 || '' === $saved || $saved !== $current ) {
+			return '';
+		}
+
+		if ( ( $count * 2 ) < $trusted ) {
+			return self::short_feed_message( $type );
+		}
+
+		return '';
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 */
+	private static function selection_signature( array $row ): string {
+		$ids = array_keys( Feed::active_selection_ids( $row ) );
+		sort( $ids, SORT_STRING );
+
+		return hash( 'sha256', implode( "\n", $ids ) );
+	}
+
+	private static function short_feed_message( string $type ): string {
+		if ( 'prices' === $type ) {
+			return __( 'Cjenik je prekratak u odnosu na zadnji uspjeli uvoz. Postojeći proizvodi nisu dirani.', 'connect-by-code' );
+		}
+
+		return __( 'Katalog je prekratak u odnosu na zadnji uspjeli uvoz. Postojeći proizvodi nisu dirani.', 'connect-by-code' );
+	}
+
+	private static function empty_feed_message( string $type ): string {
+		if ( 'prices' === $type ) {
+			return __( 'Cjenik nema artikala. Postojeći proizvodi nisu dirani.', 'connect-by-code' );
+		}
+
+		return __( 'Katalog nema artikala. Postojeći proizvodi nisu dirani.', 'connect-by-code' );
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 */
+	private static function log_feed_guard( array $row, string $type, string $message ): void {
+		Log_Store::write(
+			array(
+				'supplier_id'   => (int) ( $row['id'] ?? 0 ),
+				'supplier_slug' => (string) ( $row['slug'] ?? '' ),
+				'supplier_name' => (string) ( $row['name'] ?? '' ),
+				'event'         => 'import.error',
+				'level'         => Log_Store::LEVEL_ERROR,
+				'message'       => $message,
+				'context'       => array( 'type' => $type ),
 			)
 		);
 	}

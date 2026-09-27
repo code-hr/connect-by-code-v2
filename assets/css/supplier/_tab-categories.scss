@@ -85,7 +85,7 @@
 
   tbody tr.is-selected,
   tbody tr.has-selected-child {
-    background: #fff3f1;
+    background: #f0f0f0;
   }
 }
 
@@ -115,7 +115,7 @@
   &__tools {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: space-between;
     gap: 12px;
     margin-bottom: 16px;
   }

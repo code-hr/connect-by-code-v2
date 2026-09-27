@@ -51,6 +51,8 @@ class Admin {
 		add_filter( 'submenu_file', array( $this, 'highlight_suppliers_menu' ) );
 		add_filter( 'parent_file', array( $this, 'highlight_suppliers_parent' ) );
 
+		Product_List::register();
+
 		( new Wizard_Controller( $this->registry, $this->repository ) )->register();
 	}
 

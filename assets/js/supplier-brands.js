@@ -39,6 +39,29 @@
 		return kept;
 	}
 
+	function brandUsesOwn( value ) {
+		return '' !== value && ! isNaN( Number( value.replace( ',', '.' ) ) );
+	}
+
+	function brandOwnLabel( value ) {
+		return 'Koristi se ' + value.replace( '.', ',' ) + '%';
+	}
+
+	function applyBrandRow( row ) {
+		const input = row.querySelector( 'input[type="number"]' );
+		const cell  = row.querySelector( '.cdc-data-table__type' );
+		const value = input ? input.value.trim() : '';
+		const own   = brandUsesOwn( value );
+
+		if ( cell ) {
+			cell.textContent = own ? brandOwnLabel( value ) : ( row.getAttribute( 'data-inherit' ) || '' );
+		}
+
+		row.classList.toggle( 'is-selected', own );
+
+		return own;
+	}
+
 	function render( brands ) {
 		const kept = currentMargins();
 
@@ -54,11 +77,13 @@
 			const margin = Object.prototype.hasOwnProperty.call( kept, key ) ? kept[ key ] : '';
 			const name   = 'cbc_brand[' + key + ']';
 
-			return '<tr data-key="' + escapeHtml( key ) + '" data-label="' + escapeHtml( label ) + '">' +
+			const inherit = String( brand.inherit || '' );
+
+			return '<tr data-key="' + escapeHtml( key ) + '" data-label="' + escapeHtml( label ) + '" data-inherit="' + escapeHtml( inherit ) + '">' +
 				'<td>' + escapeHtml( label ) +
 				'<input type="hidden" name="' + escapeHtml( name ) + '[label]" value="' + escapeHtml( label ) + '"></td>' +
 				'<td class="cdc-data-table__products">' + escapeHtml( brand.count || 0 ) + '</td>' +
-				'<td class="cdc-data-table__type">' + escapeHtml( brand.inherit || '' ) + '</td>' +
+				'<td class="cdc-data-table__type"></td>' +
 				'<td class="cdc-data-table__mapping"><div class="cdc-form-input-group">' +
 				'<input type="number" class="cdc-form-input is-small" step="any" name="' + escapeHtml( name ) + '[margin]" value="' + escapeHtml( margin ) + '" placeholder="0">' +
 				'<span class="cdc-form-input-suffix">%</span></div></td>' +
@@ -82,12 +107,9 @@
 		let all = 0;
 
 		body.querySelectorAll( 'tr[data-key]' ).forEach( function ( row ) {
-			const input = row.querySelector( 'input[type="number"]' );
-			const value = input ? input.value.trim() : '';
-
 			all += 1;
 
-			if ( '' !== value && ! isNaN( Number( value.replace( ',', '.' ) ) ) ) {
+			if ( applyBrandRow( row ) ) {
 				own += 1;
 			}
 		} );

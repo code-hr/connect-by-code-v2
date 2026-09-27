@@ -79,7 +79,63 @@
 	let brandRequest = 0;
 	let pendingBrands = {};
 
-	const brandSearch = document.getElementById( 'cbc-brand-search' );
+	const brandSearch  = document.getElementById( 'cbc-brand-search' );
+	const brandRefresh = document.getElementById( 'cbc-brand-refresh' );
+	const brandBody    = document.getElementById( 'cbc-brand-rows' );
+
+	function brandDefaultText() {
+		const marginField  = document.getElementById( 'cbc_margin' );
+		const form         = document.getElementById( 'cbc-wizard-form' );
+		const pluginMargin = form ? ( form.getAttribute( 'data-plugin-margin' ) || '0' ) : '0';
+		const raw          = marginField && marginField.value.trim() !== '' ? marginField.value.trim() : pluginMargin;
+		const number       = Number( String( raw ).replace( ',', '.' ) );
+
+		if ( isNaN( number ) ) {
+			return '0%';
+		}
+
+		return String( number ).replace( '.', ',' ) + '%';
+	}
+
+	function updateBrandSummary() {
+		const ownEl     = document.querySelector( '[data-cbc-brand-own]' );
+		const inheritEl = document.querySelector( '[data-cbc-brand-inherit]' );
+		const defaultEl = document.querySelector( '[data-cbc-brand-default]' );
+		let ownCount    = 0;
+		let all         = 0;
+
+		if ( defaultEl ) {
+			defaultEl.textContent = brandDefaultText();
+		}
+
+		if ( ! ownEl || ! inheritEl || ! brandBody ) {
+			return;
+		}
+
+		brandBody.querySelectorAll( 'tr[data-brand]' ).forEach( function ( row ) {
+			const input = row.querySelector( 'input[type="number"]' );
+			const cell  = row.querySelector( '.cdc-data-table__type' );
+			const value = input ? input.value.trim() : '';
+			const own   = '' !== value && ! isNaN( Number( value.replace( ',', '.' ) ) );
+
+			all += 1;
+
+			if ( cell ) {
+				cell.textContent = own
+					? 'Koristi se ' + value.replace( '.', ',' ) + '%'
+					: ( row.getAttribute( 'data-inherit' ) || '' );
+			}
+
+			row.classList.toggle( 'is-selected', own );
+
+			if ( own ) {
+				ownCount += 1;
+			}
+		} );
+
+		ownEl.textContent     = String( ownCount );
+		inheritEl.textContent = String( all - ownCount );
+	}
 
 	if ( brandSearch ) {
 		brandSearch.addEventListener( 'input', function () {
@@ -87,10 +143,48 @@
 			const rows   = document.querySelectorAll( '#cbc-brand-rows tr[data-brand]' );
 
 			rows.forEach( function ( row ) {
-				const text = row.textContent ? row.textContent.toLowerCase() : '';
-				row.hidden = needle !== '' && text.indexOf( needle ) === -1;
+				const label = ( row.getAttribute( 'data-label' ) || '' ).toLowerCase();
+				row.hidden  = needle !== '' && label.indexOf( needle ) === -1;
 			} );
 		} );
+	}
+
+	if ( brandRefresh ) {
+		brandRefresh.addEventListener( 'click', function () {
+			loadBrandTable();
+		} );
+	}
+
+	if ( brandBody ) {
+		brandBody.addEventListener( 'input', function ( event ) {
+			if ( event.target && event.target.matches( 'input[type="number"]' ) ) {
+				updateBrandSummary();
+			}
+		} );
+
+		brandBody.addEventListener( 'click', function ( event ) {
+			const button = event.target.closest( '[data-cbc-brand-reset]' );
+
+			if ( ! button ) {
+				return;
+			}
+
+			const row   = button.closest( 'tr' );
+			const input = row ? row.querySelector( 'input[type="number"]' ) : null;
+
+			if ( input ) {
+				input.value = '';
+				input.focus();
+			}
+
+			updateBrandSummary();
+		} );
+	}
+
+	const marginField = document.getElementById( 'cbc_margin' );
+
+	if ( marginField ) {
+		marginField.addEventListener( 'input', updateBrandSummary );
 	}
 
 	function loadBrandTable() {
@@ -114,7 +208,7 @@
 
 		const seen = {};
 
-		body.innerHTML = '<tr><td colspan="4">Učitavam brendove…</td></tr>';
+		body.innerHTML = '<tr><td colspan="5">Učitavam brendove…</td></tr>';
 
 		const token = ++brandRequest;
 		const data  = new FormData();
@@ -166,7 +260,8 @@
 				const brands = payload && payload.success && payload.data ? payload.data.brands : [];
 
 				if ( ! brands || ! brands.length ) {
-					body.innerHTML = '<tr><td colspan="4">Nema brendova u označenim kategorijama. Možete nastaviti.</td></tr>';
+					body.innerHTML = '<tr><td colspan="5">Nema brendova u označenim kategorijama. Možete nastaviti.</td></tr>';
+					updateBrandSummary();
 					return;
 				}
 
@@ -181,22 +276,33 @@
 						value = String( pendingBrands[ key ].margin );
 					}
 
-					return '<tr data-brand="' + escapeHtml( key ) + '">' +
+					const inherit = String( brand.inherit || '' );
+
+					return '<tr data-brand="' + escapeHtml( key ) + '" data-label="' + escapeHtml( label ) + '" data-inherit="' + escapeHtml( inherit ) + '">' +
 						'<td>' + escapeHtml( label ) +
 						'<input type="hidden" name="cbc_brand[' + escapeHtml( key ) + '][label]" value="' + escapeHtml( label ) + '"></td>' +
 						'<td class="cdc-data-table__products">' + escapeHtml( String( brand.count || 0 ) ) + '</td>' +
-						'<td class="cdc-data-table__type">' + escapeHtml( String( brand.inherit || '' ) ) + '</td>' +
+						'<td class="cdc-data-table__type"></td>' +
 						'<td class="cdc-data-table__mapping"><div class="cdc-form-input-group">' +
 						'<input type="number" class="cdc-form-input is-small" step="any" name="cbc_brand[' + escapeHtml( key ) + '][margin]" value="' + escapeHtml( value ) + '" placeholder="0">' +
-						'<span class="cdc-form-input-suffix">%</span></div></td></tr>';
+						'<span class="cdc-form-input-suffix">%</span></div></td>' +
+						'<td class="cbc-article-actions"><button type="button" class="cbc-article-remove" data-cbc-brand-reset data-tooltip="Obriši upisanu maržu za ovaj brend." aria-label="Obriši upisanu maržu za ovaj brend.">' +
+						'<span class="dashicons dashicons-image-rotate" aria-hidden="true"></span></button></td></tr>';
 				} ).join( '' );
+
+				if ( brandSearch ) {
+					brandSearch.dispatchEvent( new Event( 'input' ) );
+				}
+
+				updateBrandSummary();
 			} )
 			.catch( function () {
 				if ( token !== brandRequest ) {
 					return;
 				}
 
-				body.innerHTML = '<tr><td colspan="4">Brendovi se nisu učitali. Možete nastaviti bez marže po brendu.</td></tr>';
+				body.innerHTML = '<tr><td colspan="5">Brendovi se nisu učitali. Možete nastaviti bez marže po brendu.</td></tr>';
+				updateBrandSummary();
 			} );
 	}
 

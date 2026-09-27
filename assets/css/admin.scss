@@ -26,3 +26,12 @@
 @use "supplier/tab-sync";
 @use "supplier/tab-settings";
 @use "supplier/tab-overview";
+
+body.post-type-product .wp-list-table .column-cbc_supplier {
+  width: 11%;
+  white-space: nowrap;
+}
+
+body.post-type-product .tablenav .actions {
+  margin-bottom: 10px;
+}

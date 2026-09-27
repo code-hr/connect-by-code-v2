@@ -18,6 +18,7 @@ use ConnectByCode\Support\Catalog_Store;
 use ConnectByCode\Support\Http;
 use ConnectByCode\Suppliers\Supplier_Registry;
 use ConnectByCode\Suppliers\Supplier_Repository;
+use ConnectByCode\Sync\Offer_Matcher;
 use ConnectByCode\Sync\Quotas;
 use ConnectByCode\Sync\Runner;
 use ConnectByCode\Sync\Scheduler;
@@ -1446,6 +1447,7 @@ class Wizard_Controller {
 
 		Scheduler::unschedule( $id );
 		Catalog_Store::purge_slug( $slug, $catalog_meta );
+		Offer_Matcher::remember_name( $id, $name );
 		$this->repository->delete( $id );
 
 		wp_safe_redirect(

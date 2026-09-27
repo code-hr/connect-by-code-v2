@@ -114,6 +114,8 @@ class Feed {
 
 		$total = 0;
 
+		Indexer::reset_feed_problem();
+
 		self::each_product(
 			$slug,
 			$meta,
@@ -139,6 +141,16 @@ class Feed {
 
 		if ( $seen_h ) {
 			fclose( $seen_h );
+		}
+
+		$fatal = Indexer::fatal_feed_problem();
+
+		if ( '' !== $fatal ) {
+			return new \WP_Error( 'cbc_sync_feed', $fatal );
+		}
+
+		if ( $total > 0 && ! $seen_h ) {
+			return new \WP_Error( 'cbc_sync_seen', __( 'Popis viđenih artikala nije stvoren. Postojeći proizvodi nisu dirani.', 'connect-by-code' ) );
 		}
 
 		if ( $total < 1 ) {

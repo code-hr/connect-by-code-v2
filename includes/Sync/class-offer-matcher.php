@@ -15,8 +15,10 @@ class Offer_Matcher {
 
 	public const META_EAN        = '_cbc_ean';
 	public const META_OFFERS     = '_cbc_offers';
-	public const META_WINNER     = '_cbc_winner_id';
-	public const META_SUPPLIER   = '_cbc_supplier_id';
+	public const META_WINNER      = '_cbc_winner_id';
+	public const META_WINNER_NAME = '_cbc_winner_name';
+	public const META_SKIP_SYNC   = '_cbc_skip_sync';
+	public const META_SUPPLIER    = '_cbc_supplier_id';
 	public const META_SOURCE_SKU = '_cbc_source_sku';
 	public const META_COST       = '_cbc_cost';
 	public const META_ACTION     = '_cbc_last_action';
@@ -222,12 +224,98 @@ class Offer_Matcher {
 			return 0;
 		}
 
-		return self::find_product_id(
+		$id = self::find_product_id(
 			array(
 				'meta_key'   => self::META_EAN,
 				'meta_value' => $ean,
 			)
 		);
+
+		if ( $id > 0 ) {
+			return $id;
+		}
+
+		$id = self::find_product_id(
+			array(
+				'meta_key'   => '_global_unique_id',
+				'meta_value' => $ean,
+			)
+		);
+
+		if ( $id > 0 ) {
+			return $id;
+		}
+
+		if ( function_exists( 'wc_get_product_id_by_global_unique_id' ) ) {
+			return (int) wc_get_product_id_by_global_unique_id( $ean );
+		}
+
+		return 0;
+	}
+
+	public static function supplier_name( int $id ): string {
+		if ( $id < 1 ) {
+			return '';
+		}
+
+		$names = self::supplier_names();
+
+		return $names[ $id ] ?? '';
+	}
+
+	/**
+	 * Keep the supplier label on products after the supplier row is removed.
+	 */
+	public static function remember_name( int $supplier_id, string $name ): void {
+		global $wpdb;
+
+		$name = trim( $name );
+
+		if ( $supplier_id < 1 || '' === $name ) {
+			return;
+		}
+
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s",
+				self::META_WINNER,
+				(string) $supplier_id
+			)
+		);
+
+		if ( ! is_array( $ids ) ) {
+			return;
+		}
+
+		foreach ( $ids as $post_id ) {
+			update_post_meta( (int) $post_id, self::META_WINNER_NAME, $name );
+		}
+	}
+
+	/**
+	 * @return array<int, string>
+	 */
+	private static function supplier_names(): array {
+		static $names = null;
+
+		if ( is_array( $names ) ) {
+			return $names;
+		}
+
+		global $wpdb;
+
+		$names = array();
+		$rows  = $wpdb->get_results( 'SELECT id, name FROM ' . $wpdb->prefix . 'cbc_suppliers', ARRAY_A );
+
+		if ( ! is_array( $rows ) ) {
+			return $names;
+		}
+
+		foreach ( $rows as $row ) {
+			$names[ (int) ( $row['id'] ?? 0 ) ] = (string) ( $row['name'] ?? '' );
+		}
+
+		return $names;
 	}
 
 	public static function find_id_by_source( int $supplier_id, string $source_sku ): int {
