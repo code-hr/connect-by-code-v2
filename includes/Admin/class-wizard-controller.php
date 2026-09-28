@@ -1427,9 +1427,8 @@ class Wizard_Controller {
 			exit;
 		}
 
-		$slug         = sanitize_key( (string) ( $existing['slug'] ?? '' ) );
-		$catalog_meta = is_array( $existing['catalog_meta'] ?? null ) ? $existing['catalog_meta'] : array();
-		$name         = (string) ( $existing['name'] ?? $slug );
+		$slug = sanitize_key( (string) ( $existing['slug'] ?? '' ) );
+		$name = (string) ( $existing['name'] ?? $slug );
 
 		$this->log_event(
 			array(
@@ -1446,9 +1445,10 @@ class Wizard_Controller {
 		);
 
 		Scheduler::unschedule( $id );
-		Catalog_Store::purge_slug( $slug, $catalog_meta );
 		Offer_Matcher::remember_name( $id, $name );
+		Offer_Matcher::retire( $slug, $id );
 		$this->repository->delete( $id );
+		Catalog_Store::purge_expired_slug( $slug );
 
 		wp_safe_redirect(
 			add_query_arg(
@@ -1922,6 +1922,8 @@ class Wizard_Controller {
 			$this->redirect_back( $slug, $saved->get_error_message() );
 		}
 
+		Offer_Matcher::adopt( $slug, (int) $saved );
+
 		if ( $is_new ) {
 			$this->log_event(
 				array(
@@ -2057,6 +2059,19 @@ class Wizard_Controller {
 			$fields = Indexer::microline_brand_sample( $fields, $price );
 		}
 
+		$asbis = false;
+
+		foreach ( $fields as $field ) {
+			if ( is_array( $field ) && 'WIC' === (string) ( $field['key'] ?? '' ) ) {
+				$asbis = true;
+				break;
+			}
+		}
+
+		if ( $asbis ) {
+			$fields = Indexer::asbis_with_name_field( Indexer::label_asbis_fields( $fields ) );
+		}
+
 		$out                  = $catalog;
 		$out['sample_fields'] = $fields;
 		unset( $out['sample_xml'] );
@@ -2133,6 +2148,10 @@ class Wizard_Controller {
 					'message' => __( 'Provjeravam postoji li svjež katalog…', 'connect-by-code' ),
 				)
 			);
+		}
+
+		if ( ! is_array( $existing ) ) {
+			Catalog_Store::purge_expired_slug( $slug );
 		}
 
 		if ( null !== $this->fresh_catalog_mtime( $slug, $credentials, $scope ) ) {

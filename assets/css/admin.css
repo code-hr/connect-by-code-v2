@@ -1,6 +1,13 @@
 @charset "UTF-8";
-:where(body.toplevel_page_connect-by-code, body[class*=connect-by-code_page_]) {
+:where(body.toplevel_page_connect-by-code,
+body[class*=connect-by-code_page_]) {
   view-transition-name: none;
+}
+@media (min-width: 961px) {
+  :where(body.toplevel_page_connect-by-code,
+  body[class*=connect-by-code_page_]).folded #wpwrap {
+    grid-template-columns: 36px 1fr;
+  }
 }
 
 :where(body.toplevel_page_connect-by-code, body[class*=connect-by-code_page_]) * {
@@ -73,7 +80,17 @@ td {
 
 #wpwrap {
   display: grid;
-  grid-template-columns: 160px 1fr;
+  grid-template-columns: 1fr;
+}
+@media (min-width: 783px) {
+  #wpwrap {
+    grid-template-columns: 36px 1fr;
+  }
+}
+@media (min-width: 961px) {
+  #wpwrap {
+    grid-template-columns: 160px 1fr;
+  }
 }
 #wpwrap #wpcontent {
   padding: 20px 30px;

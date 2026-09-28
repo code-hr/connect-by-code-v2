@@ -14,7 +14,7 @@
 
 	const tbody     = document.getElementById( 'cbc-category-rows' );
 	const countEl   = document.getElementById( 'cbc-cat-count' );
-	const summaryEl = form.querySelector( '[data-cbc-summary="cats"]' );
+	const summaryEl = form.querySelector( '[data-cbc-summary="cats"]' ) || document.querySelector( '[data-cbc-summary="cats"]' );
 	const searchEl  = document.getElementById( 'cbc-cat-search' );
 	const checkAll  = document.getElementById( 'cbc-cat-check-all' );
 	const refresh   = document.getElementById( 'cbc-cat-refresh' );

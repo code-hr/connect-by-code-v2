@@ -331,6 +331,10 @@ class Feed {
 					$row['LARGE_IMAGE'] = $large;
 				}
 			}
+
+			$row['NAME'] = Indexer::asbis_title(
+				Indexer::cell( $row, array( 'DESCRIPTION', 'ProductDescription' ) )
+			);
 		} elseif ( 'microline' === $slug ) {
 			$key  = Indexer::cell( $row, array( 'key', 'itemKey', 'itemkey' ) );
 			$cat  = is_array( $ctx['cats'][ $key ] ?? null ) ? $ctx['cats'][ $key ] : array();

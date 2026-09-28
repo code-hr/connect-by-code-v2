@@ -1047,6 +1047,102 @@
 		if ( exampleBox ) {
 			exampleBox.dispatchEvent( new Event( 'change', { bubbles: true } ) );
 		}
+
+		applyAsbisFieldSuggestions( catalogState && catalogState.has_choices ? catalogState.choices : null );
+	}
+
+	function asbisFieldOverrides( choices ) {
+		const fields = ( choices && choices.fields ) || [];
+		const byKey  = {};
+
+		fields.forEach( function ( row ) {
+			if ( row && row.key ) {
+				byKey[ String( row.key ) ] = row;
+			}
+		} );
+
+		const has  = fields.length > 0;
+		const desc = byKey.DESCRIPTION || null;
+		const name = byKey.NAME || null;
+		const info = byKey.MarketingInfo || null;
+
+		function wooOf( row ) {
+			if ( ! row || ! row.enabled || ! row.woo ) {
+				return '';
+			}
+
+			return String( row.woo );
+		}
+
+		const out     = {};
+		const nameWoo = wooOf( name );
+		const descWoo = wooOf( desc );
+
+		if ( ! nameWoo && ( ! has || ! name || 'name' === descWoo ) ) {
+			out.NAME = { enabled: true, woo: 'name' };
+		}
+
+		if ( ! has || 'name' === descWoo ) {
+			out.DESCRIPTION = { enabled: true, woo: 'short_description' };
+		}
+
+		if ( ! wooOf( info ) && ( ! has || ! info ) ) {
+			out.MarketingInfo = { enabled: true, woo: 'description' };
+		}
+
+		return out;
+	}
+
+	function applyAsbisFieldSuggestions( choices ) {
+		if ( ! catalogState || catalogState.supplier !== 'asbis' ) {
+			return;
+		}
+
+		const fieldBody = document.getElementById( 'cbc-field-rows' );
+
+		if ( ! fieldBody ) {
+			return;
+		}
+
+		const overrides = asbisFieldOverrides( choices );
+
+		Object.keys( overrides ).forEach( function ( key ) {
+			let tr = null;
+
+			fieldBody.querySelectorAll( 'tr[data-field-key]' ).forEach( function ( candidate ) {
+				if ( candidate.dataset.fieldKey === key ) {
+					tr = candidate;
+				}
+			} );
+
+			if ( ! tr ) {
+				return;
+			}
+
+			const spec = overrides[ key ];
+			const box  = tr.querySelector( 'input[type="checkbox"][name*="[enabled]"]' );
+
+			if ( box ) {
+				box.checked = !! spec.enabled;
+			}
+
+			tr.classList.toggle( 'is-selected', !! spec.enabled );
+			setDropdownValue( tr.querySelector( '.cdc-field-table__woo .cdc-dropdown' ), spec.woo || '' );
+			tr.setAttribute( 'data-mapped', spec.woo ? '1' : '0' );
+			lockWizardTypeSelect( tr );
+		} );
+
+		const all   = fieldBody.querySelectorAll( 'tr[data-field-key]' ).length;
+		const on    = fieldBody.querySelectorAll( 'input[type="checkbox"][name*="[enabled]"]:checked' ).length;
+		const count = document.getElementById( 'cbc-field-count' );
+
+		if ( count ) {
+			count.textContent = 'Odabrano ' + on + ' od ' + all + ' polja';
+		}
+
+		if ( window.cbcStockCard ) {
+			window.cbcStockCard.sync();
+		}
 	}
 
 	function updateCatCount() {
@@ -1824,6 +1920,7 @@
 
 		pendingBrands = choices.brands || {};
 		applyStockChoices( choices.stock || {} );
+		applyAsbisFieldSuggestions( choices );
 		updateSummary();
 	}
 

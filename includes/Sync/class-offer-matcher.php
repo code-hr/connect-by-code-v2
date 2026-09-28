@@ -25,6 +25,8 @@ class Offer_Matcher {
 	public const META_FP_CATALOG = '_cbc_fp_catalog';
 	public const META_FP_PRICE   = '_cbc_fp_price';
 
+	private const RETIRED_OPTION = 'cbc_retired_supplier_ids';
+
 	public static function offer_meta_key( int $supplier_id ): string {
 		return '_cbc_offer_' . max( 0, $supplier_id );
 	}
@@ -261,6 +263,145 @@ class Offer_Matcher {
 		$names = self::supplier_names();
 
 		return $names[ $id ] ?? '';
+	}
+
+	/**
+	 * Remember a deleted supplier id so a later row of the same slug can claim its products.
+	 */
+	public static function retire( string $slug, int $supplier_id ): void {
+		$slug = sanitize_key( $slug );
+
+		if ( '' === $slug || $supplier_id < 1 ) {
+			return;
+		}
+
+		$all   = self::retired_map();
+		$ids   = is_array( $all[ $slug ] ?? null ) ? $all[ $slug ] : array();
+		$ids[] = $supplier_id;
+		$all[ $slug ] = array_values( array_unique( array_map( 'intval', $ids ) ) );
+
+		update_option( self::RETIRED_OPTION, $all, false );
+	}
+
+	/**
+	 * Move offers from retired ids of this slug onto the new supplier row.
+	 */
+	public static function adopt( string $slug, int $supplier_id ): void {
+		$slug = sanitize_key( $slug );
+
+		if ( '' === $slug || $supplier_id < 1 ) {
+			return;
+		}
+
+		$all  = self::retired_map();
+		$olds = is_array( $all[ $slug ] ?? null ) ? $all[ $slug ] : array();
+
+		foreach ( $olds as $old_id ) {
+			$old_id = (int) $old_id;
+
+			if ( $old_id < 1 || $old_id === $supplier_id ) {
+				continue;
+			}
+
+			self::rewire_offers( $old_id, $supplier_id );
+		}
+
+		unset( $all[ $slug ] );
+		update_option( self::RETIRED_OPTION, $all, false );
+	}
+
+	/**
+	 * @return array<string, array<int, int>>
+	 */
+	private static function retired_map(): array {
+		$stored = get_option( self::RETIRED_OPTION, array() );
+
+		return is_array( $stored ) ? $stored : array();
+	}
+
+	private static function rewire_offers( int $old_id, int $new_id ): void {
+		global $wpdb;
+
+		$last_id = 0;
+		$key     = self::offer_meta_key( $old_id );
+
+		do {
+			$ids = $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT DISTINCT pm.post_id
+					FROM {$wpdb->postmeta} pm
+					INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+					WHERE pm.meta_key = %s
+					AND p.post_type IN ('product', 'product_variation')
+					AND p.ID > %d
+					ORDER BY p.ID ASC
+					LIMIT 100",
+					$key,
+					$last_id
+				)
+			);
+
+			if ( ! is_array( $ids ) || array() === $ids ) {
+				break;
+			}
+
+			foreach ( $ids as $post_id ) {
+				$post_id = (int) $post_id;
+				$last_id = max( $last_id, $post_id );
+				$product = wc_get_product( $post_id );
+
+				if ( $product instanceof \WC_Product ) {
+					self::rewire_product( $product, $old_id, $new_id );
+				}
+			}
+		} while ( 100 === count( $ids ) );
+	}
+
+	private static function rewire_product( \WC_Product $product, int $old_id, int $new_id ): void {
+		$offers  = self::offers( $product );
+		$has_new = null !== self::offer_for( $offers, $new_id );
+		$out     = array();
+
+		foreach ( $offers as $offer ) {
+			$id = (int) ( $offer['supplier_id'] ?? 0 );
+
+			if ( $id === $old_id ) {
+				if ( $has_new ) {
+					continue;
+				}
+
+				$offer['supplier_id'] = $new_id;
+				$has_new              = true;
+			}
+
+			$out[] = $offer;
+		}
+
+		$product->update_meta_data( self::META_OFFERS, $out );
+		self::move_supplier_meta( $product, self::offer_meta_key( $old_id ), self::offer_meta_key( $new_id ) );
+		self::move_supplier_meta( $product, self::catalog_meta_key( $old_id ), self::catalog_meta_key( $new_id ) );
+
+		if ( (int) $product->get_meta( self::META_WINNER, true ) === $old_id ) {
+			$product->update_meta_data( self::META_WINNER, $new_id );
+		}
+
+		if ( (int) $product->get_meta( self::META_SUPPLIER, true ) === $old_id ) {
+			$product->update_meta_data( self::META_SUPPLIER, $new_id );
+		}
+
+		$product->save();
+	}
+
+	private static function move_supplier_meta( \WC_Product $product, string $old_key, string $new_key ): void {
+		$current = $product->get_meta( $old_key, true );
+		$kept    = $product->get_meta( $new_key, true );
+		$empty   = '' === $kept || array() === $kept || null === $kept || false === $kept;
+
+		if ( $empty && '' !== $current && array() !== $current && null !== $current && false !== $current ) {
+			$product->update_meta_data( $new_key, $current );
+		}
+
+		$product->delete_meta_data( $old_key );
 	}
 
 	/**

@@ -196,7 +196,9 @@ class Indexer {
 
 		return array(
 			'categories'    => self::sort_categories( array_values( $groups ) ),
-			'sample_fields' => self::drop_category_fields( self::label_asbis_fields( self::fields_from_map( $sample ) ) ),
+			'sample_fields' => self::drop_category_fields(
+				self::asbis_with_name_field( self::label_asbis_fields( self::fields_from_map( $sample ) ) )
+			),
 			'field_uniques' => self::compact_uniques( $uniques, $kinds ),
 			'field_kinds'   => $kinds,
 		);
@@ -1369,7 +1371,8 @@ class Indexer {
 			$fields,
 			array(
 				'WIC'          => 'Šifra',
-				'DESCRIPTION'  => 'Naziv',
+				'NAME'         => 'Naziv',
+				'DESCRIPTION'  => 'Kratki opis',
 				'VENDOR_NAME'  => 'Brend',
 				'AVAIL'        => 'Zaliha',
 				'RETAIL_PRICE' => 'Maloprodajna cijena',
@@ -1378,8 +1381,7 @@ class Indexer {
 				'SMALL_IMAGE'        => 'Slika',
 				'LARGE_IMAGE'        => 'Slika (HD)',
 				'Image'              => 'Slika (HD)',
-				'ProductDescription' => 'Opis',
-				'MarketingInfo'      => 'Dugi opis',
+				'MarketingInfo'      => 'Opis',
 				'Težina'             => 'Težina',
 				'Duljina'            => 'Duljina',
 				'Širina'             => 'Širina',
@@ -1387,6 +1389,141 @@ class Indexer {
 				'WARRANTYTERM'       => 'Jamstvo',
 			)
 		);
+	}
+
+	/**
+	 * Product title is DESCRIPTION up to the first comma outside parentheses.
+	 */
+	public static function asbis_title( string $description ): string {
+		$description = trim( $description );
+
+		if ( '' === $description ) {
+			return '';
+		}
+
+		$length = strlen( $description );
+		$depth  = 0;
+
+		for ( $i = 0; $i < $length; $i++ ) {
+			$char = $description[ $i ];
+
+			if ( '(' === $char ) {
+				++$depth;
+			} elseif ( ')' === $char && $depth > 0 ) {
+				--$depth;
+			} elseif ( ',' === $char && 0 === $depth ) {
+				$head = trim( substr( $description, 0, $i ) );
+
+				return '' !== $head ? $head : $description;
+			}
+		}
+
+		return $description;
+	}
+
+	/**
+	 * Synthetic NAME row, placed immediately before DESCRIPTION.
+	 *
+	 * @param array<int, array<string, mixed>> $fields
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function asbis_with_name_field( array $fields ): array {
+		if ( array() === $fields ) {
+			return array();
+		}
+
+		$sample = '';
+		$clean  = array();
+
+		foreach ( $fields as $field ) {
+			if ( ! is_array( $field ) ) {
+				continue;
+			}
+
+			$key = (string) ( $field['key'] ?? '' );
+
+			if ( 'NAME' === $key ) {
+				continue;
+			}
+
+			if ( 'DESCRIPTION' === $key && '' === $sample ) {
+				$sample = (string) ( $field['sample'] ?? '' );
+			}
+
+			$clean[] = $field;
+		}
+
+		$row = array(
+			'key'    => 'NAME',
+			'label'  => 'Naziv',
+			'sample' => self::sample_preview( self::asbis_title( $sample ) ),
+		);
+
+		$out    = array();
+		$placed = false;
+
+		foreach ( $clean as $field ) {
+			if ( ! $placed && 'DESCRIPTION' === (string) ( $field['key'] ?? '' ) ) {
+				$out[]  = $row;
+				$placed = true;
+			}
+
+			$out[] = $field;
+		}
+
+		if ( ! $placed ) {
+			array_unshift( $out, $row );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Form defaults for ASBIS. Does not write the saved map.
+	 *
+	 * @param array<string, array<string, mixed>> $map
+	 * @return array<string, array{enabled: bool, woo: string}>
+	 */
+	public static function asbis_field_overrides( array $map ): array {
+		$has  = array() !== $map;
+		$desc = is_array( $map['DESCRIPTION'] ?? null ) ? $map['DESCRIPTION'] : null;
+		$name = is_array( $map['NAME'] ?? null ) ? $map['NAME'] : null;
+		$info = is_array( $map['MarketingInfo'] ?? null ) ? $map['MarketingInfo'] : null;
+
+		$woo_of = static function ( ?array $row ): string {
+			if ( ! is_array( $row ) || empty( $row['enabled'] ) ) {
+				return '';
+			}
+
+			return sanitize_key( (string) ( $row['woo'] ?? '' ) );
+		};
+
+		$out      = array();
+		$name_woo = $woo_of( $name );
+		$desc_woo = $woo_of( $desc );
+
+		if ( '' === $name_woo && ( ! $has || null === $name || 'name' === $desc_woo ) ) {
+			$out['NAME'] = array(
+				'enabled' => true,
+				'woo'     => 'name',
+			);
+		}
+
+		if ( ! $has || 'name' === $desc_woo ) {
+			$out['DESCRIPTION'] = array(
+				'enabled' => true,
+				'woo'     => 'short_description',
+			);
+		}
+
+		if ( '' === $woo_of( $info ) && ( ! $has || null === $info ) ) {
+			$out['MarketingInfo'] = array(
+				'enabled' => true,
+				'woo'     => 'description',
+			);
+		}
+
+		return $out;
 	}
 
 	/**

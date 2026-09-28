@@ -326,10 +326,12 @@ class Asbis extends Abstract_Supplier {
 		$wic = Indexer::asbis_first_wic( $catalog );
 
 		$index['content_file']  = $content;
-		$index['sample_fields'] = Indexer::label_asbis_fields(
-			Indexer::merge_sample_fields(
-				(array) ( $index['sample_fields'] ?? array() ),
-				Indexer::asbis_content_fields( $content, $wic )
+		$index['sample_fields'] = Indexer::asbis_with_name_field(
+			Indexer::label_asbis_fields(
+				Indexer::merge_sample_fields(
+					(array) ( $index['sample_fields'] ?? array() ),
+					Indexer::asbis_content_fields( $content, $wic )
+				)
 			)
 		);
 

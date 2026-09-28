@@ -141,7 +141,7 @@ if ( 'also' === $cbc_supplier->id() ) {
 		);
 	}
 
-	$cbc_fields = Indexer::label_asbis_fields( $cbc_fields );
+	$cbc_fields = Indexer::asbis_with_name_field( Indexer::label_asbis_fields( $cbc_fields ) );
 } elseif ( 'microline' === $cbc_supplier->id() ) {
 	$cbc_price = (string) ( $cbc_catalog['price_file'] ?? '' );
 
@@ -166,6 +166,7 @@ $cbc_fields = Indexer::drop_category_fields( $cbc_fields );
 $cbc_settings = is_array( $cbc_supplier_row['settings'] ?? null ) ? $cbc_supplier_row['settings'] : array();
 $cbc_field_map = is_array( $cbc_settings['field_map'] ?? null ) ? $cbc_settings['field_map'] : array();
 $cbc_has_map  = array() !== $cbc_field_map;
+$cbc_field_overrides = 'asbis' === $cbc_supplier->id() ? Indexer::asbis_field_overrides( $cbc_field_map ) : array();
 $cbc_stock_mode    = Wizard_Controller::stock_mode( $cbc_settings );
 $cbc_stock_kind    = Wizard_Controller::stock_kind( $cbc_settings );
 $cbc_stock_saved   = '' !== $cbc_stock_kind;
@@ -259,8 +260,10 @@ foreach ( $cbc_fields as $cbc_field ) {
 	$cbc_sample[ $cbc_key ] = (string) ( $cbc_field['sample'] ?? '' );
 
 	$cbc_sel = is_array( $cbc_field_map[ $cbc_key ] ?? null ) ? $cbc_field_map[ $cbc_key ] : array();
+	$cbc_over = is_array( $cbc_field_overrides[ $cbc_key ] ?? null ) ? $cbc_field_overrides[ $cbc_key ] : null;
+	$cbc_on_count = null !== $cbc_over ? ! empty( $cbc_over['enabled'] ) : ( $cbc_has_map && ! empty( $cbc_sel['enabled'] ) );
 
-	if ( $cbc_has_map && ! empty( $cbc_sel['enabled'] ) ) {
+	if ( $cbc_on_count ) {
 		++$cbc_selected;
 	}
 }
@@ -454,8 +457,11 @@ if ( '' === $cbc_feed_problem ) {
 							}
 
 							$cbc_sel     = is_array( $cbc_field_map[ $cbc_key ] ?? null ) ? $cbc_field_map[ $cbc_key ] : array();
-							$cbc_on      = $cbc_has_map && ! empty( $cbc_sel['enabled'] );
-							$cbc_woo     = $cbc_has_map ? sanitize_key( (string) ( $cbc_sel['woo'] ?? '' ) ) : '';
+							$cbc_over    = is_array( $cbc_field_overrides[ $cbc_key ] ?? null ) ? $cbc_field_overrides[ $cbc_key ] : null;
+							$cbc_on      = null !== $cbc_over ? ! empty( $cbc_over['enabled'] ) : ( $cbc_has_map && ! empty( $cbc_sel['enabled'] ) );
+							$cbc_woo     = null !== $cbc_over
+								? sanitize_key( (string) ( $cbc_over['woo'] ?? '' ) )
+								: ( $cbc_has_map ? sanitize_key( (string) ( $cbc_sel['woo'] ?? '' ) ) : '' );
 							$cbc_type    = $cbc_has_map ? sanitize_key( (string) ( $cbc_sel['type'] ?? 'text' ) ) : 'text';
 							$cbc_type    = in_array( $cbc_type, array( 'text', 'variation' ), true ) ? $cbc_type : 'text';
 							$cbc_name    = (string) ( $cbc_field['label'] ?? $cbc_key );

@@ -258,7 +258,9 @@ class Articles {
 		}
 
 		if ( 'asbis' === $slug ) {
-			return Indexer::cell( $row, array( 'DESCRIPTION', 'ProductDescription', 'Name' ) );
+			return Indexer::asbis_title(
+				Indexer::cell( $row, array( 'DESCRIPTION', 'ProductDescription', 'Name' ) )
+			);
 		}
 
 		if ( 'microline' === $slug ) {

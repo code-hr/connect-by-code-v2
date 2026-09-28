@@ -169,6 +169,41 @@ class Catalog_Store {
 	}
 
 	/**
+	 * Drop this slug's catalog files only once they are older than one hour.
+	 * A supplier deleted inside that hour can be prepared again from disk.
+	 *
+	 * @return int Files still kept.
+	 */
+	public static function purge_expired_slug( string $slug ): int {
+		$slug = sanitize_key( $slug );
+		$dir  = self::dir();
+		$kept = 0;
+
+		if ( '' === $slug || is_wp_error( $dir ) || ! is_dir( $dir ) ) {
+			return 0;
+		}
+
+		$matches = glob( trailingslashit( $dir ) . $slug . '-*' );
+
+		foreach ( is_array( $matches ) ? $matches : array() as $file ) {
+			if ( ! is_string( $file ) || ! is_file( $file ) ) {
+				continue;
+			}
+
+			$mtime = filemtime( $file );
+
+			if ( false !== $mtime && ( time() - (int) $mtime ) >= HOUR_IN_SECONDS ) {
+				wp_delete_file( $file );
+				continue;
+			}
+
+			++$kept;
+		}
+
+		return $kept;
+	}
+
+	/**
 	 * Remove cached catalog files and index transients for one supplier slug.
 	 *
 	 * @param array<string, mixed> $catalog_meta
