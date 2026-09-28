@@ -62,33 +62,12 @@ class Admin {
 		}
 
 		$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
-		$locked = array(
-			'cbc_test_connection',
-			'cbc_save_wizard_draft',
-			'cbc_refresh_categories',
-			'cbc_refresh_fields',
-			'cbc_refresh_catalog',
-			'cbc_msan_product_sample',
-			'cbc_start_sync',
-			'cbc_sync_tick',
-			'cbc_refresh_brands',
-			'cbc_save_supplier',
-			'cbc_save_connection',
-			'cbc_save_categories',
-			'cbc_save_brands',
-			'cbc_save_articles',
-			'cbc_save_fields',
-			'cbc_save_pricing',
-			'cbc_save_settings',
-			'cbc_clear_catalog',
-			'cbc_delete_supplier',
-			'cbc_save_plugin_settings',
-			'cbc_save_sync_schedules',
-			'cbc_clear_all_catalogs',
-			'cbc_clear_logs',
-		);
 
-		if ( ! in_array( $action, $locked, true ) ) {
+		if ( ! str_starts_with( $action, 'cbc_' ) ) {
+			return;
+		}
+
+		if ( in_array( $action, array( 'cbc_license_activate', 'cbc_license_renew', 'cbc_license_deactivate' ), true ) ) {
 			return;
 		}
 

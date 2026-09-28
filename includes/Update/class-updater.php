@@ -96,7 +96,15 @@ class Updater {
 		$cached = get_site_transient( self::TRANSIENT );
 
 		if ( is_array( $cached ) ) {
-			return '' === (string) ( $cached['version'] ?? '' ) ? null : $cached;
+			$cached_version = (string) ( $cached['version'] ?? '' );
+
+			if ( '' === $cached_version ) {
+				return null;
+			}
+
+			if ( self::package_allowed( (string) ( $cached['download'] ?? '' ) ) ) {
+				return $cached;
+			}
 		}
 
 		$response = wp_remote_get(
@@ -131,8 +139,26 @@ class Updater {
 			$data['homepage']     = esc_url_raw( (string) ( $body['homepage'] ?? 'https://connect.code.hr/' ) );
 		}
 
+		if ( '' === $data['version'] || ! self::package_allowed( $data['download'] ) ) {
+			set_site_transient( self::TRANSIENT, $empty, HOUR_IN_SECONDS );
+
+			return null;
+		}
+
 		set_site_transient( self::TRANSIENT, $data, 12 * HOUR_IN_SECONDS );
 
-		return '' === $data['version'] || '' === $data['download'] ? null : $data;
+		return $data;
+	}
+
+	private static function package_allowed( string $url ): bool {
+		$host = wp_parse_url( $url, PHP_URL_HOST );
+
+		if ( ! is_string( $host ) || '' === $host ) {
+			return false;
+		}
+
+		$host = strtolower( preg_replace( '/^www\./', '', strtolower( $host ) ) ?? '' );
+
+		return 'connect.code.hr' === $host;
 	}
 }

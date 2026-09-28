@@ -1,6 +1,6 @@
 <?php
 /**
- * Hardcoded local license storage. Swap later for a remote validator.
+ * Remote license. A stored row counts only when connect.code.hr signed it.
  *
  * @package ConnectByCode
  */
@@ -8,15 +8,19 @@
 namespace ConnectByCode\License;
 
 use ConnectByCode\Logs\Log_Store;
+use ConnectByCode\Support\Crypto;
 
 defined( 'ABSPATH' ) || exit;
 
 class License_Service {
 
-	public const OPTION    = 'cbc_license';
-	public const VALID_KEY = 'CC-1234-5678-ABCD';
-	public const PLAN      = 'Pro';
-	public const EXPIRES   = '2028-01-01 00:00:00';
+	public const OPTION = 'cbc_license';
+	public const PLAN   = 'Pro';
+
+	/**
+	 * Ed25519 public key. The private key stays on connect.code.hr.
+	 */
+	public const PUBLIC_KEY = 'cuqYcW0gUA3SfSl5DyzxNfRtOEdhSfWWht9QZhcF31w=';
 
 	public const SITES_LIMIT     = 1;
 	public const SKU_LIMIT       = 50000;
@@ -49,12 +53,18 @@ class License_Service {
 	public static function get(): array {
 		$stored = get_option( self::OPTION, array() );
 
-		if ( ! is_array( $stored ) || '' === trim( (string) ( $stored['key'] ?? '' ) ) ) {
+		if ( ! is_array( $stored ) ) {
+			return array();
+		}
+
+		$key = self::plain_key( $stored );
+
+		if ( '' === $key ) {
 			return array();
 		}
 
 		return array(
-			'key'             => (string) $stored['key'],
+			'key'             => $key,
 			'status'          => self::STATUS_EXPIRED === ( $stored['status'] ?? '' ) ? self::STATUS_EXPIRED : self::STATUS_ACTIVE,
 			'activated_at'    => (int) ( $stored['activated_at'] ?? 0 ),
 			'expires_at'      => (int) ( $stored['expires_at'] ?? 0 ),
@@ -64,6 +74,9 @@ class License_Service {
 			'allows_offers'   => ! empty( $stored['allows_offers'] ),
 			'checked_at'      => (int) ( $stored['checked_at'] ?? 0 ),
 			'last_ok_at'      => (int) ( $stored['last_ok_at'] ?? 0 ),
+			'host'            => (string) ( $stored['host'] ?? '' ),
+			'issued_at'       => (int) ( $stored['issued_at'] ?? 0 ),
+			'signature'       => (string) ( $stored['signature'] ?? '' ),
 		);
 	}
 
@@ -84,7 +97,13 @@ class License_Service {
 	}
 
 	public static function is_active(): bool {
-		return self::has_license() && ! self::is_expired();
+		$data = self::get();
+
+		if ( array() === $data || self::STATUS_ACTIVE !== $data['status'] || self::is_expired() ) {
+			return false;
+		}
+
+		return self::signature_ok( $data );
 	}
 
 	public static function plan_slug(): string {
@@ -116,7 +135,7 @@ class License_Service {
 			return self::STATUS_NONE;
 		}
 
-		return self::is_expired() ? self::STATUS_EXPIRED : self::STATUS_ACTIVE;
+		return self::is_active() ? self::STATUS_ACTIVE : self::STATUS_EXPIRED;
 	}
 
 	public static function normalize( string $key ): string {
@@ -140,6 +159,10 @@ class License_Service {
 
 		if ( is_wp_error( $remote ) ) {
 			return $remote;
+		}
+
+		if ( ! self::signature_ok( self::signed_view( $key, $remote ) ) ) {
+			return new \WP_Error( 'cbc_license_offline', __( 'Poslužitelj licence ne odgovara. Pokušaj ponovo.', 'connect-by-code' ) );
 		}
 
 		self::store_remote( $key, $remote, time() );
@@ -207,7 +230,7 @@ class License_Service {
 		$data           = self::get();
 		$has_license    = array() !== $data;
 		$is_expired     = self::is_expired();
-		$is_active      = $has_license && ! $is_expired;
+		$is_active      = self::is_active();
 		$force_new_key  = ! empty( $flags['force_new_key'] );
 		$error          = isset( $flags['error'] ) ? (string) $flags['error'] : '';
 		$posted_key     = isset( $flags['posted_key'] ) ? (string) $flags['posted_key'] : '';
@@ -358,6 +381,16 @@ class License_Service {
 		return sprintf( '%s / ∞', $used_label );
 	}
 
+	public static function sku_limit_reached(): bool {
+		static $reached = null;
+
+		if ( null === $reached ) {
+			$reached = self::product_count() >= self::SKU_LIMIT;
+		}
+
+		return $reached;
+	}
+
 	private static function product_count(): int {
 		if ( ! post_type_exists( 'product' ) ) {
 			return 0;
@@ -428,9 +461,10 @@ class License_Service {
 			return;
 		}
 
+		$signed  = self::signature_ok( $data );
 		$checked = (int) ( $data['checked_at'] ?? 0 );
 
-		if ( ! $force && $checked > 0 && ( time() - $checked ) < DAY_IN_SECONDS ) {
+		if ( ! $force && $signed && $checked > 0 && ( time() - $checked ) < DAY_IN_SECONDS ) {
 			return;
 		}
 
@@ -439,16 +473,14 @@ class License_Service {
 		if ( is_wp_error( $remote ) ) {
 			$code = $remote->get_error_code();
 
-			if ( 'cbc_license_invalid' === $code || 'cbc_license_expired' === $code || 'cbc_license_site' === $code ) {
-				$stored = get_option( self::OPTION, array() );
-
-				if ( is_array( $stored ) ) {
-					$stored['status']     = self::STATUS_EXPIRED;
-					$stored['checked_at'] = time();
-					update_option( self::OPTION, $stored, false );
-				}
+			if ( 'cbc_license_invalid' === $code || 'cbc_license_expired' === $code || 'cbc_license_site' === $code || 'cbc_license_local' === $code ) {
+				self::revoke();
 			}
 
+			return;
+		}
+
+		if ( ! self::signature_ok( self::signed_view( (string) $data['key'], $remote ) ) ) {
 			return;
 		}
 
@@ -470,7 +502,7 @@ class License_Service {
 			return new \WP_Error( 'cbc_license_none', self::lock_message() );
 		}
 
-		$base     = defined( 'CBC_LICENSE_URL' ) ? untrailingslashit( (string) CBC_LICENSE_URL ) : 'https://connect.code.hr';
+		$base     = self::license_base();
 		$response = wp_remote_post(
 			$base . '/wp-json/cbc/v1/license/renew',
 			array(
@@ -502,8 +534,7 @@ class License_Service {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	private static function remote( string $action, string $key ) {
-		$base = defined( 'CBC_LICENSE_URL' ) ? untrailingslashit( (string) CBC_LICENSE_URL ) : 'https://connect.code.hr';
-		$url  = $base . '/wp-json/cbc/v1/license/' . ( 'activate' === $action ? 'activate' : 'check' );
+		$url = self::license_base() . '/wp-json/cbc/v1/license/' . ( 'activate' === $action ? 'activate' : 'check' );
 
 		$response = wp_remote_post(
 			$url,
@@ -554,24 +585,139 @@ class License_Service {
 		update_option(
 			self::OPTION,
 			array(
-				'key'              => $key,
-				'status'           => self::STATUS_ACTIVE,
-				'activated_at'     => $activated,
-				'expires_at'       => (int) ( $remote['expires_at'] ?? 0 ),
-				'plan'             => ucfirst( (string) ( $remote['plan'] ?? self::PLAN ) ),
-				'suppliers_limit'  => (int) ( $remote['suppliers'] ?? 1 ),
-				'allows_ean'       => ! empty( $remote['ean'] ),
-				'allows_offers'    => ! empty( $remote['offers'] ),
-				'checked_at'       => time(),
-				'last_ok_at'       => time(),
+				'key'             => Crypto::encrypt( $key ),
+				'status'          => self::STATUS_ACTIVE,
+				'activated_at'    => $activated,
+				'expires_at'      => (int) ( $remote['expires_at'] ?? 0 ),
+				'plan'            => ucfirst( (string) ( $remote['plan'] ?? self::PLAN ) ),
+				'suppliers_limit' => (int) ( $remote['suppliers'] ?? 1 ),
+				'allows_ean'      => ! empty( $remote['ean'] ),
+				'allows_offers'   => ! empty( $remote['offers'] ),
+				'checked_at'      => time(),
+				'last_ok_at'      => time(),
+				'host'            => self::normalized_host(),
+				'issued_at'       => (int) ( $remote['issued_at'] ?? 0 ),
+				'signature'       => (string) ( $remote['signature'] ?? '' ),
 			),
 			false
 		);
 	}
 
-	private static function expires_timestamp(): int {
-		$dt = date_create( self::EXPIRES, wp_timezone() );
+	/**
+	 * @param array<string, mixed> $stored
+	 */
+	private static function plain_key( array $stored ): string {
+		$key = trim( (string) ( $stored['key'] ?? '' ) );
 
-		return $dt ? $dt->getTimestamp() : strtotime( self::EXPIRES );
+		if ( '' === $key ) {
+			return '';
+		}
+
+		if ( str_starts_with( strtoupper( $key ), 'CC-' ) ) {
+			return self::normalize( $key );
+		}
+
+		return self::normalize( Crypto::decrypt( $key ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $remote
+	 * @return array<string, mixed>
+	 */
+	private static function signed_view( string $key, array $remote ): array {
+		return array(
+			'key'             => self::normalize( $key ),
+			'host'            => self::normalized_host(),
+			'plan'            => (string) ( $remote['plan'] ?? '' ),
+			'suppliers_limit' => (int) ( $remote['suppliers'] ?? 0 ),
+			'allows_ean'      => ! empty( $remote['ean'] ),
+			'allows_offers'   => ! empty( $remote['offers'] ),
+			'expires_at'      => (int) ( $remote['expires_at'] ?? 0 ),
+			'issued_at'       => (int) ( $remote['issued_at'] ?? 0 ),
+			'signature'       => (string) ( $remote['signature'] ?? '' ),
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $data
+	 */
+	private static function signature_ok( array $data ): bool {
+		if ( ! function_exists( 'sodium_crypto_sign_verify_detached' ) ) {
+			return false;
+		}
+
+		$signature = (string) ( $data['signature'] ?? '' );
+		$key       = self::normalize( (string) ( $data['key'] ?? '' ) );
+		$host      = self::normalized_host();
+
+		if ( '' === $signature || '' === $key || '' === $host || $host !== (string) ( $data['host'] ?? '' ) ) {
+			return false;
+		}
+
+		$message = implode(
+			"\n",
+			array(
+				'v1',
+				$key,
+				$host,
+				strtolower( (string) ( $data['plan'] ?? '' ) ),
+				(string) (int) ( $data['suppliers_limit'] ?? 0 ),
+				! empty( $data['allows_ean'] ) ? '1' : '0',
+				! empty( $data['allows_offers'] ) ? '1' : '0',
+				(string) (int) ( $data['expires_at'] ?? 0 ),
+				(string) (int) ( $data['issued_at'] ?? 0 ),
+			)
+		);
+
+		try {
+			$raw = sodium_base642bin( $signature, SODIUM_BASE64_VARIANT_ORIGINAL );
+			$pub = sodium_base642bin( self::PUBLIC_KEY, SODIUM_BASE64_VARIANT_ORIGINAL );
+
+			return sodium_crypto_sign_verify_detached( $raw, $message, $pub );
+		} catch ( \SodiumException $e ) {
+			return false;
+		}
+	}
+
+	private static function revoke(): void {
+		$stored = get_option( self::OPTION, array() );
+
+		if ( ! is_array( $stored ) ) {
+			return;
+		}
+
+		$stored['status']     = self::STATUS_EXPIRED;
+		$stored['signature']  = '';
+		$stored['checked_at'] = time();
+
+		update_option( self::OPTION, $stored, false );
+	}
+
+	private static function license_base(): string {
+		$default = 'https://connect.code.hr';
+
+		if ( ! defined( 'CBC_LICENSE_URL' ) || ! self::is_dev_host( self::normalized_host() ) ) {
+			return $default;
+		}
+
+		$base = untrailingslashit( (string) CBC_LICENSE_URL );
+
+		return '' !== $base ? $base : $default;
+	}
+
+	private static function normalized_host(): string {
+		$host = strtolower( self::site_host() );
+
+		return strtolower( preg_replace( '/^www\./', '', $host ) ?? '' );
+	}
+
+	private static function is_dev_host( string $host ): bool {
+		$host = strtolower( $host );
+
+		if ( in_array( $host, array( 'localhost', '127.0.0.1', '::1' ), true ) ) {
+			return true;
+		}
+
+		return 1 === preg_match( '/\.(local|test|localhost)$/', $host );
 	}
 }

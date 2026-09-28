@@ -16,11 +16,17 @@ class Http {
 	public const DEFAULT_TIMEOUT = 60;
 
 	/**
-	 * Working directory inside uploads, protected from listing.
+	 * Catalog and trace files. Outside the web root when the host allows it.
 	 *
 	 * @return string|\WP_Error
 	 */
 	public static function temp_dir() {
+		$private = self::private_dir();
+
+		if ( is_string( $private ) ) {
+			return $private;
+		}
+
 		$uploads = wp_upload_dir();
 
 		if ( ! empty( $uploads['error'] ) ) {
@@ -29,6 +35,30 @@ class Http {
 
 		$dir = trailingslashit( $uploads['basedir'] ) . 'connect-by-code';
 
+		return self::prepare_dir( $dir );
+	}
+
+	/**
+	 * @return string|null
+	 */
+	private static function private_dir(): ?string {
+		if ( ! defined( 'ABSPATH' ) ) {
+			return null;
+		}
+
+		$dir = self::prepare_dir( dirname( ABSPATH ) . '/cbc-private/connect-by-code' );
+
+		if ( is_wp_error( $dir ) || ! is_writable( $dir ) ) {
+			return null;
+		}
+
+		return $dir;
+	}
+
+	/**
+	 * @return string|\WP_Error
+	 */
+	private static function prepare_dir( string $dir ) {
 		if ( ! wp_mkdir_p( $dir ) ) {
 			return new \WP_Error( 'cbc_http_uploads', __( 'Radna mapa nije stvorena.', 'connect-by-code' ) );
 		}
@@ -37,6 +67,12 @@ class Http {
 
 		if ( ! file_exists( $index ) ) {
 			file_put_contents( $index, "<?php\n// Silence is golden.\n" );
+		}
+
+		$htaccess = $dir . '/.htaccess';
+
+		if ( ! file_exists( $htaccess ) ) {
+			file_put_contents( $htaccess, "Deny from all\n" );
 		}
 
 		return $dir;

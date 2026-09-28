@@ -130,6 +130,10 @@ class Product_Writer {
 				return 'ignore';
 			}
 
+			if ( \ConnectByCode\License\License_Service::sku_limit_reached() ) {
+				return 'ignore';
+			}
+
 			if ( Wizard_Controller::import_flag( $policy, 'skip_no_image', false ) && array() === $images ) {
 				return 'ignore';
 			}
@@ -424,6 +428,10 @@ class Product_Writer {
 			}
 
 			if ( ! Wizard_Controller::import_flag( $policy, 'create_new', true ) ) {
+				return array( 'action' => 'skipped', 'product_id' => 0 );
+			}
+
+			if ( \ConnectByCode\License\License_Service::sku_limit_reached() ) {
 				return array( 'action' => 'skipped', 'product_id' => 0 );
 			}
 
