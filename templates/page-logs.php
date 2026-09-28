@@ -326,7 +326,7 @@ if ( (int) $cbc_stats['types']['all'] > 0 ) {
 									</div>
 									<div class="info-section">
 										<span class="dashicons dashicons-admin-generic"></span>
-										<p><?php echo esc_html__( 'Pauza, cache i brisanje', 'connect-by-code' ); ?></p>
+										<p><?php echo esc_html__( 'Pauza i brisanje dobavljača', 'connect-by-code' ); ?></p>
 									</div>
 								</div>
 								<?php endif; ?>

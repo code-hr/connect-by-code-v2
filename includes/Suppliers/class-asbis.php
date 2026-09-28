@@ -323,17 +323,24 @@ class Asbis extends Abstract_Supplier {
 			return $index;
 		}
 
-		$wic = Indexer::asbis_first_wic( $catalog );
-
 		$index['content_file']  = $content;
-		$index['sample_fields'] = Indexer::asbis_with_name_field(
-			Indexer::label_asbis_fields(
-				Indexer::merge_sample_fields(
-					(array) ( $index['sample_fields'] ?? array() ),
-					Indexer::asbis_content_fields( $content, $wic )
+		$index['sample_fields'] = Indexer::insert_spec_field(
+			Indexer::asbis_with_name_field(
+				Indexer::label_asbis_fields(
+					Indexer::merge_sample_fields(
+						(array) ( $index['sample_fields'] ?? array() ),
+						Indexer::asbis_content_fields( $content, '' )
+					)
 				)
-			)
+			),
+			Indexer::spec_pairs()
 		);
+
+		$xml = Indexer::covered_xml();
+
+		if ( '' !== $xml ) {
+			$index['sample_xml'] = $xml;
+		}
 
 		return $index;
 	}

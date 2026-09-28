@@ -24,6 +24,19 @@ class Msan extends Abstract_Supplier {
 	 */
 	private const FOLDERS = array( 'Product', 'Products' );
 
+	/**
+	 * Full specification list, parsed once per request.
+	 *
+	 * @var array<string, array<int, array{name: string, value: string}>>|null
+	 */
+	private static ?array $spec_index = null;
+
+	private static string $spec_index_file = '';
+
+	private static string $spec_list_path = '';
+
+	private static bool $spec_list_failed = false;
+
 	public function id(): string {
 		return 'msan';
 	}
@@ -275,7 +288,7 @@ class Msan extends Abstract_Supplier {
 
 		foreach ( $files as $file ) {
 			if ( '' !== $file && is_file( $file ) ) {
-				wp_delete_file( $file );
+				\wp_delete_file( $file );
 			}
 		}
 
@@ -327,7 +340,7 @@ class Msan extends Abstract_Supplier {
 
 			foreach ( $files as $file ) {
 				if ( '' !== $file && is_file( $file ) ) {
-					wp_delete_file( $file );
+					\wp_delete_file( $file );
 				}
 			}
 
@@ -525,7 +538,7 @@ class Msan extends Abstract_Supplier {
 
 		foreach ( $files as $file ) {
 			if ( '' !== $file && is_file( $file ) ) {
-				wp_delete_file( $file );
+				\wp_delete_file( $file );
 			}
 		}
 
@@ -594,7 +607,7 @@ class Msan extends Abstract_Supplier {
 				return Http::publish( $path, $dest );
 			}
 
-			wp_delete_file( $path );
+			\wp_delete_file( $path );
 
 			$last = new \WP_Error(
 				'cbc_msan_unexpected',
@@ -648,7 +661,7 @@ class Msan extends Abstract_Supplier {
 			}
 
 			if ( ! $this->is_product_map_file( $path ) ) {
-				wp_delete_file( $path );
+				\wp_delete_file( $path );
 				$last = new \WP_Error(
 					'cbc_msan_map',
 					__( 'MSAN nije vratio mapiranje proizvoda i kategorija.', 'connect-by-code' )
@@ -705,7 +718,7 @@ class Msan extends Abstract_Supplier {
 			}
 
 			if ( ! $this->is_products_list_file( $path ) ) {
-				wp_delete_file( $path );
+				\wp_delete_file( $path );
 				$last = new \WP_Error(
 					'cbc_msan_products',
 					__( 'MSAN nije vratio katalog proizvoda.', 'connect-by-code' )
@@ -788,6 +801,7 @@ class Msan extends Abstract_Supplier {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	private function pack_product_sample( string $path, array $credentials = array() ) {
+		Indexer::reset_cover();
 		$fields = Indexer::msan_sample_fields( $path );
 
 		if ( array() === $fields ) {
@@ -819,10 +833,13 @@ class Msan extends Abstract_Supplier {
 			);
 		}
 
-		$spec = $this->sidecar_path( $credentials, 'spec' );
+		$spec  = $this->sidecar_path( $credentials, 'spec' );
+		$pairs = ( ! is_wp_error( $spec ) && is_readable( $spec ) ) ? Indexer::msan_spec_pairs( $spec ) : array();
+		$fields = Indexer::insert_spec_field( $fields, $pairs );
+		$rich   = Indexer::covered_xml();
 
-		if ( ! is_wp_error( $spec ) && is_readable( $spec ) ) {
-			$fields = Indexer::merge_sample_fields( $fields, Indexer::msan_spec_fields( $spec ), 'spec' );
+		if ( '' !== $rich ) {
+			$xml = $rich;
 		}
 
 		$kinds = Indexer::field_kinds_from_uniques( $uniques );
@@ -878,7 +895,7 @@ class Msan extends Abstract_Supplier {
 
 		foreach ( $files as $file ) {
 			if ( '' !== $file && is_file( $file ) ) {
-				wp_delete_file( $file );
+				\wp_delete_file( $file );
 			}
 		}
 
@@ -915,7 +932,7 @@ class Msan extends Abstract_Supplier {
 
 		foreach ( $files as $file ) {
 			if ( '' !== $file && is_file( $file ) ) {
-				wp_delete_file( $file );
+				\wp_delete_file( $file );
 			}
 		}
 
@@ -946,7 +963,7 @@ class Msan extends Abstract_Supplier {
 
 		foreach ( $files as $file ) {
 			if ( '' !== $file && is_file( $file ) ) {
-				wp_delete_file( $file );
+				\wp_delete_file( $file );
 			}
 		}
 
@@ -962,20 +979,14 @@ class Msan extends Abstract_Supplier {
 	 * @param array<int, mixed>    $curl_options
 	 */
 	private function ensure_sidecars( array $credentials, array $curl_options, string $plist, bool $force = false ): void {
-		$sku = Indexer::msan_first_product_code( $plist );
+		unset( $plist );
 
 		foreach ( array(
 			'price' => 'GetProductsPriceList.aspx',
 			'ean'   => 'GetProductsBarcodes.aspx',
 			'spec'  => 'GetProductsSpecification.aspx',
 		) as $ext => $file ) {
-			$code = 'spec' === $ext ? $sku : '';
-
-			if ( 'spec' === $ext && '' === $code ) {
-				continue;
-			}
-
-			$this->download_sidecar( $credentials, $curl_options, $file, $ext, $code, $force );
+			$this->download_sidecar( $credentials, $curl_options, $file, $ext, '', $force );
 		}
 	}
 
@@ -986,9 +997,8 @@ class Msan extends Abstract_Supplier {
 		$path = $this->sidecar_path( $credentials, 'spec' );
 
 		return ! is_wp_error( $path )
-			&& is_file( $path )
-			&& filesize( $path ) >= 64
-			&& ! Http::looks_like_feed_error( $path );
+			&& $this->is_full_sidecar( (string) $path )
+			&& ! Http::looks_like_feed_error( (string) $path );
 	}
 
 	/**
@@ -1016,12 +1026,23 @@ class Msan extends Abstract_Supplier {
 		}
 
 		if ( is_file( $dest ) && Http::looks_like_feed_error( $dest ) ) {
-			wp_delete_file( $dest );
+			\wp_delete_file( $dest );
 		}
 
 		$full = '' === trim( $sku );
 
-		if ( ! $force ) {
+		if ( 'spec' === $ext ) {
+			$usable = $this->is_full_sidecar( $dest ) && ! Http::looks_like_feed_error( $dest );
+			$fresh  = $usable && Quotas::file_fresh( (string) $dest, HOUR_IN_SECONDS );
+
+			if ( $fresh || ( $usable && self::spec_slot_closed() ) ) {
+				return $dest;
+			}
+
+			if ( self::spec_slot_closed() ) {
+				return new \WP_Error( 'cbc_msan_spec_rate', __( 'MSAN trenutno ne daje specifikacije. Sljedeći pokušaj ide kasnije.', 'connect-by-code' ) );
+			}
+		} elseif ( ! $force ) {
 			if ( $full && $this->is_full_sidecar( $dest ) ) {
 				return $dest;
 			}
@@ -1057,10 +1078,21 @@ class Msan extends Abstract_Supplier {
 				continue;
 			}
 
+			if ( 'spec' === $ext && self::body_is_rate_limit( $path ) ) {
+				\wp_delete_file( $path );
+				self::close_spec_slot();
+
+				return new \WP_Error( 'cbc_msan_spec_rate', __( 'MSAN trenutno ne daje specifikacije. Sljedeći pokušaj ide kasnije.', 'connect-by-code' ) );
+			}
+
 			if ( filesize( $path ) < 64 || Http::looks_like_feed_error( $path ) ) {
-				wp_delete_file( $path );
+				\wp_delete_file( $path );
 				$last = new \WP_Error( 'cbc_msan_sidecar', __( 'MSAN nije vratio dodatni katalog.', 'connect-by-code' ) );
 				continue;
+			}
+
+			if ( 'spec' === $ext ) {
+				self::close_spec_slot();
 			}
 
 			return Http::publish( $path, $dest );
@@ -1298,5 +1330,116 @@ class Msan extends Abstract_Supplier {
 		return 'pem' === sanitize_key( (string) ( $credentials['cert_mode'] ?? '' ) )
 			? __( 'Učitaj client.pem, key.pem, ca.pem i PIN.', 'connect-by-code' )
 			: __( 'Učitaj MSAN .p12 certifikat i lozinku paketa.', 'connect-by-code' );
+	}
+
+	/**
+	 * Pairs for one article from the hourly full specification list.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @return array{ok: bool, pairs: array<int, array{name: string, value: string}>}
+	 */
+	public function specification_pairs( array $credentials, string $sku ): array {
+		$sku = trim( $sku );
+
+		if ( self::$spec_list_failed ) {
+			return array(
+				'ok'    => false,
+				'pairs' => array(),
+			);
+		}
+
+		if ( '' === self::$spec_list_path ) {
+			$path = $this->ensure_spec_list( $credentials );
+
+			if ( is_wp_error( $path ) ) {
+				self::$spec_list_failed = true;
+
+				return array(
+					'ok'    => false,
+					'pairs' => array(),
+				);
+			}
+
+			self::$spec_list_path = (string) $path;
+		}
+
+		$index = self::load_spec_index( self::$spec_list_path );
+
+		return array(
+			'ok'    => true,
+			'pairs' => $index[ $sku ] ?? array(),
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return string|\WP_Error
+	 */
+	private function ensure_spec_list( array $credentials ) {
+		$expiry = $this->certificate_error( $credentials );
+
+		if ( is_wp_error( $expiry ) ) {
+			return $expiry;
+		}
+
+		$files = $this->write_pem_files( $credentials );
+
+		if ( is_wp_error( $files ) ) {
+			return $files;
+		}
+
+		$path = $this->download_sidecar(
+			$credentials,
+			$this->ssl_curl_options( $files, $credentials ),
+			'GetProductsSpecification.aspx',
+			'spec',
+			'',
+			false
+		);
+
+		foreach ( $files as $file ) {
+			if ( '' !== $file && is_file( $file ) ) {
+				\wp_delete_file( $file );
+			}
+		}
+
+		if ( is_wp_error( $path ) ) {
+			return $path;
+		}
+
+		if ( ! $this->is_full_sidecar( (string) $path ) ) {
+			return new \WP_Error( 'cbc_msan_spec', __( 'MSAN nije vratio specifikaciju.', 'connect-by-code' ) );
+		}
+
+		return $path;
+	}
+
+	/**
+	 * @return array<string, array<int, array{name: string, value: string}>>
+	 */
+	private static function load_spec_index( string $path ): array {
+		if ( self::$spec_index_file === $path && is_array( self::$spec_index ) ) {
+			return self::$spec_index;
+		}
+
+		self::$spec_index_file = $path;
+		self::$spec_index      = Indexer::msan_spec_index( $path );
+
+		return self::$spec_index;
+	}
+
+	/**
+	 * GetProductsSpecification is allowed once per hour. A successful download and error 0010 both use that slot.
+	 */
+	private static function spec_slot_closed(): bool {
+		return (int) get_transient( 'cbc_msan_spec_slot' ) > time();
+	}
+
+	private static function close_spec_slot(): void {
+		set_transient( 'cbc_msan_spec_slot', time() + HOUR_IN_SECONDS, HOUR_IN_SECONDS );
+	}
+
+	private static function body_is_rate_limit( string $path ): bool {
+		return str_contains( strtolower( Http::peek( $path, 2048 ) ), 'too many request' );
 	}
 }

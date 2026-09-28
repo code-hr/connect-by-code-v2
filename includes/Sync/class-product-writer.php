@@ -8,6 +8,7 @@
 namespace ConnectByCode\Sync;
 
 use ConnectByCode\Admin\Wizard_Controller;
+use ConnectByCode\Catalog\Indexer;
 use ConnectByCode\Plugin;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Settings\Plugin_Settings;
@@ -17,9 +18,328 @@ defined( 'ABSPATH' ) || exit;
 class Product_Writer {
 
 	/**
+	 * Set once specifications have been resolved for this product, including an empty result.
+	 */
+	private const META_SPECS       = '_cbc_specs';
+	private const META_SPECS_PAIRS = '_cbc_spec_pairs';
+
+	/**
 	 * @var array<int, string>
 	 */
 	private static array $sku_prefixes = array();
+
+	/**
+	 * Keep only rows that will create or update a shop product.
+	 *
+	 * @param array<string, mixed> $row
+	 * @param callable(int): void|null $on_progress Rows reviewed so far.
+	 * @return array{work: int, skipped: int}|\WP_Error
+	 */
+	public static function select_work( array $row, string $source, string $dest, string $type, ?callable $on_progress = null ) {
+		$type = 'prices' === $type ? 'prices' : 'catalog';
+
+		if ( ! is_readable( $source ) ) {
+			return new \WP_Error( 'cbc_sync_file', __( 'Pripremljena datoteka nije pronađena.', 'connect-by-code' ) );
+		}
+
+		$in = fopen( $source, 'rb' );
+
+		if ( ! $in ) {
+			return new \WP_Error( 'cbc_sync_file', __( 'Pripremljena datoteka nije pronađena.', 'connect-by-code' ) );
+		}
+
+		$part = $dest . '.part';
+		$out  = fopen( $part, 'wb' );
+
+		if ( ! $out ) {
+			fclose( $in );
+
+			return new \WP_Error( 'cbc_sync_jsonl', __( 'JSONL datoteka nije stvorena.', 'connect-by-code' ) );
+		}
+
+		$work    = 0;
+		$skipped = 0;
+		$seen    = 0;
+
+		while ( false !== ( $line = fgets( $in ) ) ) {
+			++$seen;
+
+			if ( is_callable( $on_progress ) && ( 1 === $seen || 0 === $seen % 25 ) ) {
+				$on_progress( $seen );
+			}
+
+			$item = json_decode( $line, true );
+
+			if ( ! is_array( $item ) ) {
+				continue;
+			}
+
+			$kind = self::classify( $row, $item, $type );
+
+			if ( 'write' === $kind ) {
+				fwrite( $out, $line );
+				++$work;
+			} elseif ( 'skipped' === $kind ) {
+				++$skipped;
+			}
+		}
+
+		fclose( $in );
+		fclose( $out );
+
+		if ( is_callable( $on_progress ) && $seen > 1 && 0 !== $seen % 25 ) {
+			$on_progress( $seen );
+		}
+
+		if ( ! rename( $part, $dest ) ) {
+			return new \WP_Error( 'cbc_sync_jsonl', __( 'JSONL datoteka nije stvorena.', 'connect-by-code' ) );
+		}
+
+		return array(
+			'work'    => $work,
+			'skipped' => $skipped,
+		);
+	}
+
+	/**
+	 * write = shop create or update, skipped = shop product with no change, ignore = not a shop product.
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $item
+	 */
+	private static function classify( array $row, array $item, string $type ): string {
+		$type        = 'prices' === $type ? 'prices' : 'catalog';
+		$settings    = Plugin_Settings::supplier_settings( is_array( $row['settings'] ?? null ) ? $row['settings'] : array() );
+		$supplier_id = (int) ( $row['id'] ?? 0 );
+		$source_sku  = (string) ( $item['sku'] ?? '' );
+		$woo         = is_array( $item['woo'] ?? null ) ? $item['woo'] : array();
+		$images      = is_array( $item['img'] ?? null ) ? $item['img'] : array();
+		$ean         = Offer_Matcher::normalize_ean( (string) ( $item['ean'] ?? '' ) );
+		$policy      = Plugin_Settings::import_policy();
+		$oos_action  = Wizard_Controller::sanitize_missing_action( (string) ( $policy['out_of_stock_action'] ?? 'leave' ) );
+		$product     = self::find_product( $supplier_id, $source_sku, $ean, (string) ( $settings['sku_prefix'] ?? '' ) );
+
+		if ( $product instanceof \WC_Product && self::skips_sync( $product ) ) {
+			return 'skipped';
+		}
+
+		$stock = self::stock_from_item( $woo, $settings );
+
+		if ( ! $product instanceof \WC_Product ) {
+			if ( 'prices' === $type || ! Wizard_Controller::import_flag( $policy, 'create_new', true ) ) {
+				return 'ignore';
+			}
+
+			if ( Wizard_Controller::import_flag( $policy, 'skip_no_image', false ) && array() === $images ) {
+				return 'ignore';
+			}
+
+			$has_stock = array_key_exists( 'stock', $woo ) && '' !== trim( (string) $woo['stock'] );
+			$this_oos  = 'instock' !== $stock['status'];
+
+			if ( Wizard_Controller::import_flag( $policy, 'skip_no_stock', false ) && $has_stock && $this_oos ) {
+				return 'ignore';
+			}
+
+			if ( $this_oos && 'trash' === $oos_action ) {
+				return 'ignore';
+			}
+
+			return 'write';
+		}
+
+		if ( 'trash' === $product->get_status() ) {
+			return 'write';
+		}
+
+		$images = Images::localize(
+			$images,
+			sanitize_key( (string) ( $row['slug'] ?? '' ) ),
+			$source_sku,
+			$supplier_id
+		);
+		$cost   = Calculator::parse_amount( $woo['regular_price'] ?? '' );
+		$sell   = Calculator::selling_price(
+			$cost,
+			(float) ( $item['margin'] ?? $settings['margin'] ?? 0 ),
+			(float) ( $settings['min_profit'] ?? 0 ),
+			(float) ( $settings['vat_rate'] ?? 0 ),
+			(string) ( $settings['rounding'] ?? Calculator::ROUND_NONE )
+		);
+		$want_status     = Wizard_Controller::sanitize_product_status( (string) ( $policy['product_status'] ?? 'draft' ) );
+		$existing_offers = Offer_Matcher::offers( $product );
+		$previous        = Offer_Matcher::offer_for( $existing_offers, $supplier_id );
+		$source_cat      = (string) ( $item['source_cat'] ?? '' );
+
+		if ( '' === $source_cat && is_array( $previous ) ) {
+			$source_cat = (string) ( $previous['source_cat'] ?? '' );
+		}
+
+		$next = array(
+			'supplier_id'    => $supplier_id,
+			'source_sku'     => $source_sku,
+			'source_cat'     => $source_cat,
+			'cost'           => $cost,
+			'sell'           => $sell,
+			'stock_qty'      => $stock['qty'],
+			'stock_status'   => $stock['status'],
+			'manage'         => ! empty( $stock['manage'] ),
+			'product_status' => $want_status,
+		);
+		$offers = Offer_Matcher::upsert( $existing_offers, $next );
+		$winner_id = Offer_Matcher::winner_id( $offers );
+
+		if ( $winner_id < 1 || ! \ConnectByCode\License\License_Service::allows_offer_rule() ) {
+			$winner_id = $supplier_id;
+		}
+
+		$winner_offer   = Offer_Matcher::offer_for( $offers, $winner_id );
+		$winner_oos     = is_array( $winner_offer ) && ! Offer_Matcher::offer_in_stock( $winner_offer );
+		$prev_winner    = (int) $product->get_meta( Offer_Matcher::META_WINNER, true );
+		$is_winner      = $winner_id === $supplier_id || 0 === $winner_id;
+		$winner_changed = $prev_winner > 0 && $prev_winner !== $winner_id;
+		$fp_price       = md5( wp_json_encode( array( $sell, $cost, $stock ) ) );
+		$fp_cat         = md5( wp_json_encode( array( $item['woo'] ?? array(), $item['attr'] ?? array(), $images, (int) ( $item['term'] ?? 0 ) ) ) );
+		$target_status  = self::status_for_winner( $winner_id, $offers, $want_status );
+
+		if ( $winner_oos && 'draft' === $oos_action ) {
+			$target_status = 'draft';
+		}
+
+		$needs_restore = $product->get_status() !== $target_status;
+		$price_same    = $fp_price === (string) $product->get_meta( Offer_Matcher::META_FP_PRICE, true );
+		$cat_same      = $fp_cat === (string) $product->get_meta( Offer_Matcher::META_FP_CATALOG, true );
+		$skip_apply    = ! $winner_changed && ! $needs_restore && (
+			( $is_winner && $price_same && ( 'prices' === $type || $cat_same ) )
+			|| ! $is_winner
+		);
+		$specs_due = self::specs_due( $product, $row, $type, false, $skip_apply, $is_winner );
+
+		if ( ! $skip_apply || $specs_due || ( $winner_oos && 'trash' === $oos_action ) ) {
+			return 'write';
+		}
+
+		if ( self::offer_needs_change( is_array( $previous ) ? $previous : null, $next ) ) {
+			return 'write';
+		}
+
+		if ( self::sku_needs_change( $product, $winner_id, $offers ) || self::ean_needs_change( $product, $ean ) ) {
+			return 'write';
+		}
+
+		if ( 'catalog' === $type && ! ( $is_winner && $cat_same ) && self::snapshot_needs_change(
+			$product,
+			$supplier_id,
+			array(
+				'woo'  => $woo,
+				'attr' => is_array( $item['attr'] ?? null ) ? $item['attr'] : array(),
+				'img'  => $images,
+				'term' => (int) ( $item['term'] ?? 0 ),
+				'ean'  => $ean,
+			)
+		) ) {
+			return 'write';
+		}
+
+		return 'skipped';
+	}
+
+	/**
+	 * @param array<string, mixed>|null $previous
+	 * @param array<string, mixed>      $next
+	 */
+	private static function offer_needs_change( ?array $previous, array $next ): bool {
+		if ( ! is_array( $previous ) ) {
+			return true;
+		}
+
+		foreach ( array( 'source_sku', 'source_cat', 'stock_status', 'product_status' ) as $key ) {
+			if ( (string) ( $previous[ $key ] ?? '' ) !== (string) ( $next[ $key ] ?? '' ) ) {
+				return true;
+			}
+		}
+
+		if ( (int) ( $previous['stock_qty'] ?? 0 ) !== (int) ( $next['stock_qty'] ?? 0 ) ) {
+			return true;
+		}
+
+		if ( abs( (float) ( $previous['cost'] ?? 0 ) - (float) ( $next['cost'] ?? 0 ) ) > 0.0001 ) {
+			return true;
+		}
+
+		if ( abs( (float) ( $previous['sell'] ?? 0 ) - (float) ( $next['sell'] ?? 0 ) ) > 0.0001 ) {
+			return true;
+		}
+
+		return ! empty( $previous['manage'] ) !== ! empty( $next['manage'] );
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $offers
+	 */
+	private static function sku_needs_change( \WC_Product $product, int $winner_id, array $offers ): bool {
+		$offer = Offer_Matcher::offer_for( $offers, $winner_id );
+
+		if ( ! $offer ) {
+			return false;
+		}
+
+		$sku = self::sku_prefix_for_supplier( $winner_id ) . (string) ( $offer['source_sku'] ?? '' );
+
+		if ( '' === $sku || $product->get_sku() === $sku ) {
+			return false;
+		}
+
+		$taken = (int) wc_get_product_id_by_sku( $sku );
+		$id    = (int) $product->get_id();
+
+		return ! ( $taken > 0 && $taken !== $id );
+	}
+
+	private static function ean_needs_change( \WC_Product $product, string $ean ): bool {
+		if ( '' === $ean ) {
+			return false;
+		}
+
+		return $ean !== Offer_Matcher::normalize_ean( (string) $product->get_meta( Offer_Matcher::META_EAN, true ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $next
+	 */
+	private static function snapshot_needs_change( \WC_Product $product, int $supplier_id, array $next ): bool {
+		$saved = self::catalog_snapshot( $product, $supplier_id );
+
+		if ( ! is_array( $saved ) ) {
+			return true;
+		}
+
+		return self::snapshot_signature( $saved ) !== self::snapshot_signature( $next );
+	}
+
+	/**
+	 * @param array<string, mixed> $snap
+	 */
+	private static function snapshot_signature( array $snap ): string {
+		$woo  = is_array( $snap['woo'] ?? null ) ? $snap['woo'] : array();
+		$attr = is_array( $snap['attr'] ?? null ) ? $snap['attr'] : array();
+		$img  = is_array( $snap['img'] ?? null ) ? array_values( $snap['img'] ) : array();
+
+		ksort( $woo );
+		ksort( $attr );
+
+		return md5(
+			(string) wp_json_encode(
+				array(
+					'woo'  => $woo,
+					'attr' => $attr,
+					'img'  => $img,
+					'term' => (int) ( $snap['term'] ?? 0 ),
+					'ean'  => (string) ( $snap['ean'] ?? '' ),
+				)
+			)
+		);
+	}
 
 	/**
 	 * @param array<string, mixed> $row    Supplier repository row.
@@ -28,6 +348,31 @@ class Product_Writer {
 	 * @return array{action: string, product_id: int}
 	 */
 	public static function write( array $row, array $item, string $type ): array {
+		$kind = self::classify( $row, $item, $type );
+
+		if ( 'write' !== $kind ) {
+			$product_id = 0;
+
+			if ( 'skipped' === $kind ) {
+				$settings = Plugin_Settings::supplier_settings( is_array( $row['settings'] ?? null ) ? $row['settings'] : array() );
+				$product  = self::find_product(
+					(int) ( $row['id'] ?? 0 ),
+					(string) ( $item['sku'] ?? '' ),
+					Offer_Matcher::normalize_ean( (string) ( $item['ean'] ?? '' ) ),
+					(string) ( $settings['sku_prefix'] ?? '' )
+				);
+
+				if ( $product instanceof \WC_Product ) {
+					$product_id = (int) $product->get_id();
+				}
+			}
+
+			return array(
+				'action'     => 'skipped',
+				'product_id' => $product_id,
+			);
+		}
+
 		$type      = 'prices' === $type ? 'prices' : 'catalog';
 		$settings  = Plugin_Settings::supplier_settings( is_array( $row['settings'] ?? null ) ? $row['settings'] : array() );
 		$supplier_id = (int) ( $row['id'] ?? 0 );
@@ -177,13 +522,41 @@ class Product_Writer {
 			( $is_winner && $price_same && ( 'prices' === $type || $cat_same ) )
 			|| ! $is_winner
 		);
+		$specs_due = self::specs_due( $product, $row, $type, $creating, $skip_apply, $is_winner );
 
-		if ( $skip_apply && ! ( $winner_oos && 'trash' === $oos_action ) ) {
+		if ( $skip_apply && ! $specs_due && ! ( $winner_oos && 'trash' === $oos_action ) ) {
 			self::apply_winner_sku( $product, $winner_id, $offers );
 			self::store_offers( $product, $offers, $winner_id, $supplier_id, $source_sku, $ean, $cost );
 			$product->save();
 
 			return array( 'action' => 'skipped', 'product_id' => (int) $product->get_id() );
+		}
+
+		$specs_ready = true;
+
+		if ( $specs_due ) {
+			$specs_ready = self::ensure_specs( $row, $item );
+
+			if ( ! $specs_ready && $skip_apply ) {
+				self::apply_winner_sku( $product, $winner_id, $offers );
+				self::store_offers( $product, $offers, $winner_id, $supplier_id, $source_sku, $ean, $cost );
+				$product->save();
+
+				return array( 'action' => 'skipped', 'product_id' => (int) $product->get_id() );
+			}
+
+			if ( $specs_ready && 'catalog' === $type ) {
+				$product->update_meta_data(
+					Offer_Matcher::catalog_meta_key( $supplier_id ),
+					array(
+						'woo'  => is_array( $item['woo'] ?? null ) ? $item['woo'] : $woo,
+						'attr' => is_array( $item['attr'] ?? null ) ? $item['attr'] : array(),
+						'img'  => $images,
+						'term' => (int) ( $item['term'] ?? 0 ),
+						'ean'  => $ean,
+					)
+				);
+			}
 		}
 
 		self::apply_winner_content( $product, $winner_id, $offers, $type, $item, $images, $woo, $stock, $sell, $settings, $supplier_id );
@@ -194,6 +567,10 @@ class Product_Writer {
 
 		if ( 'catalog' === $type ) {
 			$product->update_meta_data( Offer_Matcher::META_FP_CATALOG, $fp_cat );
+		}
+
+		if ( $specs_due && $specs_ready ) {
+			$product->update_meta_data( self::META_SPECS, '1' );
 		}
 
 		$action = $creating ? 'created' : 'updated';
@@ -286,26 +663,31 @@ class Product_Writer {
 
 						return;
 					}
-				} else {
-					$winner = Offer_Matcher::winner_id( $offers );
-					$next   = Offer_Matcher::offer_for( $offers, $winner );
 
-					if ( $next ) {
-						self::apply_offer_price( $product, $next );
-						self::apply_catalog_snapshot( $product, self::catalog_snapshot( $product, $winner ) );
-						self::apply_winner_sku( $product, $winner, $offers );
-						self::apply_status( $product, self::status_for_winner( $winner, $offers, 'publish' ) );
-						$product->update_meta_data( Offer_Matcher::META_WINNER, $winner );
-						self::store_winner_name( $product, $winner );
-						$product->update_meta_data( Offer_Matcher::META_SUPPLIER, $winner );
-						$product->update_meta_data( Offer_Matcher::META_SOURCE_SKU, (string) $next['source_sku'] );
-						$product->update_meta_data( Offer_Matcher::META_COST, (float) $next['cost'] );
-					}
+					$product->set_date_created( time() );
+					$product->save();
 
-					$product->update_meta_data( Offer_Matcher::META_OFFERS, $offers );
+					return;
 				}
 
-				$product->set_date_created( time() );
+				$winner = Offer_Matcher::winner_id( $offers );
+				$prev   = (int) $product->get_meta( Offer_Matcher::META_WINNER, true );
+				$next   = Offer_Matcher::offer_for( $offers, $winner );
+
+				if ( $winner !== $prev && $next ) {
+					self::apply_offer_price( $product, $next );
+					self::apply_catalog_snapshot( $product, self::catalog_snapshot( $product, $winner ) );
+					self::apply_winner_sku( $product, $winner, $offers );
+					self::apply_status( $product, self::status_for_winner( $winner, $offers, 'publish' ) );
+					$product->update_meta_data( Offer_Matcher::META_WINNER, $winner );
+					self::store_winner_name( $product, $winner );
+					$product->update_meta_data( Offer_Matcher::META_SUPPLIER, $winner );
+					$product->update_meta_data( Offer_Matcher::META_SOURCE_SKU, (string) $next['source_sku'] );
+					$product->update_meta_data( Offer_Matcher::META_COST, (float) $next['cost'] );
+					$product->set_date_created( time() );
+				}
+
+				$product->update_meta_data( Offer_Matcher::META_OFFERS, $offers );
 				$product->save();
 			}
 		);
@@ -693,7 +1075,21 @@ class Product_Writer {
 			}
 		}
 
-		self::apply_attributes( $product, is_array( $item['attr'] ?? null ) ? $item['attr'] : array(), (string) ( $woo['brand'] ?? '' ) );
+		$attrs = is_array( $item['attr'] ?? null ) ? $item['attr'] : array();
+		$pairs = is_array( $item['specs'] ?? null ) ? $item['specs'] : array();
+
+		if ( array() === $pairs ) {
+			$saved = json_decode( (string) $product->get_meta( self::META_SPECS_PAIRS, true ), true );
+			$pairs = is_array( $saved ) ? $saved : array();
+		} else {
+			$product->update_meta_data( self::META_SPECS_PAIRS, (string) wp_json_encode( Indexer::clean_spec_pairs( $pairs ) ) );
+		}
+
+		foreach ( self::local_spec_attrs( $pairs ) as $key => $spec ) {
+			$attrs[ $key ] = $spec;
+		}
+
+		self::apply_attributes( $product, $attrs, (string) ( $woo['brand'] ?? '' ) );
 
 		if ( array() === $images ) {
 			$product->delete_meta_data( Images::META_IMAGE );
@@ -705,7 +1101,98 @@ class Product_Writer {
 	}
 
 	/**
-	 * @param array<string, array{value?: string, type?: string}> $attrs
+	 * Specs are fetched only for a product that will be written, or once for a shop product that has none yet.
+	 */
+	private static function specs_due( \WC_Product $product, array $row, string $type, bool $creating, bool $skip_apply, bool $is_winner ): bool {
+		if ( 'catalog' !== $type || ( ! $creating && ! $is_winner ) ) {
+			return false;
+		}
+
+		if ( '' === self::spec_dest( $row ) ) {
+			return false;
+		}
+
+		if ( $creating || ! $skip_apply ) {
+			return true;
+		}
+
+		return '' === (string) $product->get_meta( self::META_SPECS, true );
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $item
+	 */
+	private static function ensure_specs( array $row, array &$item ): bool {
+		$dest = self::spec_dest( $row );
+
+		if ( '' === $dest ) {
+			return true;
+		}
+
+		$pairs = is_array( $item['specs'] ?? null ) ? $item['specs'] : array();
+		$woo   = is_array( $item['woo'] ?? null ) ? $item['woo'] : array();
+		$text  = (string) ( $woo['description'] ?? '' );
+
+		if ( 'description' === $dest && false !== strpos( $text, 'cbc-specs' ) ) {
+			return true;
+		}
+
+		if ( array() === $pairs && Spec_Fetch::needed( $row ) ) {
+			$got = Spec_Fetch::pairs_for( $row, (string) ( $item['sku'] ?? '' ) );
+
+			if ( ! $got['ok'] ) {
+				return false;
+			}
+
+			$pairs = $got['pairs'];
+		}
+
+		if ( 'specifications' === $dest ) {
+			$item['specs'] = $pairs;
+
+			return true;
+		}
+
+		$table = Feed::spec_table_html( $pairs );
+
+		if ( '' !== $table && false === strpos( $text, 'cbc-specs' ) ) {
+			$item['woo']['description'] = '' === trim( $text ) ? $table : trim( $text ) . "\n" . $table;
+		}
+
+		return true;
+	}
+
+	private static function spec_dest( array $row ): string {
+		$settings = Plugin_Settings::supplier_settings( is_array( $row['settings'] ?? null ) ? $row['settings'] : array() );
+		$map      = is_array( $settings['field_map'] ?? null ) ? $settings['field_map'] : array();
+
+		return Feed::spec_destination( $map );
+	}
+
+	/**
+	 * Local product attributes. Visible on the product, not filters or variations.
+	 *
+	 * @param array<int, array{name?: string, value?: string}> $pairs
+	 * @return array<string, array{value: string, type: string, label: string}>
+	 */
+	private static function local_spec_attrs( array $pairs ): array {
+		$out = array();
+
+		foreach ( Indexer::clean_spec_pairs( $pairs ) as $pair ) {
+			$key         = 'cbc_spec_' . substr( md5( $pair['name'] ), 0, 12 );
+			$out[ $key ] = array(
+				'value' => $pair['value'],
+				'type'  => 'text',
+				'label' => $pair['name'],
+			);
+		}
+
+		return $out;
+	}
+
+	/**
+	 * @param array<string, array{value?: string, type?: string, label?: string}> $attrs
 	 */
 	private static function apply_attributes( \WC_Product $product, array $attrs, string $brand ): void {
 		if ( '' !== $brand && ! isset( $attrs['brand'] ) ) {
@@ -728,8 +1215,19 @@ class Product_Writer {
 				continue;
 			}
 
+			$label = trim( (string) ( $spec['label'] ?? '' ) );
+			$attr  = new \WC_Product_Attribute();
+
+			if ( '' !== $label ) {
+				$attr->set_name( function_exists( 'mb_substr' ) ? mb_substr( $label, 0, 200 ) : substr( $label, 0, 200 ) );
+				$attr->set_options( array( $value ) );
+				$attr->set_visible( true );
+				$attr->set_variation( false );
+				$built[ $attr->get_name() ] = $attr;
+				continue;
+			}
+
 			$taxonomy = str_starts_with( $slug, 'pa_' ) ? $slug : ( taxonomy_exists( 'pa_' . $slug ) ? 'pa_' . $slug : '' );
-			$attr     = new \WC_Product_Attribute();
 
 			if ( '' !== $taxonomy ) {
 				$term_ids = array();

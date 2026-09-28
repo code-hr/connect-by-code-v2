@@ -134,32 +134,7 @@ abstract class Abstract_Supplier implements Supplier_Interface {
 	protected function report_progress( array $credentials, string $phase, int $bytes = 0, int $total = 0 ): void {
 		$token = $this->progress_token( $credentials );
 
-		if ( '' === $token ) {
-			return;
-		}
-
-		\ConnectByCode\Support\Catalog_Progress::set(
-			$token,
-			array(
-				'phase' => $phase,
-				'bytes' => $bytes,
-				'total' => $total,
-			)
-		);
-	}
-
-	/**
-	 * @param array<string, mixed> $credentials
-	 * @return callable(int, int): void|null
-	 */
-	protected function progress_callback( array $credentials, string $phase ) {
-		$token = $this->progress_token( $credentials );
-
-		if ( '' === $token ) {
-			return null;
-		}
-
-		return static function ( int $bytes, int $total ) use ( $token, $phase ): void {
+		if ( '' !== $token ) {
 			\ConnectByCode\Support\Catalog_Progress::set(
 				$token,
 				array(
@@ -168,7 +143,64 @@ abstract class Abstract_Supplier implements Supplier_Interface {
 					'total' => $total,
 				)
 			);
+		}
+
+		$this->note_sync_download( $credentials, $phase, $bytes, $total );
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 * @return callable(int, int): void|null
+	 */
+	protected function progress_callback( array $credentials, string $phase ) {
+		$token   = $this->progress_token( $credentials );
+		$sync_id = (int) ( $credentials['_sync_id'] ?? 0 );
+
+		if ( '' === $token && $sync_id < 1 ) {
+			return null;
+		}
+
+		return static function ( int $bytes, int $total ) use ( $credentials, $token, $phase ): void {
+			if ( '' !== $token ) {
+				\ConnectByCode\Support\Catalog_Progress::set(
+					$token,
+					array(
+						'phase' => $phase,
+						'bytes' => $bytes,
+						'total' => $total,
+					)
+				);
+			}
+
+			self::sync_download_from( $credentials, $phase, $bytes, $total );
 		};
+	}
+
+	/**
+	 * @param array<string, mixed> $credentials
+	 */
+	private function note_sync_download( array $credentials, string $phase, int $bytes, int $total ): void {
+		self::sync_download_from( $credentials, $phase, $bytes, $total );
+	}
+
+	/**
+	 * Byte ticks from a running sync land on that job, not only the wizard overlay.
+	 *
+	 * @param array<string, mixed> $credentials
+	 */
+	private static function sync_download_from( array $credentials, string $phase, int $bytes, int $total ): void {
+		$sync_id = (int) ( $credentials['_sync_id'] ?? 0 );
+
+		if ( $sync_id < 1 || \ConnectByCode\Support\Catalog_Progress::PHASE_DOWNLOADING !== $phase ) {
+			return;
+		}
+
+		\ConnectByCode\Sync\Runner::note_download(
+			$sync_id,
+			(string) ( $credentials['_sync_type'] ?? 'catalog' ),
+			$bytes,
+			$total
+		);
 	}
 
 	/**
@@ -258,7 +290,7 @@ abstract class Abstract_Supplier implements Supplier_Interface {
 		}
 
 		if ( $this->scope_includes( $scope, 'fields' ) ) {
-			foreach ( array( 'sample_fields', 'field_uniques', 'field_kinds', 'products_file', 'price_file', 'cnet_file', 'content_file', 'cache_file', 'index_ver' ) as $key ) {
+			foreach ( array( 'sample_fields', 'field_uniques', 'field_kinds', 'products_file', 'price_file', 'cnet_file', 'content_file', 'cache_file', 'sample_xml', 'index_ver' ) as $key ) {
 				if ( array_key_exists( $key, $index ) ) {
 					$prev[ $key ] = $index[ $key ];
 				}

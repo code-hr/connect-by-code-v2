@@ -20,6 +20,33 @@ class Indexer {
 	/** @var string */
 	private static $fatal_feed_problem = '';
 
+	/** @var array<string, string> */
+	private static $cover_first = array();
+
+	/** @var array<string, string> */
+	private static $cover_row = array();
+
+	/** @var int */
+	private static $cover_n = -1;
+
+	/** @var string */
+	private static $covered_xml = '';
+
+	/** @var string */
+	private static $covered_sku = '';
+
+	/** @var array<int, array{name: string, value: string}> */
+	private static $spec_pairs = array();
+
+	/** @var string */
+	private static $also_sheet_id = '';
+
+	/** @var string */
+	private static $also_sheet_url = '';
+
+	/** @var array<string, array<string, string>> */
+	private static $also_templates = array();
+
 	public static function last_feed_problem(): string {
 		return self::$last_feed_problem;
 	}
@@ -117,17 +144,14 @@ class Indexer {
 	 */
 	public static function also( string $path ): array {
 		$groups  = array();
-		$sample  = array();
 		$uniques = array();
 
+		self::reset_cover();
 		self::each_map(
 			$path,
 			array( 'viewCustomerDiscount' ),
-			static function ( array $row ) use ( &$groups, &$sample, &$uniques ): void {
-				if ( array() === $sample ) {
-					$sample = $row;
-				}
-
+			static function ( array $row, string $xml = '' ) use ( &$groups, &$uniques ): void {
+				self::note_cover( $row, $xml );
 				self::collect_uniques( $uniques, $row );
 				self::also_category( $row, $groups );
 			}
@@ -137,30 +161,28 @@ class Indexer {
 
 		return array(
 			'categories'    => self::sort_tree( array_values( $groups ) ),
-			'sample_fields' => self::drop_category_fields( self::label_also_fields( self::fields_from_map( $sample ) ) ),
+			'sample_fields' => self::drop_category_fields( self::label_also_fields( self::fields_from_cover() ) ),
+			'sample_xml'    => self::covered_xml(),
 			'field_uniques' => self::compact_uniques( $uniques, $kinds ),
 			'field_kinds'   => $kinds,
 		);
 	}
 
 	/**
-	 * ASBIS PriceAvail.xml — unique GROUP_ID/NAME + first PRICE fields.
+	 * ASBIS PriceAvail.xml — unique GROUP_ID/NAME + columns filled anywhere in the file.
 	 *
 	 * @return array{categories: array<int, array<string, mixed>>, sample_fields: array<int, array<string, string>>}
 	 */
 	public static function asbis( string $path ): array {
 		$groups  = array();
-		$sample  = array();
 		$uniques = array();
 
+		self::reset_cover();
 		self::each_map(
 			$path,
 			array( 'PRICE' ),
-			static function ( array $row ) use ( &$groups, &$sample, &$uniques ): void {
-				if ( array() === $sample ) {
-					$sample = $row;
-				}
-
+			static function ( array $row, string $xml = '' ) use ( &$groups, &$uniques ): void {
+				self::note_cover( $row, $xml );
 				self::collect_uniques( $uniques, $row );
 
 				$code  = trim( (string) ( $row['GROUP_ID'] ?? $row['group'] ?? '' ) );
@@ -184,11 +206,13 @@ class Indexer {
 			}
 		);
 
-		if ( ! empty( $sample['SMALL_IMAGE'] ) ) {
-			$large = self::asbis_larger_image( (string) $sample['SMALL_IMAGE'] );
+		$image = trim( (string) ( self::$cover_first['SMALL_IMAGE'] ?? '' ) );
 
-			if ( '' !== $large && $large !== (string) $sample['SMALL_IMAGE'] ) {
-				$sample['LARGE_IMAGE'] = $large;
+		if ( '' !== $image ) {
+			$large = self::asbis_larger_image( $image );
+
+			if ( '' !== $large && $large !== $image ) {
+				self::note_cover( array( 'LARGE_IMAGE' => $large ) );
 			}
 		}
 
@@ -197,8 +221,12 @@ class Indexer {
 		return array(
 			'categories'    => self::sort_categories( array_values( $groups ) ),
 			'sample_fields' => self::drop_category_fields(
-				self::asbis_with_name_field( self::label_asbis_fields( self::fields_from_map( $sample ) ) )
+				self::insert_spec_field(
+					self::asbis_with_name_field( self::label_asbis_fields( self::fields_from_cover() ) ),
+					array()
+				)
 			),
+			'sample_xml'    => self::covered_xml(),
 			'field_uniques' => self::compact_uniques( $uniques, $kinds ),
 			'field_kinds'   => $kinds,
 		);
@@ -260,26 +288,24 @@ class Indexer {
 	}
 
 	/**
-	 * First GetProductsList row that is a product, not a category/pmap pair.
+	 * Columns filled on any GetProductsList product, not only the first row.
 	 *
 	 * @return array<int, array<string, string>>
 	 */
 	public static function msan_sample_fields( string $path ): array {
-		$sample = array();
-
 		self::each_map(
 			$path,
 			array( 'Table', 'Product', 'Table1' ),
-			static function ( array $row ) use ( &$sample ): void {
-				if ( array() !== $sample || ! self::msan_row_is_product( $row ) ) {
+			static function ( array $row, string $xml = '' ): void {
+				if ( ! self::msan_row_is_product( $row ) ) {
 					return;
 				}
 
-				$sample = $row;
+				self::note_cover( $row, $xml );
 			}
 		);
 
-		return self::drop_category_fields( self::label_msan_fields( self::fields_from_map( $sample ) ) );
+		return self::drop_category_fields( self::label_msan_fields( self::fields_from_cover() ) );
 	}
 
 	public static function msan_first_product_code( string $path ): string {
@@ -323,36 +349,147 @@ class Indexer {
 	 *
 	 * @return array<int, array<string, string>>
 	 */
-	public static function also_cnet_fields( string $path, string $product_id = '' ): array {
-		$match = array();
+	public static function also_cnet_fields( string $path, string $product_id = '', string $sci = '' ): array {
+		unset( $product_id );
+
 		$first = array();
+		$best  = array();
+		$n     = -1;
+
+		self::$also_sheet_id  = '';
+		self::$also_sheet_url = '';
 
 		self::tsv_each(
 			$path,
-			static function ( array $row ) use ( $product_id, &$match, &$first ) {
-				if ( array() === $first && self::also_cnet_has_content( $row ) ) {
-					$first = $row;
+			static function ( array $row ) use ( &$first, &$best, &$n ): void {
+				$pick = self::also_cnet_pick( $row );
+
+				if ( array() === $pick ) {
+					return;
 				}
 
-				if ( '' === $product_id ) {
-					return array() !== $first ? false : null;
+				$filled = count( $pick );
+
+				foreach ( $pick as $key => $value ) {
+					if ( ! isset( $first[ $key ] ) ) {
+						$first[ $key ] = $value;
+					}
 				}
 
-				$id = trim( (string) ( $row['ProductID'] ?? $row['ProductId'] ?? '' ) );
+				if ( $filled > $n ) {
+					$n    = $filled;
+					$best = $pick;
+					$url  = trim( (string) ( $row['DatasheetUrl'] ?? '' ) );
+					$id   = self::cell( $row, array( 'ProductID', 'ProductId' ) );
 
-				if ( $id === $product_id ) {
-					$match = $row;
-
-					return false;
+					if ( '' !== $url && '' !== $id ) {
+						self::$also_sheet_id  = $id;
+						self::$also_sheet_url = $url;
+					}
 				}
-
-				return null;
 			}
 		);
 
-		$row = array() !== $match ? $match : $first;
+		$ordered = array();
 
-		return self::label_also_fields( self::fields_from_map( self::also_cnet_pick( $row ) ) );
+		foreach ( $best as $key => $value ) {
+			if ( isset( $first[ $key ] ) ) {
+				$ordered[ $key ] = '' !== trim( (string) $value ) ? $value : $first[ $key ];
+			}
+		}
+
+		foreach ( $first as $key => $value ) {
+			if ( ! isset( $ordered[ $key ] ) ) {
+				$ordered[ $key ] = $value;
+			}
+		}
+
+		if ( isset( $ordered['DatasheetUrl'] ) ) {
+			$ordered['DatasheetUrl'] = self::also_fill_sci( (string) $ordered['DatasheetUrl'], $sci );
+		}
+
+		return self::label_also_fields( self::fields_from_map( $ordered, 200 ) );
+	}
+
+	/**
+	 * Richest CNET row that has a datasheet template. Set by also_cnet_fields().
+	 *
+	 * @return array{id: string, url: string}
+	 */
+	public static function also_sheet_target(): array {
+		return array(
+			'id'  => self::$also_sheet_id,
+			'url' => self::$also_sheet_url,
+		);
+	}
+
+	/**
+	 * Put the customer SCI into ALSO's datasheet template.
+	 * An empty SCI stays visible as the word SCI so the preview does not eat the marker.
+	 */
+	public static function also_fill_sci( string $url, string $sci ): string {
+		$url = trim( $url );
+
+		if ( '' === $url || false === stripos( $url, '<SCI>' ) ) {
+			return $url;
+		}
+
+		$token = '' !== trim( $sci ) ? rawurlencode( trim( $sci ) ) : 'SCI';
+
+		return str_ireplace( '<SCI>', $token, $url );
+	}
+
+	/**
+	 * Name/value rows from one ALSO datasheet page.
+	 *
+	 * @return array<int, array{name: string, value: string}>
+	 */
+	public static function also_datasheet_pairs( string $html ): array {
+		$pairs = array();
+
+		if ( ! preg_match_all( '#<td[^>]*class="name"[^>]*>(.*?)</td>\s*<td[^>]*class="value"[^>]*>(.*?)</td>#si', $html, $matches, PREG_SET_ORDER ) ) {
+			return array();
+		}
+
+		foreach ( $matches as $match ) {
+			$pairs[] = array(
+				'name'  => (string) ( $match[1] ?? '' ),
+				'value' => (string) ( $match[2] ?? '' ),
+			);
+		}
+
+		return self::clean_spec_pairs( $pairs );
+	}
+
+	/**
+	 * Datasheet template for one CNET product.
+	 */
+	public static function also_datasheet_template( string $path, string $product_id ): string {
+		$product_id = trim( $product_id );
+
+		if ( '' === $product_id || '' === $path || ! is_readable( $path ) ) {
+			return '';
+		}
+
+		if ( ! isset( self::$also_templates[ $path ] ) ) {
+			$map = array();
+
+			self::tsv_each(
+				$path,
+				static function ( array $row ) use ( &$map ): void {
+					$id  = self::cell( $row, array( 'ProductID', 'ProductId' ) );
+					$url = trim( (string) ( $row['DatasheetUrl'] ?? '' ) );
+
+					if ( '' !== $id && '' !== $url ) {
+						$map[ $id ] = $url;
+					}
+				}
+			);
+
+			self::$also_templates[ $path ] = $map;
+		}
+
+		return self::$also_templates[ $path ][ $product_id ] ?? '';
 	}
 
 	/**
@@ -361,31 +498,19 @@ class Indexer {
 	 * @return array<int, array<string, string>>
 	 */
 	public static function asbis_content_fields( string $path, string $wic = '' ): array {
-		$match = array();
-		$first = array();
+		unset( $wic );
 
 		self::each_product_node(
 			$path,
-			static function ( array $row ) use ( $wic, &$match, &$first ) {
-				if ( array() === $first && '' !== trim( (string) ( $row['Image'] ?? $row['ProductDescription'] ?? '' ) ) ) {
-					$first = $row;
-				}
-
-				$code = trim( (string) ( $row['ProductCode'] ?? $row['WIC'] ?? '' ) );
-
-				if ( '' !== $wic && $code === $wic ) {
-					$match = $row;
-
-					return false;
-				}
-
-				return array() !== $first && '' === $wic ? false : null;
+			static function ( array $row, string $xml = '' ): void {
+				$pairs = self::pairs_from_json( (string) ( $row['_specs'] ?? '' ) );
+				unset( $row['_specs'] );
+				self::note_spec_pairs( $pairs );
+				self::note_cover( $row, $xml );
 			}
 		);
 
-		$row = array() !== $match ? $match : $first;
-
-		return self::label_asbis_fields( self::fields_from_map( $row ) );
+		return self::label_asbis_fields( self::fields_from_cover() );
 	}
 
 	/**
@@ -406,22 +531,22 @@ class Indexer {
 	}
 
 	/**
-	 * GetProductsSpecification rows for one SKU — name/value attributes.
+	 * Specification pairs grouped by product code. One pass over the full list.
 	 *
-	 * @return array<int, array<string, string>>
+	 * @return array<string, array<int, array{name: string, value: string}>>
 	 */
-	public static function msan_spec_fields( string $path ): array {
-		$map   = array();
-		$lines = array();
+	public static function msan_spec_index( string $path ): array {
+		$grouped = array();
 
 		self::each_map(
 			$path,
 			array( 'Table', 'Product', 'Table1' ),
-			static function ( array $row ) use ( &$map, &$lines ): void {
+			static function ( array $row ) use ( &$grouped ): void {
+				$code = self::first( $row, array( 'ProductCode', 'ProductId', 'ItemCode' ) );
 				$name = trim( (string) ( $row['SpecificationItemName'] ?? $row['Name'] ?? '' ) );
 				$val  = trim( (string) ( $row['SpecificationItemValues'] ?? $row['Value'] ?? '' ) );
 
-				if ( '' === $name ) {
+				if ( '' === $code || '' === $name || isset( $grouped[ $code ][ $name ] ) ) {
 					return;
 				}
 
@@ -429,28 +554,57 @@ class Indexer {
 					$val = self::msan_spec_value( $val );
 				}
 
-				if ( '' === $val ) {
+				if ( '' === $val || self::spec_name_excluded( $name ) ) {
 					return;
 				}
 
-				if ( ! isset( $map[ $name ] ) ) {
-					$map[ $name ] = $val;
-					$lines[]      = $name . ': ' . $val;
-				}
+				$grouped[ $code ][ $name ] = $val;
 			}
 		);
 
-		$out = array();
+		$index = array();
 
-		if ( array() !== $lines ) {
-			$out['specifications'] = implode( "\n", $lines );
+		foreach ( $grouped as $code => $map ) {
+			$pairs = array();
+
+			foreach ( $map as $name => $value ) {
+				$pairs[] = array(
+					'name'  => (string) $name,
+					'value' => (string) $value,
+				);
+			}
+
+			$index[ $code ] = $pairs;
 		}
 
-		foreach ( $map as $name => $value ) {
-			$out[ $name ] = $value;
+		return $index;
+	}
+
+	/**
+	 * Pairs for one article. An empty code uses the first article, for the field sample.
+	 *
+	 * @return array<int, array{name: string, value: string}>
+	 */
+	public static function msan_spec_pairs( string $path, string $sku = '' ): array {
+		$index = self::msan_spec_index( $path );
+		$sku   = trim( $sku );
+
+		if ( '' !== $sku ) {
+			return $index[ $sku ] ?? array();
 		}
 
-		return self::label_msan_fields( self::fields_from_map( $out, 80 ) );
+		$first = reset( $index );
+
+		return is_array( $first ) ? $first : array();
+	}
+
+	/**
+	 * One Specifikacije row from a single-SKU specification file.
+	 *
+	 * @return array<int, array<string, string>>
+	 */
+	public static function msan_spec_fields( string $path ): array {
+		return array( self::spec_field_row( self::msan_spec_pairs( $path ) ) );
 	}
 
 	/**
@@ -756,7 +910,7 @@ class Indexer {
 	/**
 	 * @param array<string, string> $row
 	 */
-	private static function msan_row_is_product( array $row ): bool {
+	public static function msan_row_is_product( array $row ): bool {
 		$sku = self::first( $row, array( 'ProductCode', 'ProductId', 'ProductID', 'ItemCode' ) );
 
 		if ( '' === $sku ) {
@@ -888,6 +1042,7 @@ class Indexer {
 		return array(
 			'categories'    => self::sort_tree( $items ),
 			'sample_fields' => self::drop_category_fields( self::label_microline_fields( $fields ) ),
+			'sample_xml'    => self::covered_xml(),
 		);
 	}
 
@@ -1285,13 +1440,16 @@ class Indexer {
 			return array();
 		}
 
-		$xml = self::first_element_xml( $path );
+		self::reset_cover();
+		self::each_map(
+			$path,
+			array( 'viewCustomerDiscount', 'PRICE', 'product', 'Product', 'item', 'ITEM', 'Table', 'Table1' ),
+			static function ( array $row, string $xml = '' ): void {
+				self::note_cover( $row, $xml );
+			}
+		);
 
-		if ( '' === $xml ) {
-			return array();
-		}
-
-		return self::fields_from_map( self::map_from_xml( $xml ) );
+		return self::fields_from_cover();
 	}
 
 	/**
@@ -1569,7 +1727,7 @@ class Indexer {
 				$map = self::map_from_xml( $outer );
 
 				if ( array() !== $map ) {
-					$callback( $map );
+					$callback( $map, $outer );
 				}
 			}
 		} finally {
@@ -1849,7 +2007,7 @@ class Indexer {
 					continue;
 				}
 
-				if ( false === $callback( $row ) ) {
+				if ( false === $callback( $row, $outer ) ) {
 					break;
 				}
 			}
@@ -1921,6 +2079,8 @@ class Indexer {
 			$row['MarketingInfo'] = implode( "\n\n", $marketing );
 		}
 
+		$specs = array();
+
 		foreach ( $sx->AttrList->element ?? array() as $element ) {
 			$attr = $element->attributes();
 			$name = trim( (string) ( $attr['Name'] ?? '' ) );
@@ -1936,6 +2096,17 @@ class Indexer {
 			if ( '' !== $mapped && empty( $row[ $mapped ] ) ) {
 				$row[ $mapped ] = $val;
 			}
+
+			if ( ! self::spec_name_excluded( $name ) ) {
+				$specs[] = array(
+					'name'  => $name,
+					'value' => $val,
+				);
+			}
+		}
+
+		if ( array() !== $specs ) {
+			$row['_specs'] = (string) wp_json_encode( self::clean_spec_pairs( $specs ) );
 		}
 
 		return $row;
@@ -1961,19 +2132,6 @@ class Indexer {
 		}
 
 		return '';
-	}
-
-	/**
-	 * @param array<string, string> $row
-	 */
-	private static function also_cnet_has_content( array $row ): bool {
-		foreach ( array( 'GrossMass', 'PackageLength', 'StandardImage', 'Description' ) as $key ) {
-			if ( '' !== trim( (string) ( $row[ $key ] ?? '' ) ) ) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 
 	/**
@@ -2077,7 +2235,9 @@ class Indexer {
 				continue;
 			}
 
-			if ( self::is_category_key( (string) ( $field['key'] ?? '' ) ) ) {
+			$key = (string) ( $field['key'] ?? '' );
+
+			if ( self::is_category_key( $key ) || self::is_image_key( $key ) ) {
 				continue;
 			}
 
@@ -2085,6 +2245,25 @@ class Indexer {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Photo columns are read straight from the feed. They are not mapping rows.
+	 */
+	public static function is_image_key( string $key ): bool {
+		$key = strtolower( trim( $key ) );
+
+		if ( '' === $key ) {
+			return false;
+		}
+
+		foreach ( array( 'image', 'picture', 'photo', 'foto' ) as $needle ) {
+			if ( false !== strpos( $key, $needle ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	public static function is_category_key( string $key ): bool {
@@ -2129,6 +2308,308 @@ class Indexer {
 		}
 
 		return isset( $keys[ $key ] );
+	}
+
+	public static function reset_cover(): void {
+		self::$cover_first = array();
+		self::$cover_row   = array();
+		self::$cover_n     = -1;
+		self::$covered_xml = '';
+		self::$covered_sku = '';
+		self::$spec_pairs  = array();
+	}
+
+	public static function covered_xml(): string {
+		return self::$covered_xml;
+	}
+
+	public static function covered_sku(): string {
+		return self::$covered_sku;
+	}
+
+	/**
+	 * @return array<int, array{name: string, value: string}>
+	 */
+	public static function spec_pairs(): array {
+		return self::$spec_pairs;
+	}
+
+	/**
+	 * @param array<string, string> $row
+	 */
+	public static function note_cover( array $row, string $xml = '' ): void {
+		$filled = 0;
+
+		foreach ( $row as $key => $value ) {
+			$key = (string) $key;
+
+			if ( '' === $key || str_starts_with( $key, '_' ) || str_starts_with( $key, '@' ) || self::is_category_key( $key ) ) {
+				continue;
+			}
+
+			$value = trim( (string) $value );
+
+			if ( '' === $value ) {
+				continue;
+			}
+
+			++$filled;
+
+			if ( ! isset( self::$cover_first[ $key ] ) ) {
+				self::$cover_first[ $key ] = $value;
+			}
+		}
+
+		if ( $filled > self::$cover_n ) {
+			self::$cover_n   = $filled;
+			self::$cover_row = $row;
+
+			if ( '' !== $xml ) {
+				self::$covered_xml = $xml;
+			}
+
+			$sku = self::cell( $row, array( 'WIC', 'ProductCode', 'key', 'itemKey', 'itemkey', 'BrojArtikla', 'ProductID' ) );
+
+			if ( '' !== $sku ) {
+				self::$covered_sku = $sku;
+			}
+		}
+	}
+
+	/**
+	 * @param array<int, array{name?: string, value?: string}> $pairs
+	 */
+	public static function note_spec_pairs( array $pairs ): void {
+		$clean = self::clean_spec_pairs( $pairs );
+
+		if ( count( $clean ) > count( self::$spec_pairs ) ) {
+			self::$spec_pairs = $clean;
+		}
+	}
+
+	/**
+	 * @return array<int, array<string, string>>
+	 */
+	private static function fields_from_cover(): array {
+		$ordered = array();
+
+		foreach ( self::$cover_row as $key => $value ) {
+			$key = (string) $key;
+
+			if ( ! isset( self::$cover_first[ $key ] ) ) {
+				continue;
+			}
+
+			$own             = trim( (string) $value );
+			$ordered[ $key ] = '' !== $own ? $own : self::$cover_first[ $key ];
+		}
+
+		foreach ( self::$cover_first as $key => $value ) {
+			if ( ! isset( $ordered[ $key ] ) ) {
+				$ordered[ $key ] = $value;
+			}
+		}
+
+		return self::fields_from_map( $ordered, 200 );
+	}
+
+	/**
+	 * @param array<int, array{name?: string, value?: string}> $pairs
+	 * @return array<string, string>
+	 */
+	public static function spec_field_row( array $pairs ): array {
+		$pairs = self::clean_spec_pairs( $pairs );
+		$bits  = array();
+
+		foreach ( $pairs as $pair ) {
+			if ( count( $bits ) >= 3 ) {
+				break;
+			}
+
+			$bits[] = $pair['name'] . ': ' . $pair['value'];
+		}
+
+		$sample = implode( ' · ', $bits );
+		$more   = count( $pairs ) - count( $bits );
+
+		if ( '' !== $sample && $more > 0 ) {
+			$sample .= ' (+' . $more . ')';
+		}
+
+		return array(
+			'key'    => 'Specifikacije',
+			'label'  => 'Specifikacije',
+			'sample' => $sample,
+		);
+	}
+
+	/**
+	 * @param array<int, array<string, string>>                 $fields
+	 * @param array<int, array{name?: string, value?: string}> $pairs
+	 * @return array<int, array<string, string>>
+	 */
+	public static function insert_spec_field( array $fields, array $pairs ): array {
+		$row    = self::spec_field_row( $pairs );
+		$before = array( 'MarketingInfo', 'DESCRIPTION', 'Description', 'Opis', 'TechnicalDescription', 'MarketingDescription', 'description' );
+		$out    = array();
+		$placed = false;
+
+		foreach ( $fields as $field ) {
+			if ( ! is_array( $field ) || 'Specifikacije' === (string) ( $field['key'] ?? '' ) ) {
+				continue;
+			}
+
+			if ( ! $placed && in_array( (string) ( $field['key'] ?? '' ), $before, true ) ) {
+				$out[]  = $row;
+				$placed = true;
+			}
+
+			$out[] = $field;
+		}
+
+		if ( ! $placed ) {
+			$out[] = $row;
+		}
+
+		return $out;
+	}
+
+	public static function spec_name_excluded( string $name ): bool {
+		if ( '' !== self::asbis_attr_key( $name ) ) {
+			return true;
+		}
+
+		$norm = function_exists( 'mb_strtolower' ) ? mb_strtolower( trim( $name ), 'UTF-8' ) : strtolower( trim( $name ) );
+		$bare = preg_replace( '/\s*\([^)]*\)\s*/', '', $norm );
+		$bare = trim( is_string( $bare ) ? $bare : $norm );
+
+		if ( in_array( $bare, array( 'dimensions', 'dimension', 'dimenzije' ), true ) ) {
+			return true;
+		}
+
+		return in_array(
+			$norm,
+			array(
+				'ean',
+				'gtin',
+				'ean13',
+				'ean/gtin',
+				'barcode',
+				'barkod',
+				'manufacturer',
+				'manufacturer part no',
+				'manufacturer part number',
+				'proizvođač',
+				'proizvodac',
+				'proizvođačev broj',
+				'proizvodacev broj',
+				'product description',
+				'marketing description',
+				'težina',
+				'tezina',
+				'weight',
+				'mass',
+				'masa',
+				'duljina',
+				'dužina',
+				'duzina',
+				'širina',
+				'sirina',
+				'visina',
+				'depth',
+				'dubina',
+				'length',
+				'width',
+				'height',
+			),
+			true
+		);
+	}
+
+	/**
+	 * @param array<int, array{name?: string, value?: string}> $pairs
+	 * @return array<int, array{name: string, value: string}>
+	 */
+	public static function clean_spec_pairs( array $pairs ): array {
+		$out  = array();
+		$seen = array();
+
+		foreach ( $pairs as $pair ) {
+			if ( ! is_array( $pair ) ) {
+				continue;
+			}
+
+			$name  = self::plain_spec_text( (string) ( $pair['name'] ?? '' ) );
+			$value = self::plain_spec_text( (string) ( $pair['value'] ?? '' ) );
+
+			if ( '' === $name || '' === $value || self::spec_name_excluded( $name ) ) {
+				continue;
+			}
+
+			$key = function_exists( 'mb_strtolower' ) ? mb_strtolower( $name, 'UTF-8' ) : strtolower( $name );
+
+			if ( isset( $seen[ $key ] ) ) {
+				continue;
+			}
+
+			$seen[ $key ] = true;
+			$out[]        = array(
+				'name'  => $name,
+				'value' => $value,
+			);
+		}
+
+		return $out;
+	}
+
+	private static function plain_spec_text( string $html ): string {
+		$text = preg_replace( '/<!\[CDATA\[(.*?)\]\]>/s', '$1', $html );
+		$text = is_string( $text ) ? $text : $html;
+		$text = preg_replace( '/<br\s*\/?>/i', ' ', $text );
+		$text = is_string( $text ) ? $text : $html;
+		$text = html_entity_decode( wp_strip_all_tags( $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = str_replace( "\xc2\xa0", ' ', $text );
+		$text = preg_replace( '/\s+/u', ' ', $text );
+
+		return trim( is_string( $text ) ? $text : '' );
+	}
+
+	/**
+	 * @return array<int, array{name: string, value: string}>
+	 */
+	public static function pairs_from_json( string $json ): array {
+		$json = trim( $json );
+
+		if ( '' === $json ) {
+			return array();
+		}
+
+		$decoded = json_decode( $json, true );
+
+		return is_array( $decoded ) ? self::clean_spec_pairs( $decoded ) : array();
+	}
+
+	/**
+	 * Microline itemData description/property rows.
+	 *
+	 * @return array<int, array{name: string, value: string}>
+	 */
+	public static function microline_property_pairs( string $xml ): array {
+		$xml = html_entity_decode( $xml, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$out = array();
+
+		if ( ! preg_match_all( '#<property\b[^>]*>\s*<name>(.*?)</name>\s*<value>(.*?)</value>\s*</property>#si', $xml, $matches, PREG_SET_ORDER ) ) {
+			return array();
+		}
+
+		foreach ( $matches as $match ) {
+			$out[] = array(
+				'name'  => (string) ( $match[1] ?? '' ),
+				'value' => (string) ( $match[2] ?? '' ),
+			);
+		}
+
+		return self::clean_spec_pairs( $out );
 	}
 
 	/**

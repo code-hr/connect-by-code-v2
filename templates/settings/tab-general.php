@@ -34,7 +34,7 @@ if ( $cbc_policy_saved ) {
 } elseif ( $cbc_saved ) {
 	$cbc_success = __( 'Postavke su spremljene.', 'connect-by-code' );
 } elseif ( $cbc_cleared ) {
-	$cbc_success = __( 'Cache svih kataloga je očišćen.', 'connect-by-code' );
+	$cbc_success = __( 'Preuzeti katalozi su obrisani.', 'connect-by-code' );
 }
 
 $cbc_day_labels = array(
@@ -225,7 +225,7 @@ $cbc_round_label     = Calculator::rounding_label( $cbc_rounding );
 			<div class="cdc-stats__top">
 				<span class="cdc-stats__icon dashicons dashicons-database"></span>
 				<div class="cdc-stats__copy">
-					<span><?php echo esc_html__( 'Cache kataloga', 'connect-by-code' ); ?></span>
+					<span><?php echo esc_html__( 'Preuzeti katalozi', 'connect-by-code' ); ?></span>
 					<strong><?php echo esc_html( $cbc_cache_l ); ?></strong>
 				</div>
 			</div>
@@ -286,18 +286,18 @@ $cbc_round_label     = Calculator::rounding_label( $cbc_rounding );
 		<h3 id="cbc-plugin-danger-title"><?php echo esc_html__( 'Opasna zona', 'connect-by-code' ); ?></h3>
 		<div class="cdc-settings-danger__row">
 			<div>
-				<strong><?php echo esc_html__( 'Očisti cache svih kataloga', 'connect-by-code' ); ?></strong>
-				<p><?php echo esc_html__( 'Briše preuzete datoteke svih dobavljača. Mapiranja ostaju. Kategorije i polja bit će prazna dok se katalog ne osvježi.', 'connect-by-code' ); ?></p>
+				<strong><?php echo esc_html__( 'Očisti preuzete kataloge', 'connect-by-code' ); ?></strong>
+				<p><?php echo esc_html__( 'Briše preuzete kataloge svih dobavljača. Mapiranja ostaju. Kategorije i polja bit će prazna dok se katalog ne osvježi.', 'connect-by-code' ); ?></p>
 			</div>
 			<form method="post" action="<?php echo esc_url( $cbc_post ); ?>" id="cbc-clear-all-catalog-form">
 				<input type="hidden" name="action" value="cbc_clear_all_catalogs">
 				<?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>
 				<button type="submit" class="cdc-btn cdc-btn--ghost" id="cbc-clear-all-catalogs"
-					data-cdc-confirm-title="<?php echo esc_attr__( 'Očisti cache', 'connect-by-code' ); ?>"
-					data-cdc-confirm="<?php echo esc_attr__( 'Očistiti cache svih kataloga? Mapiranja ostaju.', 'connect-by-code' ); ?>"
+					data-cdc-confirm-title="<?php echo esc_attr__( 'Očisti preuzete kataloge', 'connect-by-code' ); ?>"
+					data-cdc-confirm="<?php echo esc_attr__( 'Očistiti preuzete kataloge? Mapiranja ostaju.', 'connect-by-code' ); ?>"
 					data-cdc-confirm-ok="<?php echo esc_attr__( 'Očisti', 'connect-by-code' ); ?>"
 					data-cdc-confirm-danger>
-					<?php echo esc_html__( 'Očisti cache', 'connect-by-code' ); ?>
+					<?php echo esc_html__( 'Očisti kataloge', 'connect-by-code' ); ?>
 				</button>
 			</form>
 		</div>

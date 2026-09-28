@@ -207,8 +207,8 @@ $cbc_log_entries = Log_Store::recent( $cbc_supplier_id, 5 );
 					<span>
 						<?php
 						echo $cbc_has_cache
-							? esc_html( sprintf( 'od %d u cacheu', $cbc_cat_total ) )
-							: 'nema cachea';
+							? esc_html( sprintf( 'od %d u katalogu', $cbc_cat_total ) )
+							: 'katalog još nije učitan';
 						?>
 					</span>
 				</p>
@@ -246,7 +246,7 @@ $cbc_log_entries = Log_Store::recent( $cbc_supplier_id, 5 );
 				</div>
 				<p class="cdc-stats__foot is-muted">
 					<span class="dashicons dashicons-database"></span>
-					<span><?php echo $cbc_has_cache ? 'Lokalni cache kataloga' : 'Još nema lokalnog cachea'; ?></span>
+					<span><?php echo $cbc_has_cache ? 'Katalog je učitan' : 'Katalog još nije učitan'; ?></span>
 				</p>
 			</section>
 		</div>

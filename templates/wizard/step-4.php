@@ -59,6 +59,7 @@ defined( 'ABSPATH' ) || exit;
         <div class="cdc-fields__foot">
             <span class="cdc-fields__count" id="cbc-field-count">Odabrano 0 od 0 polja</span>
         </div>
+        <p class="cdc-fields__spec" id="cbc-spec-hint" hidden>Tema ih prikazuje na stranici proizvoda. Nisu filteri i nisu varijacije.</p>
 
         <?php
         $cbc_stock_mode    = 'qty';

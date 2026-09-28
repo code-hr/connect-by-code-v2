@@ -17,12 +17,14 @@ defined( 'ABSPATH' ) || exit;
 class Scheduler {
 
 	public const HOOK_START   = 'cbc_sync_start';
+	public const HOOK_SPECS   = 'cbc_sync_specs';
 	public const HOOK_PREPARE = 'cbc_sync_prepare';
 	public const HOOK_BATCH   = 'cbc_sync_batch';
 	public const GROUP        = 'connect-by-code';
 
 	public static function register(): void {
 		add_action( self::HOOK_START, array( self::class, 'handle_start' ), 10, 3 );
+		add_action( self::HOOK_SPECS, array( self::class, 'handle_specs' ), 10, 2 );
 		add_action( self::HOOK_PREPARE, array( self::class, 'handle_prepare' ), 10, 2 );
 		add_action( self::HOOK_BATCH, array( self::class, 'handle_batch' ), 10, 2 );
 		add_filter( 'action_scheduler_queue_runner_time_limit', array( self::class, 'time_limit' ) );
@@ -55,7 +57,7 @@ class Scheduler {
 
 		$status = (string) ( Runner::state( $row, $type )['status'] ?? 'idle' );
 
-		if ( in_array( $status, array( 'downloading', 'preparing', 'running' ), true ) ) {
+		if ( in_array( $status, array( 'downloading', 'specs', 'preparing', 'running' ), true ) ) {
 			return;
 		}
 
@@ -89,12 +91,34 @@ class Scheduler {
 			return;
 		}
 
+		if ( 'specs' === ( $result['status'] ?? '' ) ) {
+			self::enqueue_specs( $supplier_id, $type );
+		}
+
 		if ( 'preparing' === ( $result['status'] ?? '' ) ) {
 			self::enqueue_prepare( $supplier_id, $type );
 		}
 
 		if ( 'running' === ( $result['status'] ?? '' ) ) {
 			self::enqueue_batch( $supplier_id, $type );
+		}
+	}
+
+	public static function handle_specs( $supplier_id, $type = 'catalog' ): void {
+		$supplier_id = (int) $supplier_id;
+		$type        = 'prices' === $type ? 'prices' : 'catalog';
+		$result      = Runner::fetch_specs( $supplier_id, $type );
+
+		if ( is_wp_error( $result ) ) {
+			return;
+		}
+
+		if ( 'specs' === ( $result['status'] ?? '' ) ) {
+			self::enqueue_specs( $supplier_id, $type );
+		}
+
+		if ( 'preparing' === ( $result['status'] ?? '' ) ) {
+			self::enqueue_prepare( $supplier_id, $type );
 		}
 	}
 
@@ -209,6 +233,16 @@ class Scheduler {
 		return Runner::start( $supplier_id, $type, $force );
 	}
 
+	public static function enqueue_specs( int $supplier_id, string $type ): void {
+		if ( self::available() ) {
+			as_enqueue_async_action(
+				self::HOOK_SPECS,
+				array( $supplier_id, $type ),
+				self::GROUP
+			);
+		}
+	}
+
 	public static function enqueue_prepare( int $supplier_id, string $type ): void {
 		if ( self::available() ) {
 			as_enqueue_async_action(
@@ -321,6 +355,7 @@ class Scheduler {
 		if ( function_exists( 'as_unschedule_all_actions' ) ) {
 			as_unschedule_all_actions( self::HOOK_BATCH, array( $supplier_id, $type ), self::GROUP );
 			as_unschedule_all_actions( self::HOOK_PREPARE, array( $supplier_id, $type ), self::GROUP );
+			as_unschedule_all_actions( self::HOOK_SPECS, array( $supplier_id, $type ), self::GROUP );
 			as_unschedule_all_actions( self::HOOK_START, array( $supplier_id, $type, true ), self::GROUP );
 		}
 	}

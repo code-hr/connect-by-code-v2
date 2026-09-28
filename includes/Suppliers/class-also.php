@@ -13,6 +13,7 @@ use ConnectByCode\Support\Catalog_Store;
 use ConnectByCode\Support\Http;
 use ConnectByCode\Support\Sftp_Client;
 use ConnectByCode\Sync\Quotas;
+use ConnectByCode\Sync\Spec_Fetch;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -471,18 +472,29 @@ class Also extends Abstract_Supplier {
 		$cnet = $this->ensure_cnet_file( $credentials, $fresh );
 
 		if ( is_wp_error( $cnet ) || ! is_readable( $cnet ) ) {
+			$index['sample_fields'] = Indexer::insert_spec_field( (array) ( $index['sample_fields'] ?? array() ), array() );
+
 			return $index;
 		}
 
 		$sku = Indexer::also_first_article( $catalog );
+		$sci = trim( (string) ( $credentials['sci_id'] ?? '' ) );
 
-		$index['cnet_file']     = $cnet;
-		$index['sample_fields'] = Indexer::label_also_fields(
+		$index['cnet_file'] = $cnet;
+		$fields             = Indexer::label_also_fields(
 			Indexer::merge_sample_fields(
 				(array) ( $index['sample_fields'] ?? array() ),
-				Indexer::also_cnet_fields( $cnet, $sku )
+				Indexer::also_cnet_fields( $cnet, $sku, $sci )
 			)
 		);
+		$sheet = Indexer::also_sheet_target();
+		$pairs = array();
+
+		if ( '' !== $sci && '' !== $sheet['id'] && '' !== $sheet['url'] ) {
+			$pairs = Spec_Fetch::also_sample( $credentials, $sheet['id'], $sheet['url'] );
+		}
+
+		$index['sample_fields'] = Indexer::insert_spec_field( $fields, $pairs );
 
 		return $index;
 	}

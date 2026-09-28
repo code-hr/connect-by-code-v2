@@ -222,7 +222,7 @@ class Admin {
 			'phases'        => array(
 				'connecting'  => __( 'Provjeravam pristupne podatke…', 'connect-by-code' ),
 				'downloading' => __( 'Preuzimam katalog s dobavljača…', 'connect-by-code' ),
-				'reusing'     => __( 'Čitam postojeći katalog s diska…', 'connect-by-code' ),
+				'reusing'     => __( 'Učitavam katalog…', 'connect-by-code' ),
 				'indexing'    => __( 'Obrađujem katalog — kategorije i polja…', 'connect-by-code' ),
 				'preparing'   => __( 'Pripremam proizvode za uvoz…', 'connect-by-code' ),
 				'queued'      => __( 'Čekam red za sinkronizaciju…', 'connect-by-code' ),
@@ -649,7 +649,7 @@ class Admin {
 					'event'         => 'catalog.cleared',
 					'message'       => sprintf(
 						/* translators: %s: supplier name */
-						__( 'Predmemorija kataloga za %s je obrisana.', 'connect-by-code' ),
+						__( 'Preuzeti katalog za %s je obrisan.', 'connect-by-code' ),
 						(string) ( $row['name'] ?? $slug )
 					),
 				)

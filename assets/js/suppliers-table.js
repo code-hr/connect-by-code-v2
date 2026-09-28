@@ -542,36 +542,6 @@
 		return parts.join( ' ' );
 	}
 
-	function noteRate( combined ) {
-		const phase = ( combined && combined.phase ) || '';
-		const cursor = parseInt( combined && combined.cursor, 10 ) || 0;
-		const total = parseInt( combined && combined.total, 10 ) || 0;
-
-		if ( phase !== 'running' || total < 1 ) {
-			motion.mark = null;
-			motion.eta = null;
-			return;
-		}
-
-		const now = Date.now();
-
-		if ( ! motion.mark || motion.mark.total !== total ) {
-			motion.mark = { t: now, cursor: cursor, total: total };
-			return;
-		}
-
-		const dt = ( now - motion.mark.t ) / 1000;
-		const dc = cursor - motion.mark.cursor;
-
-		if ( dc < 5 || dt < 0.8 ) {
-			return;
-		}
-
-		const eta = ( total - cursor ) / ( dc / dt );
-		motion.eta = motion.eta == null ? eta : motion.eta * 0.72 + eta * 0.28;
-		motion.mark = { t: now, cursor: cursor, total: total };
-	}
-
 	function hideSyncResult() {
 		document.querySelectorAll( '[data-cbc-sync-result]' ).forEach( function ( el ) {
 			el.hidden = true;
@@ -669,18 +639,23 @@
 	}
 
 	function remainingText( combined, shown ) {
-		if ( shown >= 99 || ! combined || combined.phase !== 'running' ) {
+		if ( ! combined || shown >= 99 || shown < 2 ) {
 			return '—';
 		}
 
-		const total = parseInt( combined.total, 10 ) || 0;
-		const cursor = parseInt( combined.cursor, 10 ) || 0;
+		const elapsed = parseInt( combined.elapsed, 10 ) || 0;
 
-		if ( total < 1 || cursor < 1 || cursor >= total || motion.eta == null || motion.eta < 1 ) {
+		if ( elapsed < 8 ) {
 			return '—';
 		}
 
-		return formatDuration( motion.eta );
+		const remain = Math.round( elapsed * ( ( 100 - shown ) / shown ) );
+
+		if ( remain < 1 ) {
+			return '—';
+		}
+
+		return formatDuration( remain );
 	}
 
 	function updateProgress( combined, active ) {
@@ -713,34 +688,14 @@
 		card.hidden = false;
 		hideSyncResult();
 
-		let raw = Math.max( 0, Math.min( 100, parseFloat( combined && combined.pct ) || 0 ) );
-		const phase = ( combined && combined.phase ) || '';
-		const elapsed = parseInt( combined && combined.elapsed, 10 ) || 0;
+		const raw = Math.max( 0, Math.min( 100, parseFloat( combined && combined.pct ) || 0 ) );
 
-		if ( phase === 'queued' ) {
-			raw = Math.max( raw, Math.min( 8, 2 + elapsed * 0.4 ) );
-		} else if ( phase === 'downloading' ) {
-			raw = Math.max( raw, Math.min( 22, 4 + elapsed * 0.45 ) );
-		} else if ( phase === 'preparing' ) {
-			raw = Math.max( raw, 24 );
-		}
-
-		if ( raw + 6 < motion.target ) {
-			motion.floor = Math.max( motion.floor, Math.min( motion.shown, 90 ) );
-		}
-
-		const span = Math.max( 8, 99 - motion.floor );
-		let mapped = motion.floor + ( raw / 100 ) * span;
-		mapped = Math.max( 0, Math.min( 99, mapped ) );
-
-		if ( motion.shown > mapped + 12 ) {
-			motion.shown = mapped;
-			motion.floor = Math.min( motion.floor, mapped );
-		}
-
-		motion.target = Math.max( Math.min( motion.shown, 99 ), mapped );
+		motion.target = raw;
 		motion.combined = combined || {};
-		noteRate( motion.combined );
+
+		if ( Math.abs( motion.shown - raw ) > 25 ) {
+			motion.shown = raw;
+		}
 
 		paintProgress( card, motion.shown, motion.combined );
 		startMotion();

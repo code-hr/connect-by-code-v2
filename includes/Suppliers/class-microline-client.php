@@ -99,7 +99,7 @@ class Microline_Client {
 	 * @param array<string, string> $extra
 	 * @return string|\WP_Error
 	 */
-	public function call_to_file( string $method, array $extra = array(), int $timeout = 120, string $dest = '' ) {
+	public function call_to_file( string $method, array $extra = array(), int $timeout = 120, string $dest = '', $progress = null ) {
 		if ( '' === $this->credentials['customer_key'] || '' === $this->credentials['password'] ) {
 			return new \WP_Error( 'cbc_microline_creds', __( 'Unesi korisnički ključ i lozinku.', 'connect-by-code' ) );
 		}
@@ -126,6 +126,7 @@ class Microline_Client {
 				'body'      => $this->envelope( $method, $extra ),
 				'dest'      => $soap_path,
 				'fail_when' => array( 'faultstring', '<soap:Fault' ),
+				'progress'  => is_callable( $progress ) ? $progress : null,
 			)
 		);
 

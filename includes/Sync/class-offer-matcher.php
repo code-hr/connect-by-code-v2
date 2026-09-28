@@ -284,30 +284,56 @@ class Offer_Matcher {
 	}
 
 	/**
-	 * Move offers from retired ids of this slug onto the new supplier row.
+	 * Move offers from earlier rows of this slug onto the supplier that exists now.
 	 */
 	public static function adopt( string $slug, int $supplier_id ): void {
+		self::reclaim( $slug, $supplier_id );
+	}
+
+	/**
+	 * Fold deleted rows of the same supplier into the live one.
+	 * A later catalog sync can then apply specs and the unchecked-category rule.
+	 */
+	public static function reclaim( string $slug, int $supplier_id ): void {
 		$slug = sanitize_key( $slug );
 
 		if ( '' === $slug || $supplier_id < 1 ) {
 			return;
 		}
 
+		$live = self::live_supplier_names();
+		$name = trim( (string) ( $live[ $supplier_id ] ?? '' ) );
+
+		$ids  = array();
 		$all  = self::retired_map();
 		$olds = is_array( $all[ $slug ] ?? null ) ? $all[ $slug ] : array();
 
 		foreach ( $olds as $old_id ) {
 			$old_id = (int) $old_id;
 
-			if ( $old_id < 1 || $old_id === $supplier_id ) {
+			if ( $old_id > 0 && $old_id !== $supplier_id ) {
+				$ids[ $old_id ] = true;
+			}
+		}
+
+		foreach ( self::offer_supplier_ids() as $old_id ) {
+			if ( isset( $live[ $old_id ] ) || isset( $ids[ $old_id ] ) || $old_id === $supplier_id ) {
 				continue;
 			}
 
-			self::rewire_offers( $old_id, $supplier_id );
+			if ( '' !== $name && self::ghost_name( $old_id ) === $name ) {
+				$ids[ $old_id ] = true;
+			}
 		}
 
-		unset( $all[ $slug ] );
-		update_option( self::RETIRED_OPTION, $all, false );
+		foreach ( array_keys( $ids ) as $old_id ) {
+			self::rewire_offers( (int) $old_id, $supplier_id );
+		}
+
+		if ( isset( $all[ $slug ] ) ) {
+			unset( $all[ $slug ] );
+			update_option( self::RETIRED_OPTION, $all, false );
+		}
 	}
 
 	/**
@@ -317,6 +343,124 @@ class Offer_Matcher {
 		$stored = get_option( self::RETIRED_OPTION, array() );
 
 		return is_array( $stored ) ? $stored : array();
+	}
+
+	/**
+	 * @return array<int, string>
+	 */
+	private static function live_supplier_names(): array {
+		global $wpdb;
+
+		$rows = $wpdb->get_results( 'SELECT id, name FROM ' . $wpdb->prefix . 'cbc_suppliers', ARRAY_A );
+		$out  = array();
+
+		if ( ! is_array( $rows ) ) {
+			return $out;
+		}
+
+		foreach ( $rows as $row ) {
+			$id = (int) ( $row['id'] ?? 0 );
+
+			if ( $id > 0 ) {
+				$out[ $id ] = trim( (string) ( $row['name'] ?? '' ) );
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Supplier ids that still have an offer on a product.
+	 *
+	 * @return array<int, int>
+	 */
+	private static function offer_supplier_ids(): array {
+		global $wpdb;
+
+		$like = $wpdb->esc_like( '_cbc_offer_' ) . '%';
+		$keys = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT DISTINCT meta_key FROM {$wpdb->postmeta} WHERE meta_key LIKE %s",
+				$like
+			)
+		);
+
+		if ( ! is_array( $keys ) ) {
+			return array();
+		}
+
+		$ids = array();
+
+		foreach ( $keys as $key ) {
+			if ( preg_match( '/^_cbc_offer_(\d+)$/', (string) $key, $match ) ) {
+				$ids[] = (int) $match[1];
+			}
+		}
+
+		return $ids;
+	}
+
+	/**
+	 * Name of the supplier this deleted id belonged to, from the products that still carry it.
+	 */
+	private static function ghost_name( int $supplier_id ): string {
+		$from_winner = self::majority_name( self::META_WINNER, (string) $supplier_id );
+
+		if ( '' !== $from_winner ) {
+			return $from_winner;
+		}
+
+		return self::majority_name( self::offer_meta_key( $supplier_id ), '' );
+	}
+
+	/**
+	 * Most common winner name on posts that have $meta_key = $meta_value.
+	 * An empty $meta_value matches any value of that key.
+	 */
+	private static function majority_name( string $meta_key, string $meta_value ): string {
+		global $wpdb;
+
+		if ( '' === $meta_value ) {
+			$sql = $wpdb->prepare(
+				"SELECT n.meta_value AS name, COUNT(*) AS total
+				FROM {$wpdb->postmeta} o
+				INNER JOIN {$wpdb->postmeta} n ON n.post_id = o.post_id AND n.meta_key = %s
+				WHERE o.meta_key = %s AND n.meta_value <> ''
+				GROUP BY n.meta_value
+				ORDER BY total DESC
+				LIMIT 2",
+				self::META_WINNER_NAME,
+				$meta_key
+			);
+		} else {
+			$sql = $wpdb->prepare(
+				"SELECT n.meta_value AS name, COUNT(*) AS total
+				FROM {$wpdb->postmeta} o
+				INNER JOIN {$wpdb->postmeta} n ON n.post_id = o.post_id AND n.meta_key = %s
+				WHERE o.meta_key = %s AND o.meta_value = %s AND n.meta_value <> ''
+				GROUP BY n.meta_value
+				ORDER BY total DESC
+				LIMIT 2",
+				self::META_WINNER_NAME,
+				$meta_key,
+				$meta_value
+			);
+		}
+
+		$rows = $wpdb->get_results( $sql, ARRAY_A );
+
+		if ( ! is_array( $rows ) || array() === $rows ) {
+			return '';
+		}
+
+		$first = (int) ( $rows[0]['total'] ?? 0 );
+		$second = isset( $rows[1] ) ? (int) ( $rows[1]['total'] ?? 0 ) : 0;
+
+		if ( $first < 1 || $first === $second ) {
+			return '';
+		}
+
+		return trim( (string) ( $rows[0]['name'] ?? '' ) );
 	}
 
 	private static function rewire_offers( int $old_id, int $new_id ): void {

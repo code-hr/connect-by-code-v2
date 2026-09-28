@@ -26,7 +26,7 @@ $cbc_success     = '';
 if ( $cbc_saved ) {
 	$cbc_success = __( 'Postavke su spremljene.', 'connect-by-code' );
 } elseif ( $cbc_cleared ) {
-	$cbc_success = __( 'Lokalni cache kataloga je očišćen.', 'connect-by-code' );
+	$cbc_success = __( 'Preuzeti katalog je obrisan.', 'connect-by-code' );
 }
 
 $cbc_settings = is_array( $cbc_supplier_row['settings'] ?? null ) ? $cbc_supplier_row['settings'] : array();
@@ -140,19 +140,19 @@ $cbc_chevron = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill
 
 			<div class="cdc-settings-danger__row">
 				<div>
-					<strong>Očisti cache kataloga</strong>
-					<p>Briše preuzete datoteke kod nas. Mapiranja kategorija i polja ostaju. Kategorije i polja bit će prazna dok ponovno ne osvježite katalog.</p>
+					<strong>Očisti preuzeti katalog</strong>
+					<p>Briše preuzeti katalog. Mapiranja kategorija i polja ostaju. Kategorije i polja bit će prazna dok ponovno ne osvježite katalog.</p>
 				</div>
 				<form method="post" action="<?php echo esc_url( $cbc_post ); ?>" id="cbc-clear-catalog-form">
 					<input type="hidden" name="action" value="cbc_clear_catalog">
 					<?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>
 					<input type="hidden" name="cbc_supplier_id" value="<?php echo esc_attr( (string) $cbc_supplier_id ); ?>">
 					<button type="submit" class="cdc-btn cdc-btn--ghost" id="cbc-clear-catalog"
-						data-cdc-confirm-title="<?php echo esc_attr__( 'Očisti cache', 'connect-by-code' ); ?>"
-						data-cdc-confirm="<?php echo esc_attr__( 'Očistiti lokalni cache kataloga? Mapiranja ostaju; kategorije i polja bit će prazna dok se katalog ne osvježi.', 'connect-by-code' ); ?>"
+						data-cdc-confirm-title="<?php echo esc_attr__( 'Očisti preuzeti katalog', 'connect-by-code' ); ?>"
+						data-cdc-confirm="<?php echo esc_attr__( 'Očistiti preuzeti katalog? Mapiranja ostaju; kategorije i polja bit će prazna dok se katalog ne osvježi.', 'connect-by-code' ); ?>"
 						data-cdc-confirm-ok="<?php echo esc_attr__( 'Očisti', 'connect-by-code' ); ?>"
 						data-cdc-confirm-danger>
-						Očisti cache
+						Očisti katalog
 					</button>
 				</form>
 			</div>
@@ -160,10 +160,10 @@ $cbc_chevron = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill
 			<div class="cdc-settings-danger__row">
 				<div>
 					<strong>Obriši dobavljača</strong>
-					<p>Trajno briše ovaj red, vjerodajnice i cache. WooCommerce proizvodi se ne diraju.</p>
+					<p>Trajno briše ovaj red, vjerodajnice i preuzeti katalog. WooCommerce proizvodi se ne diraju.</p>
 					<label class="cdc-settings-danger__check">
 						<input type="checkbox" id="cbc-delete-confirm">
-						Razumijem da se veza, mapiranja i cache brišu.
+						Razumijem da se veza, mapiranja i preuzeti katalog brišu.
 					</label>
 				</div>
 				<form method="post" action="<?php echo esc_url( $cbc_post ); ?>" id="cbc-delete-supplier-form">
@@ -211,7 +211,7 @@ $cbc_chevron = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill
 				<li>Naziv je samo prikaz. Connector ostaje <?php echo esc_html( $cbc_supplier->label() ); ?>.</li>
 				<li>SKU prefiks ide na Woo SKU kad ovaj dobavljač pobijedi. Ako drugi preuzme EAN, SKU se mijenja na njihov.</li>
 				<li>Pauza zaustavlja budući automatski sync. Ručno pokretanje na Sinkronizaciji i dalje smije.</li>
-				<li>Brisanje je trajno za ovaj red i cache, ne za Woo proizvode.</li>
+				<li>Brisanje je trajno za ovaj red i preuzeti katalog, ne za Woo proizvode.</li>
 			</ul>
 		</div>
 	</aside>

@@ -5715,6 +5715,12 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   gap: 12px;
   margin-bottom: 16px;
 }
+.cdc-fields__spec {
+  margin: 8px 0 0;
+  color: #646970;
+  font-size: 13px;
+  line-height: 1.45;
+}
 .cdc-fields__foot {
   display: flex;
   align-items: center;
@@ -5886,6 +5892,16 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   background: #f6f7f7;
   cursor: default;
   pointer-events: none;
+}
+.cdc-fields .cdc-field-table__woo .cdc-dropdown__option.is-taken {
+  color: #a7aaad;
+  cursor: default;
+  pointer-events: none;
+}
+.cdc-fields .cdc-field-table__woo .cdc-dropdown__option.is-taken:hover,
+.cdc-fields .cdc-field-table__woo .cdc-dropdown__option.is-taken:focus {
+  background: transparent;
+  color: #a7aaad;
 }
 .cdc-fields .cdc-field-table__woo .cdc-dropdown__option.is-header:hover,
 .cdc-fields .cdc-field-table__maptype .cdc-dropdown__option.is-header:hover {

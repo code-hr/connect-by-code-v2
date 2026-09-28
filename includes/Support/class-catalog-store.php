@@ -126,7 +126,7 @@ class Catalog_Store {
 	 * @param array<string, mixed> $credentials
 	 */
 	public static function fingerprint( string $slug, array $credentials ): string {
-		unset( $credentials['cookie'], $credentials['_progress'] );
+		unset( $credentials['cookie'], $credentials['_progress'], $credentials['_sync_id'], $credentials['_sync_type'] );
 		ksort( $credentials );
 
 		foreach ( $credentials as $key => $value ) {

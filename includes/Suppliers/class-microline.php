@@ -11,6 +11,7 @@ use ConnectByCode\Catalog\Indexer;
 use ConnectByCode\Support\Catalog_Progress;
 use ConnectByCode\Support\Catalog_Store;
 use ConnectByCode\Support\Http;
+use ConnectByCode\Sync\Spec_Fetch;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -211,6 +212,7 @@ class Microline extends Abstract_Supplier {
 
 		if ( $this->scope_includes( $scope, 'fields' ) ) {
 			$index = $this->with_stock_sample( $credentials, $index, $client, $fresh );
+			$index = $this->with_spec_sample( $credentials, $index );
 		}
 
 		return $this->remember_scoped( $credentials, $index, $scope );
@@ -239,7 +241,8 @@ class Microline extends Abstract_Supplier {
 				'extraInfo'    => 'true',
 			),
 			120,
-			is_string( $dest ) ? $dest : ''
+			is_string( $dest ) ? $dest : '',
+			$this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING )
 		);
 	}
 
@@ -301,6 +304,30 @@ class Microline extends Abstract_Supplier {
 	}
 
 	/**
+	 * One itemData call so the Specifikacije row has a sample. The full crawl runs with the catalog import.
+	 *
+	 * @param array<string, mixed> $credentials
+	 * @param array<string, mixed> $index
+	 * @return array<string, mixed>
+	 */
+	private function with_spec_sample( array $credentials, array $index ): array {
+		$sku   = Indexer::covered_sku();
+		$pairs = Spec_Fetch::microline_sample( $credentials, $sku );
+		$index['sample_fields'] = Indexer::insert_spec_field(
+			is_array( $index['sample_fields'] ?? null ) ? $index['sample_fields'] : array(),
+			$pairs
+		);
+
+		$xml = Indexer::covered_xml();
+
+		if ( '' !== $xml ) {
+			$index['sample_xml'] = $xml;
+		}
+
+		return $index;
+	}
+
+	/**
 	 * @param array<string, mixed> $credentials
 	 * @return string|\WP_Error
 	 */
@@ -315,7 +342,13 @@ class Microline extends Abstract_Supplier {
 			return $dest;
 		}
 
-		return $client->call_to_file( 'priceList', array(), 120, $dest );
+		return $client->call_to_file(
+			'priceList',
+			array(),
+			120,
+			$dest,
+			$this->progress_callback( $credentials, Catalog_Progress::PHASE_DOWNLOADING )
+		);
 	}
 
 	/**

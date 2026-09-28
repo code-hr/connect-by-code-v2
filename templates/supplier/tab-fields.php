@@ -10,7 +10,9 @@
 
 use ConnectByCode\Admin\Wizard_Controller;
 use ConnectByCode\Catalog\Indexer;
+use ConnectByCode\Plugin;
 use ConnectByCode\Support\Catalog_Store;
+use ConnectByCode\Sync\Spec_Store;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -46,6 +48,7 @@ $cbc_is_msan  = 'msan' === $cbc_supplier->id();
 if ( $cbc_is_msan ) {
 	if ( '' !== $cbc_products && is_readable( $cbc_products ) ) {
 		$cbc_cache = $cbc_products;
+		Indexer::reset_cover();
 		$cbc_live  = Indexer::msan_sample_fields( $cbc_products );
 
 		if ( array() !== $cbc_live ) {
@@ -68,15 +71,9 @@ if ( $cbc_is_msan ) {
 			);
 		}
 
-		$cbc_spec = $cbc_base . '.spec';
-
-		if ( is_readable( $cbc_spec ) ) {
-			$cbc_fields = Indexer::merge_sample_fields(
-				$cbc_fields,
-				Indexer::msan_spec_fields( $cbc_spec ),
-				'spec'
-			);
-		}
+		$cbc_spec  = $cbc_base . '.spec';
+		$cbc_pairs = is_readable( $cbc_spec ) ? Indexer::msan_spec_pairs( $cbc_spec ) : array();
+		$cbc_fields = Indexer::insert_spec_field( $cbc_fields, $cbc_pairs );
 	} else {
 		$cbc_fields = array();
 		$cbc_cache  = '';
@@ -97,15 +94,26 @@ if ( 'also' === $cbc_supplier->id() ) {
 		$cbc_cnet  = is_string( $cbc_maybe ) && is_readable( $cbc_maybe ) ? $cbc_maybe : '';
 	}
 
+	$cbc_sci = '';
+	$cbc_id  = (int) ( $cbc_supplier_row['id'] ?? 0 );
+
+	if ( $cbc_id > 0 ) {
+		$cbc_creds = Plugin::instance()->repository()->credentials( $cbc_id );
+		$cbc_sci   = trim( (string) ( $cbc_creds['sci_id'] ?? '' ) );
+	}
+
 	if ( '' !== $cbc_cnet && is_readable( $cbc_cnet ) ) {
 		$cbc_sku    = Indexer::also_first_article( $cbc_cache );
 		$cbc_fields = Indexer::merge_sample_fields(
 			$cbc_fields,
-			Indexer::also_cnet_fields( $cbc_cnet, $cbc_sku )
+			Indexer::also_cnet_fields( $cbc_cnet, $cbc_sku, $cbc_sci )
 		);
 	}
 
-	$cbc_fields = Indexer::label_also_fields( $cbc_fields );
+	$cbc_fields = Indexer::insert_spec_field(
+		Indexer::label_also_fields( $cbc_fields ),
+		Spec_Store::richest( 'also' )
+	);
 } elseif ( 'asbis' === $cbc_supplier->id() ) {
 	$cbc_small = '' !== $cbc_cache ? Indexer::asbis_first_image( $cbc_cache ) : '';
 
@@ -141,7 +149,10 @@ if ( 'also' === $cbc_supplier->id() ) {
 		);
 	}
 
-	$cbc_fields = Indexer::asbis_with_name_field( Indexer::label_asbis_fields( $cbc_fields ) );
+	$cbc_fields = Indexer::insert_spec_field(
+		Indexer::asbis_with_name_field( Indexer::label_asbis_fields( $cbc_fields ) ),
+		Indexer::spec_pairs()
+	);
 } elseif ( 'microline' === $cbc_supplier->id() ) {
 	$cbc_price = (string) ( $cbc_catalog['price_file'] ?? '' );
 
@@ -158,7 +169,10 @@ if ( 'also' === $cbc_supplier->id() ) {
 		$cbc_fields = Indexer::microline_brand_sample( $cbc_fields, $cbc_price );
 	}
 
-	$cbc_fields = Indexer::label_microline_fields( $cbc_fields );
+	$cbc_fields = Indexer::insert_spec_field(
+		Indexer::label_microline_fields( $cbc_fields ),
+		Spec_Store::richest( 'microline' )
+	);
 }
 
 $cbc_fields = Indexer::drop_category_fields( $cbc_fields );
@@ -166,7 +180,11 @@ $cbc_fields = Indexer::drop_category_fields( $cbc_fields );
 $cbc_settings = is_array( $cbc_supplier_row['settings'] ?? null ) ? $cbc_supplier_row['settings'] : array();
 $cbc_field_map = is_array( $cbc_settings['field_map'] ?? null ) ? $cbc_settings['field_map'] : array();
 $cbc_has_map  = array() !== $cbc_field_map;
-$cbc_field_overrides = 'asbis' === $cbc_supplier->id() ? Indexer::asbis_field_overrides( $cbc_field_map ) : array();
+$cbc_field_overrides = array();
+
+if ( 'asbis' === $cbc_supplier->id() ) {
+	$cbc_field_overrides = array_merge( $cbc_field_overrides, Indexer::asbis_field_overrides( $cbc_field_map ) );
+}
 $cbc_stock_mode    = Wizard_Controller::stock_mode( $cbc_settings );
 $cbc_stock_kind    = Wizard_Controller::stock_kind( $cbc_settings );
 $cbc_stock_saved   = '' !== $cbc_stock_kind;
@@ -268,12 +286,21 @@ foreach ( $cbc_fields as $cbc_field ) {
 	}
 }
 
-$cbc_cache_xml = '';
+$cbc_cache_xml = Indexer::covered_xml();
 
-if ( '' !== $cbc_cache && is_readable( $cbc_cache ) ) {
+if ( '' === $cbc_cache_xml && '' !== $cbc_cache && is_readable( $cbc_cache ) ) {
 	$cbc_cache_xml = $cbc_is_msan
 		? Indexer::msan_first_product_xml( $cbc_cache )
 		: Indexer::first_element_xml( $cbc_cache );
+}
+
+$cbc_has_specs = false;
+
+foreach ( $cbc_fields as $cbc_field ) {
+	if ( is_array( $cbc_field ) && 'Specifikacije' === (string) ( $cbc_field['key'] ?? '' ) ) {
+		$cbc_has_specs = true;
+		break;
+	}
 }
 
 $cbc_render_xml_node = static function ( \SimpleXMLElement $node, int $depth = 0 ) use ( &$cbc_render_xml_node ): void {
@@ -440,8 +467,7 @@ if ( '' === $cbc_feed_problem ) {
                                 data-cbc-msan-sample="1">
                                 Učitaj uzorak proizvoda
                             </button>
-                            <span class="cdc-fields__empty-hint">Uzorak se sprema lokalno. Novi download ide samo ako je
-                                stariji od jednog sata.</span>
+                            <span class="cdc-fields__empty-hint">Učitaj uzorak proizvoda.</span>
                             <?php else : ?>
                             Nema uzorka polja za mapiranje. Koristite Osvježi polja.
                             <?php endif; ?>
@@ -573,6 +599,9 @@ if ( '' === $cbc_feed_problem ) {
             <span class="cdc-fields__count" id="cbc-field-count">Odabrano <?php echo (int) $cbc_selected; ?> od
                 <?php echo (int) $cbc_total; ?> polja</span>
         </div>
+        <?php if ( $cbc_has_specs ) : ?>
+        <p class="cdc-fields__spec">Tema ih prikazuje na stranici proizvoda. Nisu filteri i nisu varijacije.</p>
+        <?php endif; ?>
 
         <?php include CBC_PATH . 'templates/partial-stock-card.php'; ?>
 

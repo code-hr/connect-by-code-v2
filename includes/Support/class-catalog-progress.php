@@ -121,7 +121,7 @@ class Catalog_Progress {
 
 		$defaults = array(
 			self::PHASE_CONNECTING => __( 'Provjeravam pristupne podatke…', 'connect-by-code' ),
-			self::PHASE_REUSING    => __( 'Čitam postojeći katalog s diska…', 'connect-by-code' ),
+			self::PHASE_REUSING    => __( 'Učitavam katalog…', 'connect-by-code' ),
 			self::PHASE_INDEXING   => __( 'Obrađujem katalog — kategorije i polja…', 'connect-by-code' ),
 			self::PHASE_DONE       => __( 'Katalog je spreman.', 'connect-by-code' ),
 		);

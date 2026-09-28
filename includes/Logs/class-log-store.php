@@ -374,7 +374,7 @@ class Log_Store {
 			'catalog.download' => __( 'Novo preuzimanje', 'connect-by-code' ),
 			'catalog.reuse'    => __( 'Postojeća datoteka', 'connect-by-code' ),
 			'catalog.error'    => __( 'Greška kataloga', 'connect-by-code' ),
-			'catalog.cleared'  => __( 'Predmemorija obrisana', 'connect-by-code' ),
+			'catalog.cleared'  => __( 'Katalog očišćen', 'connect-by-code' ),
 			'supplier.created' => __( 'Dobavljač dodan', 'connect-by-code' ),
 			'supplier.paused'  => __( 'Sinkronizacija pauzirana', 'connect-by-code' ),
 			'supplier.resumed' => __( 'Sinkronizacija uključena', 'connect-by-code' ),

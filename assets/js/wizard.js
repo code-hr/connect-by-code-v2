@@ -1049,6 +1049,11 @@
 		}
 
 		applyAsbisFieldSuggestions( catalogState && catalogState.has_choices ? catalogState.choices : null );
+		applySpecSuggestion( catalogState && catalogState.has_choices ? catalogState.choices : null );
+
+		if ( window.cbcLockWooFields ) {
+			window.cbcLockWooFields();
+		}
 	}
 
 	function asbisFieldOverrides( choices ) {
@@ -1143,6 +1148,17 @@
 		if ( window.cbcStockCard ) {
 			window.cbcStockCard.sync();
 		}
+	}
+
+	function applySpecSuggestion() {
+		const fieldBody = document.getElementById( 'cbc-field-rows' );
+		const hint      = document.getElementById( 'cbc-spec-hint' );
+
+		if ( ! hint ) {
+			return;
+		}
+
+		hint.hidden = ! fieldBody || ! fieldBody.querySelector( 'tr[data-field-key="Specifikacije"]' );
 	}
 
 	function updateCatCount() {
@@ -1600,9 +1616,19 @@
 
 		const option = e.target.closest( '.cdc-dropdown__option' );
 
+		if ( option && option.classList.contains( 'is-taken' ) ) {
+			e.preventDefault();
+			e.stopPropagation();
+			return;
+		}
+
 		if ( option ) {
 			e.preventDefault();
 			applyWizardDropdown( option );
+
+			if ( option.closest( '.cdc-field-table__woo' ) && window.cbcLockWooFields ) {
+				window.cbcLockWooFields();
+			}
 		}
 	} );
 
@@ -1921,6 +1947,12 @@
 		pendingBrands = choices.brands || {};
 		applyStockChoices( choices.stock || {} );
 		applyAsbisFieldSuggestions( choices );
+		applySpecSuggestion( choices );
+
+		if ( window.cbcLockWooFields ) {
+			window.cbcLockWooFields();
+		}
+
 		updateSummary();
 	}
 

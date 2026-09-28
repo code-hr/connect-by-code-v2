@@ -65,7 +65,7 @@ class Images {
 
 		$product = wc_get_product( (int) $post_id );
 
-		if ( ! $product instanceof \WC_Product ) {
+		if ( ! $product instanceof \WC_Product || self::has_own_photos( $product ) ) {
 			return $content;
 		}
 
@@ -93,7 +93,7 @@ class Images {
 
 		$product = wc_get_product( (int) get_the_ID() );
 
-		if ( ! $product instanceof \WC_Product ) {
+		if ( ! $product instanceof \WC_Product || self::has_own_photos( $product ) ) {
 			return;
 		}
 
@@ -142,11 +142,7 @@ class Images {
 			return $image;
 		}
 
-		if ( (int) $product->get_image_id() > 0 ) {
-			return $image;
-		}
-
-		$url = self::featured_url( $product );
+		$url = self::fallback_image_url( $product );
 
 		if ( '' === $url ) {
 			return $image;
@@ -175,7 +171,7 @@ class Images {
 
 		$product = wc_get_product( get_the_ID() );
 
-		if ( ! $product instanceof \WC_Product ) {
+		if ( ! $product instanceof \WC_Product || self::has_own_photos( $product ) ) {
 			return $html;
 		}
 
@@ -195,7 +191,7 @@ class Images {
 			return;
 		}
 
-		if ( $product->get_gallery_image_ids() ) {
+		if ( self::has_own_photos( $product ) ) {
 			return;
 		}
 
@@ -214,11 +210,11 @@ class Images {
 
 		$product = wc_get_product( get_the_ID() );
 
-		if ( ! $product instanceof \WC_Product ) {
+		if ( ! $product instanceof \WC_Product || (int) $product->get_image_id() > 0 ) {
 			return $src;
 		}
 
-		$url = self::featured_url( $product );
+		$url = self::fallback_image_url( $product );
 
 		return '' !== $url ? $url : $src;
 	}
@@ -242,11 +238,10 @@ class Images {
 		}
 
 		$product = $post_id > 0 ? wc_get_product( $post_id ) : null;
-		$url     = $product instanceof \WC_Product ? self::featured_url( $product ) : '';
-		$thumb   = $product instanceof \WC_Product ? (int) $product->get_image_id() : 0;
+		$url     = $product instanceof \WC_Product ? self::fallback_image_url( $product ) : '';
 		$had     = false !== strpos( $html, 'woocommerce-placeholder' );
 
-		if ( ! $product instanceof \WC_Product || $thumb > 0 || '' === $url || ! $had ) {
+		if ( ! $product instanceof \WC_Product || '' === $url || ! $had ) {
 			return $html;
 		}
 
@@ -276,6 +271,45 @@ class Images {
 			$alt,
 			esc_attr( $class )
 		);
+	}
+
+	/**
+	 * The shopper uploaded a featured image or at least one gallery photo.
+	 */
+	private static function has_own_photos( \WC_Product $product ): bool {
+		return (int) $product->get_image_id() > 0 || array() !== $product->get_gallery_image_ids();
+	}
+
+	/**
+	 * First gallery attachment, used as the large image when featured is empty.
+	 */
+	private static function own_gallery_url( \WC_Product $product ): string {
+		$ids = $product->get_gallery_image_ids();
+		$id  = (int) ( $ids[0] ?? 0 );
+
+		if ( $id < 1 ) {
+			return '';
+		}
+
+		$url = wp_get_attachment_image_url( $id, 'full' );
+
+		return is_string( $url ) ? $url : '';
+	}
+
+	/**
+	 * Image to show when Woo has no featured attachment.
+	 * An own gallery wins. The supplier URL is used only when both slots are empty.
+	 */
+	private static function fallback_image_url( \WC_Product $product ): string {
+		if ( (int) $product->get_image_id() > 0 ) {
+			return '';
+		}
+
+		if ( self::has_own_photos( $product ) ) {
+			return self::own_gallery_url( $product );
+		}
+
+		return self::featured_url( $product );
 	}
 
 	public static function featured_url( \WC_Product $product ): string {

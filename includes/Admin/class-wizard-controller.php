@@ -230,22 +230,15 @@ class Wizard_Controller {
 		if ( is_array( $index ) ) {
 			$this->log_event(
 				$saved_row,
-				$download ? 'catalog.download' : 'catalog.reuse',
-				$download
-					? sprintf(
-						/* translators: %s: supplier name */
-						__( 'Pripremljen je novi katalog (%s).', 'connect-by-code' ),
-						$supplier->label()
-					)
-					: sprintf(
-						/* translators: %s: supplier name */
-						__( 'Priprema koristi postojeći katalog (%s). Nije stariji od 1h.', 'connect-by-code' ),
-						$supplier->label()
-					),
+				'catalog.ok',
+				sprintf(
+					/* translators: %s: supplier name */
+					__( 'Veza s %s je uspostavljena. Katalog je spreman.', 'connect-by-code' ),
+					$supplier->label()
+				),
 				'info',
 				array(
 					'scope'      => 'all',
-					'source'     => $download ? 'download' : 'cache',
 					'categories' => count( (array) ( $index['categories'] ?? array() ) ),
 					'fields'     => count( (array) ( $index['sample_fields'] ?? array() ) ),
 				)
@@ -384,6 +377,8 @@ class Wizard_Controller {
 			$result = Runner::start( $id, $type, ! empty( $_POST['force'] ) );
 		} elseif ( 'downloading' === $status && '' === $file ) {
 			$result = Runner::public_state( $row, $type );
+		} elseif ( 'specs' === $status ) {
+			$result = Runner::fetch_specs( $id, $type );
 		} elseif ( 'preparing' === $status && '' === $file ) {
 			$result = Runner::prepare( $id, $type );
 		} else {
@@ -544,26 +539,13 @@ class Wizard_Controller {
 			$count   = count( (array) ( $catalog_meta['sample_fields'] ?? array() ) );
 		}
 
-		$downloaded = ! empty( $prepared_index['downloaded'] );
-
 		$this->log_event(
 			$log_row,
-			$downloaded ? 'catalog.download' : 'catalog.reuse',
-			$downloaded
-				? sprintf(
-					/* translators: %s: supplier name */
-					__( 'Preuzet je novi katalog (%s).', 'connect-by-code' ),
-					$supplier->label()
-				)
-				: sprintf(
-					/* translators: %s: supplier name */
-					__( 'Korišten je postojeći katalog (%s). Nije stariji od 1h.', 'connect-by-code' ),
-					$supplier->label()
-				),
+			'catalog.ok',
+			$message,
 			'info',
 			array(
 				'scope'      => $scope,
-				'source'     => $downloaded ? 'download' : 'cache',
 				'categories' => count( (array) ( $catalog_meta['categories'] ?? array() ) ),
 				'fields'     => count( (array) ( $catalog_meta['sample_fields'] ?? array() ) ),
 			)
@@ -770,7 +752,7 @@ class Wizard_Controller {
 		}
 
 		if ( 'fields' === $scope ) {
-			foreach ( array( 'sample_fields', 'field_uniques', 'field_kinds', 'products_file', 'price_file', 'cnet_file', 'content_file', 'cache_file', 'index_ver' ) as $key ) {
+			foreach ( array( 'sample_fields', 'field_uniques', 'field_kinds', 'products_file', 'price_file', 'cnet_file', 'content_file', 'cache_file', 'sample_xml', 'index_ver' ) as $key ) {
 				if ( array_key_exists( $key, $index ) ) {
 					$out[ $key ] = $index[ $key ];
 				}
@@ -1691,12 +1673,11 @@ class Wizard_Controller {
 			'regular_price'     => __( 'Cijena', 'connect-by-code' ),
 			'sale_price'        => __( 'Akcijska cijena', 'connect-by-code' ),
 			'stock'             => __( 'Zaliha', 'connect-by-code' ),
-			'image'             => __( 'Slika', 'connect-by-code' ),
-			'gallery'           => __( 'Galerija', 'connect-by-code' ),
 			'weight'            => __( 'Težina', 'connect-by-code' ),
 			'length'            => __( 'Duljina (cm)', 'connect-by-code' ),
 			'width'             => __( 'Širina (cm)', 'connect-by-code' ),
 			'height'            => __( 'Visina (cm)', 'connect-by-code' ),
+			'specifications'    => __( 'Tablica atributa', 'connect-by-code' ),
 		);
 
 		$required = self::required_woo_fields();
@@ -2073,7 +2054,7 @@ class Wizard_Controller {
 		}
 
 		$out                  = $catalog;
-		$out['sample_fields'] = $fields;
+		$out['sample_fields'] = Indexer::drop_category_fields( $fields );
 		unset( $out['sample_xml'] );
 		$out['sample_tree'] = Indexer::viewer_tree( $xml, $fields );
 
@@ -2145,7 +2126,7 @@ class Wizard_Controller {
 				$token,
 				array(
 					'phase'   => Catalog_Progress::PHASE_CONNECTING,
-					'message' => __( 'Provjeravam postoji li svjež katalog…', 'connect-by-code' ),
+					'message' => __( 'Pripremam katalog…', 'connect-by-code' ),
 				)
 			);
 		}
@@ -2160,7 +2141,7 @@ class Wizard_Controller {
 					$token,
 					array(
 						'phase'   => Catalog_Progress::PHASE_REUSING,
-						'message' => __( 'Čitam postojeći katalog s diska. Nije stariji od 1h.', 'connect-by-code' ),
+						'message' => __( 'Učitavam katalog…', 'connect-by-code' ),
 					)
 				);
 			}
@@ -2182,7 +2163,7 @@ class Wizard_Controller {
 						$token,
 						array(
 							'phase'   => Catalog_Progress::PHASE_REUSING,
-							'message' => __( 'Novi download nije dozvoljen (limit 1h). Čitam stari katalog s diska.', 'connect-by-code' ),
+							'message' => __( 'Učitavam katalog…', 'connect-by-code' ),
 						)
 					);
 				}
@@ -2198,7 +2179,7 @@ class Wizard_Controller {
 			return array(
 				'index'      => new \WP_Error(
 					'cbc_sync_quota',
-					__( 'Katalog još nije na disku, a novi download trenutno nije dozvoljen. Pričekaj sat vremena pa pokreni pripremu još jednom.', 'connect-by-code' )
+					__( 'Katalog se trenutno ne može preuzeti. Pokušaj ponovno kasnije.', 'connect-by-code' )
 				),
 				'downloaded' => false,
 			);
@@ -2209,7 +2190,7 @@ class Wizard_Controller {
 				$token,
 				array(
 					'phase'   => Catalog_Progress::PHASE_CONNECTING,
-					'message' => __( 'Spajam se na dobavljača i preuzimam novi katalog…', 'connect-by-code' ),
+					'message' => __( 'Preuzimam katalog…', 'connect-by-code' ),
 				)
 			);
 		}
@@ -3079,6 +3060,7 @@ class Wizard_Controller {
 	private function collect_field_map(): array {
 		$fields = isset( $_POST['cbc_field'] ) && is_array( $_POST['cbc_field'] ) ? wp_unslash( $_POST['cbc_field'] ) : array();
 		$map    = array();
+		$used   = array();
 
 		foreach ( $fields as $key => $row ) {
 			if ( ! is_array( $row ) ) {
@@ -3102,8 +3084,19 @@ class Wizard_Controller {
 				$type = 'text';
 			}
 
+			$enabled = ! empty( $row['enabled'] );
+
+			if ( $enabled && '' !== $woo && self::is_product_field( $woo ) ) {
+				if ( isset( $used[ $woo ] ) ) {
+					$enabled = false;
+					$woo     = '';
+				} else {
+					$used[ $woo ] = true;
+				}
+			}
+
 			$map[ $field ] = array(
-				'enabled' => ! empty( $row['enabled'] ),
+				'enabled' => $enabled,
 				'woo'     => $woo,
 				'type'    => $type,
 			);

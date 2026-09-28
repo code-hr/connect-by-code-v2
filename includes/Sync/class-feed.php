@@ -21,9 +21,10 @@ class Feed {
 
 	/**
 	 * @param array<string, mixed> $row Supplier repository row.
+	 * @param callable(int): void|null $on_progress Rows written so far.
 	 * @return string|\WP_Error JSONL path.
 	 */
-	public static function prepare( array $row, string $type ) {
+	public static function prepare( array $row, string $type, ?callable $on_progress = null ) {
 		$type    = 'prices' === $type ? 'prices' : 'catalog';
 		$slug    = sanitize_key( (string) ( $row['slug'] ?? '' ) );
 		$id      = (int) ( $row['id'] ?? 0 );
@@ -120,7 +121,7 @@ class Feed {
 			$slug,
 			$meta,
 			$type,
-			static function ( array $product ) use ( $handle, $seen_h, $ctx, &$total ): void {
+			static function ( array $product ) use ( $handle, $seen_h, $ctx, $on_progress, &$total ): void {
 				$line = self::map_row( $product, $ctx );
 
 				if ( null === $line ) {
@@ -134,6 +135,10 @@ class Feed {
 				}
 
 				++$total;
+
+				if ( is_callable( $on_progress ) && ( 1 === $total || 0 === $total % 25 ) ) {
+					$on_progress( $total );
+				}
 			}
 		);
 
@@ -141,6 +146,10 @@ class Feed {
 
 		if ( $seen_h ) {
 			fclose( $seen_h );
+		}
+
+		if ( is_callable( $on_progress ) && $total > 1 && 0 !== $total % 25 ) {
+			$on_progress( $total );
 		}
 
 		$fatal = Indexer::fatal_feed_problem();
@@ -160,6 +169,83 @@ class Feed {
 		return $path;
 	}
 
+	/**
+	 * SKUs that this catalog import will actually write. Not the whole supplier file.
+	 *
+	 * @param array<string, mixed> $row
+	 * @return array<int, string>
+	 */
+	public static function selected_skus( array $row ): array {
+		$slug = sanitize_key( (string) ( $row['slug'] ?? '' ) );
+		$meta = is_array( $row['catalog_meta'] ?? null ) ? $row['catalog_meta'] : array();
+		$settings = Plugin_Settings::supplier_settings( is_array( $row['settings'] ?? null ) ? $row['settings'] : array() );
+		$map = is_array( $settings['field_map'] ?? null ) ? $settings['field_map'] : array();
+		$selections = self::enabled_selections( is_array( $meta['selections'] ?? null ) ? $meta['selections'] : array() );
+
+		if ( 'msan' === $slug ) {
+			$selections = self::expand_msan_selections(
+				$selections,
+				is_array( $meta['categories'] ?? null ) ? $meta['categories'] : array()
+			);
+		}
+
+		if ( array() === $selections ) {
+			return array();
+		}
+
+		$ctx = array(
+			'slug'       => $slug,
+			'type'       => 'catalog',
+			'map'        => $map,
+			'settings'   => $settings,
+			'selections' => $selections,
+			'default_m'  => (float) ( $settings['margin'] ?? 0 ),
+			'brands'     => is_array( $settings['brand_margins'] ?? null ) ? $settings['brand_margins'] : array(),
+			'articles'   => is_array( $settings['article_margins'] ?? null ) ? $settings['article_margins'] : array(),
+			'joins'      => array(),
+			'cats'       => array(),
+			'base'       => '',
+		);
+
+		if ( 'also' === $slug ) {
+			$ctx['joins'] = self::also_cnet_index( (string) ( $meta['cnet_file'] ?? '' ) );
+		}
+
+		if ( 'microline' === $slug ) {
+			$ctx['joins'] = self::microline_price_index( (string) ( $meta['price_file'] ?? '' ) );
+			$ctx['cats']  = self::microline_cat_index( (string) ( $meta['cache_file'] ?? '' ) );
+			$ctx['base']  = self::microline_base( (string) ( $meta['cache_file'] ?? '' ) );
+		}
+
+		if ( 'msan' === $slug ) {
+			$ctx['joins']  = self::msan_category_index( self::msan_map_path( $meta ) );
+			$ctx['offers'] = self::msan_offer_index( $meta );
+		}
+
+		$skus = array();
+
+		self::each_product(
+			$slug,
+			$meta,
+			'catalog',
+			static function ( array $product ) use ( $ctx, &$skus ): void {
+				$line = self::map_row( $product, $ctx );
+
+				if ( null === $line ) {
+					return;
+				}
+
+				$sku = (string) ( $line['sku'] ?? '' );
+
+				if ( '' !== $sku ) {
+					$skus[ $sku ] = $sku;
+				}
+			}
+		);
+
+		return array_values( $skus );
+	}
+
 	public static function jsonl_path( int $id, string $type ) {
 		$dir = Catalog_Store::dir();
 
@@ -176,6 +262,17 @@ class Feed {
 		$path = self::jsonl_path( $id, $type );
 
 		return is_string( $path ) ? $path . '.seen' : '';
+	}
+
+	/**
+	 * Rows that will be created or updated. The full selection stays in the jsonl and seen files.
+	 *
+	 * @return string|\WP_Error
+	 */
+	public static function work_path( int $id, string $type ) {
+		$path = self::jsonl_path( $id, $type );
+
+		return is_string( $path ) ? $path . '.work' : $path;
 	}
 
 	/**
@@ -370,7 +467,7 @@ class Feed {
 			);
 		}
 
-		return array(
+		$line = array(
 			'sku'        => $sku,
 			'ean'        => $ean,
 			'term'       => (int) $picked['term_id'],
@@ -380,6 +477,31 @@ class Feed {
 			'attr'       => $mapped['attr'],
 			'img'        => $images,
 		);
+
+		$spec_dest = 'catalog' === (string) ( $ctx['type'] ?? '' ) ? self::spec_destination( $ctx['map'] ) : '';
+
+		if ( '' !== $spec_dest ) {
+			$specs = Indexer::pairs_from_json( (string) ( $row['_specs'] ?? '' ) );
+
+			if ( array() === $specs ) {
+				$specs = Spec_Store::read( $slug, $sku );
+			}
+
+			if ( 'specifications' === $spec_dest && array() !== $specs ) {
+				$line['specs'] = $specs;
+			}
+
+			if ( 'description' === $spec_dest ) {
+				$table = self::spec_table_html( $specs );
+				$text  = trim( (string) ( $line['woo']['description'] ?? '' ) );
+
+				if ( '' !== $table ) {
+					$line['woo']['description'] = '' === $text ? $table : $text . "\n" . $table;
+				}
+			}
+		}
+
+		return $line;
 	}
 
 	/**
@@ -522,7 +644,15 @@ class Feed {
 				continue;
 			}
 
+			if ( 'Specifikacije' === (string) $key ) {
+				continue;
+			}
+
 			$woo_key = sanitize_key( (string) ( $spec['woo'] ?? '' ) );
+
+			if ( in_array( $woo_key, array( 'image', 'gallery' ), true ) ) {
+				continue;
+			}
 			$value   = trim( (string) ( $row[ (string) $key ] ?? '' ) );
 
 			if ( '' === $woo_key ) {
@@ -546,6 +676,42 @@ class Feed {
 			'woo'  => $woo,
 			'attr' => $attr,
 		);
+	}
+
+	/**
+	 * Where an enabled Specifikacije row is written. Empty when the row is off.
+	 *
+	 * @param array<string, mixed> $map
+	 */
+	public static function spec_destination( array $map ): string {
+		$row = $map['Specifikacije'] ?? null;
+
+		if ( ! is_array( $row ) || empty( $row['enabled'] ) ) {
+			return '';
+		}
+
+		$woo = sanitize_key( (string) ( $row['woo'] ?? '' ) );
+
+		return in_array( $woo, array( 'specifications', 'description' ), true ) ? $woo : '';
+	}
+
+	/**
+	 * Two-column HTML table for the product description.
+	 *
+	 * @param array<int, array{name?: string, value?: string}> $pairs
+	 */
+	public static function spec_table_html( array $pairs ): string {
+		$rows = '';
+
+		foreach ( Indexer::clean_spec_pairs( $pairs ) as $pair ) {
+			$rows .= '<tr><td>' . esc_html( $pair['name'] ) . '</td><td>' . esc_html( $pair['value'] ) . '</td></tr>';
+		}
+
+		if ( '' === $rows ) {
+			return '';
+		}
+
+		return '<table class="cbc-specs"><tbody>' . $rows . '</tbody></table>';
 	}
 
 	private static function is_core_field( string $slug ): bool {

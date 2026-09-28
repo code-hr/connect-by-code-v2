@@ -106,6 +106,104 @@
 		} );
 	}
 
+	function wooOption( row, value ) {
+		let found = null;
+
+		row.querySelectorAll( '.cdc-field-table__woo .cdc-dropdown__option' ).forEach( function ( opt ) {
+			if ( ( opt.dataset.value || '' ) === value ) {
+				found = opt;
+			}
+		} );
+
+		return found;
+	}
+
+	function clearWoo( row ) {
+		const dropdown = row.querySelector( '.cdc-field-table__woo .cdc-dropdown' );
+
+		if ( ! dropdown ) {
+			return;
+		}
+
+		const hidden = dropdown.querySelector( 'input[type="hidden"]' );
+		const text   = dropdown.querySelector( '.cdc-dropdown__trigger-text' );
+		const btn    = dropdown.querySelector( '.cdc-dropdown__trigger' );
+
+		if ( hidden ) {
+			hidden.value = '';
+		}
+
+		if ( text ) {
+			text.textContent = '— Nije mapirano —';
+		}
+
+		if ( btn ) {
+			btn.classList.add( 'is-empty' );
+		}
+
+		row.setAttribute( 'data-mapped', '0' );
+
+		dropdown.querySelectorAll( '.cdc-dropdown__option' ).forEach( function ( opt ) {
+			const on = ( opt.dataset.value || '' ) === '';
+			opt.classList.toggle( 'is-selected', on );
+			opt.setAttribute( 'aria-selected', on ? 'true' : 'false' );
+		} );
+
+		syncTypeLock( row, 'product' );
+	}
+
+	function lockTakenWooFields() {
+		if ( ! tbody ) {
+			return;
+		}
+
+		const owner = Object.create( null );
+		const list  = rows();
+
+		list.forEach( function ( row ) {
+			const box   = row.querySelector( 'input[type="checkbox"][name*="[enabled]"]' );
+			const input = row.querySelector( '.cdc-field-table__woo input[type="hidden"]' );
+			const value = input ? input.value : '';
+
+			if ( ! value || ! box || ! box.checked || owner[ value ] ) {
+				return;
+			}
+
+			const opt = wooOption( row, value );
+
+			if ( opt && ( opt.getAttribute( 'data-group' ) || '' ) === 'product' ) {
+				owner[ value ] = row;
+			}
+		} );
+
+		list.forEach( function ( row ) {
+			const box   = row.querySelector( 'input[type="checkbox"][name*="[enabled]"]' );
+			const input = row.querySelector( '.cdc-field-table__woo input[type="hidden"]' );
+			const value = input ? input.value : '';
+
+			if ( box && box.checked && value && owner[ value ] && owner[ value ] !== row ) {
+				clearWoo( row );
+			}
+		} );
+
+		list.forEach( function ( row ) {
+			row.querySelectorAll( '.cdc-field-table__woo .cdc-dropdown__option[data-group="product"]' ).forEach( function ( opt ) {
+				const value = opt.dataset.value || '';
+				const taken = value !== '' && owner[ value ] && owner[ value ] !== row;
+
+				opt.classList.toggle( 'is-taken', !! taken );
+
+				if ( taken ) {
+					opt.setAttribute( 'aria-disabled', 'true' );
+				} else {
+					opt.removeAttribute( 'aria-disabled' );
+				}
+			} );
+		} );
+	}
+
+	window.cbcLockWooFields = lockTakenWooFields;
+
 	function syncFromCheckbox( box ) {
 		const row = box.closest( 'tr' );
 
@@ -117,6 +215,7 @@
 			}
 		}
 
+		lockTakenWooFields();
 		updateExample();
 	}
 
@@ -573,7 +672,12 @@
 
 		const option = e.target.closest( '.cdc-dropdown__option' );
 
-		if ( ! option || option.classList.contains( 'is-header' ) ) {
+		if ( ! option || option.classList.contains( 'is-header' ) || option.classList.contains( 'is-taken' ) ) {
+			if ( option && option.classList.contains( 'is-taken' ) ) {
+				e.preventDefault();
+				e.stopPropagation();
+			}
+
 			return;
 		}
 
@@ -638,6 +742,7 @@
 			}
 
 			syncTypeLock( row, option.getAttribute( 'data-group' ) || '' );
+			lockTakenWooFields();
 			updateExample();
 
 			if ( window.cbcStockCard ) {
@@ -675,6 +780,7 @@
 
 	updateCount();
 	updateExample();
+	lockTakenWooFields();
 
 	if ( window.cbcStockCard ) {
 		window.cbcStockCard.bind();
