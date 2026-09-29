@@ -1972,22 +1972,17 @@
 		const mode = stock.stock_mode;
 
 		card.querySelectorAll( 'input[name="cbc_stock_mode"]' ).forEach( function ( input ) {
-			if ( input.disabled ) {
-				return;
-			}
-
+			input.disabled = false;
 			input.checked = input.value === mode;
 		} );
 
-		const kindInput = document.getElementById( 'cbc-stock-kind' );
-
-		if ( kindInput && stock.stock_kind ) {
-			kindInput.value = stock.stock_kind;
+		if ( window.cbcStockCard.reflect ) {
+			window.cbcStockCard.reflect();
 		}
 
 		const rows = Array.isArray( stock.stock_rows ) ? stock.stock_rows : [];
 
-		if ( stock.stock_kind === 'values' && rows.length && window.cbcStockCard.addRow ) {
+		if ( stock.stock_mode === 'values' && rows.length && window.cbcStockCard.addRow ) {
 			const tbody = document.getElementById( 'cbc-stock-value-rows' );
 
 			if ( tbody ) {

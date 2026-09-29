@@ -25,15 +25,13 @@ if ( isset( $cbc_supplier ) && is_object( $cbc_supplier ) && method_exists( $cbc
 	$cbc_stock_supplier = (string) $cbc_supplier->id();
 }
 
-$cbc_stock_rows    = array() !== $cbc_stock_values ? $cbc_stock_values : array( '' => 'instock' );
-$cbc_stock_i       = 0;
+$cbc_stock_rows = array() !== $cbc_stock_values ? $cbc_stock_values : array( '' => 'instock' );
+$cbc_stock_i    = 0;
 
-if ( 'values' === $cbc_stock_kind && 'qty' === $cbc_stock_mode ) {
-	$cbc_stock_mode = 'values';
-}
-
-if ( 'quantity' === $cbc_stock_kind && 'values' === $cbc_stock_mode ) {
-	$cbc_stock_mode = 'qty';
+if ( 'values' === $cbc_stock_mode ) {
+	$cbc_stock_kind = 'values';
+} elseif ( $cbc_stock_saved ) {
+	$cbc_stock_kind = 'quantity';
 }
 ?>
 <div class="cdc-stock-card" id="cbc-stock-card" data-cbc-stock-kind="<?php echo esc_attr( $cbc_stock_kind ); ?>"<?php echo '' !== $cbc_stock_supplier ? ' data-cbc-supplier="' . esc_attr( $cbc_stock_supplier ) . '"' : ''; ?><?php echo $cbc_stock_saved ? ' data-cbc-stock-saved="1"' : ''; ?><?php echo $cbc_stock_visible ? '' : ' hidden'; ?>>
@@ -43,25 +41,31 @@ if ( 'quantity' === $cbc_stock_kind && 'values' === $cbc_stock_mode ) {
 	<input type="hidden" name="cbc_stock_fallback" value="outofstock">
 	<input type="hidden" name="cbc_stock_kind" id="cbc-stock-kind" value="<?php echo esc_attr( $cbc_stock_kind ); ?>">
 
-	<div class="cdc-stock-card__modes" data-cbc-stock-quantity<?php echo 'quantity' === $cbc_stock_kind ? '' : ' hidden'; ?>>
+	<div class="cdc-stock-card__modes">
 		<label class="cdc-stock-card__choice">
-			<input type="radio" name="cbc_stock_mode" value="qty"<?php checked( $cbc_stock_mode, 'qty' ); ?><?php disabled( $cbc_stock_kind, 'values' ); ?>>
+			<input type="radio" name="cbc_stock_mode" value="qty"<?php checked( $cbc_stock_mode, 'qty' ); ?>>
 			<span class="cdc-stock-card__choice-body">
 				<strong>Upisati broj komada</strong>
 				<span>Uvoz upisuje količinu. Status slijedi broj (0 = nema na zalihi).</span>
 			</span>
 		</label>
 		<label class="cdc-stock-card__choice">
-			<input type="radio" name="cbc_stock_mode" value="status"<?php checked( $cbc_stock_mode, 'status' ); ?><?php disabled( $cbc_stock_kind, 'values' ); ?>>
+			<input type="radio" name="cbc_stock_mode" value="status"<?php checked( $cbc_stock_mode, 'status' ); ?>>
 			<span class="cdc-stock-card__choice-body">
 				<strong>Samo status</strong>
 				<span>Bez količine u Woo. Veće od 0 = Na zalihi, inače Nema.</span>
 			</span>
 		</label>
+		<label class="cdc-stock-card__choice">
+			<input type="radio" name="cbc_stock_mode" value="values"<?php checked( $cbc_stock_mode, 'values' ); ?>>
+			<span class="cdc-stock-card__choice-body">
+				<strong>Vlastite šifre</strong>
+				<span>Svaka vrijednost dobije status. Ako nije u tablici: Nema na zalihi.</span>
+			</span>
+		</label>
 	</div>
 
-	<div class="cdc-stock-card__values" data-cbc-stock-values<?php echo 'values' === $cbc_stock_kind ? '' : ' hidden'; ?>>
-		<input type="hidden" name="cbc_stock_mode" value="values" data-cbc-stock-values-mode<?php echo 'values' === $cbc_stock_kind ? '' : ' disabled'; ?>>
+	<div class="cdc-stock-card__values" data-cbc-stock-values<?php echo 'values' === $cbc_stock_mode ? '' : ' hidden'; ?>>
 		<p class="cdc-stock-card__values-intro">Vrijednost dobavljača → status. Ako vrijednost nije u tablici: Nema na zalihi.</p>
 		<table class="cdc-stock-card__table">
 			<thead>

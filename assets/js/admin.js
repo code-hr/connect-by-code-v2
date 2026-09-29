@@ -534,22 +534,22 @@
 		return key === name || key.slice( -name.length - 1 ) === '.' + name;
 	}
 
-	function stockProfile() {
+	function stockProfile( fieldKey ) {
 		const src  = stockSource();
-		const key  = src ? src.key : '';
+		const key  = fieldKey === undefined ? ( src ? src.key : '' ) : fieldKey;
 		const slug = supplierSlug();
 
 		if ( 'asbis' === slug && isKnownField( key, 'AVAIL' ) ) {
 			return {
 				kind: 'quantity',
-				hint: 'ASBIS u polju AVAIL šalje stvarni broj komada (u katalogu od 0 do više stotina). Zadano je upisati broj komada: 0 znači nema na zalihi.',
+				hint: 'ASBIS u AVAIL šalje broj komada. Preporuka: upisati broj komada. 0 znači nema na zalihi.',
 			};
 		}
 
 		if ( 'microline' === slug && isKnownField( key, 'quantityAvailable' ) ) {
 			return {
 				kind: 'quantity',
-				hint: 'Microline u quantityAvailable šalje broj komada. 0 i -1 znače da nema raspoloživog broja, pa uvoz stavlja nema na zalihi. Tekstualno polje availability (Enough, By order…) nije broj komada.',
+				hint: 'Microline u quantityAvailable šalje broj komada. Preporuka: upisati broj komada. 0 i -1 znače da nema raspoloživog broja.',
 			};
 		}
 
@@ -557,7 +557,7 @@
 			return {
 				kind: 'values',
 				skipPrefill: true,
-				hint: 'Polje availability je tekst (Enough, By order, Not on the way…), ne broj komada. Za količinu mapiraj quantityAvailable. Ovdje možeš ručno dodati vrijednosti; nepoznata ide u nema na zalihi.',
+				hint: 'Ovo nije broj komada, nego tekst (Enough, By order). Zalihu veži na quantityAvailable.',
 			};
 		}
 
@@ -569,15 +569,16 @@
 					[ '1', 'instock' ],
 					[ '2', 'instock' ],
 					[ '3', 'instock' ],
+					[ '4', 'instock' ],
 				],
-				hint: 'MSAN u ProductAvailability ne šalje broj komada. U katalogu su samo šifre 0, 1, 2 i 3. Zadano: 0 = nema na zalihi, 1, 2 i 3 = na zalihi. Stupnjeve možeš razdvojiti.',
+				hint: 'MSAN šalje šifre 0–4, ne broj komada. Preporuka: vlastite šifre. 0 = nema na zalihi, 1–4 = na zalihi.',
 			};
 		}
 
 		if ( 'also' === slug && isKnownField( key, 'Status' ) ) {
 			return {
 				kind: 'values',
-				hint: 'ALSO u polju Status šalje tekst raspoloživosti (npr. Dostupno), ne broj komada. Poznate riječi dobiju status, ostale iz uzorka su u tablici. Nepoznata vrijednost ide u nema na zalihi.',
+				hint: 'ALSO u Status šalje tekst raspoloživosti, ne broj komada. Preporuka: vlastite šifre.',
 			};
 		}
 
@@ -630,48 +631,62 @@
 			: 'Ovo polje nije broj komada. Vrijednosti iz uzorka idu u tablicu. Ako vrijednost nije u tablici, uvoz stavlja nema na zalihi.';
 	}
 
-	function applyKind( kind ) {
+	function defaultMode() {
+		const profile = stockProfile();
+
+		if ( profile ) {
+			return profile.kind === 'quantity' ? 'qty' : 'values';
+		}
+
+		return detectKind() === 'quantity' ? 'qty' : 'values';
+	}
+
+	function selectedMode() {
 		const el      = card();
-		const qtyBox  = el && el.querySelector( '[data-cbc-stock-quantity]' );
-		const valBox  = el && el.querySelector( '[data-cbc-stock-values]' );
-		const kindIn  = document.getElementById( 'cbc-stock-kind' );
-		const valMode = el && el.querySelector( '[data-cbc-stock-values-mode]' );
+		const checked = el && el.querySelector( 'input[name="cbc_stock_mode"]:checked' );
+
+		return checked ? checked.value : 'qty';
+	}
+
+	function reflectMode() {
+		const el     = card();
+		const mode   = selectedMode();
+		const valBox = el && el.querySelector( '[data-cbc-stock-values]' );
+		const kindIn = document.getElementById( 'cbc-stock-kind' );
+		const kind   = mode === 'values' ? 'values' : 'quantity';
 
 		if ( ! el ) {
 			return;
 		}
 
-		kind = kind === 'quantity' ? 'quantity' : 'values';
 		el.dataset.cbcStockKind = kind;
 
 		if ( kindIn ) {
 			kindIn.value = kind;
 		}
 
-		if ( qtyBox ) {
-			qtyBox.hidden = kind !== 'quantity';
-			qtyBox.querySelectorAll( 'input[name="cbc_stock_mode"]' ).forEach( function ( input ) {
-				input.disabled = kind !== 'quantity';
-			} );
-		}
-
 		if ( valBox ) {
-			valBox.hidden = kind !== 'values';
+			valBox.hidden = mode !== 'values';
+		}
+	}
+
+	function applyMode( mode ) {
+		const el = card();
+
+		if ( ! el ) {
+			return;
 		}
 
-		if ( valMode ) {
-			valMode.disabled = kind !== 'values';
-		}
+		mode = mode === 'status' || mode === 'values' ? mode : 'qty';
 
-		if ( kind === 'quantity' && ! el._cbcStockTouched ) {
-			const qty = qtyBox && qtyBox.querySelector( 'input[value="qty"]' );
+		el.querySelectorAll( 'input[name="cbc_stock_mode"]' ).forEach( function ( input ) {
+			input.disabled = false;
+			input.checked  = input.value === mode;
+		} );
 
-			if ( qty ) {
-				qty.checked = true;
-			}
-		}
+		reflectMode();
 
-		if ( kind === 'values' ) {
+		if ( mode === 'values' ) {
 			prefillValues();
 		}
 	}
@@ -718,11 +733,7 @@
 			return input.value.trim() !== '';
 		} );
 
-		if ( card()._cbcStockTouched ) {
-			return;
-		}
-
-		if ( hasVal && !( profile && profile.rows ) ) {
+		if ( hasVal && ( isSaved() || ! ( profile && profile.rows ) ) ) {
 			return;
 		}
 
@@ -744,9 +755,8 @@
 			return;
 		}
 
-		const wasHidden = el.hidden;
-		const show      = hasStockTarget();
-		el.hidden       = ! show;
+		const show = hasStockTarget();
+		el.hidden  = ! show;
 
 		if ( ! show ) {
 			return;
@@ -754,13 +764,55 @@
 
 		writeIntro();
 
-		if ( ! isSaved() ) {
-			applyKind( detectKind() );
+		if ( ! isSaved() && ! el._cbcStockTouched ) {
+			applyMode( defaultMode() );
+		} else {
+			reflectMode();
 		}
 
-		if ( scroll && wasHidden ) {
-			el.scrollIntoView( { behavior: 'smooth', block: 'nearest' } );
+		if ( scroll && show ) {
+			el.scrollIntoView( { behavior: 'smooth', block: 'start' } );
 		}
+	}
+
+	function paintTips() {
+		const rows = document.querySelectorAll( '#cbc-field-rows tr[data-field-key]' );
+
+		rows.forEach( function ( row ) {
+			const name = row.querySelector( '.cdc-field-table__source-name' );
+
+			if ( ! name ) {
+				return;
+			}
+
+			const profile  = stockProfile( row.getAttribute( 'data-field-key' ) || '' );
+			const existing = name.querySelector( '.help' );
+
+			if ( ! profile || ! profile.hint ) {
+				if ( existing ) {
+					existing.remove();
+				}
+
+				return;
+			}
+
+			if ( existing ) {
+				existing.setAttribute( 'data-tooltip', profile.hint );
+				existing.setAttribute( 'aria-label', profile.hint );
+				return;
+			}
+
+			const button = document.createElement( 'button' );
+			button.type = 'button';
+			button.className = 'help dashicons dashicons-editor-help';
+			button.setAttribute( 'data-tooltip', profile.hint );
+			button.setAttribute( 'aria-label', profile.hint );
+			button.addEventListener( 'click', function ( event ) {
+				event.preventDefault();
+				event.stopPropagation();
+			} );
+			name.appendChild( button );
+		} );
 	}
 
 	function syncMode() {
@@ -805,9 +857,19 @@
 		el._cbcStockBound = true;
 
 		el.addEventListener( 'change', function ( e ) {
-			if ( e.target && ( e.target.name === 'cbc_stock_mode' || e.target.name && e.target.name.indexOf( 'cbc_stock_values' ) === 0 ) ) {
+			if ( e.target && e.target.name === 'cbc_stock_mode' ) {
+				reflectMode();
+
+				if ( e.target.value === 'values' ) {
+					prefillValues();
+				}
+
 				el._cbcStockTouched = true;
-				syncMode();
+				return;
+			}
+
+			if ( e.target && e.target.name && e.target.name.indexOf( 'cbc_stock_values' ) === 0 ) {
+				el._cbcStockTouched = true;
 			}
 		} );
 
@@ -854,19 +916,22 @@
 
 		document.addEventListener( 'change', function ( e ) {
 			if ( e.target && e.target.matches( '#cbc-field-rows select[name*="[woo]"], #cbc-field-rows input[type="hidden"][name*="[woo]"]' ) ) {
-				syncVisibility( true );
+				syncVisibility( e.target.value === 'stock' );
 			}
 		} );
 
 		syncVisibility();
+		paintTips();
 		syncMode();
 	}
 
 	window.cbcStockCard = {
 		bind: bind,
 		addRow: addRow,
-		sync: function () {
-			syncVisibility();
+		reflect: reflectMode,
+		paintTips: paintTips,
+		sync: function ( scroll ) {
+			syncVisibility( !! scroll );
 		},
 		setMeta: function ( meta ) {
 			window.cbcStockMeta = meta || { uniques: {}, kinds: {} };
@@ -878,6 +943,7 @@
 			}
 
 			syncVisibility( false );
+			paintTips();
 		},
 	};
 

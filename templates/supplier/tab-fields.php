@@ -44,12 +44,13 @@ if ( ( '' === $cbc_cache || ! is_readable( $cbc_cache ) ) && 'microline' === $cb
 
 $cbc_products = (string) ( $cbc_catalog['products_file'] ?? '' );
 $cbc_is_msan  = 'msan' === $cbc_supplier->id();
+$cbc_msan_xml = '';
 
 if ( $cbc_is_msan ) {
 	if ( '' !== $cbc_products && is_readable( $cbc_products ) ) {
-		$cbc_cache = $cbc_products;
-		Indexer::reset_cover();
-		$cbc_live  = Indexer::msan_sample_fields( $cbc_products );
+		$cbc_cache     = $cbc_products;
+		$cbc_live      = Indexer::msan_sample_fields( $cbc_products );
+		$cbc_msan_xml  = Indexer::covered_xml();
 
 		if ( array() !== $cbc_live ) {
 			$cbc_fields = $cbc_live;
@@ -66,8 +67,7 @@ if ( $cbc_is_msan ) {
 
 			$cbc_fields = Indexer::merge_sample_fields(
 				$cbc_fields,
-				Indexer::msan_sample_fields( $cbc_side ),
-				$cbc_ext
+				Indexer::msan_sample_fields( $cbc_side )
 			);
 		}
 
@@ -286,7 +286,7 @@ foreach ( $cbc_fields as $cbc_field ) {
 	}
 }
 
-$cbc_cache_xml = Indexer::covered_xml();
+$cbc_cache_xml = '' !== $cbc_msan_xml ? $cbc_msan_xml : Indexer::covered_xml();
 
 if ( '' === $cbc_cache_xml && '' !== $cbc_cache && is_readable( $cbc_cache ) ) {
 	$cbc_cache_xml = $cbc_is_msan

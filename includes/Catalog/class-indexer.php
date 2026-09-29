@@ -293,6 +293,8 @@ class Indexer {
 	 * @return array<int, array<string, string>>
 	 */
 	public static function msan_sample_fields( string $path ): array {
+		self::reset_cover();
+
 		self::each_map(
 			$path,
 			array( 'Table', 'Product', 'Table1' ),

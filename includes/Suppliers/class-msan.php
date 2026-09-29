@@ -801,7 +801,6 @@ class Msan extends Abstract_Supplier {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	private function pack_product_sample( string $path, array $credentials = array() ) {
-		Indexer::reset_cover();
 		$fields = Indexer::msan_sample_fields( $path );
 
 		if ( array() === $fields ) {
@@ -812,7 +811,11 @@ class Msan extends Abstract_Supplier {
 		}
 
 		$uniques = array();
-		$xml     = Indexer::msan_first_product_xml( $path );
+		$xml     = Indexer::covered_xml();
+
+		if ( '' === $xml ) {
+			$xml = Indexer::msan_first_product_xml( $path );
+		}
 
 		foreach ( array( 'price', 'avail', 'ean' ) as $ext ) {
 			$side = $this->sidecar_path( $credentials, $ext );
@@ -821,8 +824,8 @@ class Msan extends Abstract_Supplier {
 				continue;
 			}
 
-			$extra = Indexer::msan_sample_fields( $side );
-			$fields = Indexer::merge_sample_fields( $fields, $extra, $ext );
+			$extra  = Indexer::msan_sample_fields( $side );
+			$fields = Indexer::merge_sample_fields( $fields, $extra );
 
 			Indexer::each_map(
 				$side,
@@ -836,11 +839,6 @@ class Msan extends Abstract_Supplier {
 		$spec  = $this->sidecar_path( $credentials, 'spec' );
 		$pairs = ( ! is_wp_error( $spec ) && is_readable( $spec ) ) ? Indexer::msan_spec_pairs( $spec ) : array();
 		$fields = Indexer::insert_spec_field( $fields, $pairs );
-		$rich   = Indexer::covered_xml();
-
-		if ( '' !== $rich ) {
-			$xml = $rich;
-		}
 
 		$kinds = Indexer::field_kinds_from_uniques( $uniques );
 

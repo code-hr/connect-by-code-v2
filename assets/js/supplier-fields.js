@@ -746,7 +746,7 @@
 			updateExample();
 
 			if ( window.cbcStockCard ) {
-				window.cbcStockCard.sync();
+				window.cbcStockCard.sync( value === 'stock' );
 			}
 		}
 
