@@ -563,6 +563,10 @@ class License_Service {
 			return new \WP_Error( 'cbc_license_local', __( 'Licenca je već aktivna na drugom lokalnom serveru.', 'connect-by-code' ) );
 		}
 
+		if ( 409 === $code && 'public' === (string) ( $data['error'] ?? '' ) ) {
+			return new \WP_Error( 'cbc_license_public', __( 'Licenca radi samo na javnoj domeni.', 'connect-by-code' ) );
+		}
+
 		if ( 409 === $code ) {
 			return new \WP_Error( 'cbc_license_site', __( 'Ključ je već vezan uz drugi webshop.', 'connect-by-code' ) );
 		}
