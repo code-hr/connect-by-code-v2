@@ -67,7 +67,7 @@ $cbc_taken_slugs = isset( $cbc_taken_slugs ) && is_array( $cbc_taken_slugs ) ? $
                 <input type="radio" name="cbc_supplier" value="msan"<?php disabled( ! empty( $cbc_taken_slugs['msan'] ) ); ?>>
                 <div class="cdc-supplier-card__inner">
                     <div class="cdc-supplier-card__logo">
-                        <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/msan.png' ); ?>" alt="MSAN">
+                        <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/msan.webp' ); ?>" alt="MSAN">
                     </div>
                     <strong class="cdc-supplier-card__name">MSAN</strong>
                     <span class="cdc-supplier-card__type"><?php echo ! empty( $cbc_taken_slugs['msan'] ) ? 'Već dodan' : 'Službeni predložak'; ?></span>

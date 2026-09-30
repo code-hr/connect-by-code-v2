@@ -50,7 +50,7 @@ class Msan extends Abstract_Supplier {
 	}
 
 	public function logo(): string {
-		return 'msan.png';
+		return 'msan.webp';
 	}
 
 	public function credential_fields(): array {

@@ -34,7 +34,7 @@ $new_key_url         = isset( $cbc_license['new_key_url'] ) ? (string) $cbc_lice
 $includes            = isset( $cbc_license['includes'] ) && is_array( $cbc_license['includes'] ) ? $cbc_license['includes'] : array();
 $input_invalid       = 'invalid' === $activate_state;
 $cbc_post            = admin_url( 'admin-post.php' );
-$cbc_hero_img        = is_readable( CBC_PATH . 'assets/img/licenca.png' ) ? CBC_URL . 'assets/img/licenca.png' : '';
+$cbc_hero_img        = is_readable( CBC_PATH . 'assets/img/licenca.webp' ) ? CBC_URL . 'assets/img/licenca.webp' : '';
 $cbc_head_new_url    = '';
 
 if ( $show_activate_form ) :
