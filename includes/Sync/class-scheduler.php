@@ -163,6 +163,7 @@ class Scheduler {
 			return new \WP_Error( 'cbc_sync_missing', __( 'Dobavljač nije pronađen.', 'connect-by-code' ) );
 		}
 
+		License_Service::refresh_for_sync();
 		$block = License_Service::sync_block();
 
 		if ( is_wp_error( $block ) ) {

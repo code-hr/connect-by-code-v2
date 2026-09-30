@@ -33,6 +33,7 @@ class Runner {
 	 */
 	public static function start( int $supplier_id, string $type, bool $force_download = false ) {
 		$type  = 'prices' === $type ? 'prices' : 'catalog';
+		License_Service::refresh_for_sync();
 		$block = License_Service::sync_block();
 
 		if ( is_wp_error( $block ) ) {

@@ -428,15 +428,20 @@ class License_Service {
 	}
 
 	public static function sync_allowed(): bool {
-		self::refresh_if_due();
-
 		if ( ! self::is_active() ) {
 			return false;
 		}
 
-		$ok = (int) ( self::get()['last_ok_at'] ?? 0 );
+		$issued = (int) ( self::get()['issued_at'] ?? 0 );
 
-		return $ok > 0 && ( time() - $ok ) <= 7 * DAY_IN_SECONDS;
+		return $issued > 0 && ( time() - $issued ) <= 7 * DAY_IN_SECONDS;
+	}
+
+	/**
+	 * One remote check when a sync is about to start and the signed stamp is stale.
+	 */
+	public static function refresh_for_sync(): void {
+		self::refresh_if_due();
 	}
 
 	/**
@@ -455,34 +460,51 @@ class License_Service {
 	}
 
 	private static function refresh_if_due( bool $force = false ): void {
+		static $attempted = false;
+
 		$data = self::get();
 
 		if ( array() === $data ) {
 			return;
 		}
 
-		$signed  = self::signature_ok( $data );
-		$checked = (int) ( $data['checked_at'] ?? 0 );
+		$signed = self::signature_ok( $data );
+		$issued = (int) ( $data['issued_at'] ?? 0 );
 
-		if ( ! $force && $signed && $checked > 0 && ( time() - $checked ) < DAY_IN_SECONDS ) {
+		if ( ! $force && $signed && $issued > 0 && ( time() - $issued ) < DAY_IN_SECONDS ) {
 			return;
 		}
 
-		$remote = self::remote( 'check', (string) $data['key'] );
+		if ( ! $force && get_transient( 'cbc_license_refresh_hold' ) ) {
+			return;
+		}
+
+		if ( ! $force && $attempted ) {
+			return;
+		}
+
+		$attempted = true;
+		$remote    = self::remote( 'check', (string) $data['key'] );
 
 		if ( is_wp_error( $remote ) ) {
 			$code = $remote->get_error_code();
 
 			if ( 'cbc_license_invalid' === $code || 'cbc_license_expired' === $code || 'cbc_license_site' === $code || 'cbc_license_local' === $code ) {
 				self::revoke();
+			} else {
+				set_transient( 'cbc_license_refresh_hold', 1, 15 * MINUTE_IN_SECONDS );
 			}
 
 			return;
 		}
 
 		if ( ! self::signature_ok( self::signed_view( (string) $data['key'], $remote ) ) ) {
+			set_transient( 'cbc_license_refresh_hold', 1, 15 * MINUTE_IN_SECONDS );
+
 			return;
 		}
+
+		delete_transient( 'cbc_license_refresh_hold' );
 
 		self::store_remote( (string) $data['key'], $remote, (int) ( $data['activated_at'] ?? time() ) );
 	}
