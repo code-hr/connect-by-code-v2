@@ -491,20 +491,24 @@ class License_Service {
 		return wp_nonce_url( admin_url( 'admin-post.php?action=cbc_license_renew' ), 'cbc_wizard', 'cbc_nonce' );
 	}
 
-	/**
-	 * @return string|\WP_Error
-	 */
-	public static function portal_url() {
+	public static function hub_url( string $path = '/' ): string {
+		return untrailingslashit( self::license_base() ) . '/' . ltrim( $path, '/' );
+	}
+
+	public static function portal_url(): string {
+		return self::account_url();
+	}
+
+	public static function account_url(): string {
 		$data = self::get();
 		$key  = (string) ( $data['key'] ?? '' );
 
 		if ( '' === $key ) {
-			return new \WP_Error( 'cbc_license_none', self::lock_message() );
+			return self::hub_url( '/cjenik/' );
 		}
 
-		$base     = self::license_base();
 		$response = wp_remote_post(
-			$base . '/wp-json/cbc/v1/license/renew',
+			self::hub_url( '/wp-json/cbc/v1/license/renew' ),
 			array(
 				'timeout' => 15,
 				'body'    => array(
@@ -515,19 +519,17 @@ class License_Service {
 			)
 		);
 
-		if ( is_wp_error( $response ) ) {
-			return new \WP_Error( 'cbc_license_offline', __( 'Poslužitelj licence ne odgovara. Pokušaj ponovo.', 'connect-by-code' ) );
+		if ( ! is_wp_error( $response ) ) {
+			$code = (int) wp_remote_retrieve_response_code( $response );
+			$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+			$url  = is_array( $body ) ? (string) ( $body['url'] ?? '' ) : '';
+
+			if ( 200 === $code && '' !== $url ) {
+				return $url;
+			}
 		}
 
-		$code = (int) wp_remote_retrieve_response_code( $response );
-		$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
-		$url  = is_array( $body ) ? (string) ( $body['url'] ?? '' ) : '';
-
-		if ( 200 !== $code || '' === $url ) {
-			return new \WP_Error( 'cbc_license_renew', __( 'Obnova nije uspjela. Pokušaj ponovo ili javi se na info@code.hr.', 'connect-by-code' ) );
-		}
-
-		return $url;
+		return self::hub_url( '/racun/?prikaz=licence' );
 	}
 
 	/**

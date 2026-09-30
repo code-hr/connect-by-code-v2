@@ -48,6 +48,7 @@ class Admin {
 		add_action( 'admin_post_cbc_license_activate', array( $this, 'activate_license' ) );
 		add_action( 'admin_post_cbc_license_renew', array( $this, 'renew_license' ) );
 		add_action( 'admin_post_cbc_license_deactivate', array( $this, 'deactivate_license' ) );
+		add_filter( 'allowed_redirect_hosts', array( $this, 'allow_hub_redirect' ) );
 		add_filter( 'submenu_file', array( $this, 'highlight_suppliers_menu' ) );
 		add_filter( 'parent_file', array( $this, 'highlight_suppliers_parent' ) );
 
@@ -481,6 +482,20 @@ class Admin {
 		exit;
 	}
 
+	/**
+	 * @param array<int, string> $hosts
+	 * @return array<int, string>
+	 */
+	public function allow_hub_redirect( array $hosts ): array {
+		$host = wp_parse_url( License_Service::hub_url( '/' ), PHP_URL_HOST );
+
+		if ( is_string( $host ) && '' !== $host ) {
+			$hosts[] = $host;
+		}
+
+		return $hosts;
+	}
+
 	public function renew_license(): void {
 		if ( ! Plugin_Settings::user_can() ) {
 			wp_die( esc_html__( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
@@ -488,14 +503,7 @@ class Admin {
 
 		check_admin_referer( Wizard_Controller::NONCE, 'cbc_nonce' );
 
-		$url = License_Service::portal_url();
-
-		if ( is_wp_error( $url ) ) {
-			wp_safe_redirect( License_Service::page_url( array( 'cbc_license' => 'renew' ) ) );
-			exit;
-		}
-
-		wp_redirect( $url );
+		wp_safe_redirect( License_Service::account_url() );
 		exit;
 	}
 
