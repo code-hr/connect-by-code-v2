@@ -872,9 +872,26 @@
 	}
 
 	function fetchBoard() {
-		post( 'cbc_sync_board' )
+		const data = new FormData();
+		data.set( 'action', 'cbc_sync_board' );
+		data.set( 'nonce', settings.nonce || '' );
+
+		fetch( settings.ajaxUrl, { method: 'POST', body: data, credentials: 'same-origin' } )
+			.then( function ( response ) {
+				if ( 403 === response.status ) {
+					stopBoard();
+					return null;
+				}
+
+				return response.json();
+			} )
 			.then( function ( result ) {
+				if ( null === result ) {
+					return;
+				}
+
 				if ( ! result || ! result.success || ! result.data ) {
+					stopBoard();
 					return;
 				}
 
@@ -1079,7 +1096,9 @@
 			tick( id, type );
 		} );
 
-		if ( progressCard() || document.querySelector( '[data-cbc-sync-run].is-running' ) ) {
+		const card = progressCard();
+
+		if ( ( card && ! card.hidden ) || document.querySelector( '[data-cbc-sync-run].is-running' ) ) {
 			startBoard();
 		}
 	}
