@@ -430,8 +430,9 @@ class Admin {
 
 	public function render_license(): void {
 		$flash  = isset( $_GET['cbc_license'] ) ? sanitize_key( wp_unslash( $_GET['cbc_license'] ) ) : '';
-		$error  = in_array( $flash, array( 'invalid', 'empty', 'renew' ), true ) ? $flash : '';
-		$posted = in_array( $error, array( 'invalid', 'empty' ), true ) ? License_Service::take_posted_key() : '';
+		$errors = array( 'invalid', 'empty', 'expired', 'site', 'local', 'public', 'offline', 'renew' );
+		$error  = in_array( $flash, $errors, true ) ? $flash : '';
+		$posted = in_array( $error, array( 'invalid', 'empty', 'expired', 'site', 'local', 'public', 'offline' ), true ) ? License_Service::take_posted_key() : '';
 
 		$cbc_license = License_Service::view(
 			array(
@@ -459,12 +460,14 @@ class Admin {
 		if ( is_wp_error( $result ) ) {
 			License_Service::remember_posted_key( $key );
 
-			$codes = array(
-				'cbc_license_empty'   => 'empty',
-				'cbc_license_expired' => 'expired',
-				'cbc_license_site'    => 'site',
-				'cbc_license_local'   => 'local',
-			);
+		$codes = array(
+			'cbc_license_empty'   => 'empty',
+			'cbc_license_expired' => 'expired',
+			'cbc_license_site'    => 'site',
+			'cbc_license_local'   => 'local',
+			'cbc_license_public'  => 'public',
+			'cbc_license_offline' => 'offline',
+		);
 
 			$args = array(
 				'cbc_license' => $codes[ $result->get_error_code() ] ?? 'invalid',

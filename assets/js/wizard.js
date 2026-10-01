@@ -27,27 +27,15 @@
 			panel.classList.toggle( 'is-active', step === targetStep );
 		} );
 
-		// Ažuriraj stepper klase i sadržaj broja
-		stepEls.forEach( function ( el, i ) {
-			const stepNum = i + 1;
-			const numEl   = el.querySelector( '.cdc-wizard-step__num' );
+		stepEls.forEach( function ( el ) {
+			const stepNum = parseInt( el.getAttribute( 'data-step' ), 10 );
 
 			el.classList.remove( 'is-active', 'is-done' );
 
 			if ( stepNum < targetStep ) {
 				el.classList.add( 'is-done' );
-				if ( numEl ) {
-					numEl.textContent = stepNum;
-				}
 			} else if ( stepNum === targetStep ) {
 				el.classList.add( 'is-active' );
-				if ( numEl ) {
-					numEl.textContent = stepNum;
-				}
-			} else {
-				if ( numEl ) {
-					numEl.textContent = stepNum;
-				}
 			}
 		} );
 
@@ -425,8 +413,8 @@
 
 		const stepEl = e.target.closest( '.cdc-wizard-step' );
 		if ( stepEl && stepEl.classList.contains( 'is-done' ) ) {
-			const idx = Array.from( stepEls ).indexOf( stepEl );
-			if ( idx !== -1 ) goToStep( idx + 1 );
+			const step = parseInt( stepEl.getAttribute( 'data-step' ), 10 );
+			if ( step ) goToStep( step );
 		}
 	} );
 

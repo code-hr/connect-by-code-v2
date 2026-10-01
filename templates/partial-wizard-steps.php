@@ -21,12 +21,21 @@ $steps = array(
 	5 => 'Mapiranje polja',
 );
 
+if ( ! \ConnectByCode\License\License_Service::allows_brand_margin() ) {
+	unset( $steps[4] );
+}
+
 if ( isset( $cbc_wizard_steps ) ) {
 	$steps = array_slice( $steps, 0, max( 1, (int) $cbc_wizard_steps ), true );
 }
+
+$cbc_wizard_last = array_key_last( $steps );
+$cbc_wizard_shown = 0;
 ?>
 <div class="cdc-wizard-steps">
 	<?php foreach ( $steps as $num => $title ) :
+		$cbc_wizard_shown++;
+
 		if ( $num < $cbc_wizard_step ) {
 			$state_class = 'is-done';
 		} elseif ( $num === $cbc_wizard_step ) {
@@ -35,15 +44,15 @@ if ( isset( $cbc_wizard_steps ) ) {
 			$state_class = '';
 		}
 		?>
-	<div class="cdc-wizard-step <?php echo esc_attr( $state_class . ( 4 === (int) $num && ! \ConnectByCode\License\License_Service::allows_brand_margin() ? ' is-skipped' : '' ) ); ?>">
+	<div class="cdc-wizard-step <?php echo esc_attr( $state_class ); ?>" data-step="<?php echo (int) $num; ?>">
 		<div class="cdc-wizard-step__num">
-			<?php echo (int) $num; ?>
+			<?php echo (int) $cbc_wizard_shown; ?>
 		</div>
 		<div class="cdc-wizard-step__label">
 			<strong><?php echo esc_html( $title ); ?></strong>
 		</div>
 	</div>
-		<?php if ( $num < count( $steps ) ) : ?>
+		<?php if ( $num !== $cbc_wizard_last ) : ?>
 	<div class="cdc-wizard-step__connector"></div>
 		<?php endif; ?>
 	<?php endforeach; ?>

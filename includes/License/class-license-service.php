@@ -257,6 +257,14 @@ class License_Service {
 			$activate_state = 'invalid';
 			$activate_alert = __( 'Licenca je već aktivna na drugom lokalnom serveru.', 'connect-by-code' );
 			$activate_field = __( 'Licenca je već aktivna na drugom lokalnom serveru.', 'connect-by-code' );
+		} elseif ( 'public' === $error ) {
+			$activate_state = 'invalid';
+			$activate_alert = __( 'Licenca radi samo na javnoj domeni.', 'connect-by-code' );
+			$activate_field = __( 'Licenca radi samo na javnoj domeni.', 'connect-by-code' );
+		} elseif ( 'offline' === $error ) {
+			$activate_state = 'invalid';
+			$activate_alert = __( 'Poslužitelj licence ne odgovara. Pokušaj ponovo.', 'connect-by-code' );
+			$activate_field = __( 'Poslužitelj licence ne odgovara. Pokušaj ponovo.', 'connect-by-code' );
 		} elseif ( 'invalid' === $error ) {
 			$activate_state = 'invalid';
 			$activate_alert = __( 'Licenca nije valjana. Provjeri licencni ključ i pokušaj ponovno.', 'connect-by-code' );
