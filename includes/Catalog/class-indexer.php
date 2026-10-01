@@ -38,6 +38,11 @@ class Indexer {
 	/** @var array<int, array{name: string, value: string}> */
 	private static $spec_pairs = array();
 
+	/** Byte to resume a budgeted scan, or -1 when the scan finished. */
+	private static $next_offset = -1;
+
+	private static $slice_failed = false;
+
 	/** @var string */
 	private static $also_sheet_id = '';
 
@@ -1686,10 +1691,26 @@ class Indexer {
 		return $out;
 	}
 
+	public static function next_offset(): int {
+		return self::$next_offset;
+	}
+
+	public static function slice_failed(): bool {
+		return self::$slice_failed;
+	}
+
 	/**
 	 * @param array<int, string> $element_names
 	 */
-	public static function each_map( string $path, array $element_names, callable $callback ): void {
+	public static function each_map( string $path, array $element_names, callable $callback, int $offset = -1 ): void {
+		self::$next_offset  = -1;
+		self::$slice_failed = false;
+
+		if ( $offset >= 0 ) {
+			self::each_map_slice( $path, $element_names, $callback, $offset );
+
+			return;
+		}
 		if ( ! is_readable( $path ) ) {
 			self::mark_unreadable_feed();
 			return;
@@ -1736,6 +1757,343 @@ class Indexer {
 			$reader->close();
 			self::end_xml_read();
 		}
+	}
+
+	/**
+	 * Scan from a byte offset and stop when the request budget runs out.
+	 *
+	 * @param array<int, string> $element_names
+	 */
+	private static function each_map_slice( string $path, array $element_names, callable $callback, int $offset ): void {
+		if ( ! is_readable( $path ) ) {
+			self::mark_unreadable_feed();
+			self::$slice_failed = true;
+
+			return;
+		}
+
+		$handle = fopen( $path, 'rb' );
+
+		if ( ! $handle ) {
+			self::mark_unreadable_feed();
+			self::$slice_failed = true;
+
+			return;
+		}
+
+		if ( $offset > 0 ) {
+			fseek( $handle, $offset );
+		}
+
+		$want = array();
+
+		foreach ( $element_names as $name ) {
+			$want[ strtolower( (string) $name ) ] = true;
+		}
+
+		$buf  = '';
+		$base = $offset;
+
+		while ( ! feof( $handle ) ) {
+			$chunk = fread( $handle, 65536 );
+
+			if ( ! is_string( $chunk ) || '' === $chunk ) {
+				break;
+			}
+
+			$buf  .= $chunk;
+			$used  = self::consume_elements( $buf, $want, $callback );
+			$base += $used;
+
+			if ( \ConnectByCode\Support\Http::over_budget() ) {
+				fclose( $handle );
+				self::$next_offset = $base;
+
+				return;
+			}
+		}
+
+		$base += self::consume_elements( $buf, $want, $callback );
+		fclose( $handle );
+
+		if ( \ConnectByCode\Support\Http::over_budget() && '' !== $buf ) {
+			self::$next_offset = $base;
+
+			return;
+		}
+
+		self::$next_offset = -1;
+	}
+
+	/**
+	 * @param array<string, true> $want
+	 */
+	private static function consume_elements( string &$buf, array $want, callable $callback ): int {
+		$removed = 0;
+
+		while ( true ) {
+			if ( \ConnectByCode\Support\Http::over_budget() && $removed > 0 ) {
+				return $removed;
+			}
+
+			$open = self::find_wanted_open( $buf, $want );
+
+			if ( null === $open ) {
+				$keep = 80;
+
+				if ( strlen( $buf ) > $keep ) {
+					$drop     = strlen( $buf ) - $keep;
+					$buf      = substr( $buf, $drop );
+					$removed += $drop;
+				}
+
+				return $removed;
+			}
+
+			if ( $open[0] > 0 ) {
+				$buf      = substr( $buf, $open[0] );
+				$removed += $open[0];
+			}
+
+			$end = self::element_end( $buf, $open[1] );
+
+			if ( null === $end ) {
+				return $removed;
+			}
+
+			$xml = substr( $buf, 0, $end );
+			$map = self::map_from_xml( $xml );
+
+			if ( array() !== $map ) {
+				$callback( $map, $xml );
+			}
+
+			$buf      = substr( $buf, $end );
+			$removed += $end;
+		}
+	}
+
+	/**
+	 * @param array<string, true> $want
+	 * @return array{0: int, 1: string}|null
+	 */
+	private static function find_wanted_open( string $buf, array $want ): ?array {
+		$len = strlen( $buf );
+		$i   = 0;
+
+		while ( $i < $len ) {
+			$lt = strpos( $buf, '<', $i );
+
+			if ( false === $lt ) {
+				return null;
+			}
+
+			if ( $lt + 1 >= $len ) {
+				return null;
+			}
+
+			$mark = $buf[ $lt + 1 ];
+
+			if ( '/' === $mark || '!' === $mark || '?' === $mark ) {
+				$i = $lt + 1;
+				continue;
+			}
+
+			$j = $lt + 1;
+
+			while ( $j < $len && ( ctype_alnum( $buf[ $j ] ) || '_' === $buf[ $j ] || '-' === $buf[ $j ] || ':' === $buf[ $j ] ) ) {
+				++$j;
+			}
+
+			if ( $j >= $len ) {
+				return null;
+			}
+
+			$name  = substr( $buf, $lt + 1, $j - $lt - 1 );
+			$local = strtolower( $name );
+			$colon = strrpos( $local, ':' );
+
+			if ( false !== $colon ) {
+				$local = substr( $local, $colon + 1 );
+			}
+
+			$next = $buf[ $j ];
+
+			if ( isset( $want[ $local ] ) && ( '>' === $next || '/' === $next || ctype_space( $next ) ) ) {
+				return array( $lt, $name );
+			}
+
+			$i = $lt + 1;
+		}
+
+		return null;
+	}
+
+	private static function element_end( string $buf, string $name ): ?int {
+		$len = strlen( $buf );
+		$j   = 1 + strlen( $name );
+
+		if ( $j >= $len ) {
+			return null;
+		}
+
+		$gt = strpos( $buf, '>', $j );
+
+		if ( false === $gt ) {
+			return null;
+		}
+
+		if ( $gt > 0 && '/' === $buf[ $gt - 1 ] ) {
+			return $gt + 1;
+		}
+
+		$local = strtolower( $name );
+		$colon = strrpos( $local, ':' );
+
+		if ( false !== $colon ) {
+			$local = substr( $local, $colon + 1 );
+		}
+
+		$depth = 1;
+		$pos   = $gt + 1;
+
+		while ( $pos < $len ) {
+			if ( 0 === substr_compare( $buf, '<![CDATA[', $pos, 9 ) ) {
+				$end = strpos( $buf, ']]>', $pos + 9 );
+
+				if ( false === $end ) {
+					return null;
+				}
+
+				$pos = $end + 3;
+				continue;
+			}
+
+			if ( 0 === substr_compare( $buf, '<!--', $pos, 4 ) ) {
+				$end = strpos( $buf, '-->', $pos + 4 );
+
+				if ( false === $end ) {
+					return null;
+				}
+
+				$pos = $end + 3;
+				continue;
+			}
+
+			if ( '<' !== $buf[ $pos ] ) {
+				++$pos;
+				continue;
+			}
+
+			$is_close = $pos + 1 < $len && '/' === $buf[ $pos + 1 ];
+			$start    = $is_close ? $pos + 2 : $pos + 1;
+			$k        = $start;
+
+			while ( $k < $len && ( ctype_alnum( $buf[ $k ] ) || '_' === $buf[ $k ] || '-' === $buf[ $k ] || ':' === $buf[ $k ] ) ) {
+				++$k;
+			}
+
+			if ( $k >= $len ) {
+				return null;
+			}
+
+			$tag   = strtolower( substr( $buf, $start, $k - $start ) );
+			$split = strrpos( $tag, ':' );
+
+			if ( false !== $split ) {
+				$tag = substr( $tag, $split + 1 );
+			}
+
+			if ( $tag !== $local ) {
+				++$pos;
+				continue;
+			}
+
+			$close_gt = strpos( $buf, '>', $k );
+
+			if ( false === $close_gt ) {
+				return null;
+			}
+
+			if ( $is_close ) {
+				--$depth;
+
+				if ( 0 === $depth ) {
+					return $close_gt + 1;
+				}
+			} elseif ( ! ( $close_gt > $k && '/' === $buf[ $close_gt - 1 ] ) ) {
+				++$depth;
+			}
+
+			$pos = $close_gt + 1;
+		}
+
+		return null;
+	}
+
+	/**
+	 * @return array<string, mixed>|null
+	 */
+	private static function read_slice( string $path ): ?array {
+		$file = $path . '.cbcslice';
+
+		if ( ! is_readable( $file ) ) {
+			return null;
+		}
+
+		$decoded = json_decode( (string) file_get_contents( $file ), true );
+
+		return is_array( $decoded ) ? $decoded : null;
+	}
+
+	/**
+	 * @param array<string, mixed> $state
+	 */
+	private static function write_slice( string $path, array $state ): void {
+		$json = wp_json_encode( $state );
+
+		if ( ! is_string( $json ) ) {
+			self::$slice_failed = true;
+			self::$next_offset  = -1;
+
+			return;
+		}
+
+		file_put_contents( $path . '.cbcslice', $json );
+	}
+
+	private static function clear_slice( string $path ): void {
+		$file = $path . '.cbcslice';
+
+		if ( is_file( $file ) ) {
+			wp_delete_file( $file );
+		}
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function export_cover(): array {
+		return array(
+			'first' => self::$cover_first,
+			'row'   => self::$cover_row,
+			'n'     => self::$cover_n,
+			'xml'   => self::$covered_xml,
+			'sku'   => self::$covered_sku,
+			'spec'  => self::$spec_pairs,
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $cover
+	 */
+	private static function import_cover( array $cover ): void {
+		self::$cover_first = is_array( $cover['first'] ?? null ) ? $cover['first'] : array();
+		self::$cover_row   = is_array( $cover['row'] ?? null ) ? $cover['row'] : array();
+		self::$cover_n     = (int) ( $cover['n'] ?? -1 );
+		self::$covered_xml = (string) ( $cover['xml'] ?? '' );
+		self::$covered_sku = (string) ( $cover['sku'] ?? '' );
+		self::$spec_pairs  = is_array( $cover['spec'] ?? null ) ? $cover['spec'] : array();
 	}
 
 	/**

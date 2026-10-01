@@ -16,6 +16,30 @@ class Http {
 	public const DEFAULT_TIMEOUT = 60;
 
 	/**
+	 * One admin-ajax slice. Work that finishes sooner stays in that same request.
+	 */
+	public const SLICE_SECONDS = 12;
+
+	/** @var float */
+	private static $deadline = 0.0;
+
+	public static function begin_budget( int $seconds = self::SLICE_SECONDS ): void {
+		self::$deadline = microtime( true ) + max( 8, $seconds );
+	}
+
+	public static function budgeting(): bool {
+		return self::$deadline > 0.0;
+	}
+
+	public static function over_budget(): bool {
+		return self::$deadline > 0.0 && microtime( true ) >= self::$deadline;
+	}
+
+	public static function is_paused( \WP_Error $error ): bool {
+		return in_array( $error->get_error_code(), array( 'cbc_http_paused', 'cbc_work_paused' ), true );
+	}
+
+	/**
 	 * Catalog and trace files. Outside the web root when the host allows it.
 	 *
 	 * @return string|\WP_Error
@@ -123,7 +147,20 @@ class Http {
 			$path = $path . '.part';
 		}
 
-		$handle = fopen( $path, 'wb' );
+		$body = (string) ( $args['body'] ?? '' );
+		$abort_needles = array_values( array_filter( array_map( 'strval', (array) ( $args['abort_when'] ?? array() ) ) ) );
+		$fail_needles  = array_values( array_filter( array_map( 'strval', (array) ( $args['fail_when'] ?? array() ) ) ) );
+		$progress      = $args['progress'] ?? null;
+		$slice         = self::budgeting() && '' === $body && array() === $abort_needles;
+		$norange_file  = $path . '.norange';
+		$stall_file    = $path . '.stall';
+		$start_bytes   = 0;
+
+		if ( $slice && ! is_file( $norange_file ) && is_file( $path ) && filesize( $path ) > 0 && filemtime( $path ) > time() - 30 * MINUTE_IN_SECONDS ) {
+			$start_bytes = (int) filesize( $path );
+		}
+
+		$handle = fopen( $path, $start_bytes > 0 ? 'ab' : 'wb' );
 
 		if ( ! $handle ) {
 			return new \WP_Error( 'cbc_http_temp', __( 'Privremena datoteka nije stvorena.', 'connect-by-code' ) );
@@ -144,34 +181,66 @@ class Http {
 			$headers[] = $name . ': ' . $value;
 		}
 
-		$status        = 0;
-		$total         = 0;
-		$bytes         = 0;
-		$abort_found   = false;
-		$fail_found    = false;
-		$abort_needles = array_values( array_filter( array_map( 'strval', (array) ( $args['abort_when'] ?? array() ) ) ) );
-		$fail_needles  = array_values( array_filter( array_map( 'strval', (array) ( $args['fail_when'] ?? array() ) ) ) );
-		$progress      = $args['progress'] ?? null;
-		$use_write     = $abort_needles || $fail_needles || is_callable( $progress );
+		if ( $start_bytes > 0 ) {
+			$headers[] = 'Range: bytes=' . $start_bytes . '-';
+		}
+
+		$status         = 0;
+		$total          = 0;
+		$bytes          = $start_bytes;
+		$abort_found    = false;
+		$fail_found     = false;
+		$paused         = false;
+		$range_rejected = false;
+		$range_done     = false;
+		$have_range     = false;
+		$allow_pause    = $slice && ! is_file( $norange_file );
+		$use_write      = $abort_needles || $fail_needles || is_callable( $progress ) || $slice;
 
 		$options = array(
 			CURLOPT_FOLLOWLOCATION => true,
 			CURLOPT_MAXREDIRS      => 3,
-			CURLOPT_TIMEOUT        => max( 5, (int) ( $args['timeout'] ?? self::DEFAULT_TIMEOUT ) ),
 			CURLOPT_CONNECTTIMEOUT => 20,
 			CURLOPT_HTTPHEADER     => $headers,
-			CURLOPT_HEADERFUNCTION => static function ( $ch, string $header ) use ( &$status, &$total ): int {
+			CURLOPT_HEADERFUNCTION => static function ( $ch, string $header ) use ( $handle, $start_bytes, $norange_file, &$status, &$total, &$bytes, &$range_rejected, &$range_done, &$allow_pause, &$have_range ): int {
 				if ( preg_match( '/^HTTP\/\d+(?:\.\d+)?\s+(\d+)/', $header, $m ) ) {
 					$status = (int) $m[1];
+
+					if ( $start_bytes > 0 && 200 === $status ) {
+						$range_rejected = true;
+						$allow_pause    = false;
+						$bytes          = 0;
+						ftruncate( $handle, 0 );
+						rewind( $handle );
+						file_put_contents( $norange_file, '1' );
+					}
+
+					if ( $start_bytes > 0 && 416 === $status ) {
+						$range_done  = true;
+						$allow_pause = false;
+					}
 				}
 
-				if ( preg_match( '/^Content-Length:\s*(\d+)/i', $header, $m ) ) {
-					$total = (int) $m[1];
+				if ( preg_match( '/^Content-Range:\s*bytes\s+\d+-\d+\/(\d+)/i', $header, $m ) ) {
+					$total      = (int) $m[1];
+					$have_range = true;
+				} elseif ( ! $have_range && preg_match( '/^Content-Length:\s*(\d+)/i', $header, $m ) ) {
+					$length = (int) $m[1];
+					$total  = ( $start_bytes > 0 && ! $range_rejected ) ? $start_bytes + $length : $length;
 				}
 
 				return strlen( $header );
 			},
 		);
+
+		$timeout = max( 5, (int) ( $args['timeout'] ?? self::DEFAULT_TIMEOUT ) );
+
+		if ( $allow_pause ) {
+			$left    = (int) ceil( self::$deadline - microtime( true ) );
+			$timeout = max( 8, min( $timeout, $left + 5 ) );
+		}
+
+		$options[ CURLOPT_TIMEOUT ] = $timeout;
 
 		if ( $use_write ) {
 			$abort_tail  = '';
@@ -183,7 +252,17 @@ class Http {
 				$keep = max( $keep, strlen( $needle ) );
 			}
 
-			$options[ CURLOPT_WRITEFUNCTION ] = static function ( $ch, string $chunk ) use ( $handle, $abort_needles, $fail_needles, $keep, $progress, &$abort_found, &$fail_found, &$abort_tail, &$bytes, &$total, &$last_tick ): int {
+			$options[ CURLOPT_WRITEFUNCTION ] = static function ( $ch, string $chunk ) use ( $handle, $abort_needles, $fail_needles, $keep, $progress, &$abort_found, &$fail_found, &$abort_tail, &$bytes, &$total, &$last_tick, &$paused, &$allow_pause, &$range_done ): int {
+				if ( $range_done ) {
+					return strlen( $chunk );
+				}
+
+				if ( $allow_pause && self::over_budget() ) {
+					$paused = true;
+
+					return 0;
+				}
+
 				$written = fwrite( $handle, $chunk );
 
 				if ( false === $written ) {
@@ -195,7 +274,7 @@ class Http {
 				if ( is_callable( $progress ) ) {
 					$now = (int) floor( microtime( true ) * 1000 );
 
-					if ( 0 === $last_tick || ( $now - $last_tick ) >= 250 ) {
+					if ( 0 === $last_tick || ( $now - $last_tick ) >= 1000 ) {
 						$last_tick = $now;
 						$progress( $bytes, $total );
 					}
@@ -245,7 +324,6 @@ class Http {
 
 		curl_setopt_array( $curl, $options );
 
-		$timeout = max( 5, (int) ( $args['timeout'] ?? self::DEFAULT_TIMEOUT ) );
 		$safe    = Trace::url( $url );
 		$t0      = microtime( true );
 
@@ -276,6 +354,45 @@ class Http {
 
 		if ( is_callable( $progress ) && $bytes > 0 ) {
 			$progress( $bytes, $total );
+		}
+
+		if ( $paused ) {
+			if ( $bytes <= $start_bytes ) {
+				$stalls = ( is_file( $stall_file ) ? (int) file_get_contents( $stall_file ) : 0 ) + 1;
+				file_put_contents( $stall_file, (string) $stalls );
+
+				if ( $stalls >= 3 ) {
+					wp_delete_file( $path );
+					wp_delete_file( $stall_file );
+					$http_ctx['error'] = 'stall';
+					Trace::write( 'http.fail', $http_ctx );
+
+					return new \WP_Error( 'cbc_http_curl', __( 'Preuzimanje kataloga nije napredovalo. Pokušaj ponovo.', 'connect-by-code' ) );
+				}
+			} else {
+				wp_delete_file( $stall_file );
+			}
+
+			$http_ctx['error'] = 'paused';
+			Trace::write( 'http.pause', $http_ctx );
+
+			return new \WP_Error(
+				'cbc_http_paused',
+				'',
+				array(
+					'path'  => $path,
+					'bytes' => $bytes,
+					'total' => $total,
+				)
+			);
+		}
+
+		if ( $range_done && is_file( $path ) && filesize( $path ) > 0 ) {
+			wp_delete_file( $stall_file );
+			wp_delete_file( $norange_file );
+			Trace::write( 'http.ok', $http_ctx );
+
+			return $path;
 		}
 
 		if ( false === $ok && ! $abort_found && ! $fail_found ) {
@@ -326,6 +443,8 @@ class Http {
 			return new \WP_Error( 'cbc_http_empty', __( 'Server je vratio prazan odgovor.', 'connect-by-code' ) );
 		}
 
+		wp_delete_file( $stall_file );
+		wp_delete_file( $norange_file );
 		Trace::write( 'http.ok', $http_ctx );
 
 		return $path;
