@@ -310,10 +310,12 @@ if ( (int) $cbc_stats['types']['all'] > 0 ) {
 										<span class="dashicons dashicons-groups"></span>
 										<span><?php echo esc_html__( 'Dobavljači', 'connect-by-code' ); ?></span>
 									</a>
+									<?php if ( $cbc_repository->slot_open_for() ) : ?>
 									<a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-add-supplier' ) ); ?>"
 										class="cdc-btn cdc-btn--ghost">
 										<span><?php echo esc_html__( 'Novi dobavljač', 'connect-by-code' ); ?></span>
 									</a>
+									<?php endif; ?>
 								</div>
 								<div class="info-sections">
 									<div class="info-section">

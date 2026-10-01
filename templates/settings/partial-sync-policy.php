@@ -24,7 +24,9 @@ defined( 'ABSPATH' ) || exit;
                 <span class="dashicons dashicons-cart"></span>
                 <div class="cdc-wizard-card__title">
                     <strong><?php echo esc_html__( 'Sinkronizacija u WooCommerce', 'connect-by-code' ); ?></strong>
-                    <p><?php echo esc_html__( 'Jedna politika za sve dobavljače. Pobjednik po EAN-u piše proizvod.', 'connect-by-code' ); ?>
+                    <p><?php echo esc_html( \ConnectByCode\License\License_Service::allows_offer_rule()
+						? __( 'Jedna politika za sve dobavljače. Pobjednik po EAN-u piše proizvod.', 'connect-by-code' )
+						: __( 'Jedna politika za sve dobavljače.', 'connect-by-code' ) ); ?>
                     </p>
                 </div>
             </div>
@@ -159,6 +161,7 @@ defined( 'ABSPATH' ) || exit;
                 <div class="cdc-wizard-card__group cdc-wizard-card__group--full">
                     <h3 class="cdc-wizard-card__group-title"><?php echo esc_html__( 'Pobjednik', 'connect-by-code' ); ?>
                     </h3>
+                    <?php if ( \ConnectByCode\License\License_Service::allows_offer_rule() ) : ?>
                     <div class="cdc-wizard-card__body-item">
                         <label class="cdc-wizard-card__body-item-label" for="cbc_match_strategy">
                             <?php echo esc_html__( 'Koji dobavljač pobjeđuje', 'connect-by-code' ); ?>
@@ -186,6 +189,12 @@ defined( 'ABSPATH' ) || exit;
                             </ul>
                         </div>
                     </div>
+                    <?php else : ?>
+                    <div class="cdc-wizard-card__body-item">
+                        <p class="cdc-wizard-card__body-item-label"><?php echo esc_html__( 'Koji dobavljač pobjeđuje', 'connect-by-code' ); ?></p>
+                        <p class="cdc-settings__hint"><?php echo esc_html__( 'Odabir pobjednika je u Pro i Business planu.', 'connect-by-code' ); ?></p>
+                    </div>
+                    <?php endif; ?>
                 </div>
             </div>
         </div>

@@ -8,6 +8,7 @@
 namespace ConnectByCode\Settings;
 
 use ConnectByCode\Admin\Wizard_Controller;
+use ConnectByCode\License\License_Service;
 use ConnectByCode\Pricing\Calculator;
 
 defined( 'ABSPATH' ) || exit;
@@ -436,6 +437,13 @@ class Plugin_Settings {
 	 * @return array<string, mixed>
 	 */
 	public static function sanitize_sync_policy( array $post ): array {
+		$stored   = self::get();
+		$strategy = self::sanitize_match_strategy( (string) ( $post['cbc_match_strategy'] ?? 'cheapest_in_stock' ) );
+
+		if ( ! License_Service::allows_offer_rule() ) {
+			$strategy = self::sanitize_match_strategy( (string) ( $stored['match_strategy'] ?? 'cheapest_in_stock' ) );
+		}
+
 		return array(
 			'skip_no_image'  => ! empty( $post['cbc_skip_no_image'] ),
 			'skip_no_stock'  => ! empty( $post['cbc_skip_no_stock'] ),
@@ -446,7 +454,7 @@ class Plugin_Settings {
 			'removed_category_action' => Wizard_Controller::sanitize_removed_category_action( (string) ( $post['cbc_removed_category_action'] ?? 'leave' ) ),
 			'sync_catalog'   => Wizard_Controller::sanitize_sync_interval( (string) ( $post['cbc_sync_catalog'] ?? '1d' ), 'catalog' ),
 			'sync_prices'    => Wizard_Controller::sanitize_sync_interval( (string) ( $post['cbc_sync_prices'] ?? '2h' ), 'prices' ),
-			'match_strategy' => self::sanitize_match_strategy( (string) ( $post['cbc_match_strategy'] ?? 'cheapest_in_stock' ) ),
+			'match_strategy' => $strategy,
 		);
 	}
 

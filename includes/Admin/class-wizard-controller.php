@@ -101,10 +101,28 @@ class Wizard_Controller {
 			wp_send_json_error( array( 'message' => __( 'Dobavljač ne odgovara spremljenom retku.', 'connect-by-code' ) ), 400 );
 		}
 
-		if ( $existing && (int) ( $existing['id'] ?? 0 ) > 0 ) {
+		$retest = is_array( $existing ) && ! self::is_wizard_incomplete( $existing );
+
+		if ( $retest ) {
 			$credentials = $this->merge_stored_credentials( (int) $existing['id'], $credentials );
 		} else {
-			$credentials = $this->merge_draft_files( $slug, $credentials );
+			$by_slug = $this->repository->find_by_slug( $slug );
+
+			if ( is_array( $by_slug ) && ! self::is_wizard_incomplete( $by_slug ) ) {
+				$this->fail_progress( $token );
+				wp_send_json_error( array( 'message' => __( 'Ovaj dobavljač je već dodan.', 'connect-by-code' ) ) );
+			}
+
+			if ( ! $this->repository->slot_open_for( $slug ) ) {
+				$this->fail_progress( $token );
+				wp_send_json_error( array( 'message' => \ConnectByCode\License\License_Service::supplier_limit_message() ) );
+			}
+
+			if ( is_array( $existing ) && (int) ( $existing['id'] ?? 0 ) > 0 ) {
+				$credentials = $this->merge_stored_credentials( (int) $existing['id'], $credentials );
+			} else {
+				$credentials = $this->merge_draft_files( $slug, $credentials );
+			}
 		}
 
 		$resuming = '' !== $token && false !== get_transient( 'cbc_go_' . $token );
@@ -1904,17 +1922,8 @@ class Wizard_Controller {
 			$this->redirect_back( $slug, __( 'Ovaj dobavljač je već dodan.', 'connect-by-code' ) );
 		}
 
-		$limit = \ConnectByCode\License\License_Service::suppliers_limit();
-
-		if ( $limit > 0 && ! is_array( $by_slug ) && $this->repository->count() >= $limit ) {
-			$this->redirect_back(
-				$slug,
-				sprintf(
-					/* translators: %d: supplier limit */
-					__( 'Plan dopušta %d dobavljača. Viši plan ili dodatni dobavljač dogovara se na connect.code.hr.', 'connect-by-code' ),
-					$limit
-				)
-			);
+		if ( ! $this->repository->slot_open_for( $slug ) ) {
+			$this->redirect_supplier_limit();
 		}
 
 		if ( is_array( $by_slug ) ) {
@@ -3275,6 +3284,22 @@ class Wizard_Controller {
 		}
 
 		return $files;
+	}
+
+	/**
+	 * The plan has no free supplier slot. The wizard would only loop back here.
+	 */
+	private function redirect_supplier_limit(): void {
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'      => 'connect-by-code-suppliers',
+					'cbc_error' => rawurlencode( \ConnectByCode\License\License_Service::supplier_limit_message() ),
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
 	}
 
 	/**

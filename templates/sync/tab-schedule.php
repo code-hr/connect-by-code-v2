@@ -46,10 +46,12 @@ defined( 'ABSPATH' ) || exit;
                             <strong><?php echo esc_html__( 'Još nema dobavljača', 'connect-by-code' ); ?></strong>
                             <p><?php echo esc_html__( 'Dodajte dobavljača pa ovdje podesite raspored i pokrenite uvoz.', 'connect-by-code' ); ?>
                             </p>
+                            <?php if ( $cbc_repository->slot_open_for() ) : ?>
                             <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-add-supplier' ) ); ?>"
                                 class="cdc-btn cdc-btn--primary">
                                 <?php echo esc_html__( 'Novi dobavljač', 'connect-by-code' ); ?>
                             </a>
+                            <?php endif; ?>
                         </div>
                     </td>
                 </tr>

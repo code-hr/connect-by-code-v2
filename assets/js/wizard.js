@@ -13,12 +13,49 @@
 
 	if ( ! panels.length ) return;
 
+	function allowsBrandMargin() {
+		const flag = window.cbcWizard && cbcWizard.brandMargin;
+
+		return flag === true || flag === 1 || flag === '1';
+	}
+
+	function panelSteps() {
+		const steps = [];
+
+		panels.forEach( function ( panel ) {
+			const step = parseInt( panel.dataset.step, 10 );
+
+			if ( step > 0 ) {
+				steps.push( step );
+			}
+		} );
+
+		return steps;
+	}
+
+	function adjacentStep( delta ) {
+		const steps = panelSteps();
+		const index = steps.indexOf( currentStep() );
+
+		if ( index < 0 ) {
+			return 0;
+		}
+
+		return steps[ index + delta ] || 0;
+	}
+
 	/**
 	 * Prelazi na zadani korak: ažurira panele i stepper.
 	 */
 	function goToStep( targetStep ) {
-		if ( window.cbcWizard && cbcWizard.brandMargin === false && 4 === targetStep ) {
+		const steps = panelSteps();
+
+		if ( steps.indexOf( targetStep ) < 0 && ! allowsBrandMargin() && 4 === targetStep ) {
 			targetStep = currentStep() > 4 ? 3 : 5;
+		}
+
+		if ( steps.indexOf( targetStep ) < 0 ) {
+			return;
 		}
 
 		// Prikaži/sakrij panele
@@ -402,13 +439,13 @@
 				return;
 			}
 
-			const next = currentStep() + 1;
-			if ( next <= panels.length ) goToStep( next );
+			const next = adjacentStep( 1 );
+			if ( next ) goToStep( next );
 		}
 
 		if ( e.target.closest( '[data-wizard="prev"]' ) ) {
-			const prev = currentStep() - 1;
-			if ( prev >= 1 ) goToStep( prev );
+			const prev = adjacentStep( -1 );
+			if ( prev ) goToStep( prev );
 		}
 
 		const stepEl = e.target.closest( '.cdc-wizard-step' );

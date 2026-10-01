@@ -43,7 +43,9 @@ $cbc_plugin         = Plugin_Settings::get();
         <?php include CBC_PATH . 'templates/wizard/step-1.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-2.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-3.php'; ?>
+        <?php if ( \ConnectByCode\License\License_Service::allows_brand_margin() ) : ?>
         <?php include CBC_PATH . 'templates/wizard/step-brands.php'; ?>
+        <?php endif; ?>
         <?php include CBC_PATH . 'templates/wizard/step-4.php'; ?>
 
     </form>

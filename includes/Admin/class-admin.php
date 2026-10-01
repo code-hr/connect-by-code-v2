@@ -312,7 +312,7 @@ class Admin {
 		$wizard_localize               = $localize;
 		$wizard_localize['draft']       = $resume['draft'];
 		$wizard_localize['draftSteps']  = $resume['steps'];
-		$wizard_localize['brandMargin'] = License_Service::allows_brand_margin();
+		$wizard_localize['brandMargin'] = License_Service::allows_brand_margin() ? '1' : '0';
 		wp_localize_script( 'cbc-wizard', 'cbcWizard', $wizard_localize );
 	}
 
@@ -394,6 +394,19 @@ class Admin {
 		}
 
 		$this->repository->delete_incomplete();
+
+		if ( ! $this->repository->slot_open_for() ) {
+			wp_safe_redirect(
+				add_query_arg(
+					array(
+						'page'      => 'connect-by-code-suppliers',
+						'cbc_error' => rawurlencode( License_Service::supplier_limit_message() ),
+					),
+					admin_url( 'admin.php' )
+				)
+			);
+			exit;
+		}
 
 		$cbc_registry    = $this->registry;
 		$cbc_taken_slugs = array();

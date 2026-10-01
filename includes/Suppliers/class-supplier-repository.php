@@ -10,6 +10,8 @@
 
 namespace ConnectByCode\Suppliers;
 
+use ConnectByCode\Admin\Wizard_Controller;
+use ConnectByCode\License\License_Service;
 use ConnectByCode\Support\Crypto;
 
 defined( 'ABSPATH' ) || exit;
@@ -109,6 +111,27 @@ class Supplier_Repository {
 		}
 
 		return $counts;
+	}
+
+	/**
+	 * A finished supplier already uses a slot. A new slug needs a free one.
+	 */
+	public function slot_open_for( string $slug = '' ): bool {
+		$limit = License_Service::suppliers_limit();
+
+		if ( $limit <= 0 ) {
+			return false;
+		}
+
+		if ( '' !== $slug ) {
+			$row = $this->find_by_slug( $slug );
+
+			if ( is_array( $row ) && ! Wizard_Controller::is_wizard_incomplete( $row ) ) {
+				return true;
+			}
+		}
+
+		return (int) $this->status_counts()['total'] < $limit;
 	}
 
 	/**

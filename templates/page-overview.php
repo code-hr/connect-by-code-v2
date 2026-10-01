@@ -19,7 +19,9 @@ defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title    = 'Pregled';
 $cbc_head_subtitle = 'Dobavljači, mapiranja i sinkronizacija.';
-$cbc_head_new_url  = admin_url( 'admin.php?page=connect-by-code-add-supplier' );
+$cbc_head_new_url  = $cbc_repository->slot_open_for()
+	? admin_url( 'admin.php?page=connect-by-code-add-supplier' )
+	: '';
 
 $cbc_counts    = $cbc_repository->status_counts();
 $cbc_suppliers = array_values(

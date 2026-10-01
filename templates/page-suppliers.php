@@ -14,7 +14,10 @@ defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title    = 'Dobavljači';
 $cbc_head_subtitle = 'Upravljanje spojenim dobavljačima.';
-$cbc_head_new_url  = admin_url( 'admin.php?page=connect-by-code-add-supplier' );
+$cbc_head_new_url  = $cbc_repository->slot_open_for()
+	? admin_url( 'admin.php?page=connect-by-code-add-supplier' )
+	: '';
+$cbc_limit_error   = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp_unslash( $_GET['cbc_error'] ) ) ) : '';
 $cbc_saved         = isset( $_GET['cbc_saved'] ) ? sanitize_key( wp_unslash( $_GET['cbc_saved'] ) ) : '';
 $cbc_deleted       = isset( $_GET['cbc_deleted'] );
 $cbc_counts        = $cbc_repository->status_counts();
@@ -25,6 +28,16 @@ $cbc_need_catalog  = is_array( $cbc_saved_row ) && ! Runner::prices_ready( $cbc_
     <?php include CBC_PATH . 'templates/partial-header.php'; ?>
 
     <hr class="wp-header-end">
+
+    <?php if ( '' !== $cbc_limit_error ) : ?>
+        <div class="cdc-notice cdc-notice--error" role="alert">
+            <span class="cdc-notice__icon dashicons dashicons-warning"></span>
+            <p><?php echo esc_html( $cbc_limit_error ); ?></p>
+            <button type="button" class="cdc-notice__close" aria-label="Zatvori">
+                <span class="dashicons dashicons-no-alt"></span>
+            </button>
+        </div>
+    <?php endif; ?>
 
     <?php if ( $cbc_deleted ) : ?>
         <div class="cdc-notice cdc-notice--success" role="status">
@@ -77,12 +90,12 @@ $cbc_need_catalog  = is_array( $cbc_saved_row ) && ! Runner::prices_ready( $cbc_
             </div>
 
             <div class="cdc-new-suppliers__item-actions">
-                <?php if ( \ConnectByCode\License\License_Service::is_active() ) : ?>
+                <?php if ( \ConnectByCode\License\License_Service::is_active() && $cbc_repository->slot_open_for() ) : ?>
                 <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-add-supplier' ) ); ?>" class="cdc-btn cdc-btn--primary">
                     <span class="dashicons dashicons-plus-alt2"></span>
                     <span>Dodaj dobavljača</span>
                 </a>
-                <?php else : ?>
+                <?php elseif ( ! \ConnectByCode\License\License_Service::is_active() ) : ?>
                 <a href="<?php echo esc_url( \ConnectByCode\License\License_Service::page_url() ); ?>" class="cdc-btn cdc-btn--primary">
                     <span>Licenca</span>
                 </a>

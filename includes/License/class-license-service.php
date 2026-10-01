@@ -423,6 +423,14 @@ class License_Service {
 		return max( 0, (int) ( $data['suppliers_limit'] ?? self::SUPPLIERS_LIMIT ) );
 	}
 
+	public static function supplier_limit_message(): string {
+		return sprintf(
+			/* translators: %d: supplier limit */
+			__( 'Plan dopušta %d dobavljača. Viši plan ili dodatni dobavljač dogovara se na connect.code.hr.', 'connect-by-code' ),
+			self::suppliers_limit()
+		);
+	}
+
 	public static function allows_shared_barcode(): bool {
 		$data = self::get();
 
