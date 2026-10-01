@@ -171,9 +171,22 @@ class Also extends Abstract_Supplier {
 			return $path;
 		}
 
+		if ( Http::over_budget() ) {
+			return new \WP_Error( 'cbc_work_paused', '', array( 'phase' => 'indexing' ) );
+		}
+
 		$this->report_progress( $credentials, Catalog_Progress::PHASE_INDEXING );
 
-		$index               = Indexer::also( $path );
+		$index = Indexer::also( $path );
+
+		if ( is_wp_error( $index ) ) {
+			return $index;
+		}
+
+		if ( ! empty( $index['partial'] ) ) {
+			return new \WP_Error( 'cbc_work_paused', '', array( 'phase' => 'indexing' ) );
+		}
+
 		$index['cache_file'] = $path;
 
 		if ( $this->scope_includes( $scope, 'fields' ) ) {

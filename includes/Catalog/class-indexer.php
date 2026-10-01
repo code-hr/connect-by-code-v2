@@ -145,13 +145,17 @@ class Indexer {
 	/**
 	 * ALSO receiveXML_API — unique WEB_* tree + first product fields.
 	 *
-	 * @return array{categories: array<int, array<string, mixed>>, sample_fields: array<int, array<string, string>>}
+	 * @return array{categories: array<int, array<string, mixed>>, sample_fields: array<int, array<string, string>>}|array{partial: true}|\WP_Error
 	 */
-	public static function also( string $path ): array {
+	public static function also( string $path ): array|\WP_Error {
 		$groups  = array();
 		$uniques = array();
+		$slice   = self::open_slice( $path, $groups, $uniques );
 
-		self::reset_cover();
+		if ( is_wp_error( $slice ) ) {
+			return $slice;
+		}
+
 		self::each_map(
 			$path,
 			array( 'viewCustomerDiscount' ),
@@ -159,8 +163,17 @@ class Indexer {
 				self::note_cover( $row, $xml );
 				self::collect_uniques( $uniques, $row );
 				self::also_category( $row, $groups );
-			}
+			},
+			$slice
 		);
+
+		if ( $slice >= 0 ) {
+			$held = self::hold_slice( $path, $groups, $uniques );
+
+			if ( null !== $held ) {
+				return $held;
+			}
+		}
 
 		$kinds = self::field_kinds_from_uniques( $uniques );
 
@@ -176,13 +189,17 @@ class Indexer {
 	/**
 	 * ASBIS PriceAvail.xml — unique GROUP_ID/NAME + columns filled anywhere in the file.
 	 *
-	 * @return array{categories: array<int, array<string, mixed>>, sample_fields: array<int, array<string, string>>}
+	 * @return array{categories: array<int, array<string, mixed>>, sample_fields: array<int, array<string, string>>}|array{partial: true}|\WP_Error
 	 */
-	public static function asbis( string $path ): array {
+	public static function asbis( string $path ): array|\WP_Error {
 		$groups  = array();
 		$uniques = array();
+		$slice   = self::open_slice( $path, $groups, $uniques );
 
-		self::reset_cover();
+		if ( is_wp_error( $slice ) ) {
+			return $slice;
+		}
+
 		self::each_map(
 			$path,
 			array( 'PRICE' ),
@@ -208,8 +225,17 @@ class Indexer {
 				}
 
 				++$groups[ $code ]['count'];
-			}
+			},
+			$slice
 		);
+
+		if ( $slice >= 0 ) {
+			$held = self::hold_slice( $path, $groups, $uniques );
+
+			if ( null !== $held ) {
+				return $held;
+			}
+		}
 
 		$image = trim( (string) ( self::$cover_first['SMALL_IMAGE'] ?? '' ) );
 
@@ -1700,6 +1726,112 @@ class Indexer {
 	}
 
 	/**
+	 * Restore a budgeted scan, or clear it when this request is not sliced.
+	 *
+	 * @param array<string, array<string, mixed>>    $groups
+	 * @param array<string, array<string, true>>     $uniques
+	 * @return int|\WP_Error Offset, or -1 for a full XMLReader pass.
+	 */
+	private static function open_slice( string $path, array &$groups, array &$uniques ) {
+		if ( ! \ConnectByCode\Support\Http::budgeting() ) {
+			self::clear_slice( $path );
+			self::reset_cover();
+
+			return -1;
+		}
+
+		$saved = self::read_slice( $path );
+		$size  = is_file( $path ) ? (int) filesize( $path ) : 0;
+
+		if ( ! is_array( $saved ) ) {
+			self::reset_cover();
+
+			return 0;
+		}
+
+		$offset = max( 0, (int) ( $saved['offset'] ?? 0 ) );
+
+		if ( $offset > $size ) {
+			self::clear_slice( $path );
+			self::reset_cover();
+			$groups  = array();
+			$uniques = array();
+
+			return 0;
+		}
+
+		$groups  = is_array( $saved['groups'] ?? null ) ? $saved['groups'] : array();
+		$uniques = is_array( $saved['uniques'] ?? null ) ? $saved['uniques'] : array();
+		self::import_cover( is_array( $saved['cover'] ?? null ) ? $saved['cover'] : array() );
+
+		return $offset;
+	}
+
+	/**
+	 * Keep categories found so far when the request budget runs out.
+	 *
+	 * @param array<string, array<string, mixed>> $groups
+	 * @param array<string, array<string, true>>  $uniques
+	 * @return array{partial: true}|\WP_Error|null
+	 */
+	private static function hold_slice( string $path, array $groups, array $uniques ) {
+		if ( self::slice_failed() ) {
+			self::clear_slice( $path );
+
+			return new \WP_Error(
+				'cbc_index_slice',
+				__( 'Indeks kataloga nije spremljen. Pokušaj ponovo.', 'connect-by-code' )
+			);
+		}
+
+		$next = self::next_offset();
+
+		if ( $next < 0 ) {
+			self::clear_slice( $path );
+
+			return null;
+		}
+
+		$saved = self::read_slice( $path );
+		$stall = 0;
+
+		if ( is_array( $saved ) && (int) ( $saved['offset'] ?? -1 ) === $next ) {
+			$stall = (int) ( $saved['stall'] ?? 0 ) + 1;
+		}
+
+		if ( $stall >= 3 ) {
+			self::clear_slice( $path );
+
+			return new \WP_Error(
+				'cbc_index_stalled',
+				__( 'Indeksiranje kataloga nije napredovalo. Pokušaj ponovo.', 'connect-by-code' )
+			);
+		}
+
+		self::write_slice(
+			$path,
+			array(
+				'offset'  => $next,
+				'stall'   => $stall,
+				'groups'  => $groups,
+				'uniques' => $uniques,
+				'cover'   => self::export_cover(),
+			)
+		);
+
+		if ( self::slice_failed() ) {
+			self::clear_slice( $path );
+
+			return new \WP_Error(
+				'cbc_index_slice',
+				__( 'Indeks kataloga nije spremljen. Pokušaj ponovo.', 'connect-by-code' )
+			);
+		}
+
+		return array( 'partial' => true );
+	}
+
+	/**
 	 * @param array<int, string> $element_names
 	 */
 	public static function each_map( string $path, array $element_names, callable $callback, int $offset = -1 ): void {
@@ -1813,15 +1945,8 @@ class Indexer {
 			}
 		}
 
-		$base += self::consume_elements( $buf, $want, $callback );
+		self::consume_elements( $buf, $want, $callback );
 		fclose( $handle );
-
-		if ( \ConnectByCode\Support\Http::over_budget() && '' !== $buf ) {
-			self::$next_offset = $base;
-
-			return;
-		}
-
 		self::$next_offset = -1;
 	}
 

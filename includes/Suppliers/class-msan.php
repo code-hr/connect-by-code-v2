@@ -399,6 +399,10 @@ class Msan extends Abstract_Supplier {
 			);
 
 			if ( is_wp_error( $path ) ) {
+				if ( Http::is_paused( $path ) ) {
+					return $path;
+				}
+
 				$last = $path;
 				continue;
 			}
@@ -599,6 +603,10 @@ class Msan extends Abstract_Supplier {
 			);
 
 			if ( is_wp_error( $path ) ) {
+				if ( Http::is_paused( $path ) ) {
+					return $path;
+				}
+
 				$last = $path;
 				continue;
 			}
@@ -656,6 +664,10 @@ class Msan extends Abstract_Supplier {
 			);
 
 			if ( is_wp_error( $path ) ) {
+				if ( Http::is_paused( $path ) ) {
+					return $path;
+				}
+
 				$last = $path;
 				continue;
 			}
@@ -713,6 +725,10 @@ class Msan extends Abstract_Supplier {
 			);
 
 			if ( is_wp_error( $path ) ) {
+				if ( Http::is_paused( $path ) ) {
+					return $path;
+				}
+
 				$last = $path;
 				continue;
 			}
@@ -1072,6 +1088,10 @@ class Msan extends Abstract_Supplier {
 			);
 
 			if ( is_wp_error( $path ) ) {
+				if ( Http::is_paused( $path ) ) {
+					return $path;
+				}
+
 				$last = $path;
 				continue;
 			}

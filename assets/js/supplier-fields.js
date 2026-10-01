@@ -557,6 +557,24 @@
 		}, 400 );
 	}
 
+	function postCatalog( data, attempt ) {
+		return fetch( settings.ajaxUrl, { method: 'POST', body: data, credentials: 'same-origin' } )
+			.then( function ( response ) {
+				return response.json();
+			} )
+			.then( function ( result ) {
+				if ( result && result.success && result.data && result.data.continue ) {
+					if ( attempt >= 120 ) {
+						throw new Error( 'limit' );
+					}
+
+					return postCatalog( data, attempt + 1 );
+				}
+
+				return result;
+			} );
+	}
+
 	function loadMsanSample( force, confirmQuota ) {
 		if ( loadingSample ) {
 			return;
@@ -588,10 +606,7 @@
 		startBusy();
 		pollProgress( token );
 
-		fetch( settings.ajaxUrl, { method: 'POST', body: data, credentials: 'same-origin' } )
-			.then( function ( response ) {
-				return response.json();
-			} )
+		postCatalog( data, 0 )
 			.then( function ( result ) {
 				if ( result && result.success ) {
 					stopBusy( true );

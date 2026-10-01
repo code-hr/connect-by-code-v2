@@ -183,6 +183,8 @@ class Http {
 
 		if ( $start_bytes > 0 ) {
 			$headers[] = 'Range: bytes=' . $start_bytes . '-';
+		} else {
+			wp_delete_file( $stall_file );
 		}
 
 		$status         = 0;
@@ -234,11 +236,6 @@ class Http {
 		);
 
 		$timeout = max( 5, (int) ( $args['timeout'] ?? self::DEFAULT_TIMEOUT ) );
-
-		if ( $allow_pause ) {
-			$left    = (int) ceil( self::$deadline - microtime( true ) );
-			$timeout = max( 8, min( $timeout, $left + 5 ) );
-		}
 
 		$options[ CURLOPT_TIMEOUT ] = $timeout;
 
@@ -470,6 +467,12 @@ class Http {
 
 		if ( is_file( $dest ) ) {
 			wp_delete_file( $dest );
+		}
+
+		$slice = $dest . '.cbcslice';
+
+		if ( is_file( $slice ) ) {
+			wp_delete_file( $slice );
 		}
 
 		if ( @rename( $from, $dest ) ) {

@@ -83,6 +83,7 @@ class Wizard_Controller {
 
 		@set_time_limit( 300 );
 		ignore_user_abort( true );
+		Http::begin_budget();
 
 		$slug     = isset( $_POST['supplier'] ) ? sanitize_key( wp_unslash( $_POST['supplier'] ) ) : '';
 		$supplier = $this->registry->get( $slug );
@@ -106,16 +107,21 @@ class Wizard_Controller {
 			$credentials = $this->merge_draft_files( $slug, $credentials );
 		}
 
+		$resuming = '' !== $token && false !== get_transient( 'cbc_go_' . $token );
+
 		if ( '' !== $token ) {
 			$credentials['_progress'] = $token;
-			Catalog_Progress::set(
-				$token,
-				array(
-					'phase' => Catalog_Progress::PHASE_CONNECTING,
-					'bytes' => 0,
-					'total' => 0,
-				)
-			);
+
+			if ( ! $resuming ) {
+				Catalog_Progress::set(
+					$token,
+					array(
+						'phase' => Catalog_Progress::PHASE_CONNECTING,
+						'bytes' => 0,
+						'total' => 0,
+					)
+				);
+			}
 		}
 
 		$prepared = $supplier->prepare_credentials( $credentials );
@@ -144,12 +150,14 @@ class Wizard_Controller {
 			$posted_fp     = $this->credentials_fingerprint( $slug, $credentials );
 			$creds_changed = ! hash_equals( $stored_fp, $posted_fp );
 
-			$result = $supplier->test_connection( $prepared );
+			if ( ! $resuming ) {
+				$result = $supplier->test_connection( $prepared );
 
-			if ( is_wp_error( $result ) ) {
-				$this->fail_progress( $token );
-				$this->log_event( $log_row, 'connection.error', $result->get_error_message(), 'error' );
-				wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+				if ( is_wp_error( $result ) ) {
+					$this->fail_progress( $token );
+					$this->log_event( $log_row, 'connection.error', $result->get_error_message(), 'error' );
+					wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+				}
 			}
 		}
 
@@ -157,13 +165,17 @@ class Wizard_Controller {
 		$download = false;
 
 		if ( ! $is_connection || $creds_changed ) {
-			if ( '' !== $token ) {
+			if ( '' !== $token && ! $resuming ) {
 				Catalog_Progress::set( $token, array( 'phase' => Catalog_Progress::PHASE_INDEXING ) );
 			}
 
 			$prepared_index = $this->index_with_quota( $supplier, $slug, $prepared, $existing, 'all' );
 
 			if ( is_wp_error( $prepared_index['index'] ) ) {
+				if ( $this->paused_response( $prepared_index['index'], $token ) ) {
+					return;
+				}
+
 				$this->fail_progress( $token );
 				$this->log_event( $log_row, 'catalog.error', $prepared_index['index']->get_error_message(), 'error', array( 'scope' => 'all' ) );
 				wp_send_json_error( array( 'message' => $prepared_index['index']->get_error_message() ) );
@@ -257,6 +269,7 @@ class Wizard_Controller {
 
 		if ( '' !== $token ) {
 			Catalog_Progress::set( $token, array( 'phase' => Catalog_Progress::PHASE_DONE, 'bytes' => 1, 'total' => 1 ) );
+			$this->clear_slice_run( $token );
 		}
 
 		$catalog = is_array( $index )
@@ -422,6 +435,7 @@ class Wizard_Controller {
 
 		@set_time_limit( 300 );
 		ignore_user_abort( true );
+		Http::begin_budget();
 
 		$scope    = in_array( $scope, array( 'categories', 'fields' ), true ) ? $scope : 'all';
 		$id       = (int) ( $_POST['supplier_id'] ?? 0 );
@@ -435,17 +449,21 @@ class Wizard_Controller {
 
 		$token       = Catalog_Progress::sanitize_token( (string) wp_unslash( $_POST['progress'] ?? '' ) );
 		$credentials = $this->repository->credentials( $id );
+		$resuming    = '' !== $token && false !== get_transient( 'cbc_go_' . $token );
 
 		if ( '' !== $token ) {
 			$credentials['_progress'] = $token;
-			Catalog_Progress::set(
-				$token,
-				array(
-					'phase' => Catalog_Progress::PHASE_CONNECTING,
-					'bytes' => 0,
-					'total' => 0,
-				)
-			);
+
+			if ( ! $resuming ) {
+				Catalog_Progress::set(
+					$token,
+					array(
+						'phase' => Catalog_Progress::PHASE_CONNECTING,
+						'bytes' => 0,
+						'total' => 0,
+					)
+				);
+			}
 		}
 
 		$prepared = $supplier->prepare_credentials( $credentials );
@@ -461,15 +479,21 @@ class Wizard_Controller {
 			wp_send_json_error( array( 'message' => $prepared->get_error_message() ) );
 		}
 
-		if ( '' !== $token ) {
+		if ( '' !== $token && ! $resuming ) {
 			$prepared['_progress'] = $token;
 			Catalog_Progress::set( $token, array( 'phase' => Catalog_Progress::PHASE_INDEXING ) );
+		} elseif ( '' !== $token ) {
+			$prepared['_progress'] = $token;
 		}
 
 		$prepared_index = $this->index_with_quota( $supplier, $slug, $prepared, $existing, $scope );
 		$index          = $prepared_index['index'];
 
 		if ( is_wp_error( $index ) ) {
+			if ( $this->paused_response( $index, $token ) ) {
+				return;
+			}
+
 			$this->fail_progress( $token );
 
 			if ( 'all' === $scope ) {
@@ -523,6 +547,7 @@ class Wizard_Controller {
 
 		if ( '' !== $token ) {
 			Catalog_Progress::set( $token, array( 'phase' => Catalog_Progress::PHASE_DONE, 'bytes' => 1, 'total' => 1 ) );
+			$this->clear_slice_run( $token );
 		}
 
 		if ( 'all' === $scope ) {
@@ -577,7 +602,59 @@ class Wizard_Controller {
 	private function fail_progress( string $token ): void {
 		if ( '' !== $token ) {
 			Catalog_Progress::clear( $token );
+			$this->clear_slice_run( $token );
 		}
+	}
+
+	private function clear_slice_run( string $token ): void {
+		if ( '' === $token ) {
+			return;
+		}
+
+		delete_transient( 'cbc_go_' . $token );
+		delete_transient( 'cbc_idxphase_' . $token );
+		delete_transient( 'cbc_dl_' . $token );
+	}
+
+	/**
+	 * The catalog is still downloading or indexing. Ask the browser for another slice.
+	 */
+	private function paused_response( \WP_Error $error, string $token ): bool {
+		if ( ! Http::is_paused( $error ) ) {
+			return false;
+		}
+
+		if ( '' !== $token ) {
+			set_transient( 'cbc_go_' . $token, '1', 2 * HOUR_IN_SECONDS );
+
+			$data  = $error->get_error_data();
+			$phase = is_array( $data ) ? (string) ( $data['phase'] ?? '' ) : '';
+
+			if ( 'indexing' === $phase ) {
+				set_transient( 'cbc_idxphase_' . $token, 'index', 2 * HOUR_IN_SECONDS );
+				Catalog_Progress::set(
+					$token,
+					array(
+						'phase'   => Catalog_Progress::PHASE_INDEXING,
+						'message' => __( 'Indeksiram katalog…', 'connect-by-code' ),
+					)
+				);
+			} else {
+				Catalog_Progress::set(
+					$token,
+					array(
+						'phase'   => Catalog_Progress::PHASE_DOWNLOADING,
+						'message' => __( 'Preuzimam katalog…', 'connect-by-code' ),
+						'bytes'   => is_array( $data ) ? (int) ( $data['bytes'] ?? 0 ) : 0,
+						'total'   => is_array( $data ) ? (int) ( $data['total'] ?? 0 ) : 0,
+					)
+				);
+			}
+		}
+
+		wp_send_json_success( array( 'continue' => true ) );
+
+		return true;
 	}
 
 	/**
@@ -2121,6 +2198,31 @@ class Wizard_Controller {
 		$row   = $this->quota_row( $existing, $slug );
 		$token = Catalog_Progress::sanitize_token( (string) ( $credentials['_progress'] ?? '' ) );
 
+		if ( '' !== $token && get_transient( 'cbc_go_' . $token ) ) {
+			$indexing = 'index' === (string) get_transient( 'cbc_idxphase_' . $token );
+
+			if ( ! $indexing ) {
+				set_transient( 'cbc_dl_' . $token, '1', 2 * HOUR_IN_SECONDS );
+			}
+
+			Catalog_Progress::set(
+				$token,
+				array(
+					'phase'   => $indexing ? Catalog_Progress::PHASE_INDEXING : Catalog_Progress::PHASE_DOWNLOADING,
+					'message' => $indexing
+						? __( 'Indeksiram katalog…', 'connect-by-code' )
+						: __( 'Preuzimam katalog…', 'connect-by-code' ),
+				)
+			);
+
+			$index = $supplier->index_catalog( $credentials, ! $indexing, $scope );
+
+			return array(
+				'index'      => $index,
+				'downloaded' => ! is_wp_error( $index ) && ( ! $indexing || get_transient( 'cbc_dl_' . $token ) ),
+			);
+		}
+
 		if ( '' !== $token ) {
 			Catalog_Progress::set(
 				$token,
@@ -2196,6 +2298,11 @@ class Wizard_Controller {
 		}
 
 		Quotas::mark_attempt( Quotas::endpoint_key( $slug, 'catalog' ) );
+
+		if ( '' !== $token ) {
+			set_transient( 'cbc_dl_' . $token, '1', 2 * HOUR_IN_SECONDS );
+		}
+
 		$index = $supplier->index_catalog( $credentials, true, $scope );
 		Quotas::release_guard( $slug, 'catalog' );
 
