@@ -3668,7 +3668,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 16px;
-  margin-bottom: 20px;
+  margin-bottom: 22px;
 }
 .cdc-new-suppliers .cdc-new-suppliers__item {
   display: flex;
@@ -6956,4 +6956,4 @@ body.post-type-product .wp-list-table .column-cbc_supplier {
 
 body.post-type-product .tablenav .actions {
   margin-bottom: 10px;
-}
+}/*# sourceMappingURL=admin.css.map */
