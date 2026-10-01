@@ -17,6 +17,11 @@ class Updater {
 
 	private const ENDPOINT = 'https://connect.code.hr/wp-json/cbc/v1/plugin';
 
+	/** @var array{version: string, download: string, requires: string, requires_php: string, tested: string, homepage: string}|null */
+	private static ?array $fetched = null;
+
+	private static bool $did_fetch = false;
+
 	public static function register(): void {
 		add_filter( 'pre_set_site_transient_update_plugins', array( self::class, 'inject' ) );
 		add_filter( 'plugins_api', array( self::class, 'info' ), 20, 3 );
@@ -31,7 +36,7 @@ class Updater {
 			return $transient;
 		}
 
-		$remote = self::remote();
+		$remote = self::remote( true );
 		$plugin = plugin_basename( CBC_FILE );
 
 		if ( null === $remote || version_compare( CBC_VERSION, $remote['version'], '>=' ) ) {
@@ -92,18 +97,24 @@ class Updater {
 	/**
 	 * @return array{version: string, download: string, requires: string, requires_php: string, tested: string, homepage: string}|null
 	 */
-	private static function remote(): ?array {
-		$cached = get_site_transient( self::TRANSIENT );
+	private static function remote( bool $refresh = false ): ?array {
+		if ( self::$did_fetch ) {
+			return self::$fetched;
+		}
 
-		if ( is_array( $cached ) ) {
-			$cached_version = (string) ( $cached['version'] ?? '' );
+		if ( ! $refresh ) {
+			$cached = get_site_transient( self::TRANSIENT );
 
-			if ( '' === $cached_version ) {
-				return null;
-			}
+			if ( is_array( $cached ) ) {
+				$cached_version = (string) ( $cached['version'] ?? '' );
 
-			if ( self::package_allowed( (string) ( $cached['download'] ?? '' ) ) ) {
-				return $cached;
+				if ( '' === $cached_version ) {
+					return null;
+				}
+
+				if ( self::package_allowed( (string) ( $cached['download'] ?? '' ) ) ) {
+					return $cached;
+				}
 			}
 		}
 
@@ -123,6 +134,8 @@ class Updater {
 
 		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
 			set_site_transient( self::TRANSIENT, $empty, HOUR_IN_SECONDS );
+			self::$did_fetch = true;
+			self::$fetched   = null;
 
 			return null;
 		}
@@ -141,11 +154,15 @@ class Updater {
 
 		if ( '' === $data['version'] || ! self::package_allowed( $data['download'] ) ) {
 			set_site_transient( self::TRANSIENT, $empty, HOUR_IN_SECONDS );
+			self::$did_fetch = true;
+			self::$fetched   = null;
 
 			return null;
 		}
 
 		set_site_transient( self::TRANSIENT, $data, 12 * HOUR_IN_SECONDS );
+		self::$did_fetch = true;
+		self::$fetched   = $data;
 
 		return $data;
 	}
