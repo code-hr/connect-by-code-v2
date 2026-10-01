@@ -147,11 +147,13 @@ class Http {
 			$path = $path . '.part';
 		}
 
-		$body = (string) ( $args['body'] ?? '' );
 		$abort_needles = array_values( array_filter( array_map( 'strval', (array) ( $args['abort_when'] ?? array() ) ) ) );
 		$fail_needles  = array_values( array_filter( array_map( 'strval', (array) ( $args['fail_when'] ?? array() ) ) ) );
 		$progress      = $args['progress'] ?? null;
-		$slice         = self::budgeting() && '' === $body && array() === $abort_needles;
+		// A paused GET would continue with a new HTTP request. ALSO and MSAN allow
+		// about one catalog call an hour, so the time budget never slices a download.
+		// Indexing the file already on disk is what gets cut into 12s steps.
+		$slice = false;
 		$norange_file  = $path . '.norange';
 		$stall_file    = $path . '.stall';
 		$start_bytes   = 0;
