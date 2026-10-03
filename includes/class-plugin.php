@@ -17,6 +17,7 @@ use ConnectByCode\Import\Sync;
 use ConnectByCode\Import\Withdrawal;
 use ConnectByCode\Pricing\Repricer;
 use ConnectByCode\Settings\Settings;
+use ConnectByCode\Update\Updater;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -25,6 +26,7 @@ class Plugin {
 	public static function boot(): void {
 		Schema::install();
 		Settings::register();
+		Updater::register();
 		Import::boot();
 		Sync::boot();
 		Offers::boot();

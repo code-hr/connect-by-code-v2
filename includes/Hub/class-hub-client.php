@@ -2,8 +2,9 @@
 /**
  * HTTP calls from the shop to the Connect by CODE server.
  *
- * The address comes from CBC_HUB_URL in wp-config.php. Once the license is
- * connected, every call carries the shop token.
+ * Shops talk to hub.code.hr; CBC_HUB_URL in wp-config.php points a development
+ * shop at another server. Once the license is connected, every call carries
+ * the shop token.
  *
  * @package ConnectByCode
  */
@@ -16,10 +17,12 @@ defined( 'ABSPATH' ) || exit;
 
 class Hub_Client {
 
+	public const URL = 'https://hub.code.hr';
+
 	private const HEALTH_CACHE = 'cbc_hub_health';
 
 	public static function base_url(): string {
-		return defined( 'CBC_HUB_URL' ) ? untrailingslashit( (string) CBC_HUB_URL ) : '';
+		return untrailingslashit( defined( 'CBC_HUB_URL' ) ? (string) CBC_HUB_URL : self::URL );
 	}
 
 	/**
