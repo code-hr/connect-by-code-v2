@@ -11,6 +11,8 @@
  * @var string $cbc_head_brand_alt   Alt tekst za brand logo (opcionalno)
  */
 
+use ConnectByCode\Suppliers\Slots;
+
 defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title      = isset( $cbc_head_title )      ? (string) $cbc_head_title      : '';
@@ -45,11 +47,19 @@ $cbc_head_brand_alt  = isset( $cbc_head_brand_alt )  ? (string) $cbc_head_brand_
         <?php if ( '' !== $cbc_head_extra ) : ?>
         <?php echo $cbc_head_extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
         <?php endif; ?>
-        <?php if ( '' !== $cbc_head_new_url && \ConnectByCode\License\License_Service::is_active() ) : ?>
+        <?php if ( '' !== $cbc_head_new_url && Slots::free() ) : ?>
         <a class="cdc-btn cdc-btn--primary" href="<?php echo esc_url( $cbc_head_new_url ); ?>">
             <span class="dashicons dashicons-plus-alt2"></span>
             Novi dobavljač
         </a>
+        <?php elseif ( '' !== $cbc_head_new_url ) : ?>
+        <span class="cdc-head__full" tabindex="0" data-tooltip="<?php echo esc_attr__( 'Plan je popunjen. Za novog dobavljača pauziraj ili obriši jednog od postojećih, ili prijeđi na veći plan.', 'connect-by-code' ); ?>">
+            <span class="cdc-btn cdc-btn--primary is-disabled" aria-disabled="true">
+                <span class="dashicons dashicons-plus-alt2"></span>
+                Novi dobavljač
+            </span>
+        </span>
         <?php endif; ?>
     </div>
 </header>
+<?php include CBC_PATH . 'templates/partial-slots.php'; ?>

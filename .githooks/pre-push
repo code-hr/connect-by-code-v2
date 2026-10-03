@@ -2,4 +2,12 @@
 set -eu
 
 root=$(git rev-parse --show-toplevel)
+branch=$(git -C "$root" symbolic-ref --quiet --short HEAD || true)
+
+# The zip is the live update channel on connect.code.hr.
+if [ "$branch" != "main" ]; then
+	echo "Zip: preskočen na grani ${branch:-detached}."
+	exit 0
+fi
+
 "$root/bin/package-zip.sh"

@@ -1,0 +1,296 @@
+<?php
+/**
+ * Shop-wide rules: who may open the plugin, what imports do with products, prices, whose offer goes on
+ * a product several suppliers carry, the schedule a new supplier starts with, who gets notices, and
+ * whether deleting the plugin takes its data along.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Settings;
+
+use ConnectByCode\Import\Offers;
+use ConnectByCode\Pricing\Calculator;
+
+defined( 'ABSPATH' ) || exit;
+
+class Settings {
+
+	/** Granted on the fly to administrators and the chosen role, so no role is ever rewritten. */
+	public const CAPABILITY = 'cbc_manage';
+
+	public const LEAVE  = 'leave';
+	public const DRAFT  = 'draft';
+	public const TRASH  = 'trash';
+	public const DELETE = 'delete';
+	public const OUT    = 'outofstock';
+
+	/** Seconds between full catalog refreshes on the server. */
+	public const CATALOG_EVERY = array( 43200, 86400, 604800 );
+
+	/** Seconds between price and stock refreshes on the server. */
+	public const OFFERS_EVERY = array( 3600, 7200, 21600 );
+
+	public const OPTION = 'cbc_settings';
+
+	private const DEFAULTS = array(
+		'role'           => 'administrator',
+		'create_new'     => true,
+		'product_status' => 'publish',
+		'skip_no_stock'  => false,
+		'skip_no_image'  => false,
+		'out_of_stock'   => self::LEAVE,
+		'missing'        => self::LEAVE,
+		'excluded'       => self::LEAVE,
+		'paused'         => self::OUT,
+		'margin'         => 0.0,
+		'min_profit'     => 0.0,
+		'vat'            => 0.0,
+		'rounding'       => Calculator::NONE,
+		'ean_rule'       => Offers::CHEAPEST,
+		'catalog_every'  => 86400,
+		'offers_every'   => 7200,
+		'notify'         => true,
+		'notify_email'   => '',
+		'erase'          => false,
+	);
+
+	/** Addresses kept for notices. */
+	private const MAX_RECIPIENTS = 10;
+
+	private const PRICING = array( 'margin', 'min_profit', 'vat', 'rounding' );
+
+	/** @var array<string, mixed>|null */
+	private static ?array $cache = null;
+
+	public static function register(): void {
+		add_filter( 'user_has_cap', array( self::class, 'grant' ), 10, 4 );
+	}
+
+	/**
+	 * @param array<string, bool> $allcaps
+	 * @param array<int, string>  $caps
+	 * @param array<int, mixed>   $args
+	 * @param \WP_User            $user
+	 * @return array<string, bool>
+	 */
+	public static function grant( $allcaps, $caps, $args, $user ): array {
+		$allcaps = (array) $allcaps;
+
+		if ( ! in_array( self::CAPABILITY, (array) $caps, true ) || ! $user instanceof \WP_User ) {
+			return $allcaps;
+		}
+
+		if ( ! empty( $allcaps['manage_options'] ) || in_array( self::get()['role'], (array) $user->roles, true ) ) {
+			$allcaps[ self::CAPABILITY ] = true;
+		}
+
+		return $allcaps;
+	}
+
+	/**
+	 * @return array{role: string, create_new: bool, product_status: string, skip_no_stock: bool, skip_no_image: bool, out_of_stock: string, missing: string, excluded: string, paused: string, margin: float, min_profit: float, vat: float, rounding: string, ean_rule: string, catalog_every: int, offers_every: int, notify: bool, notify_email: string, erase: bool}
+	 */
+	public static function get(): array {
+		if ( null === self::$cache ) {
+			$stored      = get_option( self::OPTION, array() );
+			self::$cache = self::clean( is_array( $stored ) ? $stored : array() );
+		}
+
+		return self::$cache;
+	}
+
+	/**
+	 * Keeps the keys that were not sent as they are.
+	 *
+	 * @param array<string, mixed> $changes
+	 * @return bool Whether the price rules changed, the rule for the winning offer too.
+	 */
+	public static function save( array $changes ): bool {
+		$before = self::get();
+		$after  = self::clean( array_merge( $before, $changes ) );
+
+		update_option( self::OPTION, $after );
+		self::$cache = $after;
+
+		return self::pricing_of( $before ) !== self::pricing_of( $after ) || $before['ean_rule'] !== $after['ean_rule'];
+	}
+
+	/**
+	 * @return array{margin: float, min_profit: float, vat: float, rounding: string}
+	 */
+	public static function pricing(): array {
+		return self::pricing_of( self::get() );
+	}
+
+	/**
+	 * Where notices go: the saved addresses, or the site's admin e-mail.
+	 *
+	 * @return list<string>
+	 */
+	public static function recipients(): array {
+		$saved = self::get()['notify_email'];
+
+		if ( '' !== $saved ) {
+			return explode( ', ', $saved );
+		}
+
+		$admin = (string) get_option( 'admin_email' );
+
+		return is_email( $admin ) ? array( $admin ) : array();
+	}
+
+	/**
+	 * @return array<string, string>
+	 */
+	public static function statuses(): array {
+		return array(
+			'publish' => __( 'Objavljeno', 'connect-by-code' ),
+			'draft'   => __( 'Skica', 'connect-by-code' ),
+		);
+	}
+
+	/**
+	 * For products out of stock and products the supplier dropped.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function hide_actions(): array {
+		return array(
+			self::LEAVE => __( 'Ostavi kako je', 'connect-by-code' ),
+			self::DRAFT => __( 'Postavi kao skicu', 'connect-by-code' ),
+			self::TRASH => __( 'Premjesti u smeće', 'connect-by-code' ),
+		);
+	}
+
+	/**
+	 * For products whose category or brand left the shop's choice.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function excluded_actions(): array {
+		return array(
+			self::LEAVE  => __( 'Zadrži, bez ažuriranja', 'connect-by-code' ),
+			self::DRAFT  => __( 'Prebaci u skicu', 'connect-by-code' ),
+			self::DELETE => __( 'Trajno obriši', 'connect-by-code' ),
+		);
+	}
+
+	/**
+	 * For products of a supplier that is paused. They come back with the full import once it works again.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function paused_actions(): array {
+		return array(
+			self::LEAVE => __( 'Ostavi kako je', 'connect-by-code' ),
+			self::OUT   => __( 'Označi da nije na stanju', 'connect-by-code' ),
+			self::DRAFT => __( 'Postavi kao skicu', 'connect-by-code' ),
+			self::TRASH => __( 'Premjesti u smeće', 'connect-by-code' ),
+		);
+	}
+
+	/**
+	 * @return array<int, string>
+	 */
+	public static function catalog_intervals(): array {
+		return array_combine(
+			self::CATALOG_EVERY,
+			array( __( '2× dnevno', 'connect-by-code' ), __( '1× dnevno', 'connect-by-code' ), __( 'Tjedno', 'connect-by-code' ) )
+		);
+	}
+
+	/**
+	 * @return array<int, string>
+	 */
+	public static function offer_intervals(): array {
+		return array_combine(
+			self::OFFERS_EVERY,
+			array( __( 'Svaki sat', 'connect-by-code' ), __( 'Svaka 2 sata', 'connect-by-code' ), __( '4× dnevno', 'connect-by-code' ) )
+		);
+	}
+
+	/**
+	 * @return array<string, string> Role => name.
+	 */
+	public static function roles(): array {
+		$roles = array();
+
+		foreach ( wp_roles()->get_names() as $slug => $name ) {
+			$roles[ (string) $slug ] = translate_user_role( (string) $name );
+		}
+
+		return $roles;
+	}
+
+	/**
+	 * @param array<string, mixed> $raw
+	 * @return array<string, mixed>
+	 */
+	private static function clean( array $raw ): array {
+		$out = self::DEFAULTS;
+
+		foreach ( array( 'create_new', 'skip_no_stock', 'skip_no_image', 'notify', 'erase' ) as $key ) {
+			if ( isset( $raw[ $key ] ) ) {
+				$out[ $key ] = (bool) $raw[ $key ];
+			}
+		}
+
+		foreach ( array( 'margin', 'min_profit', 'vat' ) as $key ) {
+			if ( isset( $raw[ $key ] ) && is_scalar( $raw[ $key ] ) ) {
+				$out[ $key ] = round( min( 10000.0, max( 0.0, (float) str_replace( ',', '.', (string) $raw[ $key ] ) ) ), 4 );
+			}
+		}
+
+		$out['role']           = self::pick( $raw['role'] ?? null, array_keys( self::roles() ), $out['role'] );
+		$out['product_status'] = self::pick( $raw['product_status'] ?? null, array_keys( self::statuses() ), $out['product_status'] );
+		$out['out_of_stock']   = self::pick( $raw['out_of_stock'] ?? null, array_keys( self::hide_actions() ), $out['out_of_stock'] );
+		$out['missing']        = self::pick( $raw['missing'] ?? null, array_keys( self::hide_actions() ), $out['missing'] );
+		$out['excluded']       = self::pick( $raw['excluded'] ?? null, array_keys( self::excluded_actions() ), $out['excluded'] );
+		$out['paused']         = self::pick( $raw['paused'] ?? null, array_keys( self::paused_actions() ), $out['paused'] );
+		$out['rounding']       = self::pick( $raw['rounding'] ?? null, array_keys( Calculator::roundings() ), $out['rounding'] );
+		$out['ean_rule']       = self::pick( $raw['ean_rule'] ?? null, array_keys( Offers::rules() ), $out['ean_rule'] );
+		$out['catalog_every']  = (int) self::pick( (int) ( $raw['catalog_every'] ?? 0 ), self::CATALOG_EVERY, $out['catalog_every'] );
+		$out['offers_every']   = (int) self::pick( (int) ( $raw['offers_every'] ?? 0 ), self::OFFERS_EVERY, $out['offers_every'] );
+		$out['notify_email']   = self::emails( $raw['notify_email'] ?? '' );
+
+		return $out;
+	}
+
+	/**
+	 * Valid addresses from a list separated by commas, semicolons or spaces.
+	 *
+	 * @param mixed $raw
+	 */
+	private static function emails( $raw ): string {
+		$emails = array();
+
+		foreach ( preg_split( '/[\s,;]+/', is_string( $raw ) ? $raw : '', -1, PREG_SPLIT_NO_EMPTY ) ?: array() as $part ) {
+			$email = sanitize_email( $part );
+
+			if ( is_email( $email ) ) {
+				$emails[ strtolower( $email ) ] = $email;
+			}
+		}
+
+		return implode( ', ', array_slice( array_values( $emails ), 0, self::MAX_RECIPIENTS ) );
+	}
+
+	/**
+	 * @param mixed      $value
+	 * @param list<mixed> $choices
+	 * @param mixed      $fallback
+	 * @return mixed
+	 */
+	private static function pick( $value, array $choices, $fallback ) {
+		return in_array( $value, $choices, true ) ? $value : $fallback;
+	}
+
+	/**
+	 * @param array<string, mixed> $settings
+	 * @return array{margin: float, min_profit: float, vat: float, rounding: string}
+	 */
+	private static function pricing_of( array $settings ): array {
+		return array_intersect_key( $settings, array_flip( self::PRICING ) );
+	}
+}

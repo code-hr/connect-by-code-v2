@@ -1,21 +1,26 @@
 <?php
 /**
- * Wizard — Korak 1: Odabir dobavljača
+ * Wizard — Korak 1: Odabir dobavljača.
+ *
+ * A supplier that is already in the shop opens on its own page instead.
+ *
+ * @var list<array<string, mixed>> $cbc_suppliers
  *
  * @package ConnectByCode
  */
 
+use ConnectByCode\Admin\Supplier_Page;
+use ConnectByCode\Suppliers\Sources;
+
 defined( 'ABSPATH' ) || exit;
 
-$cbc_taken_slugs = isset( $cbc_taken_slugs ) && is_array( $cbc_taken_slugs ) ? $cbc_taken_slugs : array();
+$cbc_added = Sources::all();
 ?>
-
-
 <div class="cdc-wizard-panel step-1 is-active" data-step="1">
 
     <div class="cdc-notice cdc-notice--warning" id="cbc-supplier-notice" role="alert" style="display:none;">
         <span class="cdc-notice__icon dashicons dashicons-warning"></span>
-        <p>Molimo odaberite jednog dobavljača ili prilagođeno povezivanje prije nastavka.</p>
+        <p>Odaberi dobavljača prije nastavka.</p>
         <button type="button" class="cdc-notice__close" aria-label="Zatvori">
             <span class="dashicons dashicons-no-alt"></span>
         </button>
@@ -23,20 +28,16 @@ $cbc_taken_slugs = isset( $cbc_taken_slugs ) && is_array( $cbc_taken_slugs ) ? $
 
     <div class="cdc-wizard-panel__head">
         <div>
-            <h2>Odaberite dobavljača</h2>
-            <p>Odaberite jednog od podržanih dobavljača ili koristite prilagođeno povezivanje.</p>
+            <h2>Odaberi dobavljača</h2>
+            <p>Odaberi jednog od podržanih dobavljača.</p>
         </div>
         <div class="cdc-search">
-            <input type="text" placeholder="Pretraži dobavljače...">
-            <button class="cdc-button">
+            <input type="search" placeholder="Pretraži dobavljače..." aria-label="Pretraži dobavljače" data-supplier-search>
+            <button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <g id="SVGRepo_bgCarrier" stroke-width="0"></g>
-                    <g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g>
-                    <g id="SVGRepo_iconCarrier">
-                        <path
-                            d="M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z"
-                            stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
-                    </g>
+                    <path
+                        d="M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z"
+                        stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
                 </svg>
             </button>
         </div>
@@ -46,72 +47,40 @@ $cbc_taken_slugs = isset( $cbc_taken_slugs ) && is_array( $cbc_taken_slugs ) ? $
         <h3 class="cdc-wizard-section-title">Podržani dobavljači</h3>
 
         <div class="cdc-supplier-grid">
-
-            <label class="cdc-supplier-card<?php echo ! empty( $cbc_taken_slugs['also'] ) ? ' is-disabled' : ''; ?>">
-                <input type="radio" name="cbc_supplier" value="also"<?php disabled( ! empty( $cbc_taken_slugs['also'] ) ); ?>>
+            <?php
+            foreach ( $cbc_suppliers as $cbc_supplier ) :
+                $cbc_is_added = isset( $cbc_added[ $cbc_supplier['id'] ] );
+                $cbc_card     = $cbc_is_added ? ' is-added' : ( $cbc_supplier['ready'] ? '' : ' is-disabled' );
+                ?>
+            <label class="cdc-supplier-card<?php echo esc_attr( $cbc_card ); ?>"
+                data-supplier-card="<?php echo esc_attr( strtolower( $cbc_supplier['label'] ) ); ?>">
+                <input type="radio" name="cbc_supplier" value="<?php echo esc_attr( $cbc_supplier['id'] ); ?>"<?php disabled( $cbc_is_added || ! $cbc_supplier['ready'] ); ?>>
                 <div class="cdc-supplier-card__inner">
                     <div class="cdc-supplier-card__logo">
-                        <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/also.svg' ); ?>" alt="ALSO">
+                        <?php if ( '' !== $cbc_supplier['logo'] ) : ?>
+                        <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/' . $cbc_supplier['logo'] ); ?>" alt="<?php echo esc_attr( $cbc_supplier['label'] ); ?>">
+                        <?php endif; ?>
                     </div>
-                    <strong class="cdc-supplier-card__name">ALSO</strong>
-                    <span class="cdc-supplier-card__type"><?php echo ! empty( $cbc_taken_slugs['also'] ) ? 'Već dodan' : 'Službeni predložak'; ?></span>
+                    <strong class="cdc-supplier-card__name"><?php echo esc_html( $cbc_supplier['label'] ); ?></strong>
+                    <span class="cdc-supplier-card__type">
+                        <?php if ( $cbc_is_added ) : ?>
+                        Već je u trgovini · <a href="<?php echo esc_url( Supplier_Page::url( $cbc_supplier['id'] ) ); ?>">Otvori</a>
+                        <?php elseif ( $cbc_supplier['ready'] ) : ?>
+                        Službeni predložak
+                        <?php else : ?>
+                        <span class="cdc-soon-badge">Uskoro</span>
+                        <?php endif; ?>
+                    </span>
+                    <?php if ( $cbc_supplier['features'] ) : ?>
                     <ul class="cdc-supplier-card__features">
-                        <li><span class="dashicons dashicons-upload"></span> XML / JSON feed</li>
-                        <li><span class="dashicons dashicons-tag"></span> Automatsko mapiranje</li>
-                        <li><span class="dashicons dashicons-update"></span> Redovita ažuriranja</li>
+                        <?php foreach ( $cbc_supplier['features'] as $cbc_feature ) : ?>
+                        <li><span class="dashicons <?php echo esc_attr( $cbc_feature['icon'] ); ?>"></span> <?php echo esc_html( $cbc_feature['text'] ); ?></li>
+                        <?php endforeach; ?>
                     </ul>
+                    <?php endif; ?>
                 </div>
             </label>
-
-            <label class="cdc-supplier-card<?php echo ! empty( $cbc_taken_slugs['msan'] ) ? ' is-disabled' : ''; ?>">
-                <input type="radio" name="cbc_supplier" value="msan"<?php disabled( ! empty( $cbc_taken_slugs['msan'] ) ); ?>>
-                <div class="cdc-supplier-card__inner">
-                    <div class="cdc-supplier-card__logo">
-                        <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/msan.webp' ); ?>" alt="MSAN">
-                    </div>
-                    <strong class="cdc-supplier-card__name">MSAN</strong>
-                    <span class="cdc-supplier-card__type"><?php echo ! empty( $cbc_taken_slugs['msan'] ) ? 'Već dodan' : 'Službeni predložak'; ?></span>
-                    <ul class="cdc-supplier-card__features">
-                        <li><span class="dashicons dashicons-lock"></span> PEM certifikat</li>
-                        <li><span class="dashicons dashicons-tag"></span> Automatsko mapiranje</li>
-                        <li><span class="dashicons dashicons-update"></span> Redovita ažuriranja</li>
-                    </ul>
-                </div>
-            </label>
-
-            <label class="cdc-supplier-card<?php echo ! empty( $cbc_taken_slugs['asbis'] ) ? ' is-disabled' : ''; ?>">
-                <input type="radio" name="cbc_supplier" value="asbis"<?php disabled( ! empty( $cbc_taken_slugs['asbis'] ) ); ?>>
-                <div class="cdc-supplier-card__inner">
-                    <div class="cdc-supplier-card__logo">
-                        <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/asbis.svg' ); ?>" alt="ASBIS">
-                    </div>
-                    <strong class="cdc-supplier-card__name">ASBIS</strong>
-                    <span class="cdc-supplier-card__type"><?php echo ! empty( $cbc_taken_slugs['asbis'] ) ? 'Već dodan' : 'Službeni predložak'; ?></span>
-                    <ul class="cdc-supplier-card__features">
-                        <li><span class="dashicons dashicons-upload"></span> XML / JSON feed</li>
-                        <li><span class="dashicons dashicons-tag"></span> Automatsko mapiranje</li>
-                        <li><span class="dashicons dashicons-update"></span> Redovita ažuriranja</li>
-                    </ul>
-                </div>
-            </label>
-
-            <label class="cdc-supplier-card<?php echo ! empty( $cbc_taken_slugs['microline'] ) ? ' is-disabled' : ''; ?>">
-                <input type="radio" name="cbc_supplier" value="microline"<?php disabled( ! empty( $cbc_taken_slugs['microline'] ) ); ?>>
-                <div class="cdc-supplier-card__inner">
-                    <div class="cdc-supplier-card__logo">
-                        <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/microline.svg' ); ?>"
-                            alt="Microline">
-                    </div>
-                    <strong class="cdc-supplier-card__name">Microline</strong>
-                    <span class="cdc-supplier-card__type"><?php echo ! empty( $cbc_taken_slugs['microline'] ) ? 'Već dodan' : 'Službeni predložak'; ?></span>
-                    <ul class="cdc-supplier-card__features">
-                        <li><span class="dashicons dashicons-admin-network"></span> SOAP / WSDL</li>
-                        <li><span class="dashicons dashicons-tag"></span> Automatsko mapiranje</li>
-                        <li><span class="dashicons dashicons-update"></span> Redovita ažuriranja</li>
-                    </ul>
-                </div>
-            </label>
-
+            <?php endforeach; ?>
         </div>
     </div>
 

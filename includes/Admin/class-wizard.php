@@ -1,0 +1,581 @@
+<?php
+/**
+ * New supplier wizard: AJAX actions for connecting a supplier and following the check.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Admin;
+
+use ConnectByCode\Import\Import;
+use ConnectByCode\License\License;
+use ConnectByCode\Logs\Log;
+use ConnectByCode\Pricing\Articles;
+use ConnectByCode\Pricing\Margins;
+use ConnectByCode\Pricing\Repricer;
+use ConnectByCode\Settings\Settings;
+use ConnectByCode\Suppliers\Catalog;
+use ConnectByCode\Suppliers\Connections;
+use ConnectByCode\Suppliers\Schedule;
+use ConnectByCode\Suppliers\Sources;
+use ConnectByCode\Suppliers\Suppliers;
+use ConnectByCode\Support\Format;
+
+defined( 'ABSPATH' ) || exit;
+
+class Wizard {
+
+	public const NONCE = 'cbc_wizard';
+
+	public const PAGE = 'connect-by-code-add-supplier';
+
+	/** Certificates and keys are a few kilobytes. */
+	private const MAX_FILE = 65536;
+
+	/** Fields that every import needs. */
+	private const REQUIRED_FIELDS = array( 'name', 'price' );
+
+	public function register(): void {
+		add_action( 'wp_ajax_cbc_connect_supplier', array( $this, 'connect' ) );
+		add_action( 'wp_ajax_cbc_connection_status', array( $this, 'status' ) );
+		add_action( 'wp_ajax_cbc_catalog', array( $this, 'catalog' ) );
+		add_action( 'wp_ajax_cbc_catalog_brands', array( $this, 'brands' ) );
+		add_action( 'wp_ajax_cbc_article_search', array( $this, 'articles' ) );
+		add_action( 'wp_ajax_cbc_save_supplier', array( $this, 'save' ) );
+	}
+
+	/**
+	 * @param string $supplier Opens the wizard at the categories of a connected supplier.
+	 */
+	public static function url( string $supplier = '' ): string {
+		$url = admin_url( 'admin.php?page=' . self::PAGE );
+
+		return '' === $supplier ? $url : add_query_arg( 'supplier', $supplier, $url );
+	}
+
+	/**
+	 * Texts and settings for assets/js/wizard.js.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function script_data(): array {
+		return array(
+			'ajaxUrl'       => admin_url( 'admin-ajax.php' ),
+			'nonce'         => wp_create_nonce( self::NONCE ),
+			'resume'        => self::resume(),
+			'wooCategories' => self::woo_categories(),
+			'wooTargets'    => self::woo_targets(),
+			'required'      => self::REQUIRED_FIELDS,
+			'margin'        => Settings::pricing()['margin'],
+			'brandMargin'   => License::allows_brand_margin(),
+			'articleMargin' => License::allows_article_margin(),
+			'articleTerm'   => Articles::MIN_TERM,
+			'texts'         => array(
+				'sending'        => __( 'Šaljem podatke na server…', 'connect-by-code' ),
+				'checking'       => __( 'Provjeravam vezu s dobavljačem…', 'connect-by-code' ),
+				'required'       => __( 'Ispuni označena polja.', 'connect-by-code' ),
+				'network'        => __( 'Veza sa serverom je prekinuta. Pokušaj ponovo.', 'connect-by-code' ),
+				'timeout'        => __( 'Provjera traje dulje nego obično. Pokušaj ponovo za nekoliko minuta.', 'connect-by-code' ),
+				'catalogQueued'  => __( 'Server priprema preuzimanje kataloga…', 'connect-by-code' ),
+				'retry'          => __( 'Pokušaj ponovo', 'connect-by-code' ),
+				'redownload'     => __( 'Preuzmi ponovo', 'connect-by-code' ),
+				'catalogSlow'    => __( 'Preuzimanje traje dulje nego obično. Možeš zatvoriti stranicu i vratiti se kasnije, server nastavlja sam.', 'connect-by-code' ),
+				'auto'           => __( 'Automatski', 'connect-by-code' ),
+				'autoHint'       => __( 'Stvara istu kategoriju u WooCommerceu', 'connect-by-code' ),
+				'available'      => __( 'dostupno', 'connect-by-code' ),
+				'noBrand'        => __( 'Bez brenda', 'connect-by-code' ),
+				'noCategories'   => __( 'Odaberi barem jednu kategoriju s artiklima.', 'connect-by-code' ),
+				'noMatches'      => __( 'Nijedna kategorija ne odgovara pretrazi.', 'connect-by-code' ),
+				'noBrandMatches' => __( 'Nijedan brend ne odgovara pretrazi.', 'connect-by-code' ),
+				'loadingBrands'  => __( 'Učitavam brendove iz odabranih kategorija…', 'connect-by-code' ),
+				'skip'           => __( '— Ne preuzimaj —', 'connect-by-code' ),
+				'productFields'  => __( 'Polja proizvoda', 'connect-by-code' ),
+				'attributes'     => __( 'Atributi', 'connect-by-code' ),
+				'saving'         => __( 'Spremam postavke…', 'connect-by-code' ),
+				'open'           => __( 'Otvori podkategorije', 'connect-by-code' ),
+				'close'          => __( 'Zatvori podkategorije', 'connect-by-code' ),
+				'openBrand'      => __( 'Prikaži kategorije brenda', 'connect-by-code' ),
+				'closeBrand'     => __( 'Sakrij kategorije brenda', 'connect-by-code' ),
+				'margin'         => __( 'Marža', 'connect-by-code' ),
+				'fromSupplier'   => __( 'dobavljač', 'connect-by-code' ),
+				'fromSettings'   => __( 'Postavke', 'connect-by-code' ),
+				/* translators: %s: number of products */
+				'saved'          => __( 'Promjene su spremljene i uvoz je pokrenut. Artikala u odabiru: %s.', 'connect-by-code' ),
+				'notLoaded'      => __( 'Katalog dobavljača se još učitava. Spremi kad se pojave kategorije.', 'connect-by-code' ),
+				'noArticles'     => __( 'Pretraži šifru ili naziv artikla i dodaj mu vlastitu maržu.', 'connect-by-code' ),
+				'noHits'         => __( 'Nijedan artikl ovog dobavljača u trgovini ne odgovara pretrazi.', 'connect-by-code' ),
+				'searching'      => __( 'Tražim artikle…', 'connect-by-code' ),
+				'articleAdded'   => __( 'već ima maržu', 'connect-by-code' ),
+				'articleAway'    => __( 'Artikl je trenutno izvan trgovine. Marža vrijedi čim se vrati.', 'connect-by-code' ),
+				'removeArticle'  => __( 'Makni maržu artikla', 'connect-by-code' ),
+			),
+		);
+	}
+
+	/**
+	 * Supplier from ?supplier=, when it can be connected.
+	 */
+	private static function resume(): string {
+		$id = isset( $_GET['supplier'] ) ? sanitize_key( wp_unslash( $_GET['supplier'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only preselects a step.
+
+		return '' !== $id && null !== Suppliers::ready( $id ) ? $id : '';
+	}
+
+	/**
+	 * Product categories in tree order: id, depth, name. The default category is left out.
+	 *
+	 * @return list<array{0: int, 1: int, 2: string}>
+	 */
+	private static function woo_categories(): array {
+		if ( ! taxonomy_exists( 'product_cat' ) ) {
+			return array();
+		}
+
+		$terms = get_terms(
+			array(
+				'taxonomy'   => 'product_cat',
+				'hide_empty' => false,
+				'orderby'    => 'name',
+			)
+		);
+
+		if ( ! is_array( $terms ) ) {
+			return array();
+		}
+
+		$default  = (int) get_option( 'default_product_cat', 0 );
+		$children = array();
+
+		foreach ( $terms as $term ) {
+			if ( (int) $term->term_id !== $default ) {
+				$children[ (int) $term->parent ][] = $term;
+			}
+		}
+
+		$out  = array();
+		$walk = static function ( int $parent, int $depth ) use ( &$walk, &$out, $children ): void {
+			foreach ( $children[ $parent ] ?? array() as $term ) {
+				$out[] = array( (int) $term->term_id, $depth, html_entity_decode( $term->name, ENT_QUOTES, 'UTF-8' ) );
+				$walk( (int) $term->term_id, $depth + 1 );
+			}
+		};
+
+		$walk( 0, 0 );
+
+		return $out;
+	}
+
+	/**
+	 * Where a supplier field can go: product fields, then global attributes. Value, label, group.
+	 *
+	 * @return list<array{0: string, 1: string, 2: string}>
+	 */
+	private static function woo_targets(): array {
+		$targets = array(
+			array( 'name', __( 'Naziv', 'connect-by-code' ), 'product' ),
+			array( 'regular_price', __( 'Cijena', 'connect-by-code' ), 'product' ),
+			array( 'stock', __( 'Zaliha', 'connect-by-code' ), 'product' ),
+			array( 'global_unique_id', __( 'EAN / GTIN', 'connect-by-code' ), 'product' ),
+			array( 'brand', __( 'Brend', 'connect-by-code' ), 'product' ),
+			array( 'description', __( 'Opis', 'connect-by-code' ), 'product' ),
+			array( 'short_description', __( 'Kratki opis', 'connect-by-code' ), 'product' ),
+			array( 'images', __( 'Slike', 'connect-by-code' ), 'product' ),
+			array( 'specifications', __( 'Tablica specifikacija', 'connect-by-code' ), 'product' ),
+			array( 'weight', __( 'Težina', 'connect-by-code' ), 'product' ),
+			array( 'length', __( 'Duljina', 'connect-by-code' ), 'product' ),
+			array( 'width', __( 'Širina', 'connect-by-code' ), 'product' ),
+			array( 'height', __( 'Visina', 'connect-by-code' ), 'product' ),
+			array( 'tags', __( 'Oznake', 'connect-by-code' ), 'product' ),
+		);
+
+		if ( function_exists( 'wc_get_attribute_taxonomies' ) ) {
+			foreach ( wc_get_attribute_taxonomies() as $attribute ) {
+				$slug = 'pa_' . $attribute->attribute_name;
+
+				if ( preg_match( '/^[a-z0-9_-]{1,64}$/', $slug ) ) {
+					$targets[] = array( $slug, (string) $attribute->attribute_label, 'attribute' );
+				}
+			}
+		}
+
+		return $targets;
+	}
+
+	/**
+	 * POST cbc_supplier, credentials[slug][field], file uploads.
+	 */
+	public function connect(): void {
+		$supplier = $this->supplier();
+
+		if ( Sources::removing( $supplier['id'] ) ) {
+			$this->fail( new \WP_Error( 'removing', __( 'Ovaj dobavljač se još briše iz trgovine. Pokušaj ponovo za minutu.', 'connect-by-code' ) ) );
+		}
+
+		$credentials = $this->collect( $supplier );
+
+		if ( is_wp_error( $credentials ) ) {
+			$this->fail( $credentials );
+		}
+
+		$connection = Connections::connect( $supplier['id'], $credentials );
+
+		if ( is_wp_error( $connection ) ) {
+			$this->fail( $connection );
+		}
+
+		if ( null !== Sources::get( $supplier['id'] ) ) {
+			Log::add( 'supplier.login', $supplier['id'], __( 'Server provjerava nove pristupne podatke.', 'connect-by-code' ) );
+		}
+
+		wp_send_json_success( $this->view( $supplier, $connection ) );
+	}
+
+	/**
+	 * POST cbc_supplier.
+	 */
+	public function status(): void {
+		$supplier   = $this->supplier();
+		$connection = Connections::status( $supplier['id'] );
+
+		if ( is_wp_error( $connection ) ) {
+			$this->fail( $connection );
+		}
+
+		wp_send_json_success( $this->view( $supplier, $connection ) );
+	}
+
+	/**
+	 * POST cbc_supplier, refresh=1 to download the catalog again.
+	 */
+	public function catalog(): void {
+		$supplier = $this->supplier();
+
+		if ( ! empty( $_POST['refresh'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+			$state = Catalog::refresh( $supplier['id'] );
+
+			if ( is_wp_error( $state ) ) {
+				$this->fail( $state );
+			}
+		}
+
+		$catalog = Catalog::get( $supplier['id'] );
+
+		if ( is_wp_error( $catalog ) ) {
+			$this->fail( $catalog );
+		}
+
+		$margins = Margins::get( $supplier['id'] );
+
+		wp_send_json_success(
+			$catalog + array(
+				'margins'  => $margins,
+				'articles' => License::allows_article_margin() ? Articles::find( $supplier['id'], array_map( 'strval', array_keys( $margins['articles'] ) ) ) : array(),
+			)
+		);
+	}
+
+	/**
+	 * POST cbc_supplier, query: this supplier's products in the shop, for a margin per article.
+	 */
+	public function articles(): void {
+		$supplier = $this->supplier();
+
+		if ( ! License::allows_article_margin() ) {
+			wp_send_json_error( array( 'message' => __( 'Marža po artiklu dolazi s Business planom.', 'connect-by-code' ) ) );
+		}
+
+		$query = isset( $_POST['query'] ) ? sanitize_text_field( wp_unslash( $_POST['query'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+
+		wp_send_json_success( array( 'articles' => Articles::search( $supplier['id'], $query ) ) );
+	}
+
+	/**
+	 * POST cbc_supplier, categories as a JSON list. JSON keeps large choices under max_input_vars.
+	 */
+	public function brands(): void {
+		$supplier = $this->supplier();
+		$brands   = Catalog::brands( $supplier['id'], self::category_ids( $this->json( 'categories' ) ) );
+
+		if ( is_wp_error( $brands ) ) {
+			$this->fail( $brands );
+		}
+
+		wp_send_json_success( array( 'brands' => $brands ) );
+	}
+
+	/**
+	 * POST cbc_supplier, settings as JSON: categories, woo, fields, and margins, which stay in the shop.
+	 */
+	public function save(): void {
+		$supplier = $this->supplier();
+		$raw      = $this->json( 'settings' );
+		$targets  = array_column( self::woo_targets(), 0 );
+		$woo      = array();
+		$fields   = array();
+
+		foreach ( is_array( $raw['woo'] ?? null ) ? $raw['woo'] : array() as $category => $term ) {
+			$id = Catalog::category_id( $category );
+
+			if ( '' !== $id && absint( $term ) > 0 && term_exists( absint( $term ), 'product_cat' ) ) {
+				$woo[ $id ] = absint( $term );
+			}
+		}
+
+		foreach ( is_array( $raw['fields'] ?? null ) ? $raw['fields'] : array() as $key => $target ) {
+			$target = sanitize_key( (string) $target );
+
+			$fields[ sanitize_key( (string) $key ) ] = in_array( $target, $targets, true ) ? $target : '';
+		}
+
+		$settings = array(
+			'categories' => self::category_ids( $raw['categories'] ?? array() ),
+			'woo'        => $woo,
+			'fields'     => $fields,
+		);
+
+		$saved = Catalog::save( $supplier['id'], $settings );
+
+		if ( is_wp_error( $saved ) ) {
+			$this->fail( $saved );
+		}
+
+		$added = null === Sources::get( $supplier['id'] );
+
+		if ( $added ) {
+			Schedule::save( $supplier['id'], Settings::get()['catalog_every'], Settings::get()['offers_every'] );
+		}
+
+		Sources::save(
+			$supplier['id'],
+			array(
+				'label'              => $supplier['label'],
+				'logo'               => $supplier['logo'],
+				'connection'         => $supplier['connection'],
+				'products'           => $saved['products'],
+				'categories'         => $saved['categories'],
+				'catalog_categories' => $saved['catalog_categories'],
+				'saved_at'           => time(),
+			)
+		);
+
+		$repriced = Margins::save( $supplier['id'], is_array( $raw['margins'] ?? null ) ? $raw['margins'] : array() );
+
+		Log::add(
+			$added ? 'supplier.added' : 'supplier.saved',
+			$supplier['id'],
+			sprintf(
+				/* translators: 1: chosen categories, 2: products in them */
+				__( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz je pokrenut.', 'connect-by-code' ),
+				number_format_i18n( (int) $saved['categories'] ),
+				number_format_i18n( (int) $saved['products'] )
+			)
+		);
+		Import::start( $supplier['id'] );
+
+		if ( $repriced ) {
+			Repricer::start();
+		}
+
+		wp_send_json_success(
+			array(
+				'products' => $saved['products'],
+				'redirect' => add_query_arg(
+					array(
+						'cbc_saved'    => $supplier['id'],
+						'cbc_products' => $saved['products'],
+					),
+					admin_url( 'admin.php?page=connect-by-code-suppliers' )
+				),
+			)
+		);
+	}
+
+	/**
+	 * @param mixed $raw
+	 * @return list<string>
+	 */
+	private static function category_ids( $raw ): array {
+		return array_values( array_unique( array_filter( array_map( array( Catalog::class, 'category_id' ), is_array( $raw ) ? $raw : array() ) ) ) );
+	}
+
+	/**
+	 * A POST field holding JSON.
+	 *
+	 * @return array<mixed>
+	 */
+	private function json( string $name ): array {
+		$raw  = isset( $_POST[ $name ] ) ? wp_unslash( $_POST[ $name ] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked in supplier(); decoded values are sanitized by the caller.
+		$data = is_string( $raw ) ? json_decode( $raw, true ) : null;
+
+		return is_array( $data ) ? $data : array();
+	}
+
+	/**
+	 * Checks rights and the nonce, then returns the chosen supplier.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function supplier(): array {
+		if ( ! current_user_can( Admin::CAPABILITY ) ) {
+			wp_send_json_error( array( 'message' => __( 'Nemate ovlasti za ovu radnju.', 'connect-by-code' ) ), 403 );
+		}
+
+		check_ajax_referer( self::NONCE, 'nonce' );
+
+		if ( ! License::is_active() ) {
+			wp_send_json_error( array( 'message' => __( 'Licenca nije aktivna.', 'connect-by-code' ) ) );
+		}
+
+		$id       = isset( $_POST['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_POST['cbc_supplier'] ) ) : '';
+		$supplier = Suppliers::ready( $id );
+
+		if ( null === $supplier ) {
+			wp_send_json_error( array( 'message' => __( 'Ovaj dobavljač još nije dostupan.', 'connect-by-code' ) ) );
+		}
+
+		return $supplier;
+	}
+
+	/**
+	 * Only the fields the server declared, and only those shown for the chosen option.
+	 * Files travel as base64. Passwords stay exactly as typed.
+	 *
+	 * @param array<string, mixed> $supplier
+	 * @return array<string, string>|\WP_Error
+	 */
+	private function collect( array $supplier ) {
+		$id = $supplier['id'];
+		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput -- nonce checked in supplier(); values are validated per field below.
+		$posted = isset( $_POST['credentials'][ $id ] ) && is_array( $_POST['credentials'][ $id ] ) ? wp_unslash( $_POST['credentials'][ $id ] ) : array();
+		$files  = isset( $_FILES['credentials'] ) && is_array( $_FILES['credentials'] ) ? $_FILES['credentials'] : array();
+		// phpcs:enable
+
+		$chosen = array();
+
+		foreach ( $supplier['fields'] as $field ) {
+			if ( 'choice' === $field['type'] ) {
+				$value = (string) ( $posted[ $field['name'] ] ?? '' );
+
+				$chosen[ $field['name'] ] = isset( $field['options'][ $value ] ) ? $value : '';
+			}
+		}
+
+		$credentials = $chosen;
+
+		foreach ( $supplier['fields'] as $field ) {
+			$name = $field['name'];
+
+			if ( 'choice' === $field['type'] || 'note' === $field['type'] ) {
+				continue;
+			}
+
+			if ( '' !== $field['show_when'] && ! in_array( $field['show_when'], $chosen, true ) ) {
+				continue;
+			}
+
+			if ( 'file' === $field['type'] ) {
+				$file = $this->upload( $files, $id, $field );
+
+				if ( is_wp_error( $file ) ) {
+					return $file;
+				}
+
+				$credentials[ $name ] = $file;
+				continue;
+			}
+
+			$value = is_scalar( $posted[ $name ] ?? null ) ? (string) $posted[ $name ] : '';
+
+			$credentials[ $name ] = 'password' === $field['type'] ? $value : sanitize_text_field( $value );
+		}
+
+		return $credentials;
+	}
+
+	/**
+	 * @param array<string, mixed> $files $_FILES['credentials'].
+	 * @param array<string, mixed> $field
+	 * @return string|\WP_Error Base64 contents, empty when no file was chosen.
+	 */
+	private function upload( array $files, string $id, array $field ) {
+		$name  = $field['name'];
+		$error = (int) ( $files['error'][ $id ][ $name ] ?? UPLOAD_ERR_NO_FILE );
+		$tmp   = (string) ( $files['tmp_name'][ $id ][ $name ] ?? '' );
+		$size  = (int) ( $files['size'][ $id ][ $name ] ?? 0 );
+
+		if ( UPLOAD_ERR_NO_FILE === $error ) {
+			return '';
+		}
+
+		if ( UPLOAD_ERR_OK !== $error || ! is_uploaded_file( $tmp ) ) {
+			return new \WP_Error( 'upload', __( 'Datoteka se nije učitala. Pokušaj ponovo.', 'connect-by-code' ) );
+		}
+
+		if ( $size <= 0 || $size > self::MAX_FILE ) {
+			return new \WP_Error(
+				'upload',
+				sprintf(
+					/* translators: %s: field label */
+					__( '%s nije certifikat ili ključ. Provjeri datoteku.', 'connect-by-code' ),
+					$field['label']
+				)
+			);
+		}
+
+		return base64_encode( (string) file_get_contents( $tmp ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	}
+
+	/**
+	 * @param array<string, mixed>                                                                    $supplier
+	 * @param array{supplier: string, status: string, error: string, message: string, cert_expires_at: int} $connection
+	 * @return array<string, string>
+	 */
+	private function view( array $supplier, array $connection ): array {
+		$message = $connection['message'];
+
+		if ( 'connected' === $connection['status'] ) {
+			$message = sprintf(
+				/* translators: %s: supplier name */
+				__( 'Veza s dobavljačem %s je uspostavljena.', 'connect-by-code' ),
+				$supplier['label']
+			);
+
+			if ( $connection['cert_expires_at'] > 0 ) {
+				$message .= ' ' . sprintf(
+					/* translators: %s: date */
+					__( 'Certifikat vrijedi do %s', 'connect-by-code' ),
+					Format::day( $connection['cert_expires_at'] )
+				);
+			}
+		}
+
+		return array(
+			'status'  => $connection['status'],
+			'error'   => $connection['error'],
+			'message' => $message,
+		);
+	}
+
+	/**
+	 * @return never
+	 */
+	private function fail( \WP_Error $error ): void {
+		$code    = (string) $error->get_error_code();
+		$message = $error->get_error_message();
+
+		if ( 'token' === $code ) {
+			License::refresh( true );
+
+			$message = License::message( 'dropped' );
+		} elseif ( in_array( $code, array( 'hub_offline', 'hub_url' ), true ) ) {
+			$message = License::message( $code );
+		}
+
+		wp_send_json_error(
+			array(
+				'code'    => $code,
+				'message' => $message,
+			)
+		);
+	}
+}

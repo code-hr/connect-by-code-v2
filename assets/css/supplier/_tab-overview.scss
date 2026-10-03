@@ -14,6 +14,16 @@
     }
   }
 
+  .cdc-stats__foot a {
+    color: #f84525;
+    font-weight: 600;
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
   .cdc-stats__foot.is-ok {
     color: #1fa855;
   }

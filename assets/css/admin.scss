@@ -21,11 +21,13 @@
 @use "page-supplier";
 @use "supplier/tab-connection";
 @use "supplier/tab-categories";
+@use "supplier/tab-articles";
 @use "supplier/tab-fields";
 @use "supplier/tab-pricing";
 @use "supplier/tab-sync";
 @use "supplier/tab-settings";
 @use "supplier/tab-overview";
+@use "slots";
 
 body.post-type-product .wp-list-table .column-cbc_supplier {
   width: 11%;

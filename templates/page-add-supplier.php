@@ -1,54 +1,71 @@
 <?php
 /**
- * Page: Add Supplier (Wizard)
+ * Novi dobavljač (wizard).
  *
- * Koraci 3 i 4 (kategorije, mapiranje polja) dolaze nakon uspješnog testa veze.
- *
- * @var \ConnectByCode\Suppliers\Supplier_Registry $cbc_registry
+ * @var list<array<string, mixed>>|\WP_Error $cbc_suppliers
  *
  * @package ConnectByCode
  */
 
-use ConnectByCode\Admin\Wizard_Controller;
-use ConnectByCode\Pricing\Calculator;
-use ConnectByCode\Settings\Plugin_Settings;
+use ConnectByCode\License\License;
+use ConnectByCode\Suppliers\Slots;
 
 defined( 'ABSPATH' ) || exit;
 
-$cbc_head_title     = 'Novi dobavljač';
-$cbc_head_subtitle  = 'Dodajte novog dobavljača...';
-$cbc_head_new_url   = '';
-$cbc_wizard_step    = 1;
-$cbc_wizard_steps   = 5;
-$cbc_selected_slug  = isset( $_GET['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_GET['cbc_supplier'] ) ) : '';
-$cbc_plugin         = Plugin_Settings::get();
+$cbc_head_title    = 'Novi dobavljač';
+$cbc_head_subtitle = 'Odaberi dobavljača i poveži ga sa svojom trgovinom.';
+$cbc_head_new_url  = '';
+$cbc_wizard_step   = 1;
+$cbc_tabs          = false;
+$cbc_supplier_tab  = '';
 ?>
 <div class="wrap">
     <?php include CBC_PATH . 'templates/partial-header.php'; ?>
+
+    <?php
+	if ( ! License::is_active() ) {
+		$cbc_notice_type      = 'warning';
+		$cbc_notice_message   = License::is_expired()
+			? __( 'Licenca je istekla. Obnovi je pa poveži dobavljača.', 'connect-by-code' )
+			: __( 'Aktiviraj licencu pa poveži dobavljača.', 'connect-by-code' );
+		$cbc_notice_url       = License::page_url();
+		$cbc_notice_url_label = __( 'Licenca', 'connect-by-code' );
+		include CBC_PATH . 'templates/partial-notice.php';
+	} elseif ( is_wp_error( $cbc_suppliers ) ) {
+		$cbc_notice_type    = 'error';
+		$cbc_notice_message = sprintf(
+			/* translators: %s: error detail */
+			__( 'Popis dobavljača se ne može učitati. %s', 'connect-by-code' ),
+			$cbc_suppliers->get_error_message()
+		);
+		include CBC_PATH . 'templates/partial-notice.php';
+	} elseif ( ! Slots::free() && ! Slots::over() ) {
+		$cbc_notice_type      = 'warning';
+		$cbc_notice_message   = sprintf(
+			/* translators: 1: plan name, 2: supplier slots */
+			__( 'Plan %1$s dopušta %2$s dobavljača i sva mjesta su zauzeta. Za novog pauziraj ili obriši jednog od postojećih, ili prijeđi na veći plan.', 'connect-by-code' ),
+			ucfirst( License::plan() ),
+			number_format_i18n( Slots::limit() )
+		);
+		$cbc_notice_url       = admin_url( 'admin.php?page=connect-by-code-suppliers' );
+		$cbc_notice_url_label = __( 'Dobavljači', 'connect-by-code' );
+		include CBC_PATH . 'templates/partial-notice.php';
+	}
+	?>
+
     <hr class="wp-header-end">
+
+    <?php if ( License::is_active() && ! is_wp_error( $cbc_suppliers ) ) : ?>
     <?php include CBC_PATH . 'templates/partial-wizard-steps.php'; ?>
 
-    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
-        enctype="multipart/form-data" id="cbc-wizard-form"
-        data-selected-supplier="<?php echo esc_attr( $cbc_selected_slug ); ?>"
-        data-plugin-margin="<?php echo esc_attr( (string) (float) $cbc_plugin['margin'] ); ?>"
-        data-plugin-min-profit="<?php echo esc_attr( (string) (float) $cbc_plugin['min_profit'] ); ?>"
-        data-plugin-vat="<?php echo esc_attr( (string) (float) $cbc_plugin['vat_rate'] ); ?>"
-        data-plugin-rounding="<?php echo esc_attr( Calculator::sanitize_rounding( (string) $cbc_plugin['rounding'] ) ); ?>">
-
-        <input type="hidden" name="action" value="cbc_save_supplier">
-        <?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>
-        <input type="hidden" name="cbc_supplier_id" id="cbc_supplier_id" value="">
-
+    <form method="post" enctype="multipart/form-data" id="cbc-wizard-form" novalidate>
         <?php include CBC_PATH . 'templates/wizard/step-1.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-2.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-3.php'; ?>
-        <?php if ( \ConnectByCode\License\License_Service::allows_brand_margin() ) : ?>
-        <?php include CBC_PATH . 'templates/wizard/step-brands.php'; ?>
-        <?php endif; ?>
         <?php include CBC_PATH . 'templates/wizard/step-4.php'; ?>
-
+        <?php include CBC_PATH . 'templates/wizard/step-5.php'; ?>
     </form>
+    <?php endif; ?>
 
     <?php include CBC_PATH . 'templates/partial-footer.php'; ?>
 </div>

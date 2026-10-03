@@ -82,8 +82,14 @@
     flex: 1;
     height: 1px;
     background: #e2e4e7;
-    margin: 0 16px;
-    min-width: 40px;
+    margin: 0 12px;
+    min-width: 12px;
+  }
+
+  @media (max-width: 960px) {
+    .cdc-wizard-step:not(.is-active) .cdc-wizard-step__label {
+      display: none;
+    }
   }
 }
 
@@ -105,7 +111,11 @@
   // Koraci s bočnom trakom — grid layout
   &.step-2,
   &.step-3,
-  &.step-4 {
+  &.step-4,
+  &.step-brands,
+  &.step-articles,
+  &.step-fields,
+  &.step-pricing {
     border: none;
     padding: 0;
 
@@ -125,15 +135,21 @@
     }
   }
 
-  &.step-3 .cdc-wizard-main {
-    padding: 0;
-    border: 0;
-    background: transparent;
-  }
+  &.step-3,
+  &.step-brands,
+  &.step-articles,
+  &.step-fields,
+  &.step-pricing {
+    .cdc-wizard-main {
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
 
-  &.step-3 .cdc-categories {
-    display: block;
-    margin-bottom: 24px;
+    .cdc-categories {
+      display: block;
+      margin-bottom: 24px;
+    }
   }
 
   &.step-4.is-active {
@@ -329,6 +345,24 @@
       cursor: default;
       pointer-events: none;
       opacity: 0.55;
+    }
+
+    &.is-added {
+      cursor: default;
+
+      .cdc-supplier-card__inner {
+        background: #f6f7f7;
+      }
+
+      &:hover .cdc-supplier-card__inner {
+        border-color: #e2e4e7;
+      }
+
+      .cdc-supplier-card__type a {
+        color: #f84525;
+        font-weight: 600;
+        text-decoration: none;
+      }
     }
 
     &.is-selected .cdc-supplier-card__inner,
@@ -804,6 +838,10 @@
     flex-direction: column;
     gap: 6px;
     line-height: 1.5;
+
+    &[hidden] {
+      display: none;
+    }
   }
 
   .cdc-help-box__actions {
@@ -1810,5 +1848,129 @@
 
   &.is-invalid {
     border-color: #f84525;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Katalog dobavljača — koraci 3–5 (kategorije, brendovi, polja)
+// ---------------------------------------------------------------------------
+
+.cdc-wizard-panel {
+  .cdc-categories__main.is-loading {
+    min-height: 360px;
+  }
+
+  .cdc-categories__busy {
+    background: rgba(255, 255, 255, 0.95);
+  }
+
+  .cdc-categories__busy-note {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: $text;
+    text-align: center;
+  }
+
+  .cdc-categories__tools {
+    flex-wrap: wrap;
+
+    .cdc-search {
+      flex: 1 1 220px;
+      min-width: 0;
+      max-width: 420px;
+    }
+
+    .cdc-toggle {
+      flex-shrink: 0;
+    }
+  }
+
+  [data-woo-picker][hidden],
+  .cdc-form-input-group[hidden] {
+    display: none !important;
+  }
+
+  .cdc-data-table.cdc-category-table {
+    thead th.cdc-data-table__name,
+    thead th.cdc-data-table__type {
+      white-space: normal;
+    }
+
+    thead th.cdc-data-table__mapping,
+    tbody tr td.cdc-data-table__mapping {
+      width: 1%;
+      padding-left: 0;
+      white-space: nowrap;
+    }
+
+    tbody tr td.cdc-data-table__mapping input {
+      width: 80px;
+    }
+
+    tbody tr td.cdc-data-table__type .cdc-dropdown {
+      min-width: 140px;
+    }
+  }
+
+  .cdc-data-table.cdc-brand-table tbody tr.cdc-brand-table__category {
+    td {
+      background: #fafafa;
+    }
+
+    .cdc-tree-label {
+      font-weight: 300;
+    }
+
+    &.is-tree-branch .cdc-tree-label {
+      font-weight: 600;
+    }
+  }
+
+  .cdc-category-table__avail {
+    display: block;
+    font-size: 11px;
+    font-weight: 300;
+    color: $text;
+    white-space: nowrap;
+  }
+
+  .cdc-data-table .cdc-data-table__checkbox input:indeterminate:not(:checked) {
+    border-color: #f84525;
+
+    &::before {
+      content: "";
+      display: block;
+      width: 8px;
+      height: 2px;
+      margin: 6px auto 0;
+      background: #f84525;
+    }
+  }
+
+  .cdc-field-table {
+    .cdc-field-table__source-name .dashicons {
+      width: 14px;
+      height: 14px;
+      font-size: 14px;
+      color: $text;
+    }
+
+    .cdc-field-table__sample {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+
+    .cdc-form-select {
+      max-width: 260px;
+    }
+
+    tr.is-locked .cdc-form-select {
+      opacity: 0.7;
+      cursor: not-allowed;
+    }
   }
 }

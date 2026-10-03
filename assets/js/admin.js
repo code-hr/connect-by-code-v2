@@ -1189,3 +1189,77 @@
 		syncFilePicker( input );
 	} );
 } )();
+
+/**
+ * The choice of suppliers that work after a downgrade: none up to the plan's slots. It opens on its own
+ * until the shop closes or saves it, and from the notice or the supplier's settings.
+ */
+( function () {
+	'use strict';
+
+	const dialog = document.getElementById( 'cbc-slots' );
+
+	if ( ! dialog || typeof dialog.showModal !== 'function' ) {
+		return;
+	}
+
+	const max   = parseInt( dialog.getAttribute( 'data-cbc-slots-max' ), 10 ) || 0;
+	const boxes = Array.prototype.slice.call( dialog.querySelectorAll( 'input[name="cbc_keep[]"]' ) );
+	const count = dialog.querySelector( '[data-cbc-slots-count]' );
+	const save  = dialog.querySelector( '[data-cbc-slots-save]' );
+
+	function sync() {
+		const chosen = boxes.filter( function ( box ) {
+			return box.checked;
+		} ).length;
+
+		boxes.forEach( function ( box ) {
+			box.disabled = ! box.checked && chosen >= max;
+			box.closest( '.cdc-pick__option' ).classList.toggle( 'is-disabled', box.disabled );
+		} );
+
+		save.textContent = save.getAttribute( chosen ? 'data-text' : 'data-none' );
+
+		if ( count ) {
+			count.textContent = count.getAttribute( 'data-text' ).replace( '%1$s', chosen ).replace( '%2$s', max );
+		}
+	}
+
+	dialog.addEventListener( 'change', sync );
+
+	dialog.addEventListener( 'click', function ( e ) {
+		if ( e.target === dialog ) {
+			dialog.close();
+		}
+	} );
+
+	dialog.addEventListener( 'close', function () {
+		if ( ! dialog.hasAttribute( 'data-cbc-slots-auto' ) ) {
+			return;
+		}
+
+		const body = new FormData();
+
+		body.append( 'action', 'cbc_slots_seen' );
+		body.append( 'nonce', dialog.getAttribute( 'data-nonce' ) );
+		dialog.removeAttribute( 'data-cbc-slots-auto' );
+
+		window.fetch( dialog.getAttribute( 'data-cbc-slots-seen' ), { method: 'POST', body: body, credentials: 'same-origin' } );
+	} );
+
+	document.addEventListener( 'click', function ( e ) {
+		if ( e.target.closest( '[data-cbc-slots-open]' ) ) {
+			e.preventDefault();
+			sync();
+			dialog.showModal();
+		} else if ( e.target.closest( '[data-cbc-slots-close]' ) ) {
+			dialog.close();
+		}
+	} );
+
+	sync();
+
+	if ( dialog.hasAttribute( 'data-cbc-slots-auto' ) ) {
+		dialog.showModal();
+	}
+} )();

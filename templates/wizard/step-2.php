@@ -1,11 +1,13 @@
 <?php
 /**
- * Wizard — Korak 2: Povezivanje
+ * Wizard — Korak 2: Povezivanje.
  *
- * Renders one credential block per supported supplier. Only the block matching
- * the step 1 selection is shown; the controller reads just that slug on save.
+ * One credential block per ready supplier. Only the block of the step 1 choice is shown.
+ * On the supplier page this is the Povezivanje tab, with that supplier only.
  *
- * @var \ConnectByCode\Suppliers\Supplier_Registry $cbc_registry
+ * @var list<array<string, mixed>> $cbc_suppliers
+ * @var bool                       $cbc_tabs
+ * @var string                     $cbc_supplier_tab
  *
  * @package ConnectByCode
  */
@@ -13,16 +15,14 @@
 use ConnectByCode\Admin\Credential_Renderer;
 
 defined( 'ABSPATH' ) || exit;
-
-$cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp_unslash( $_GET['cbc_error'] ) ) ) : '';
 ?>
-<div class="cdc-wizard-panel step-2" data-step="2">
+<div class="cdc-wizard-panel step-2<?php echo 'connection' === $cbc_supplier_tab ? ' is-active' : ''; ?>" data-step="2" data-tab="connection">
     <div class="cdc-wizard-main">
 
         <div class="cdc-wizard-busy" id="cbc-wizard-busy" hidden>
             <div class="cdc-wizard-busy__card">
                 <span class="cdc-wizard-busy__spinner" aria-hidden="true"></span>
-                <p class="cdc-wizard-busy__status" id="cbc-wizard-busy-status" aria-live="polite">Provjeravam pristupne podatke…</p>
+                <p class="cdc-wizard-busy__status" id="cbc-wizard-busy-status" aria-live="polite">Šaljem podatke na server…</p>
                 <div class="cdc-wizard-busy__progress">
                     <div class="cdc-overview__bar" aria-hidden="true">
                         <span class="cdc-overview__bar-fill" id="cbc-wizard-busy-fill" style="width:0%"></span>
@@ -32,10 +32,9 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
             </div>
         </div>
 
-        <div class="cdc-notice cdc-notice--error" id="cbc-connection-error" role="alert"
-            style="<?php echo '' !== $cbc_error ? 'display:flex;' : 'display:none;'; ?>">
+        <div class="cdc-notice cdc-notice--error" id="cbc-connection-error" role="alert" style="display:none;">
             <span class="cdc-notice__icon dashicons dashicons-warning"></span>
-            <p data-cbc-error-text><?php echo esc_html( $cbc_error ); ?></p>
+            <p data-cbc-error-text></p>
             <button type="button" class="cdc-notice__close" aria-label="Zatvori">
                 <span class="dashicons dashicons-no-alt"></span>
             </button>
@@ -52,34 +51,51 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
         <div class="cdc-wizard-connect-head">
             <div>
                 <h2>Podaci za povezivanje</h2>
-                <p>Unesite pristupne podatke koje ste dobili od dobavljača. Ako niste sigurni koje podatke
-                    koristiti, kontaktirajte svog prodajnog predstavnika.</p>
+                <?php if ( $cbc_tabs ) : ?>
+                <p>Novi pristupni podaci zamjenjuju spremljene. Server odmah provjerava vezu, a odabir kategorija,
+                    polja i marže ostaju kakvi jesu.</p>
+                <?php else : ?>
+                <p>Unesi pristupne podatke koje si dobio od dobavljača. Ako nisi siguran koje podatke
+                    koristiti, javi se svom prodajnom predstavniku.</p>
+                <?php endif; ?>
             </div>
-            <?php foreach ( $cbc_registry->all() as $cbc_supplier ) : ?>
-                <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/' . $cbc_supplier->logo() ); ?>"
-                    alt="<?php echo esc_attr( $cbc_supplier->label() ); ?>" class="cdc-wizard-connect-logo"
-                    data-supplier-logo="<?php echo esc_attr( $cbc_supplier->id() ); ?>" hidden>
+            <?php foreach ( $cbc_suppliers as $cbc_supplier ) : ?>
+                <?php if ( $cbc_supplier['ready'] && '' !== $cbc_supplier['logo'] ) : ?>
+                <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/' . $cbc_supplier['logo'] ); ?>"
+                    alt="<?php echo esc_attr( $cbc_supplier['label'] ); ?>" class="cdc-wizard-connect-logo"
+                    data-supplier-logo="<?php echo esc_attr( $cbc_supplier['id'] ); ?>" hidden>
+                <?php endif; ?>
             <?php endforeach; ?>
         </div>
 
-        <?php foreach ( $cbc_registry->all() as $cbc_supplier ) : ?>
-            <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="<?php echo esc_attr( $cbc_supplier->id() ); ?>" hidden>
+        <?php foreach ( $cbc_suppliers as $cbc_supplier ) : ?>
+            <?php if ( $cbc_supplier['ready'] ) : ?>
+            <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="<?php echo esc_attr( $cbc_supplier['id'] ); ?>"
+                data-supplier-label="<?php echo esc_attr( $cbc_supplier['label'] ); ?>" hidden>
                 <?php Credential_Renderer::render( $cbc_supplier ); ?>
             </div>
+            <?php endif; ?>
         <?php endforeach; ?>
 
+        <?php
+        if ( $cbc_tabs ) :
+            $cbc_tab_action = 'connect';
+            include CBC_PATH . 'templates/wizard/partial-tab-footer.php';
+        else :
+            ?>
         <div class="cdc-wizard-footer">
             <div class="cdc-wizard-footer__step" data-footer-step="2">
                 <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="prev">
                     <span class="dashicons dashicons-arrow-left-alt"></span>
                     Nazad
                 </button>
-                <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="test">
-                    <span class="dashicons dashicons-download"></span>
-                    Pripremi katalog
+                <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="connect">
+                    <span class="dashicons dashicons-admin-links"></span>
+                    Poveži
                 </button>
             </div>
         </div>
+        <?php endif; ?>
     </div>
 
     <aside class="cdc-wizard-sidebar">
@@ -88,8 +104,8 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
                 <span class="dashicons dashicons-shield"></span>
                 <strong>Sigurna veza</strong>
             </div>
-            <p>Svi osjetljivi podaci (lozinke, certifikati) su šifrirani i pohranjuju se samo na vašem serveru.
-                Ne dijelimo vaše podatke s trećim stranama.</p>
+            <p>Pristupni podaci putuju šifriranom vezom na server Connect by CODE. Tamo se čuvaju šifrirani
+                i služe samo za preuzimanje kataloga, cijena i zaliha od tvog dobavljača.</p>
         </div>
 
         <div class="cdc-help-box">
@@ -97,12 +113,26 @@ $cbc_error = isset( $_GET['cbc_error'] ) ? sanitize_text_field( rawurldecode( wp
                 <span class="dashicons dashicons-media-document"></span>
                 <strong>Upute</strong>
             </div>
-            <ol class="cdc-help-box__list">
-                <li>Unesite pristupne podatke koje ste dobili od dobavljača.</li>
-                <li>Učitajte certifikat ako ga vaš dobavljač zahtijeva.</li>
-                <li>Kliknite na "Pripremi katalog" kako bismo provjerili pristupne podatke i učitali kategorije i polja.</li>
-                <li>Nakon uspješne provjere mapirajte kategorije i polja, pa spremite dobavljača.</li>
-            </ol>
+            <?php foreach ( $cbc_suppliers as $cbc_supplier ) : ?>
+                <?php if ( $cbc_supplier['ready'] ) : ?>
+                <ol class="cdc-help-box__list" data-supplier-help="<?php echo esc_attr( $cbc_supplier['id'] ); ?>" hidden>
+                    <?php if ( $cbc_tabs ) : ?>
+                        <?php foreach ( array_slice( $cbc_supplier['steps'], 0, -1 ) as $cbc_step ) : ?>
+                        <li><?php echo esc_html( $cbc_step ); ?></li>
+                        <?php endforeach; ?>
+                    <li>Kad je veza u redu, server s novim podacima osvježava katalog, cijene i zalihe.</li>
+                    <?php elseif ( array() !== $cbc_supplier['steps'] ) : ?>
+                        <?php foreach ( $cbc_supplier['steps'] as $cbc_step ) : ?>
+                        <li><?php echo esc_html( $cbc_step ); ?></li>
+                        <?php endforeach; ?>
+                    <?php else : ?>
+                    <li>Upiši pristupne podatke koje ti je dao dobavljač.</li>
+                    <li>Klikni „Poveži”. Server odmah provjerava vezu s dobavljačem.</li>
+                    <li>Kad je veza uspostavljena, slijedi odabir kategorija.</li>
+                    <?php endif; ?>
+                </ol>
+                <?php endif; ?>
+            <?php endforeach; ?>
         </div>
     </aside>
 </div>

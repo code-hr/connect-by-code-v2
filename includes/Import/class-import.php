@@ -1,0 +1,846 @@
+<?php
+/**
+ * Imports a supplier's chosen products from the server feed in short background steps.
+ *
+ * A full import writes the whole choice, marks every product it saw and then asks the server about the
+ * linked products it did not see, which the supplier dropped or the choice left out. A change run reads
+ * only what the server changed since the last finished import.
+ *
+ * Every step holds a database lock, writes products for about ten seconds, keeps the cursor after each
+ * product and queues the next step through Action Scheduler. An open admin page runs a step itself when
+ * the queue has not moved the import for a while, so an import also finishes on sites with a lazy cron.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Import;
+
+use ConnectByCode\Hub\Hub_Client;
+use ConnectByCode\Images\Image_Copies;
+use ConnectByCode\License\License;
+use ConnectByCode\Logs\Alerts;
+use ConnectByCode\Logs\Log;
+use ConnectByCode\Settings\Settings;
+use ConnectByCode\Suppliers\Slots;
+use ConnectByCode\Suppliers\Sources;
+use ConnectByCode\Support\Format;
+
+defined( 'ABSPATH' ) || exit;
+
+class Import {
+
+	public const HOOK = 'cbc_import';
+
+	public const GROUP = 'connect-by-code';
+
+	public const QUEUED  = 'queued';
+	public const RUNNING = 'running';
+	public const DONE    = 'done';
+	public const FAILED  = 'failed';
+
+	public const FULL    = 'full';
+	public const CHANGES = 'changes';
+
+	/** Seconds one background step writes products. */
+	public const BUDGET = 10;
+
+	/** Seconds without progress after which an open admin page runs a step itself. */
+	public const STALLED = 30;
+
+	private const FEED  = 'feed';
+	private const SWEEP = 'sweep';
+
+	private const PAGE = 100;
+
+	/** Linked products asked about at once after the feed; the server takes up to 500. */
+	private const SWEEP_PAGE = 200;
+
+	private const RETRY = 60;
+
+	/** Seconds until a step tries again when another request holds the import. */
+	private const BUSY = 15;
+
+	private const MAX_ERRORS = 10;
+
+	private const COUNTS = array( Product_Writer::CREATED, Product_Writer::UPDATED, Product_Writer::UNCHANGED, Product_Writer::SKIPPED, Product_Writer::FAILED, Product_Writer::REMOVED );
+
+	/** Option that asks for a full import of every supplier, e.g. after the table gained columns. */
+	public const RESCAN = 'cbc_rescan';
+
+	public static function boot(): void {
+		add_action( self::HOOK, array( self::class, 'run' ), 10, 2 );
+		add_action( 'action_scheduler_init', array( self::class, 'rescan' ) );
+	}
+
+	/**
+	 * Starts the full imports a rescan asked for, once the license lets the shop read the server. A
+	 * supplier that never finished an import gets its first one from the wizard.
+	 */
+	public static function rescan(): void {
+		if ( ( ! is_admin() && ! wp_doing_cron() ) || ! get_option( self::RESCAN ) || ! License::is_active() ) {
+			return;
+		}
+
+		delete_option( self::RESCAN );
+
+		foreach ( array_keys( Sources::all() ) as $supplier ) {
+			if ( self::since( (string) $supplier ) > 0 ) {
+				self::start( (string) $supplier );
+			}
+		}
+	}
+
+	/**
+	 * Starts an import of the supplier's current choice; an import already under way starts over.
+	 *
+	 * @param string $kind self::FULL or self::CHANGES.
+	 */
+	public static function start( string $supplier, string $kind = self::FULL ): void {
+		if ( ! Slots::active( $supplier ) ) {
+			return;
+		}
+
+		$state = array(
+			'run'         => wp_generate_uuid4(),
+			'kind'        => self::CHANGES === $kind ? self::CHANGES : self::FULL,
+			'status'      => self::QUEUED,
+			'phase'       => self::FEED,
+			'after'       => '',
+			'since'       => self::CHANGES === $kind ? self::since( $supplier ) : 0,
+			'fetch'       => array(),
+			'total'       => 0,
+			'done'        => 0,
+			'as_of'       => 0,
+			'errors'      => 0,
+			'message'     => '',
+			'started_at'  => time(),
+			'updated_at'  => time(),
+			'finished_at' => 0,
+		) + array_fill_keys( self::COUNTS, 0 );
+
+		update_option( self::option( $supplier ), $state, false );
+
+		self::schedule( $supplier, $state['run'], 0 );
+	}
+
+	/**
+	 * Picks up what the server changed since the last finished import. Before one finished there is
+	 * nothing to compare with, so this waits for the first full import.
+	 *
+	 * @return bool Whether a run started.
+	 */
+	public static function changes( string $supplier ): bool {
+		if ( self::busy( $supplier ) || 0 === self::since( $supplier ) ) {
+			return false;
+		}
+
+		self::start( $supplier, self::CHANGES );
+
+		return true;
+	}
+
+	/**
+	 * Ends an import under way, e.g. when the supplier pauses. The next import starts from the beginning.
+	 */
+	public static function stop( string $supplier ): void {
+		$state = self::stored( $supplier );
+
+		if ( null === $state || ! in_array( $state['status'], array( self::QUEUED, self::RUNNING ), true ) ) {
+			return;
+		}
+
+		as_unschedule_all_actions(
+			self::HOOK,
+			array(
+				'supplier' => $supplier,
+				'run'      => (string) $state['run'],
+			),
+			self::GROUP
+		);
+
+		$state['status']      = self::FAILED;
+		$state['message']     = __( 'Dobavljač je pauziran.', 'connect-by-code' );
+		$state['updated_at']  = time();
+		$state['finished_at'] = time();
+
+		update_option( self::option( $supplier ), $state, false );
+	}
+
+	/**
+	 * The import state of a removed supplier.
+	 */
+	public static function forget( string $supplier ): void {
+		delete_option( self::option( $supplier ) );
+		delete_option( 'cbc_since_' . $supplier );
+	}
+
+	/**
+	 * Server time of the last finished import; the next change run reads from here.
+	 */
+	public static function since( string $supplier ): int {
+		return (int) get_option( 'cbc_since_' . $supplier, 0 );
+	}
+
+	/**
+	 * One step. Action Scheduler passes the args positionally.
+	 *
+	 * @param mixed $supplier
+	 * @param mixed $run
+	 */
+	public static function run( $supplier, $run, int $budget = self::BUDGET ): void {
+		$supplier = sanitize_key( (string) $supplier );
+		$run      = (string) $run;
+
+		if ( ! self::active( self::stored( $supplier ), $run ) ) {
+			return;
+		}
+
+		if ( ! self::lock( $supplier ) ) {
+			self::schedule( $supplier, $run, self::BUSY );
+			return;
+		}
+
+		$state = self::stored( $supplier );
+
+		if ( ! self::active( $state, $run ) ) {
+			self::unlock( $supplier );
+			return;
+		}
+
+		$state['status'] = self::RUNNING;
+		$started         = microtime( true );
+
+		wp_defer_term_counting( true );
+
+		try {
+			$state = self::step( $supplier, $state, $started + max( 1, $budget ) );
+		} finally {
+			wp_defer_term_counting( false );
+		}
+
+		$state['updated_at'] = time();
+
+		if ( self::active( self::stored( $supplier ), $run ) ) {
+			update_option( self::option( $supplier ), $state, false );
+
+			if ( self::RUNNING === $state['status'] ) {
+				self::schedule( $supplier, $run, $state['errors'] > 0 ? self::RETRY : 0 );
+			}
+
+			if ( self::DONE === $state['status'] && $state['as_of'] > 0 ) {
+				update_option( 'cbc_since_' . $supplier, (int) $state['as_of'], false );
+			}
+
+			if ( in_array( $state['status'], array( self::DONE, self::FAILED ), true ) && empty( $state['paused'] ) ) {
+				self::report( $supplier, $state );
+			}
+		}
+
+		self::unlock( $supplier );
+
+		if ( ! empty( $state['paused'] ) ) {
+			License::refresh( true );
+		}
+
+		if ( self::DONE === $state['status'] ) {
+			Image_Copies::schedule( $supplier );
+		}
+	}
+
+	/**
+	 * Runs a step right here when the queue left the import without progress.
+	 *
+	 * @return bool Whether this request took a step.
+	 */
+	public static function nudge( string $supplier, int $budget ): bool {
+		$state = self::get( $supplier );
+
+		if ( null === $state || ! in_array( $state['status'], array( self::QUEUED, self::RUNNING ), true ) ) {
+			return false;
+		}
+
+		$due = $state['updated_at'] + ( $state['errors'] > 0 ? self::RETRY : 0 ) + self::STALLED;
+
+		if ( time() < $due ) {
+			return false;
+		}
+
+		self::run( $supplier, $state['run'], $budget );
+
+		return true;
+	}
+
+	/**
+	 * Whether an import of the supplier is queued or running.
+	 */
+	public static function busy( string $supplier ): bool {
+		$state = self::stored( $supplier );
+
+		return null !== $state && in_array( $state['status'], array( self::QUEUED, self::RUNNING ), true );
+	}
+
+	/**
+	 * @return array<string, mixed>|null
+	 */
+	public static function get( string $supplier ): ?array {
+		$state = get_option( self::option( $supplier ) );
+
+		if ( ! is_array( $state ) || ! isset( $state['run'], $state['status'] ) ) {
+			return null;
+		}
+
+		return $state + array(
+			'kind'    => self::FULL,
+			'phase'   => self::FEED,
+			'since'   => 0,
+			'fetch'   => array(),
+			'removed' => 0,
+		);
+	}
+
+	/**
+	 * The state as another request may have just written it.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private static function stored( string $supplier ): ?array {
+		wp_cache_delete( self::option( $supplier ), 'options' );
+
+		return self::get( $supplier );
+	}
+
+	/**
+	 * Progress for the admin screens, with the labels already in Croatian.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	public static function view( string $supplier ): ?array {
+		$state = self::get( $supplier );
+
+		if ( null === $state ) {
+			return null;
+		}
+
+		$status  = (string) $state['status'];
+		$total   = (int) $state['total'];
+		$done    = (int) $state['done'];
+		$busy    = in_array( $status, array( self::QUEUED, self::RUNNING ), true );
+		$end     = $busy ? time() : (int) $state['finished_at'];
+		$elapsed = max( 0, $end - (int) $state['started_at'] );
+		$left    = $busy && $done > 0 && $total > $done ? (int) round( $elapsed / $done * ( $total - $done ) ) : 0;
+
+		if ( $total > 0 ) {
+			$percent = min( 100, (int) floor( $done * 100 / $total ) );
+		} else {
+			$percent = self::DONE === $status ? 100 : 0;
+		}
+
+		return array(
+			'status'      => $status,
+			'kind'        => (string) $state['kind'],
+			'label'       => self::FULL === $state['kind'] ? __( 'Uvoz u tijeku', 'connect-by-code' ) : __( 'Sinkronizacija u tijeku', 'connect-by-code' ),
+			'busy'        => $busy,
+			'percent'     => $percent,
+			'total'       => $total,
+			'done'        => $done,
+			'created'     => (int) $state['created'],
+			'updated'     => (int) $state['updated'],
+			'unchanged'   => (int) $state['unchanged'],
+			'skipped'     => (int) $state['skipped'],
+			'failed'      => (int) $state['failed'],
+			'removed'     => (int) $state['removed'],
+			'phase'       => self::phase( $state ),
+			'elapsed'     => Format::duration( $elapsed ),
+			'remaining'   => $left > 0 ? Format::duration( $left ) : '—',
+			'finished_at' => (int) $state['finished_at'],
+			'finished'    => Format::moment( (int) $state['finished_at'] ),
+		);
+	}
+
+	/**
+	 * Pages until the budget runs out or the server fails. Offers for products the shop does not have
+	 * yet are fetched whole before the next page.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function step( string $supplier, array $state, float $deadline ): array {
+		$writer = new Product_Writer( $supplier );
+
+		while ( self::RUNNING === $state['status'] && microtime( true ) < $deadline ) {
+			if ( array() !== $state['fetch'] ) {
+				$state = self::fetch( $supplier, $state, $writer );
+			} elseif ( self::SWEEP === $state['phase'] ) {
+				$state = self::sweep( $supplier, $state, $writer, $deadline );
+			} else {
+				$state = self::page( $supplier, $state, $writer, $deadline );
+			}
+
+			if ( $state['errors'] > 0 ) {
+				break;
+			}
+		}
+
+		return $state;
+	}
+
+	/**
+	 * One page of the feed: the whole choice, or the changes since the last import.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function page( string $supplier, array $state, Product_Writer $writer, float $deadline ): array {
+		$full  = self::FULL === $state['kind'];
+		$query = array(
+			'after' => $state['after'],
+			'limit' => self::PAGE,
+		);
+
+		if ( ! $full ) {
+			$query['since'] = $state['since'];
+		}
+
+		$page = Hub_Client::request( 'GET', self::path( $supplier, $full ? 'products' : 'changes' ) . '?' . http_build_query( $query ), null, 20 );
+
+		if ( is_wp_error( $page ) ) {
+			return self::trouble( $state, $page );
+		}
+
+		$state['errors']  = 0;
+		$state['message'] = '';
+
+		if ( isset( $page['total'] ) ) {
+			$state['total'] = max( 0, (int) $page['total'] );
+		}
+
+		if ( 0 === $state['as_of'] ) {
+			$state['as_of'] = (int) ( $page['as_of'] ?? 0 );
+		}
+
+		$items  = is_array( $page['items'] ?? null ) ? $page['items'] : array();
+		$create = ! empty( Settings::get()['create_new'] );
+		$seen   = array();
+		$cut    = false;
+
+		foreach ( $items as $item ) {
+			$sku    = is_array( $item ) && is_string( $item['sku'] ?? null ) ? $item['sku'] : '';
+			$result = is_array( $item ) ? self::apply( $writer, $item ) : Product_Writer::FAILED;
+
+			if ( Product_Writer::UNKNOWN !== $result ) {
+				++$state[ $result ];
+			} elseif ( $create ) {
+				$state['fetch'][] = $sku;
+			} else {
+				++$state[ Product_Writer::SKIPPED ];
+			}
+
+			if ( $full ) {
+				++$state['done'];
+			}
+
+			if ( '' !== $sku ) {
+				$seen[]         = $sku;
+				$state['after'] = $sku;
+			}
+
+			if ( microtime( true ) >= $deadline ) {
+				$cut = true;
+				break;
+			}
+		}
+
+		if ( $full ) {
+			self::mark( $supplier, $state['run'], $seen );
+		}
+
+		if ( $cut ) {
+			return $state;
+		}
+
+		if ( ! $full ) {
+			$state['done'] += max( 0, (int) ( $page['scanned'] ?? count( $items ) ) );
+		}
+
+		$next = is_string( $page['next'] ?? null ) ? $page['next'] : '';
+
+		if ( '' !== $next ) {
+			$state['after'] = $next;
+			return $state;
+		}
+
+		$state['phase'] = self::SWEEP;
+		$state['after'] = '';
+
+		return $state;
+	}
+
+	/**
+	 * After a full feed: linked products the feed did not list, as the server sees them now. A change run
+	 * has nothing to sweep and ends here.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function sweep( string $supplier, array $state, Product_Writer $writer, float $deadline ): array {
+		global $wpdb;
+
+		if ( self::FULL !== $state['kind'] ) {
+			return self::finish( $state );
+		}
+
+		$skus = $wpdb->get_col( $wpdb->prepare( 'SELECT sku FROM ' . Schema::products() . ' WHERE supplier = %s AND run <> %s AND sku > %s ORDER BY sku LIMIT %d', $supplier, $state['run'], $state['after'], self::SWEEP_PAGE ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+
+		if ( array() === $skus ) {
+			return self::finish( $state );
+		}
+
+		$items = self::items( $supplier, $skus );
+
+		if ( is_wp_error( $items ) ) {
+			return self::trouble( $state, $items );
+		}
+
+		$state['errors']  = 0;
+		$state['message'] = '';
+
+		foreach ( $skus as $sku ) {
+			$item   = $items[ strtolower( (string) $sku ) ] ?? array(
+				'sku'  => (string) $sku,
+				'part' => 'removed',
+			);
+			$result = self::apply( $writer, $item );
+
+			if ( ! in_array( $result, array( Product_Writer::UNCHANGED, Product_Writer::UNKNOWN ), true ) ) {
+				++$state[ $result ];
+			}
+
+			$state['after'] = (string) $sku;
+
+			if ( microtime( true ) >= $deadline ) {
+				break;
+			}
+		}
+
+		return $state;
+	}
+
+	/**
+	 * Whole items for offers of products the shop does not have yet.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function fetch( string $supplier, array $state, Product_Writer $writer ): array {
+		$items = self::items( $supplier, $state['fetch'] );
+
+		if ( is_wp_error( $items ) ) {
+			return self::trouble( $state, $items );
+		}
+
+		$state['errors']  = 0;
+		$state['message'] = '';
+
+		foreach ( $items as $item ) {
+			$result = self::apply( $writer, $item );
+
+			if ( Product_Writer::UNKNOWN !== $result ) {
+				++$state[ $result ];
+			}
+		}
+
+		$state['fetch'] = array();
+
+		return $state;
+	}
+
+	/**
+	 * @param array<string, mixed> $item A whole item, or one with part offer, removed or excluded.
+	 */
+	private static function apply( Product_Writer $writer, array $item ): string {
+		$sku = is_string( $item['sku'] ?? null ) ? $item['sku'] : '';
+
+		switch ( (string) ( $item['part'] ?? '' ) ) {
+			case 'offer':
+				return $writer->offer( $item );
+			case 'removed':
+				return $writer->remove( $sku, Product_Writer::MISSING );
+			case 'excluded':
+				return $writer->remove( $sku, Product_Writer::EXCLUDED );
+		}
+
+		return $writer->write( $item );
+	}
+
+	/**
+	 * The given SKUs as the server sees them now.
+	 *
+	 * @param list<string> $skus
+	 * @return array<string, array<string, mixed>>|\WP_Error Items by lowercase SKU.
+	 */
+	private static function items( string $supplier, array $skus ) {
+		$body = Hub_Client::request( 'POST', self::path( $supplier, 'items' ), array( 'skus' => array_values( $skus ) ), 30 );
+
+		if ( is_wp_error( $body ) ) {
+			return $body;
+		}
+
+		$items = array();
+
+		foreach ( is_array( $body['items'] ?? null ) ? $body['items'] : array() as $item ) {
+			if ( is_array( $item ) && is_string( $item['sku'] ?? null ) ) {
+				$items[ strtolower( $item['sku'] ) ] = $item;
+			}
+		}
+
+		return $items;
+	}
+
+	/**
+	 * Marks the linked products a full import saw, so the sweep leaves them alone.
+	 *
+	 * @param list<string> $skus
+	 */
+	private static function mark( string $supplier, string $run, array $skus ): void {
+		global $wpdb;
+
+		if ( array() === $skus ) {
+			return;
+		}
+
+		$table = Schema::products();
+		$in    = implode( ', ', array_fill( 0, count( $skus ), '%s' ) );
+
+		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET run = %s WHERE supplier = %s AND sku IN ({$in})", array_merge( array( $run, $supplier ), $skus ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, placeholders built above.
+	}
+
+	/**
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function finish( array $state ): array {
+		$state['status']      = self::DONE;
+		$state['finished_at'] = time();
+
+		return $state;
+	}
+
+	/**
+	 * Logs how a run ended. A change run that found nothing stays out of the log.
+	 *
+	 * @param array<string, mixed> $state
+	 */
+	private static function report( string $supplier, array $state ): void {
+		if ( self::FAILED === $state['status'] ) {
+			Log::add( 'import.error', $supplier, (string) $state['message'] );
+			return;
+		}
+
+		$created = (int) $state['created'];
+		$updated = (int) $state['updated'];
+		$removed = (int) $state['removed'];
+		$failed  = (int) $state['failed'];
+		$full    = self::FULL === $state['kind'];
+
+		if ( ! $full && 0 === $created + $updated + $removed + $failed ) {
+			Alerts::clear( 'import', $supplier );
+			return;
+		}
+
+		$text = $full
+			? sprintf(
+				/* translators: 1: products, 2: new, 3: changed, 4: unchanged */
+				__( 'Artikala: %1$s. Novih %2$s, izmijenjenih %3$s, bez promjene %4$s.', 'connect-by-code' ),
+				number_format_i18n( (int) $state['done'] ),
+				number_format_i18n( $created ),
+				number_format_i18n( $updated ),
+				number_format_i18n( (int) $state['unchanged'] )
+			)
+			: sprintf(
+				/* translators: 1: new, 2: changed */
+				__( 'Novih %1$s, izmijenjenih %2$s.', 'connect-by-code' ),
+				number_format_i18n( $created ),
+				number_format_i18n( $updated )
+			);
+
+		if ( $removed > 0 ) {
+			/* translators: %s: products taken out of the shop */
+			$text .= ' ' . sprintf( __( 'Uklonjenih iz ponude: %s.', 'connect-by-code' ), number_format_i18n( $removed ) );
+		}
+
+		if ( $failed > 0 ) {
+			/* translators: %s: products the import could not write */
+			$text .= ' ' . sprintf( __( 'Neupisanih: %s.', 'connect-by-code' ), number_format_i18n( $failed ) );
+		}
+
+		Log::add( $full ? 'import.full' : 'import.changes', $supplier, $text );
+	}
+
+	/**
+	 * A refusal from the server stops the import; anything else waits a minute and tries again.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function trouble( array $state, \WP_Error $error ): array {
+		$data   = $error->get_error_data();
+		$status = is_array( $data ) ? (int) ( $data['status'] ?? 0 ) : 0;
+
+		// The server paused the supplier before the shop heard of it; the next license read pauses it here too.
+		if ( 'paused' === $error->get_error_code() ) {
+			$state['status']      = self::FAILED;
+			$state['message']     = $error->get_error_message();
+			$state['finished_at'] = time();
+			$state['paused']      = true;
+
+			return $state;
+		}
+
+		++$state['errors'];
+		$state['message'] = $error->get_error_message();
+
+		if ( ( $status >= 400 && $status < 500 && 429 !== $status ) || $state['errors'] >= self::MAX_ERRORS ) {
+			$state['status']      = self::FAILED;
+			$state['finished_at'] = time();
+		}
+
+		return $state;
+	}
+
+	/**
+	 * @param array<string, mixed> $state
+	 */
+	private static function phase( array $state ): string {
+		$total = (int) $state['total'];
+		$done  = (int) $state['done'];
+		$full  = self::FULL === $state['kind'];
+
+		switch ( $state['status'] ) {
+			case self::DONE:
+				return $full ? self::summary_full( $state ) : self::summary_changes( $state );
+			case self::FAILED:
+				return sprintf(
+					/* translators: %s: reason */
+					$full ? __( 'Uvoz je zaustavljen: %s', 'connect-by-code' ) : __( 'Sinkronizacija je zaustavljena: %s', 'connect-by-code' ),
+					(string) $state['message']
+				);
+		}
+
+		if ( (int) $state['errors'] > 0 ) {
+			/* translators: %s: reason */
+			return sprintf( __( '%s Nastavljam za minutu.', 'connect-by-code' ), (string) $state['message'] );
+		}
+
+		if ( self::SWEEP === $state['phase'] ) {
+			return __( 'Provjeravam proizvode koje dobavljač više ne nudi u odabiru.', 'connect-by-code' );
+		}
+
+		if ( 0 === $total ) {
+			return $full ? __( 'Uvoz se pokreće.', 'connect-by-code' ) : __( 'Tražim izmjene na serveru.', 'connect-by-code' );
+		}
+
+		return sprintf(
+			/* translators: 1: done, 2: total */
+			$full ? __( 'Upisujem artikle: %1$s od %2$s.', 'connect-by-code' ) : __( 'Preuzimam izmjene: %1$s od %2$s.', 'connect-by-code' ),
+			number_format_i18n( min( $done, $total ) ),
+			number_format_i18n( $total )
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $state
+	 */
+	private static function summary_full( array $state ): string {
+		$text = sprintf(
+			/* translators: 1: products, 2: new, 3: changed, 4: unchanged */
+			__( 'Uvoz je završen: %1$s artikala, novih %2$s, izmijenjenih %3$s, bez promjene %4$s.', 'connect-by-code' ),
+			number_format_i18n( (int) $state['done'] ),
+			number_format_i18n( (int) $state['created'] ),
+			number_format_i18n( (int) $state['updated'] ),
+			number_format_i18n( (int) $state['unchanged'] )
+		);
+
+		if ( (int) $state['removed'] > 0 ) {
+			/* translators: %s: products taken out of the shop */
+			$text .= ' ' . sprintf( __( 'Uklonjenih iz ponude: %s.', 'connect-by-code' ), number_format_i18n( (int) $state['removed'] ) );
+		}
+
+		return $text;
+	}
+
+	/**
+	 * @param array<string, mixed> $state
+	 */
+	private static function summary_changes( array $state ): string {
+		$created = (int) $state['created'];
+		$updated = (int) $state['updated'];
+		$removed = (int) $state['removed'];
+
+		if ( 0 === $created + $updated + $removed ) {
+			return __( 'Sinkronizacija je završena. Trgovina je usklađena sa serverom.', 'connect-by-code' );
+		}
+
+		return sprintf(
+			/* translators: 1: new, 2: changed, 3: taken out of the shop */
+			__( 'Sinkronizacija je završena: novih %1$s, izmijenjenih %2$s, uklonjenih iz ponude %3$s.', 'connect-by-code' ),
+			number_format_i18n( $created ),
+			number_format_i18n( $updated ),
+			number_format_i18n( $removed )
+		);
+	}
+
+	private static function path( string $supplier, string $part ): string {
+		return '/v1/connections/' . rawurlencode( $supplier ) . '/' . $part;
+	}
+
+	/**
+	 * Queues the step for this run, replacing a step of the same run that is still waiting.
+	 */
+	private static function schedule( string $supplier, string $run, int $delay ): void {
+		$args = array(
+			'supplier' => $supplier,
+			'run'      => $run,
+		);
+
+		as_unschedule_all_actions( self::HOOK, $args, self::GROUP );
+
+		if ( 0 === $delay ) {
+			as_enqueue_async_action( self::HOOK, $args, self::GROUP );
+			return;
+		}
+
+		as_schedule_single_action( time() + $delay, self::HOOK, $args, self::GROUP );
+	}
+
+	/**
+	 * @param array<string, mixed>|null $state
+	 */
+	private static function active( ?array $state, string $run ): bool {
+		return null !== $state && $state['run'] === $run && in_array( $state['status'], array( self::QUEUED, self::RUNNING ), true );
+	}
+
+	/**
+	 * Image copies and repricing take the same lock, so they never save a product the import is writing.
+	 */
+	public static function lock( string $supplier ): bool {
+		global $wpdb;
+
+		return '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', self::lock_name( $supplier ) ) );
+	}
+
+	public static function unlock( string $supplier ): void {
+		global $wpdb;
+
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::lock_name( $supplier ) ) );
+	}
+
+	private static function lock_name( string $supplier ): string {
+		global $wpdb;
+
+		return $wpdb->prefix . 'cbc_import_' . $supplier;
+	}
+
+	private static function option( string $supplier ): string {
+		return 'cbc_import_' . $supplier;
+	}
+}

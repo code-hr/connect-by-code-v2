@@ -23,8 +23,8 @@ class Autoloader {
 	/**
 	 * Load a class file if it belongs to this plugin.
 	 *
-	 * Maps ConnectByCode\Suppliers\Microline    -> includes/Suppliers/class-microline.php
-	 *      ConnectByCode\Suppliers\Supplier_Interface -> includes/Suppliers/interface-supplier.php
+	 * Maps ConnectByCode\Hub\Hub_Client          -> includes/Hub/class-hub-client.php
+	 *      ConnectByCode\Hub\Supplier_Interface  -> includes/Hub/interface-supplier.php
 	 *
 	 * @param string $class Fully-qualified class name.
 	 */

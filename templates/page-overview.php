@@ -2,54 +2,46 @@
 /**
  * Pregled (Dashboard).
  *
- * @var \ConnectByCode\Suppliers\Supplier_Registry   $cbc_registry
- * @var \ConnectByCode\Suppliers\Supplier_Repository $cbc_repository
+ * @var array{ok: bool, version: string, worker: bool, error: string} $cbc_hub
+ * @var array<string, mixed>                                           $cbc_license
  *
  * @package ConnectByCode
  */
 
-use ConnectByCode\Admin\Wizard_Controller;
-use ConnectByCode\License\License_Service;
-use ConnectByCode\Logs\Log_Store;
-use ConnectByCode\Settings\Plugin_Settings;
-use ConnectByCode\Sync\Product_Writer;
-use ConnectByCode\Sync\Runner;
+use ConnectByCode\Admin\Imports;
+use ConnectByCode\Admin\Wizard;
+use ConnectByCode\Import\Import;
+use ConnectByCode\Import\Sync;
+use ConnectByCode\License\License;
+use ConnectByCode\Logs\Alerts;
+use ConnectByCode\Logs\Log;
+use ConnectByCode\Suppliers\Slots;
+use ConnectByCode\Support\Format;
 
 defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title    = 'Pregled';
 $cbc_head_subtitle = 'Dobavljači, mapiranja i sinkronizacija.';
-$cbc_head_new_url  = $cbc_repository->slot_open_for()
-	? admin_url( 'admin.php?page=connect-by-code-add-supplier' )
-	: '';
+$cbc_head_new_url  = ! empty( $cbc_license['is_active'] ) ? Wizard::url() : '';
+$cbc_logs_url      = admin_url( 'admin.php?page=connect-by-code-logs' );
+$cbc_license_url   = (string) $cbc_license['license_url'];
+$cbc_rows          = Imports::rows();
+$cbc_rows_products = array_sum( array_column( $cbc_rows, 'products' ) );
+$cbc_last_sync     = 0;
+$cbc_synced        = false;
 
-$cbc_counts    = $cbc_repository->status_counts();
-$cbc_suppliers = array_values(
-	array_filter(
-		$cbc_repository->all(),
-		static function ( array $row ): bool {
-			return ! Wizard_Controller::is_wizard_incomplete( $row );
-		}
-	)
-);
-$cbc_activity  = Log_Store::card_items( 0, 4 );
-$cbc_tested_at = $cbc_repository->last_tested_at();
-$cbc_woo_total = 0;
-$cbc_last_sync = '';
-
-foreach ( $cbc_suppliers as $cbc_row ) {
-	$cbc_woo_total += Product_Writer::count_for_supplier( (int) ( $cbc_row['id'] ?? 0 ) );
-	$cbc_st = Runner::state( $cbc_row, 'catalog' );
-	$cbc_when = (string) ( $cbc_st['last_run'] ?? '' );
-
-	if ( '' !== $cbc_when && ( '' === $cbc_last_sync || $cbc_when > $cbc_last_sync ) ) {
-		$cbc_last_sync = $cbc_when;
+foreach ( $cbc_rows as $cbc_row ) {
+	if ( null !== $cbc_row['import'] && Import::DONE === $cbc_row['import']['status'] ) {
+		$cbc_last_sync = max( $cbc_last_sync, (int) $cbc_row['import']['finished_at'] );
 	}
+
+	$cbc_synced = $cbc_synced || Import::since( $cbc_row['id'] ) > 0;
 }
-$cbc_license      = License_Service::view();
-$cbc_license_url  = (string) $cbc_license['license_url'];
-$cbc_license_new  = (string) $cbc_license['new_key_url'];
-$cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
+
+$cbc_next_sync = ! empty( $cbc_license['is_active'] ) && $cbc_synced ? Sync::next() : 0;
+$cbc_problems  = Alerts::problems();
+$cbc_activity  = Log::recent( 4 );
+$cbc_paused    = Slots::paused();
 ?>
 <div class="wrap">
     <?php include CBC_PATH . 'templates/partial-header.php'; ?>
@@ -60,13 +52,32 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
 		$cbc_notice_message   = ! empty( $cbc_license['is_expired'] )
 			? __( 'Licenca je istekla. Dok je ne obnoviš, dobavljači i sinkronizacija su zaključani.', 'connect-by-code' )
 			: __( 'Upiši licencni ključ. Dok licenca nije aktivna, dobavljači i sinkronizacija su zaključani.', 'connect-by-code' );
-		$cbc_notice_url       = License_Service::page_url();
+		$cbc_notice_url       = License::page_url();
 		$cbc_notice_url_label = __( 'Licenca', 'connect-by-code' );
+		include CBC_PATH . 'templates/partial-notice.php';
+	}
+
+	$cbc_notice_url       = '';
+	$cbc_notice_url_label = '';
+
+	if ( ! $cbc_hub['ok'] ) {
+		$cbc_notice_type    = 'warning';
+		$cbc_notice_message = sprintf(
+			/* translators: %s: error detail */
+			__( 'Server za sinkronizaciju je nedostupan. %s', 'connect-by-code' ),
+			$cbc_hub['error']
+		);
+		include CBC_PATH . 'templates/partial-notice.php';
+	} elseif ( ! $cbc_hub['worker'] ) {
+		$cbc_notice_type    = 'warning';
+		$cbc_notice_message = __( 'Radnik na serveru stoji. Poslovi čekaju dok se ne pokrene.', 'connect-by-code' );
 		include CBC_PATH . 'templates/partial-notice.php';
 	}
 	?>
 
     <hr class="wp-header-end">
+
+    <?php include CBC_PATH . 'templates/partial-import-progress.php'; ?>
 
     <div class="cdc-stats">
         <section class="cdc-stats__card" data-cbc-stat-suppliers>
@@ -74,25 +85,22 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
                 <span class="cdc-stats__icon dashicons dashicons-groups"></span>
                 <div class="cdc-stats__copy">
                     <span>Povezani dobavljači</span>
-                    <strong data-cbc-stat-suppliers-total><?php echo (int) $cbc_counts['total']; ?></strong>
+                    <strong data-cbc-stat-suppliers-total><?php echo esc_html( number_format_i18n( count( $cbc_rows ) ) ); ?></strong>
                 </div>
             </div>
-            <?php if ( 0 === $cbc_counts['total'] ) : ?>
             <p class="cdc-stats__foot is-muted" data-cbc-stat-suppliers-foot>
                 <span class="dashicons dashicons-info"></span>
-                <span>Još nema povezanih dobavljača</span>
+                <span>
+                    <?php
+					if ( array() !== $cbc_paused ) {
+						/* translators: 1: working suppliers, 2: paused suppliers */
+						echo esc_html( sprintf( __( 'Rade: %1$s · Pauzirani: %2$s', 'connect-by-code' ), number_format_i18n( count( $cbc_rows ) - count( $cbc_paused ) ), number_format_i18n( count( $cbc_paused ) ) ) );
+					} else {
+						echo esc_html( array() !== $cbc_rows ? __( 'Dobavljači sa spremljenim odabirom', 'connect-by-code' ) : __( 'Još nema povezanih dobavljača', 'connect-by-code' ) );
+					}
+					?>
+                </span>
             </p>
-            <?php elseif ( $cbc_counts['error'] > 0 ) : ?>
-            <p class="cdc-stats__foot" data-cbc-stat-suppliers-foot>
-                <span class="cdc-stats__mark is-error dashicons dashicons-warning"></span>
-                <span><strong><?php echo (int) $cbc_counts['error']; ?></strong> s greškom</span>
-            </p>
-            <?php else : ?>
-            <p class="cdc-stats__foot is-ok" data-cbc-stat-suppliers-foot>
-                <span class="cdc-stats__mark is-ok dashicons dashicons-yes"></span>
-                <span>Svi dobavljači su aktivni</span>
-            </p>
-            <?php endif; ?>
         </section>
 
         <section class="cdc-stats__card">
@@ -100,13 +108,16 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
                 <span class="cdc-stats__icon dashicons dashicons-products"></span>
                 <div class="cdc-stats__copy">
                     <span>Sinkronizirani proizvodi</span>
-                    <strong data-cbc-woo-total<?php echo $cbc_woo_total > 0 ? '' : ' class="is-empty"'; ?>>
-                        <?php echo $cbc_woo_total > 0 ? (int) $cbc_woo_total : '&mdash;'; ?></strong>
+                    <?php if ( $cbc_rows_products > 0 ) : ?>
+                    <strong data-cbc-woo-total><?php echo esc_html( number_format_i18n( $cbc_rows_products ) ); ?></strong>
+                    <?php else : ?>
+                    <strong data-cbc-woo-total class="is-empty">&mdash;</strong>
+                    <?php endif; ?>
                 </div>
             </div>
             <p class="cdc-stats__foot is-muted">
                 <span class="dashicons dashicons-clock"></span>
-                <span data-cbc-last-catalog><?php echo '' !== $cbc_last_sync ? esc_html( Runner::format_when( $cbc_last_sync ) ) : 'Dostupno nakon prve sinkronizacije'; ?></span>
+                <span><?php echo esc_html( $cbc_rows_products > 0 ? __( 'Povezani s dobavljačima u trgovini', 'connect-by-code' ) : __( 'Dostupno nakon prvog uvoza', 'connect-by-code' ) ); ?></span>
             </p>
         </section>
 
@@ -115,37 +126,48 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
                 <span class="cdc-stats__icon dashicons dashicons-update"></span>
                 <div class="cdc-stats__copy">
                     <span>Zadnja sinkronizacija</span>
-                    <strong data-cbc-last-sync-any<?php echo '' !== $cbc_last_sync ? '' : ' class="is-empty"'; ?>>
-                        <?php echo '' !== $cbc_last_sync ? esc_html( Runner::format_when( $cbc_last_sync ) ) : '&mdash;'; ?>
-                        </strong>
+                    <?php if ( $cbc_last_sync > 0 ) : ?>
+                    <strong><?php echo esc_html( Format::when( $cbc_last_sync ) ); ?></strong>
+                    <?php else : ?>
+                    <strong class="is-empty">&mdash;</strong>
+                    <?php endif; ?>
                 </div>
             </div>
             <p class="cdc-stats__foot is-muted">
                 <span class="dashicons dashicons-clock"></span>
-                <?php if ( '' !== $cbc_tested_at ) : ?>
-                <span>Zadnja provjera veze:
-                    <?php echo esc_html( mysql2date( 'j.n.Y. H:i', $cbc_tested_at ) ); ?></span>
+                <?php if ( $cbc_next_sync > 0 ) : ?>
+                <span>
+                    <?php
+					echo esc_html(
+						sprintf(
+							/* translators: %s: next check, e.g. danas u 14:15 */
+							__( 'Sljedeća provjera: %s', 'connect-by-code' ),
+							$cbc_next_sync <= time() ? __( 'uskoro', 'connect-by-code' ) : Format::when( $cbc_next_sync )
+						)
+					);
+					?>
+                </span>
                 <?php else : ?>
-                <span>Sinkronizacija još nije postavljena</span>
+                <span>Provjere izmjena kreću nakon prvog uvoza</span>
                 <?php endif; ?>
             </p>
         </section>
 
-        <section class="cdc-stats__card" data-cbc-stat-problems>
+        <section class="cdc-stats__card">
             <div class="cdc-stats__top">
                 <span class="cdc-stats__icon dashicons dashicons-warning"></span>
                 <div class="cdc-stats__copy">
                     <span>Problemi</span>
-                    <strong data-cbc-stat-problems-total><?php echo (int) $cbc_counts['error']; ?></strong>
+                    <strong><?php echo esc_html( number_format_i18n( count( $cbc_problems ) ) ); ?></strong>
                 </div>
             </div>
-            <?php if ( $cbc_counts['error'] > 0 ) : ?>
-            <p class="cdc-stats__foot" data-cbc-stat-problems-foot>
+            <?php if ( array() !== $cbc_problems ) : ?>
+            <p class="cdc-stats__foot">
                 <span class="cdc-stats__mark is-error dashicons dashicons-warning"></span>
-                <span>Provjeri postavke veze</span>
+                <span><a href="<?php echo esc_url( add_query_arg( 'type', 'error', $cbc_logs_url ) ); ?>"><?php echo esc_html( ( '' !== $cbc_problems[0]['label'] ? $cbc_problems[0]['label'] . ': ' : '' ) . $cbc_problems[0]['title'] ); ?></a></span>
             </p>
             <?php else : ?>
-            <p class="cdc-stats__foot is-ok" data-cbc-stat-problems-foot>
+            <p class="cdc-stats__foot is-ok">
                 <span class="cdc-stats__mark is-ok dashicons dashicons-yes"></span>
                 <span>Bez problema</span>
             </p>
@@ -153,38 +175,7 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
         </section>
     </div>
 
-    <?php include CBC_PATH . 'templates/partial-sync-progress.php'; ?>
-
-    <div class="cdc-filter-bar">
-        <div class="cdc-filters">
-            <button type="button" class="cdc-btn cdc-btn--ghost active" data-filter="all" aria-pressed="true">
-                <span>Svi <small>(<?php echo (int) $cbc_counts['total']; ?>)</small></span>
-            </button>
-            <button type="button" class="cdc-btn cdc-btn--ghost" data-filter="connected" aria-pressed="false">
-                <span>Aktivni <small>(<?php echo (int) $cbc_counts['connected']; ?>)</small></span>
-            </button>
-            <button type="button" class="cdc-btn cdc-btn--ghost" data-filter="inactive" aria-pressed="false">
-                <span>Neaktivni <small>(<?php echo (int) $cbc_counts['inactive']; ?>)</small></span>
-            </button>
-            <button type="button" class="cdc-btn cdc-btn--ghost" data-filter="error" aria-pressed="false">
-                <span>Sa problemima <small>(<?php echo (int) $cbc_counts['error']; ?>)</small></span>
-            </button>
-        </div>
-        <div class="cdc-search">
-            <input type="search" placeholder="Pretraži dobavljače..." aria-label="Pretraži dobavljače">
-            <button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <g id="SVGRepo_bgCarrier" stroke-width="0"></g>
-                    <g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g>
-                    <g id="SVGRepo_iconCarrier">
-                        <path
-                            d="M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z"
-                            stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
-                    </g>
-                </svg>
-            </button>
-        </div>
-    </div>
+    <?php include CBC_PATH . 'templates/partial-suppliers-filter.php'; ?>
 
     <?php include CBC_PATH . 'templates/partial-suppliers-table.php'; ?>
 
@@ -222,7 +213,7 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
             <?php elseif ( ! empty( $cbc_license['is_expired'] ) ) : ?>
             <p class="cdc-overview__empty">Licenca je istekla. Obnovite ključ kako biste nastavili sinkronizaciju.</p>
             <a class="cdc-btn cdc-btn--ghost cdc-btn--block cdc-overview__renew"
-                href="<?php echo esc_url( (string) ( $cbc_license['renew_url'] ?? $cbc_license_url ) ); ?>" target="_blank" rel="noopener noreferrer">
+                href="<?php echo esc_url( (string) $cbc_license['renew_url'] ); ?>" target="_blank" rel="noopener noreferrer">
                 <span class="dashicons dashicons-admin-network"></span>
                 Obnovi licencu
             </a>
@@ -252,23 +243,27 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
                 <span class="cdc-overview__icon dashicons dashicons-list-view"></span>
                 <h2>Mapiranja</h2>
             </div>
-            <?php if ( empty( $cbc_suppliers ) ) : ?>
-            <p class="cdc-overview__empty">Mapiranja će biti dostupna nakon što dodate prvog dobavljača.</p>
-            <?php else : ?>
-            <div class="cdc-overview__progress">
-                <?php foreach ( $cbc_suppliers as $cbc_row ) : ?>
-                <?php $cbc_map_prog = Plugin_Settings::mapping_progress( $cbc_row ); ?>
-                <div class="cdc-overview__progress-row">
-                    <span><?php echo esc_html( $cbc_row['name'] ); ?></span>
-                    <div class="cdc-overview__bar" aria-hidden="true">
-                        <span class="cdc-overview__bar-fill<?php echo $cbc_map_prog['pct'] < 1 ? ' is-empty' : ''; ?>"
-                            style="width:<?php echo (int) $cbc_map_prog['pct']; ?>%"></span>
-                    </div>
-                    <span
-                        class="cdc-overview__data"><?php echo '' !== $cbc_map_prog['label'] ? esc_html( $cbc_map_prog['label'] ) : '&mdash;'; ?></span>
-                </div>
+            <?php if ( array() !== $cbc_rows ) : ?>
+            <ul class="cdc-overview__jobs">
+                <?php foreach ( $cbc_rows as $cbc_row ) : ?>
+                <li>
+                    <span><?php echo esc_html( $cbc_row['label'] ); ?></span>
+                    <span class="cdc-overview__data">
+                        <?php
+						echo esc_html(
+							sprintf(
+								/* translators: %s: selected / total categories */
+								__( 'Kategorije: %s', 'connect-by-code' ),
+								$cbc_row['mapping']['label']
+							)
+						);
+						?>
+                    </span>
+                </li>
                 <?php endforeach; ?>
-            </div>
+            </ul>
+            <?php else : ?>
+            <p class="cdc-overview__empty">Mapiranja će biti dostupna nakon što dodate prvog dobavljača.</p>
             <?php endif; ?>
             <div class="cdc-overview__links">
                 <a class="cdc-btn cdc-btn--link"
@@ -282,18 +277,37 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
             <div class="cdc-overview__head">
                 <span class="cdc-overview__icon dashicons dashicons-update"></span>
                 <h2>Sinkronizacija</h2>
+                <?php if ( $cbc_hub['ok'] ) : ?>
+                <span class="cdc-overview__badge is-active">Server povezan</span>
+                <?php else : ?>
+                <span class="cdc-overview__badge is-missing">Server nedostupan</span>
+                <?php endif; ?>
             </div>
             <ul class="cdc-overview__jobs">
                 <li>
-                    <span>Katalog</span>
-                    <span
-                        class="cdc-overview__data" data-cbc-last-catalog><?php echo '' !== $cbc_last_sync ? esc_html( Runner::format_when( $cbc_last_sync ) ) : '&mdash;'; ?></span>
+                    <span>Zadnji upis</span>
+                    <span class="cdc-overview__data"><?php echo esc_html( Format::when( $cbc_last_sync ) ); ?></span>
+                </li>
+                <li>
+                    <span>Sljedeća provjera</span>
+                    <span class="cdc-overview__data"><?php echo esc_html( $cbc_next_sync > 0 && $cbc_next_sync <= time() ? __( 'uskoro', 'connect-by-code' ) : Format::when( $cbc_next_sync ) ); ?></span>
                 </li>
                 <li>
                     <span>Proizvodi u Woo</span>
-                    <span
-                        class="cdc-overview__data" data-cbc-woo-total-card><?php echo $cbc_woo_total > 0 ? (int) $cbc_woo_total : '&mdash;'; ?></span>
+                    <span class="cdc-overview__data"><?php echo esc_html( number_format_i18n( $cbc_rows_products ) ); ?></span>
                 </li>
+                <li>
+                    <span>Server</span>
+                    <span class="cdc-overview__data">
+                        <?php echo esc_html( $cbc_hub['ok'] ? sprintf( /* translators: %s: server version */ __( 'Verzija %s', 'connect-by-code' ), $cbc_hub['version'] ) : __( 'Nedostupan', 'connect-by-code' ) ); ?>
+                    </span>
+                </li>
+                <?php if ( $cbc_hub['ok'] ) : ?>
+                <li>
+                    <span>Radnik</span>
+                    <span class="cdc-overview__data"><?php echo esc_html( $cbc_hub['worker'] ? __( 'Radi', 'connect-by-code' ) : __( 'Stoji', 'connect-by-code' ) ); ?></span>
+                </li>
+                <?php endif; ?>
             </ul>
             <div class="cdc-overview__links">
                 <a class="cdc-btn cdc-btn--link"
@@ -308,29 +322,22 @@ $cbc_logs_url     = admin_url( 'admin.php?page=connect-by-code-logs' );
                 <span class="cdc-overview__icon dashicons dashicons-media-text"></span>
                 <h2>Zadnja aktivnost</h2>
             </div>
-            <div data-cbc-overview-activity data-cbc-empty="Još nema zapisa. Provjere veze pojavit će se ovdje.">
-            <?php if ( empty( $cbc_activity ) ) : ?>
-            <p class="cdc-overview__empty">Još nema zapisa. Provjere veze pojavit će se ovdje.</p>
-            <?php else : ?>
+            <?php if ( array() !== $cbc_activity ) : ?>
             <ul class="cdc-overview__logs">
-                <?php foreach ( $cbc_activity as $cbc_entry ) : ?>
+                <?php foreach ( $cbc_activity as $cbc_log ) : ?>
                 <li>
-                    <span
-                        class="cdc-overview__log-icon <?php echo ! empty( $cbc_entry['is_error'] ) ? 'is-error dashicons dashicons-warning' : 'is-ok dashicons dashicons-yes'; ?>"></span>
+                    <span class="cdc-overview__log-icon <?php echo $cbc_log['is_error'] ? 'is-error dashicons dashicons-warning' : 'is-ok dashicons dashicons-yes'; ?>"></span>
                     <span class="cdc-overview__log-label">
-                        <span class="cdc-overview__log-title">
-                            <?php echo esc_html( (string) $cbc_entry['title'] ); ?>
-                        </span>
-                        <span class="cdc-overview__log-sub">
-                            <?php echo esc_html( (string) $cbc_entry['subtitle'] ); ?>
-                        </span>
+                        <span class="cdc-overview__log-title"><?php echo esc_html( $cbc_log['title'] ); ?></span>
+                        <span class="cdc-overview__log-sub"><?php echo esc_html( '' !== $cbc_log['label'] ? $cbc_log['label'] : $cbc_log['type_label'] ); ?></span>
                     </span>
-                    <strong><?php echo esc_html( (string) $cbc_entry['time'] ); ?></strong>
+                    <strong title="<?php echo esc_attr( Format::moment( (int) $cbc_log['time'] ) ); ?>"><?php echo esc_html( Format::when( (int) $cbc_log['time'] ) ); ?></strong>
                 </li>
                 <?php endforeach; ?>
             </ul>
+            <?php else : ?>
+            <p class="cdc-overview__empty">Još nema zapisa. Provjere veze, katalozi i uvozi pojavit će se ovdje.</p>
             <?php endif; ?>
-            </div>
             <div class="cdc-overview__links">
                 <a class="cdc-btn cdc-btn--link" href="<?php echo esc_url( $cbc_logs_url ); ?>">
                     Prikaži sve

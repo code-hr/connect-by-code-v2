@@ -7,8 +7,7 @@
  * @package ConnectByCode
  */
 
-use ConnectByCode\Admin\Wizard_Controller;
-use ConnectByCode\License\License_Service;
+use ConnectByCode\Admin\Admin;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -68,7 +67,7 @@ if ( $show_activate_form ) :
 			<p>Unesi svoj licencni ključ kako bi aktivirao Connect by CODE i omogućio sinkronizaciju, mapiranja i podršku.</p>
 			<form method="post" action="<?php echo esc_url( $cbc_post ); ?>">
 				<input type="hidden" name="action" value="cbc_license_activate">
-				<?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>
+				<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
 				<label for="cbc_license_key">Licencni ključ</label>
 				<input class="cdc-license__key-field<?php echo $input_invalid ? ' is-invalid' : ''; ?>" type="text"
 					id="cbc_license_key" name="cbc_license_key" value="<?php echo esc_attr( $posted_key ); ?>"
@@ -208,7 +207,7 @@ $cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE licencu za automatske sink
 					<span class="dashicons dashicons-tag"></span>
 					<span>Tip licence</span>
 					<strong>
-						<?php echo esc_html( (string) ( $cbc_license['plan'] ?? 'Pro' ) ); ?>
+						<?php echo esc_html( (string) ( $cbc_license['plan'] ?? '—' ) ); ?>
 						<?php if ( ! $is_expired ) : ?>
 						<span class="cdc-license__popular">Most popular</span>
 						<?php endif; ?>
@@ -239,7 +238,7 @@ $cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE licencu za automatske sink
 				</a>
 				<form method="post" action="<?php echo esc_url( $cbc_post ); ?>">
 					<input type="hidden" name="action" value="cbc_license_deactivate">
-					<?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>
+					<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
 					<button class="cdc-btn cdc-btn--link" type="submit"
 						data-cdc-confirm-title="Ukloni licencu"
 						data-cdc-confirm="Licenca će se ukloniti s ovog shopa. Sinkronizacija se gasi dok ponovno ne uneseš ključ."
@@ -271,7 +270,7 @@ $cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE licencu za automatske sink
 					<span class="cdc-stats__icon dashicons dashicons-groups"></span>
 					<div class="cdc-stats__copy">
 						<span><?php echo esc_html__( 'Dobavljači', 'connect-by-code' ); ?></span>
-						<strong><?php echo esc_html( License_Service::format_usage_ratio( $suppliers_used, $suppliers_limit ) ); ?></strong>
+						<strong><?php echo esc_html( (string) ( $cbc_license['suppliers_usage'] ?? '' ) ); ?></strong>
 					</div>
 				</div>
 				<?php if ( $suppliers_limit > 0 && $suppliers_used >= $suppliers_limit ) : ?>
@@ -348,9 +347,6 @@ $cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE licencu za automatske sink
 				<?php endif; ?>
 			</p>
 			<div class="cdc-license__renew-actions">
-				<?php if ( '' !== (string) ( $cbc_license['renew_error'] ?? '' ) ) : ?>
-				<p><?php echo esc_html( (string) $cbc_license['renew_error'] ); ?></p>
-				<?php endif; ?>
 				<a class="cdc-btn cdc-btn--primary cdc-btn--block" href="<?php echo esc_url( (string) ( $cbc_license['renew_url'] ?? '' ) ); ?>" target="_blank" rel="noopener noreferrer">
 					<span class="dashicons dashicons-calendar-alt"></span>
 					<?php echo esc_html__( 'Obnovi licencu', 'connect-by-code' ); ?>

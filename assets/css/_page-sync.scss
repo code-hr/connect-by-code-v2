@@ -195,4 +195,14 @@
     left: auto;
     right: 0;
   }
+
+  @media (max-width: 1200px) {
+    .cdc-dropdown:not(.cdc-dropdown--icon) {
+      width: 132px;
+    }
+
+    &__who img {
+      display: none;
+    }
+  }
 }

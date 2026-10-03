@@ -1,237 +1,192 @@
 <?php
 /**
- * Tab Raspored — intervali i ručno pokretanje po dobavljaču.
+ * Tab Raspored — intervali na serveru i ručno pokretanje po dobavljaču.
+ *
+ * @var list<array<string, mixed>> $cbc_rows
+ * @var string                     $cbc_schedule_return Supplier whose page shows this table, optional.
  *
  * @package ConnectByCode
  */
 
-use ConnectByCode\Admin\Wizard_Controller;
-use ConnectByCode\Settings\Plugin_Settings;
-use ConnectByCode\Sync\Runner;
+use ConnectByCode\Admin\Admin;
+use ConnectByCode\Admin\Supplier_Page;
+use ConnectByCode\Admin\Wizard;
+use ConnectByCode\License\License;
+use ConnectByCode\Settings\Settings;
+use ConnectByCode\Support\Format;
 
 defined( 'ABSPATH' ) || exit;
+
+$cbc_can_run         = License::is_active();
+$cbc_soon            = __( 'uskoro', 'connect-by-code' );
+$cbc_when            = static fn ( int $ts ): string => $ts > 0 && $ts <= time() ? $cbc_soon : Format::when( $ts );
+$cbc_schedule_return = isset( $cbc_schedule_return ) ? (string) $cbc_schedule_return : '';
 ?>
-<form method="post" action="<?php echo esc_url( $cbc_post ); ?>" id="cbc-sync-schedules-form"
-    class="cdc-page-sync__jobs">
-    <input type="hidden" name="action" value="cbc_save_sync_schedules">
-    <?php wp_nonce_field( Wizard_Controller::NONCE, 'cbc_nonce' ); ?>
+<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="cdc-page-sync__jobs">
+	<input type="hidden" name="action" value="cbc_save_schedule">
+	<?php if ( '' !== $cbc_schedule_return ) : ?>
+	<input type="hidden" name="cbc_return" value="<?php echo esc_attr( $cbc_schedule_return ); ?>">
+	<?php endif; ?>
+	<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
 
-    <div class="cdc-tab-head">
-        <span class="dashicons dashicons-update cdc-tab-head__icon" aria-hidden="true"></span>
-        <div>
-            <h2><?php echo esc_html__( 'Dobavljači', 'connect-by-code' ); ?></h2>
-            <p><?php echo esc_html__( 'Interval i ručno pokretanje po feedu. Kvota preuzimanja ostaje u kodu (ALSO, MSAN, Microline).', 'connect-by-code' ); ?>
-            </p>
-        </div>
-    </div>
+	<div class="cdc-tab-head">
+		<span class="dashicons dashicons-update cdc-tab-head__icon" aria-hidden="true"></span>
+		<div>
+			<h2><?php echo esc_html( '' !== $cbc_schedule_return ? __( 'Sinkronizacija', 'connect-by-code' ) : __( 'Dobavljači', 'connect-by-code' ) ); ?></h2>
+			<p><?php echo esc_html__( 'Server preuzima katalog, cijene i zalihe unutar kvota dobavljača. Trgovina svakih 15 minuta upisuje izmjene.', 'connect-by-code' ); ?></p>
+		</div>
+	</div>
 
-    <div class="cdc-table">
-        <table class="cdc-data-table cdc-sync-table">
-            <thead>
-                <tr>
-                    <th class="cdc-data-table__name"><?php echo esc_html__( 'Dobavljač', 'connect-by-code' ); ?></th>
-                    <th><?php echo esc_html__( 'Katalog', 'connect-by-code' ); ?></th>
-                    <th><?php echo esc_html__( 'Cijene i zaliha', 'connect-by-code' ); ?></th>
-                    <th><?php echo esc_html__( 'Zadnji / sljedeći', 'connect-by-code' ); ?></th>
-                    <th><?php echo esc_html__( 'Spremnost', 'connect-by-code' ); ?></th>
-                    <th class="cdc-data-table__actions"><?php echo esc_html__( 'Pokreni uvoz', 'connect-by-code' ); ?>
-                    </th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php if ( array() === $cbc_rows ) : ?>
-                <tr class="cdc-data-table__empty-row">
-                    <td colspan="6">
-                        <div class="cdc-data-table__empty">
-                            <strong><?php echo esc_html__( 'Još nema dobavljača', 'connect-by-code' ); ?></strong>
-                            <p><?php echo esc_html__( 'Dodajte dobavljača pa ovdje podesite raspored i pokrenite uvoz.', 'connect-by-code' ); ?>
-                            </p>
-                            <?php if ( $cbc_repository->slot_open_for() ) : ?>
-                            <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-add-supplier' ) ); ?>"
-                                class="cdc-btn cdc-btn--primary">
-                                <?php echo esc_html__( 'Novi dobavljač', 'connect-by-code' ); ?>
-                            </a>
-                            <?php endif; ?>
-                        </div>
-                    </td>
-                </tr>
-                <?php else : ?>
-                <?php foreach ( $cbc_rows as $cbc_row ) : ?>
-                <?php
-								$cbc_id       = (int) ( $cbc_row['id'] ?? 0 );
-								$cbc_slug     = sanitize_key( (string) ( $cbc_row['slug'] ?? '' ) );
-								$cbc_supplier = $cbc_registry->get( $cbc_slug );
-								$cbc_name     = (string) ( $cbc_row['name'] ?? ( $cbc_supplier ? $cbc_supplier->label() : $cbc_slug ) );
-								$cbc_settings = Plugin_Settings::supplier_settings( is_array( $cbc_row['settings'] ?? null ) ? $cbc_row['settings'] : array() );
-								$cbc_cat_key  = Wizard_Controller::sanitize_sync_interval( (string) ( $cbc_settings['sync_catalog'] ?? '1d' ), 'catalog' );
-								$cbc_price_key = Wizard_Controller::sanitize_sync_interval( (string) ( $cbc_settings['sync_prices'] ?? '2h' ), 'prices' );
-								$cbc_ready    = Wizard_Controller::sync_readiness( $cbc_row );
-								$cbc_cat_st   = Runner::public_state( $cbc_row, 'catalog' );
-								$cbc_price_st = Runner::public_state( $cbc_row, 'prices' );
-								$cbc_cat_last = Runner::format_when( (string) $cbc_cat_st['last_run'] );
-								$cbc_cat_next = Runner::format_when( (string) $cbc_cat_st['next_run'] );
-								$cbc_pr_last  = Runner::format_when( (string) $cbc_price_st['last_run'] );
-								$cbc_pr_next  = Runner::format_when( (string) $cbc_price_st['next_run'] );
-								$cbc_logo      = $cbc_supplier ? CBC_URL . 'assets/img/suppliers/' . $cbc_supplier->logo() : '';
-								$cbc_edit      = admin_url( 'admin.php?page=connect-by-code-supplier&id=' . $cbc_id );
-								$cbc_highlight = $cbc_ran_id === $cbc_id ? ' is-ran' : '';
-								$cbc_dash      = '—';
-								$cbc_cat_count = (int) $cbc_ready['selected'];
-								if ( 1 === $cbc_cat_count ) {
-									$cbc_cat_ready = __( '1 kategorija', 'connect-by-code' );
-								} elseif ( $cbc_cat_count > 1 ) {
-									$cbc_cat_ready = sprintf(
-										/* translators: %d: selected categories */
-										__( '%d kategorije', 'connect-by-code' ),
-										$cbc_cat_count
-									);
-								} else {
-									$cbc_cat_ready = __( 'Nema odabranih kategorija', 'connect-by-code' );
-								}
-								?>
-                <tr class="cdc-sync-table__row<?php echo esc_attr( $cbc_highlight ); ?>"
-                    data-supplier-id="<?php echo esc_attr( (string) $cbc_id ); ?>">
-                    <td class="cdc-data-table__name">
-                        <div class="cdc-sync-table__who">
-                            <?php if ( '' !== $cbc_logo ) : ?>
-                            <img src="<?php echo esc_url( $cbc_logo ); ?>" alt="" width="28" height="28">
-                            <?php endif; ?>
-                            <div>
-                                <a href="<?php echo esc_url( $cbc_edit ); ?>"><?php echo esc_html( $cbc_name ); ?></a>
-                                <?php if ( $cbc_ready['paused'] ) : ?>
-                                <span
-                                    class="cdc-sync-table__paused"><?php echo esc_html__( 'Pauziran', 'connect-by-code' ); ?></span>
-                                <?php endif; ?>
-                            </div>
-                        </div>
-                    </td>
-                    <td>
-                        <div class="cdc-dropdown">
-                            <input type="hidden"
-                                name="cbc_interval[<?php echo esc_attr( (string) $cbc_id ); ?>][catalog]"
-                                value="<?php echo esc_attr( $cbc_cat_key ); ?>">
-                            <button type="button" class="cdc-dropdown__trigger" aria-haspopup="listbox"
-                                aria-expanded="false">
-                                <span
-                                    class="cdc-dropdown__trigger-text"><?php echo esc_html( $cbc_cat_intervals[ $cbc_cat_key ] ); ?></span>
-                                <?php echo $cbc_chevron; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-                            </button>
-                            <ul class="cdc-dropdown__menu" role="listbox">
-                                <?php foreach ( $cbc_cat_intervals as $cbc_int_key => $cbc_int_label ) : ?>
-                                <li class="cdc-dropdown__option<?php echo $cbc_cat_key === $cbc_int_key ? ' is-selected' : ''; ?>"
-                                    role="option" data-value="<?php echo esc_attr( $cbc_int_key ); ?>"
-                                    aria-selected="<?php echo $cbc_cat_key === $cbc_int_key ? 'true' : 'false'; ?>">
-                                    <?php echo esc_html( $cbc_int_label ); ?>
-                                </li>
-                                <?php endforeach; ?>
-                            </ul>
-                        </div>
-                    </td>
-                    <td>
-                        <div class="cdc-dropdown">
-                            <input type="hidden"
-                                name="cbc_interval[<?php echo esc_attr( (string) $cbc_id ); ?>][prices]"
-                                value="<?php echo esc_attr( $cbc_price_key ); ?>">
-                            <button type="button" class="cdc-dropdown__trigger" aria-haspopup="listbox"
-                                aria-expanded="false">
-                                <span
-                                    class="cdc-dropdown__trigger-text"><?php echo esc_html( $cbc_price_intervals[ $cbc_price_key ] ); ?></span>
-                                <?php echo $cbc_chevron; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-                            </button>
-                            <ul class="cdc-dropdown__menu" role="listbox">
-                                <?php foreach ( $cbc_price_intervals as $cbc_int_key => $cbc_int_label ) : ?>
-                                <li class="cdc-dropdown__option<?php echo $cbc_price_key === $cbc_int_key ? ' is-selected' : ''; ?>"
-                                    role="option" data-value="<?php echo esc_attr( $cbc_int_key ); ?>"
-                                    aria-selected="<?php echo $cbc_price_key === $cbc_int_key ? 'true' : 'false'; ?>">
-                                    <?php echo esc_html( $cbc_int_label ); ?>
-                                </li>
-                                <?php endforeach; ?>
-                            </ul>
-                        </div>
-                    </td>
-                    <td class="cdc-sync-table__when">
-                        <div>
-                            <span class="dashicons dashicons-category" tabindex="0"
-                                data-tooltip="<?php echo esc_attr__( 'Katalog', 'connect-by-code' ); ?>"
-                                aria-label="<?php echo esc_attr__( 'Katalog', 'connect-by-code' ); ?>"></span>
-                            <strong tabindex="0" data-cbc-last-sync="catalog"
-                                data-tooltip="<?php echo esc_attr__( 'Zadnji uvoz', 'connect-by-code' ); ?>"
-                                aria-label="<?php echo esc_attr( sprintf( /* translators: %s: last run time */ __( 'Zadnji uvoz: %s', 'connect-by-code' ), '' !== $cbc_cat_last ? $cbc_cat_last : $cbc_never ) ); ?>">
-                                <?php echo esc_html( '' !== $cbc_cat_last ? $cbc_cat_last : $cbc_dash ); ?>
-                            </strong>
-                            <span class="cdc-sync-table__when-sep" aria-hidden="true">→</span>
-                            <small tabindex="0"
-                                data-tooltip="<?php echo esc_attr__( 'Sljedeći uvoz', 'connect-by-code' ); ?>"
-                                aria-label="<?php echo esc_attr( sprintf( /* translators: %s: next run time */ __( 'Sljedeći uvoz: %s', 'connect-by-code' ), '' !== $cbc_cat_next ? $cbc_cat_next : $cbc_unscheduled ) ); ?>">
-                                <?php echo esc_html( '' !== $cbc_cat_next ? $cbc_cat_next : $cbc_dash ); ?>
-                            </small>
-                        </div>
-                        <div>
-                            <span class="dashicons dashicons-tag" tabindex="0"
-                                data-tooltip="<?php echo esc_attr__( 'Cijene i zaliha', 'connect-by-code' ); ?>"
-                                aria-label="<?php echo esc_attr__( 'Cijene i zaliha', 'connect-by-code' ); ?>"></span>
-                            <strong tabindex="0" data-cbc-last-sync="prices"
-                                data-tooltip="<?php echo esc_attr__( 'Zadnji uvoz', 'connect-by-code' ); ?>"
-                                aria-label="<?php echo esc_attr( sprintf( /* translators: %s: last run time */ __( 'Zadnji uvoz: %s', 'connect-by-code' ), '' !== $cbc_pr_last ? $cbc_pr_last : $cbc_never ) ); ?>">
-                                <?php echo esc_html( '' !== $cbc_pr_last ? $cbc_pr_last : $cbc_dash ); ?>
-                            </strong>
-                            <span class="cdc-sync-table__when-sep" aria-hidden="true">→</span>
-                            <small tabindex="0"
-                                data-tooltip="<?php echo esc_attr__( 'Sljedeći uvoz', 'connect-by-code' ); ?>"
-                                aria-label="<?php echo esc_attr( sprintf( /* translators: %s: next run time */ __( 'Sljedeći uvoz: %s', 'connect-by-code' ), '' !== $cbc_pr_next ? $cbc_pr_next : $cbc_unscheduled ) ); ?>">
-                                <?php echo esc_html( '' !== $cbc_pr_next ? $cbc_pr_next : $cbc_dash ); ?>
-                            </small>
-                        </div>
-                    </td>
-                    <td>
-                        <ul class="cdc-sync-table__ready">
-                            <li class="<?php echo $cbc_ready['connected'] ? 'is-ok' : 'is-missing'; ?>">
-                                <span
-                                    class="dashicons dashicons-<?php echo $cbc_ready['connected'] ? 'yes' : 'warning'; ?>"
-                                    tabindex="0"
-                                    data-tooltip="<?php echo esc_attr( $cbc_ready['connected'] ? __( 'Veza u redu', 'connect-by-code' ) : __( 'Veza nije spremna', 'connect-by-code' ) ); ?>"
-                                    aria-label="<?php echo esc_attr( $cbc_ready['connected'] ? __( 'Veza u redu', 'connect-by-code' ) : __( 'Veza nije spremna', 'connect-by-code' ) ); ?>"></span>
-                            </li>
-                            <li class="<?php echo $cbc_cat_count > 0 ? 'is-ok' : 'is-missing'; ?>">
-                                <span class="dashicons dashicons-<?php echo $cbc_cat_count > 0 ? 'yes' : 'warning'; ?>"
-                                    tabindex="0" data-tooltip="<?php echo esc_attr( $cbc_cat_ready ); ?>"
-                                    aria-label="<?php echo esc_attr( $cbc_cat_ready ); ?>"></span>
-                            </li>
-                            <li class="<?php echo $cbc_ready['mapped'] ? 'is-ok' : 'is-missing'; ?>">
-                                <span
-                                    class="dashicons dashicons-<?php echo $cbc_ready['mapped'] ? 'yes' : 'warning'; ?>"
-                                    tabindex="0"
-                                    data-tooltip="<?php echo esc_attr( $cbc_ready['mapped'] ? __( 'Cijena mapirana', 'connect-by-code' ) : __( 'Cijena nije mapirana', 'connect-by-code' ) ); ?>"
-                                    aria-label="<?php echo esc_attr( $cbc_ready['mapped'] ? __( 'Cijena mapirana', 'connect-by-code' ) : __( 'Cijena nije mapirana', 'connect-by-code' ) ); ?>"></span>
-                            </li>
-                        </ul>
-                    </td>
-                    <td class="cdc-data-table__actions">
-                        <?php
-						$cbc_actions_nested  = true;
-						$cbc_actions_on_sync = true;
-						include CBC_PATH . 'templates/partial-supplier-actions.php';
+	<div class="cdc-table">
+		<table class="cdc-data-table cdc-sync-table">
+			<thead>
+				<tr>
+					<th class="cdc-data-table__name"><?php echo esc_html__( 'Dobavljač', 'connect-by-code' ); ?></th>
+					<th><?php echo esc_html__( 'Katalog', 'connect-by-code' ); ?></th>
+					<th><?php echo esc_html__( 'Cijene i zaliha', 'connect-by-code' ); ?></th>
+					<th><?php echo esc_html__( 'Zadnji / sljedeći', 'connect-by-code' ); ?></th>
+					<th><?php echo esc_html__( 'Spremnost', 'connect-by-code' ); ?></th>
+					<th class="cdc-data-table__actions"><?php echo esc_html__( 'Pokreni', 'connect-by-code' ); ?></th>
+				</tr>
+			</thead>
+			<tbody>
+				<?php if ( array() === $cbc_rows ) : ?>
+				<tr class="cdc-data-table__empty-row">
+					<td colspan="6">
+						<div class="cdc-data-table__empty">
+							<strong><?php echo esc_html__( 'Još nema dobavljača', 'connect-by-code' ); ?></strong>
+							<p><?php echo esc_html__( 'Dodajte dobavljača pa ovdje podesite raspored i pokrenite uvoz.', 'connect-by-code' ); ?></p>
+							<?php if ( $cbc_can_run ) : ?>
+							<a href="<?php echo esc_url( Wizard::url() ); ?>" class="cdc-btn cdc-btn--primary"><?php echo esc_html__( 'Novi dobavljač', 'connect-by-code' ); ?></a>
+							<?php endif; ?>
+						</div>
+					</td>
+				</tr>
+				<?php else : ?>
+					<?php
+					foreach ( $cbc_rows as $cbc_row ) :
+						$cbc_id       = (string) $cbc_row['id'];
+						$cbc_plan     = is_array( $cbc_row['schedule'] ) ? $cbc_row['schedule'] : null;
+						$cbc_busy     = is_array( $cbc_row['import'] ) && $cbc_row['import']['busy'];
+						$cbc_kind     = $cbc_busy ? (string) $cbc_row['import']['kind'] : '';
+						$cbc_selected = (int) $cbc_row['mapping']['selected'];
+						$cbc_ready    = array(
+							array(
+								null !== $cbc_plan && 'connected' === $cbc_plan['connection'],
+								null === $cbc_plan ? __( 'Server se trenutno ne javlja', 'connect-by-code' ) : ( 'connected' === $cbc_plan['connection'] ? __( 'Veza u redu', 'connect-by-code' ) : __( 'Veza nije spremna', 'connect-by-code' ) ),
+							),
+							array(
+								$cbc_selected > 0,
+								$cbc_selected > 0
+									/* translators: %s: number of categories */
+									? sprintf( _n( '%s kategorija u odabiru', '%s kategorija u odabiru', $cbc_selected, 'connect-by-code' ), number_format_i18n( $cbc_selected ) )
+									: __( 'Nema odabranih kategorija', 'connect-by-code' ),
+							),
+							array(
+								null !== $cbc_plan && 'ready' === $cbc_plan['catalog'],
+								null !== $cbc_plan && 'ready' === $cbc_plan['catalog'] ? __( 'Katalog je spreman', 'connect-by-code' ) : __( 'Server osvježava katalog', 'connect-by-code' ),
+							),
+						);
+						$cbc_lines    = array(
+							array( 'category', __( 'Katalog na serveru', 'connect-by-code' ), null !== $cbc_plan ? $cbc_plan['catalog_at'] : 0, null !== $cbc_plan ? $cbc_plan['next_catalog'] : 0 ),
+							array( 'tag', __( 'Cijene i zalihe na serveru', 'connect-by-code' ), null !== $cbc_plan ? $cbc_plan['offers_at'] : 0, null !== $cbc_plan ? $cbc_plan['next_offers'] : 0 ),
+						);
 						?>
-                    </td>
-                </tr>
-                <?php endforeach; ?>
-                <?php endif; ?>
-            </tbody>
-        </table>
-    </div>
+				<tr class="cdc-sync-table__row" data-supplier-id="<?php echo esc_attr( $cbc_id ); ?>">
+					<td class="cdc-data-table__name">
+						<div class="cdc-sync-table__who">
+							<?php if ( '' !== $cbc_row['logo'] ) : ?>
+							<img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/' . $cbc_row['logo'] ); ?>" alt="" width="28" height="28">
+							<?php endif; ?>
+							<div>
+								<a href="<?php echo esc_url( $cbc_row['edit_url'] ); ?>"><?php echo esc_html( $cbc_row['label'] ); ?></a>
+							</div>
+						</div>
+					</td>
+					<td>
+						<?php
+						$cbc_dd_name    = 'cbc_schedule[' . $cbc_id . '][catalog]';
+						$cbc_dd_id      = '';
+						$cbc_dd_value   = null !== $cbc_plan ? $cbc_plan['catalog_every'] : Settings::get()['catalog_every'];
+						$cbc_dd_choices = Settings::catalog_intervals();
+						include CBC_PATH . 'templates/partial-dropdown.php';
+						?>
+					</td>
+					<td>
+						<?php
+						$cbc_dd_name    = 'cbc_schedule[' . $cbc_id . '][offers]';
+						$cbc_dd_id      = '';
+						$cbc_dd_value   = null !== $cbc_plan ? $cbc_plan['offers_every'] : Settings::get()['offers_every'];
+						$cbc_dd_choices = Settings::offer_intervals();
+						include CBC_PATH . 'templates/partial-dropdown.php';
+						?>
+					</td>
+					<td class="cdc-sync-table__when">
+						<?php foreach ( $cbc_lines as $cbc_line ) : ?>
+						<div>
+							<span class="dashicons dashicons-<?php echo esc_attr( $cbc_line[0] ); ?>" tabindex="0"
+								data-tooltip="<?php echo esc_attr( $cbc_line[1] ); ?>" aria-label="<?php echo esc_attr( $cbc_line[1] ); ?>"></span>
+							<strong tabindex="0" data-tooltip="<?php echo esc_attr__( 'Zadnje osvježavanje', 'connect-by-code' ); ?>"><?php echo esc_html( Format::when( (int) $cbc_line[2] ) ); ?></strong>
+							<span class="cdc-sync-table__when-sep" aria-hidden="true">→</span>
+							<small tabindex="0" data-tooltip="<?php echo esc_attr__( 'Sljedeće osvježavanje', 'connect-by-code' ); ?>"><?php echo esc_html( $cbc_when( (int) $cbc_line[3] ) ); ?></small>
+						</div>
+						<?php endforeach; ?>
+						<div>
+							<span class="dashicons dashicons-store" tabindex="0"
+								data-tooltip="<?php echo esc_attr__( 'Trgovina', 'connect-by-code' ); ?>" aria-label="<?php echo esc_attr__( 'Trgovina', 'connect-by-code' ); ?>"></span>
+							<strong tabindex="0" data-tooltip="<?php echo esc_attr__( 'Zadnji upis u trgovinu', 'connect-by-code' ); ?>" data-cbc-row-last><?php echo esc_html( $cbc_row['last'] ); ?></strong>
+							<span class="cdc-sync-table__when-sep" aria-hidden="true">→</span>
+							<small tabindex="0" data-tooltip="<?php echo esc_attr__( 'Sljedeća provjera izmjena', 'connect-by-code' ); ?>" data-cbc-row-next><?php echo esc_html( $cbc_row['next'] ); ?></small>
+						</div>
+					</td>
+					<td>
+						<ul class="cdc-sync-table__ready">
+							<?php foreach ( $cbc_ready as $cbc_check ) : ?>
+							<li class="<?php echo $cbc_check[0] ? 'is-ok' : 'is-missing'; ?>">
+								<span class="dashicons dashicons-<?php echo $cbc_check[0] ? 'yes' : 'warning'; ?>" tabindex="0"
+									data-tooltip="<?php echo esc_attr( $cbc_check[1] ); ?>" aria-label="<?php echo esc_attr( $cbc_check[1] ); ?>"></span>
+							</li>
+							<?php endforeach; ?>
+						</ul>
+					</td>
+					<td class="cdc-data-table__actions">
+						<?php if ( '' !== $cbc_row['paused'] ) : ?>
+						<a class="cdc-sync-table__paused" href="<?php echo esc_url( Supplier_Page::url( $cbc_id, 'settings' ) ); ?>"
+							data-tooltip="<?php echo esc_attr( $cbc_row['status']['title'] ); ?>"><?php echo esc_html__( 'Pauziran', 'connect-by-code' ); ?></a>
+						<?php elseif ( $cbc_can_run ) : ?>
+						<div class="cdc-table-actions">
+							<?php
+							$cbc_buttons = array(
+								array( 'changes', 'download', __( 'Upiši izmjene sada', 'connect-by-code' ) ),
+								array( 'full', 'update', __( 'Uvezi ponovo', 'connect-by-code' ) ),
+							);
+							foreach ( $cbc_buttons as $cbc_button ) :
+								$cbc_tip = $cbc_busy ? __( 'Uvoz je u tijeku.', 'connect-by-code' ) : $cbc_button[2];
+								?>
+							<span class="cdc-table-actions__hit" data-tooltip="<?php echo esc_attr( $cbc_tip ); ?>" data-cbc-import-tip>
+								<button type="button" class="cdc-btn cdc-btn--ghost cdc-table-actions__btn<?php echo $cbc_kind === $cbc_button[0] ? ' is-running' : ''; ?>"
+									data-cbc-import-start="<?php echo esc_attr( $cbc_id ); ?>" data-cbc-import-kind="<?php echo esc_attr( $cbc_button[0] ); ?>"
+									data-cbc-import-label="<?php echo esc_attr( $cbc_button[2] ); ?>"
+									aria-label="<?php echo esc_attr( $cbc_tip ); ?>" <?php disabled( $cbc_busy ); ?>>
+									<span class="dashicons dashicons-<?php echo esc_attr( $cbc_button[1] ); ?>" aria-hidden="true"></span>
+								</button>
+							</span>
+							<?php endforeach; ?>
+						</div>
+						<?php endif; ?>
+					</td>
+				</tr>
+					<?php endforeach; ?>
+				<?php endif; ?>
+			</tbody>
+		</table>
+	</div>
 
-    <?php if ( array() !== $cbc_rows ) : ?>
-    <div class="cdc-settings__actions">
-        <button type="submit" class="cdc-btn cdc-btn--primary">
-            <?php echo esc_html__( 'Spremi raspored', 'connect-by-code' ); ?>
-        </button>
-    </div>
-    <?php endif; ?>
+	<?php if ( array() !== $cbc_rows ) : ?>
+	<div class="cdc-settings__actions">
+		<button type="submit" class="cdc-btn cdc-btn--primary">
+			<?php echo esc_html__( 'Spremi raspored', 'connect-by-code' ); ?>
+		</button>
+	</div>
+	<?php endif; ?>
 </form>
-<?php
-if ( array() !== $cbc_rows ) :
-	foreach ( $cbc_rows as $cbc_row ) {
-		include CBC_PATH . 'templates/partial-supplier-delete-form.php';
-	}
-endif;
-?>

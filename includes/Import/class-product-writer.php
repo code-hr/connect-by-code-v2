@@ -1,0 +1,1134 @@
+<?php
+/**
+ * Writes supplier items from the server feed into WooCommerce products.
+ *
+ * The link between a supplier SKU and its product lives in the cbc_products table with one hash of the
+ * item's content and one of its price and stock, so an item that did not change costs one query and no
+ * save. The row keeps the purchase price, from which the selling price is worked out again when the price
+ * rules change, and the reason the plugin hid the product, so it brings back only what it took out itself.
+ *
+ * An item whose EAN another product carries becomes an offer on that product (see Offers): the owner's
+ * items fill the content, and the winning offer gives the purchase price and stock.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Import;
+
+use ConnectByCode\Images\Image_Copies;
+use ConnectByCode\Images\Product_Images;
+use ConnectByCode\Pricing\Calculator;
+use ConnectByCode\Pricing\Margins;
+use ConnectByCode\Settings\Settings;
+use ConnectByCode\Suppliers\Catalog;
+use ConnectByCode\Suppliers\Slots;
+
+defined( 'ABSPATH' ) || exit;
+
+class Product_Writer {
+
+	public const CREATED   = 'created';
+	public const UPDATED   = 'updated';
+	public const UNCHANGED = 'unchanged';
+	public const SKIPPED   = 'skipped';
+	public const FAILED    = 'failed';
+	public const REMOVED   = 'removed';
+
+	/** Price and stock for a product the shop does not have; the import asks for the whole item. */
+	public const UNKNOWN = 'unknown';
+
+	/** Why the plugin hid a product. */
+	public const SOLD_OUT = 'stock';
+	public const MISSING  = 'missing';
+	public const EXCLUDED = 'excluded';
+	public const PAUSED   = 'paused';
+
+	private const DIMENSIONS = array( 'weight', 'length', 'width', 'height' );
+
+	/** Product meta with the keys of the attributes the specification table added. */
+	public const SPEC_KEYS = '_cbc_spec_keys';
+
+	private const SPEC_NAME_LENGTH = 200;
+
+	private string $supplier;
+
+	private Categories $categories;
+
+	/** @var array<string, mixed> */
+	private array $settings;
+
+	public function __construct( string $supplier ) {
+		$this->supplier   = $supplier;
+		$this->categories = new Categories( $supplier );
+		$this->settings   = Settings::get();
+	}
+
+	/**
+	 * A whole item: content, price, stock, images and category.
+	 *
+	 * @param array<string, mixed> $item {sku, fields, stock, images, brand, ean, category, specs?} as the server sends it.
+	 * @return string One of the result constants.
+	 */
+	public function write( array $item ): string {
+		$sku = self::sku( $item );
+
+		if ( '' === $sku ) {
+			return self::FAILED;
+		}
+
+		$ean   = Offers::ean( $item['ean'] ?? '' );
+		$merge = '' !== $ean && Offers::merging();
+
+		return $this->guarded( $merge ? $ean : '', fn (): string => $this->put( $sku, $ean, $merge, $item ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $item
+	 */
+	private function put( string $sku, string $ean, bool $merge, array $item ): string {
+		$fields   = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
+		$stock    = is_array( $item['stock'] ?? null ) ? $item['stock'] : null;
+		$cost     = self::cost( $fields );
+		$path     = self::path( $item );
+		$brand    = Margins::brand( $item['brand'] ?? '' );
+		$offer    = self::hash( array( $cost, $stock ) );
+		$in_stock = self::in_stock( $stock );
+		$content  = $item;
+
+		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'] );
+
+		$hash    = self::hash( $content );
+		$link    = $this->link( $sku );
+		$product = $this->product( $link );
+		$own     = null === $product ? 0 : $product->get_id();
+
+		if ( null !== $product && self::user_trashed( $product, $link ) ) {
+			return self::SKIPPED;
+		}
+
+		// What this SKU offers stays on its row, whichever product the row stands on.
+		$terms = array(
+			'cost'          => $cost,
+			'stock'         => self::quantity( $stock ),
+			'in_stock'      => null === $stock ? null : (int) $in_stock,
+			'ean'           => $ean,
+			'category_path' => Margins::encode_path( $path ),
+			'brand'         => $brand,
+		);
+
+		$home = $merge ? Offers::home( $ean, $own ) : 0;
+
+		if ( $home > 0 && $home !== $own ) {
+			return $this->join(
+				$sku,
+				null !== $link,
+				$home,
+				$terms + array(
+					'hash'       => $hash,
+					'offer_hash' => $offer,
+				)
+			);
+		}
+
+		$group = $own > 0 && ( $home === $own || (int) $link->offers > 1 );
+
+		if ( $group && ! (int) $link->owner ) {
+			$this->save_link(
+				$sku,
+				true,
+				$terms + array(
+					'hash'       => $hash,
+					'offer_hash' => $offer,
+					'synced_at'  => current_time( 'mysql', true ),
+				)
+			);
+
+			return $this->settle( $own ) ? self::UPDATED : self::UNCHANGED;
+		}
+
+		if ( null !== $product ) {
+			if ( $link->hash === $hash && $link->offer_hash === $offer && '' !== (string) $link->category_path && ( $group || $this->settled( $link, $in_stock ) ) ) {
+				if ( (string) $link->ean !== $ean || ( null === $link->in_stock && null !== $stock ) ) {
+					$this->save_link( $sku, true, $terms );
+				}
+
+				return $group && $this->settle( $own ) ? self::UPDATED : self::UNCHANGED;
+			}
+		} elseif ( ! $this->may_create( $sku, $item, $in_stock ) ) {
+			return self::SKIPPED;
+		}
+
+		$created = null === $product;
+		$images  = is_array( $item['images'] ?? null ) ? Image_Copies::resolve( $this->supplier, $sku, $item['images'] ) : null;
+		$before  = array();
+		$winner  = null;
+
+		if ( $group ) {
+			$this->save_link( $sku, true, $terms );
+			$winner = $this->crowned( Offers::of( $own ) );
+		}
+
+		try {
+			if ( $created ) {
+				$product = new \WC_Product_Simple();
+				$product->set_sku( $sku );
+				$product->set_status( (string) $this->settings['product_status'] );
+			}
+
+			$this->fields( $product, $fields );
+
+			if ( null === $winner ) {
+				$this->price( $product, $cost, $path, $brand, $sku );
+				$this->stock( $product, $stock );
+			} else {
+				$this->offer_on( $product, $winner );
+			}
+
+			$this->attributes( $product, $fields );
+
+			if ( is_array( $item['specs'] ?? null ) ) {
+				$this->specs( $product, $item['specs'] );
+			}
+
+			if ( null !== $images ) {
+				$before = Product_Images::urls( $product );
+				Product_Images::set( $product, $images['urls'] );
+			}
+
+			$term = $this->categories->term( is_array( $item['category'] ?? null ) ? $item['category'] : array() );
+
+			if ( $term > 0 ) {
+				$product->set_category_ids( array( $term ) );
+			}
+
+			$shown = $this->visibility( $product, $created ? null : $link, null === $winner ? $in_stock : Offers::in_stock( $winner ), true );
+			$id    = (int) $product->save();
+
+			if ( $id > 0 && $shown[2] ) {
+				$product->delete( false );
+			}
+		} catch ( \Throwable $e ) {
+			return self::FAILED;
+		}
+
+		if ( $id < 1 ) {
+			return self::FAILED;
+		}
+
+		$this->terms( $id, $fields );
+
+		if ( null !== $images ) {
+			Image_Copies::prune( $this->supplier, $before, Product_Images::urls( $product ) );
+		}
+
+		$this->save_link(
+			$sku,
+			null !== $link,
+			$terms + array(
+				'product_id'    => $id,
+				'hash'          => $hash,
+				'offer_hash'    => $offer,
+				'hidden'        => $shown[0],
+				'hidden_status' => $shown[1],
+				'synced_at'     => current_time( 'mysql', true ),
+				'images'        => null !== $images && $images['waiting'] ? Image_Copies::pending( $images['entries'] ) : null,
+			) + ( $group ? array() : array(
+				'owner'  => 1,
+				'winner' => 1,
+			) )
+		);
+
+		if ( $group ) {
+			Offers::hide( $id, $shown[0], $shown[1] );
+		}
+
+		return $created ? self::CREATED : self::UPDATED;
+	}
+
+	/**
+	 * This SKU as an offer on the product its EAN belongs on.
+	 *
+	 * @param array<string, mixed> $columns
+	 */
+	private function join( string $sku, bool $exists, int $home, array $columns ): string {
+		$this->save_link(
+			$sku,
+			$exists,
+			$columns + array(
+				'product_id' => $home,
+				'owner'      => 0,
+				'winner'     => 0,
+				'images'     => null,
+				'synced_at'  => current_time( 'mysql', true ),
+			)
+		);
+
+		return $this->settle( $home ) ? self::UPDATED : self::UNCHANGED;
+	}
+
+	/**
+	 * Puts the winning offer's price and stock on a product that several SKUs offer, and hides or brings
+	 * back the product by the winner's stock. A product with one offer stays as its own import writes it;
+	 * the offer left alone takes over from the winner, or brings the paused rule when its supplier is paused.
+	 *
+	 * @return bool Whether the product changed.
+	 */
+	public function settle( int $product_id ): bool {
+		$offers = Offers::of( $product_id );
+
+		if ( count( $offers ) < 2 ) {
+			if ( array() === $offers ) {
+				return false;
+			}
+
+			$alone = $offers[0];
+
+			Offers::alone( $alone );
+
+			if ( ! Slots::active( (string) $alone->supplier ) ) {
+				return self::REMOVED === ( new self( (string) $alone->supplier ) )->remove( (string) $alone->sku, self::PAUSED );
+			}
+
+			return ! (int) $alone->winner && $this->take_over( $product_id, $alone );
+		}
+
+		$product = wc_get_product( $product_id );
+
+		if ( ! $product instanceof \WC_Product || self::user_trashed( $product, $offers[0] ) ) {
+			return false;
+		}
+
+		$winner = $this->crowned( $offers );
+
+		try {
+			$this->offer_on( $product, $winner );
+
+			$shown   = $this->visibility( $product, $offers[0], Offers::in_stock( $winner ), true );
+			$changed = array() !== $product->get_changes();
+
+			if ( $changed ) {
+				$product->save();
+			}
+
+			if ( $shown[2] ) {
+				$product->delete( false );
+			}
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+
+		Offers::hide( $product_id, $shown[0], $shown[1] );
+
+		return $changed || $shown[2];
+	}
+
+	/**
+	 * The offer left alone after the winner went: its price and stock replace the winner's.
+	 */
+	private function take_over( int $product_id, object $offer ): bool {
+		$product = wc_get_product( $product_id );
+
+		if ( ! $product instanceof \WC_Product || self::user_trashed( $product, $offer ) ) {
+			return false;
+		}
+
+		try {
+			$this->offer_on( $product, $offer );
+
+			$shown   = $this->visibility( $product, $offer, Offers::in_stock( $offer ), false );
+			$changed = array() !== $product->get_changes();
+
+			if ( $changed ) {
+				$product->save();
+			}
+
+			if ( $shown[2] ) {
+				$product->delete( false );
+			}
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+
+		Offers::hide( $product_id, $shown[0], $shown[1] );
+
+		return $changed || $shown[2];
+	}
+
+	/**
+	 * The winner comes from the suppliers that work; an offer of a paused one wins only when it stands alone.
+	 *
+	 * @param list<object> $offers
+	 */
+	private function crowned( array $offers ): object {
+		$live   = array_values( array_filter( $offers, static fn ( object $offer ): bool => Slots::active( (string) $offer->supplier ) ) );
+		$winner = Offers::pick( array() === $live ? $offers : $live, Offers::rule() );
+
+		Offers::crown( $offers, $winner );
+
+		return $winner;
+	}
+
+	/**
+	 * One offer's purchase price, with the margins of its own supplier, and its stock.
+	 */
+	private function offer_on( \WC_Product $product, object $offer ): void {
+		if ( null !== $offer->cost ) {
+			$price = Calculator::price( (float) $offer->cost, Margins::pricing( (string) $offer->supplier, Margins::decode_path( (string) $offer->category_path ), (string) $offer->brand, (string) $offer->sku ) );
+
+			$product->set_regular_price( $price > 0 ? wc_format_decimal( $price ) : '' );
+		}
+
+		if ( null !== $offer->in_stock ) {
+			$this->stock(
+				$product,
+				array(
+					'quantity' => null === $offer->stock ? null : (int) $offer->stock,
+					'in_stock' => (bool) (int) $offer->in_stock,
+				)
+			);
+		}
+	}
+
+	/**
+	 * Runs the work while it holds the EAN; without an EAN there is nothing to share.
+	 *
+	 * @param callable(): string $work
+	 */
+	private function guarded( string $ean, callable $work ): string {
+		if ( '' === $ean ) {
+			return $work();
+		}
+
+		if ( ! Offers::lock( $ean ) ) {
+			return self::FAILED;
+		}
+
+		try {
+			return $work();
+		} finally {
+			Offers::unlock( $ean );
+		}
+	}
+
+	/**
+	 * Price and stock only, for a product whose content stayed the same.
+	 *
+	 * @param array<string, mixed> $item {sku, part: offer, fields, stock}; fields hold only what price and stock map to.
+	 */
+	public function offer( array $item ): string {
+		$sku = self::sku( $item );
+
+		if ( '' === $sku ) {
+			return self::FAILED;
+		}
+
+		$link    = $this->link( $sku );
+		$product = $this->product( $link );
+
+		if ( null === $product ) {
+			return self::UNKNOWN;
+		}
+
+		if ( self::user_trashed( $product, $link ) ) {
+			return self::SKIPPED;
+		}
+
+		$fields   = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
+		$stock    = is_array( $item['stock'] ?? null ) ? $item['stock'] : null;
+		$cost     = array_key_exists( 'regular_price', $fields ) ? self::cost( $fields ) : ( null === $link->cost ? null : (float) $link->cost );
+		$in_stock = self::in_stock( $stock );
+		$terms    = array(
+			'offer_hash' => self::hash( array( $cost, $stock ) ),
+			'cost'       => $cost,
+			'stock'      => self::quantity( $stock ),
+			'in_stock'   => null === $stock ? null : (int) $in_stock,
+			'synced_at'  => current_time( 'mysql', true ),
+		);
+
+		if ( (int) $link->offers > 1 ) {
+			return $this->guarded(
+				(string) $link->ean,
+				function () use ( $sku, $terms, $product ): string {
+					$this->save_link( $sku, true, $terms );
+
+					return $this->settle( $product->get_id() ) ? self::UPDATED : self::UNCHANGED;
+				}
+			);
+		}
+
+		try {
+			$this->fields( $product, $fields );
+			$this->price( $product, $cost, Margins::decode_path( (string) $link->category_path ), (string) $link->brand, $sku );
+			$this->stock( $product, $stock );
+			$this->attributes( $product, $fields );
+
+			$shown   = $this->visibility( $product, $link, $in_stock, false );
+			$changed = array() !== $product->get_changes();
+
+			if ( $changed ) {
+				$product->save();
+			}
+
+			if ( $shown[2] ) {
+				$product->delete( false );
+			}
+		} catch ( \Throwable $e ) {
+			return self::FAILED;
+		}
+
+		$this->save_link(
+			$sku,
+			true,
+			$terms + array(
+				'hidden'        => $shown[0],
+				'hidden_status' => $shown[1],
+			)
+		);
+
+		return $changed || $shown[2] ? self::UPDATED : self::UNCHANGED;
+	}
+
+	/**
+	 * A product the supplier dropped, one that left the shop's choice, or one of a paused supplier, handled
+	 * as the settings ask. When other offers stand on the product, only this offer leaves and the product stays.
+	 *
+	 * @param string $reason self::MISSING, self::EXCLUDED or self::PAUSED.
+	 */
+	public function remove( string $sku, string $reason ): string {
+		$link = $this->link( $sku );
+
+		if ( null === $link ) {
+			return self::UNCHANGED;
+		}
+
+		$product = $this->product( $link );
+		$action  = (string) $this->settings[ self::MISSING === $reason || self::PAUSED === $reason ? $reason : 'excluded' ];
+
+		if ( null !== $product && (int) $link->offers > 1 ) {
+			return $this->guarded(
+				(string) $link->ean,
+				function () use ( $sku, $product ): string {
+					$this->forget( $sku );
+
+					return $this->settle( $product->get_id() ) ? self::UPDATED : self::UNCHANGED;
+				}
+			);
+		}
+
+		if ( null === $product ) {
+			$this->forget( $sku );
+			return self::UNCHANGED;
+		}
+
+		if ( self::PAUSED === $reason && self::PAUSED === $link->hidden ) {
+			return $this->repause( $product, $link, $action );
+		}
+
+		if ( Settings::LEAVE === $action || $reason === $link->hidden || self::user_trashed( $product, $link ) ) {
+			return self::UNCHANGED;
+		}
+
+		try {
+			if ( Settings::DELETE === $action ) {
+				$before = Product_Images::urls( $product );
+
+				$product->delete( true );
+				Image_Copies::prune( $this->supplier, $before, array() );
+				$this->forget( $sku );
+
+				return self::REMOVED;
+			}
+
+			$back = '' !== $link->hidden ? (string) $link->hidden_status : $product->get_status();
+
+			if ( Settings::TRASH === $action && 'trash' !== $product->get_status() ) {
+				$product->delete( false );
+			} elseif ( Settings::DRAFT === $action && ! in_array( $product->get_status(), array( 'draft', 'trash' ), true ) ) {
+				$product->set_status( 'draft' );
+				$product->save();
+			} elseif ( Settings::OUT === $action ) {
+				$this->stock(
+					$product,
+					array(
+						'quantity' => $product->get_manage_stock() ? 0 : null,
+						'in_stock' => false,
+					)
+				);
+				$product->save();
+			}
+		} catch ( \Throwable $e ) {
+			return self::FAILED;
+		}
+
+		$this->save_link(
+			$sku,
+			true,
+			array(
+				'hidden'        => $reason,
+				'hidden_status' => $back,
+				'synced_at'     => current_time( 'mysql', true ),
+			)
+		);
+
+		return self::REMOVED;
+	}
+
+	/**
+	 * A product already set aside for a paused supplier follows the paused rule as it reads now, from the
+	 * status it had before the pause.
+	 */
+	private function repause( \WC_Product $product, object $link, string $action ): string {
+		$back   = '' !== (string) $link->hidden_status ? (string) $link->hidden_status : 'publish';
+		$status = $product->get_status();
+		$want   = array(
+			Settings::TRASH => 'trash',
+			Settings::DRAFT => 'draft',
+		)[ $action ] ?? $back;
+		$out    = Settings::OUT === $action && $product->is_in_stock();
+
+		if ( $want === $status && ! $out ) {
+			return self::UNCHANGED;
+		}
+
+		try {
+			if ( 'trash' === $want ) {
+				$product->delete( false );
+				return self::REMOVED;
+			}
+
+			if ( 'trash' === $status ) {
+				wp_untrash_post( $product->get_id() );
+				$product = wc_get_product( $product->get_id() );
+
+				if ( ! $product instanceof \WC_Product ) {
+					return self::FAILED;
+				}
+			}
+
+			$product->set_status( $want );
+
+			if ( $out ) {
+				$this->stock(
+					$product,
+					array(
+						'quantity' => $product->get_manage_stock() ? 0 : null,
+						'in_stock' => false,
+					)
+				);
+			}
+
+			$product->save();
+		} catch ( \Throwable $e ) {
+			return self::FAILED;
+		}
+
+		return self::UPDATED;
+	}
+
+	/**
+	 * The supplier leaves the shop: its offer leaves each product it shares, and a product only it offered
+	 * stays as it is now or goes to the trash.
+	 */
+	public function drop( string $sku, bool $trash ): string {
+		$link = $this->link( $sku );
+
+		if ( null === $link ) {
+			return self::UNCHANGED;
+		}
+
+		$product = $this->product( $link );
+
+		if ( null !== $product && (int) $link->offers > 1 ) {
+			return $this->guarded(
+				(string) $link->ean,
+				function () use ( $sku, $product ): string {
+					$this->forget( $sku );
+
+					return $this->settle( $product->get_id() ) ? self::UPDATED : self::UNCHANGED;
+				}
+			);
+		}
+
+		$this->forget( $sku );
+
+		if ( null === $product || ! $trash || 'trash' === $product->get_status() ) {
+			return self::UNCHANGED;
+		}
+
+		try {
+			$product->delete( false );
+		} catch ( \Throwable $e ) {
+			return self::FAILED;
+		}
+
+		return self::REMOVED;
+	}
+
+	/**
+	 * The selling price again from the stored purchase price.
+	 *
+	 * @param array{margin: float, min_profit: float, vat: float, rounding: string} $pricing
+	 * @return bool Whether the price changed.
+	 */
+	public static function reprice( int $product_id, float $cost, array $pricing ): bool {
+		$product = wc_get_product( $product_id );
+
+		if ( ! $product instanceof \WC_Product ) {
+			return false;
+		}
+
+		$price = Calculator::price( $cost, $pricing );
+
+		$product->set_regular_price( $price > 0 ? wc_format_decimal( $price ) : '' );
+
+		if ( array() === $product->get_changes() ) {
+			return false;
+		}
+
+		$product->save();
+
+		return true;
+	}
+
+	/**
+	 * Floats go into the hash in their shortest exact form. php-fpm and WP-CLI often run with different
+	 * serialize_precision, and the same price would otherwise hash differently in each.
+	 *
+	 * @param mixed $value
+	 */
+	private static function hash( $value ): string {
+		$precision = ini_get( 'serialize_precision' );
+
+		ini_set( 'serialize_precision', '-1' ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		try {
+			return md5( (string) wp_json_encode( $value ) );
+		} finally {
+			ini_set( 'serialize_precision', (string) $precision ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $item
+	 */
+	private static function sku( array $item ): string {
+		return is_string( $item['sku'] ?? null ) ? mb_substr( trim( $item['sku'] ), 0, 64 ) : '';
+	}
+
+	/**
+	 * The purchase price: whatever the shop mapped to the regular price.
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	private static function cost( array $fields ): ?float {
+		$value = is_scalar( $fields['regular_price'] ?? null ) ? wc_format_decimal( (string) $fields['regular_price'] ) : '';
+
+		return is_numeric( $value ) ? (float) $value : null;
+	}
+
+	/**
+	 * Pieces the supplier states; null when it gives only whether the product is available.
+	 *
+	 * @param array<string, mixed>|null $stock
+	 */
+	private static function quantity( ?array $stock ): ?int {
+		return null !== $stock && is_numeric( $stock['quantity'] ?? null ) ? max( 0, (int) $stock['quantity'] ) : null;
+	}
+
+	/**
+	 * Without stock in the feed the product counts as available.
+	 *
+	 * @param array<string, mixed>|null $stock
+	 */
+	private static function in_stock( ?array $stock ): bool {
+		if ( null === $stock ) {
+			return true;
+		}
+
+		return is_numeric( $stock['quantity'] ?? null ) ? (int) $stock['quantity'] > 0 : ! empty( $stock['in_stock'] );
+	}
+
+	/**
+	 * The shop owner moved the product to the trash, so imports leave it there.
+	 */
+	private static function user_trashed( \WC_Product $product, object $link ): bool {
+		return 'trash' === $product->get_status() && '' === (string) $link->hidden;
+	}
+
+	/**
+	 * Whether the product already stands as the stock rule asks.
+	 */
+	private function settled( object $link, bool $in_stock ): bool {
+		$hide = ! $in_stock && Settings::LEAVE !== $this->settings['out_of_stock'];
+
+		switch ( (string) $link->hidden ) {
+			case '':
+				return ! $hide;
+			case self::SOLD_OUT:
+				return $hide;
+		}
+
+		return false;
+	}
+
+	/**
+	 * @param array<string, mixed> $item
+	 */
+	private function may_create( string $sku, array $item, bool $in_stock ): bool {
+		if ( empty( $this->settings['create_new'] ) ) {
+			return false;
+		}
+
+		if ( ! $in_stock && ( ! empty( $this->settings['skip_no_stock'] ) || Settings::TRASH === $this->settings['out_of_stock'] ) ) {
+			return false;
+		}
+
+		if ( ! empty( $this->settings['skip_no_image'] ) && empty( $item['images'] ) ) {
+			return false;
+		}
+
+		return 0 === (int) wc_get_product_id_by_sku( $sku );
+	}
+
+	/**
+	 * Hides a product that ran out of stock as the settings ask, and brings back one the plugin hid itself
+	 * once the reason is gone. The move to the trash waits until the product is saved.
+	 *
+	 * @param bool $listed The whole item came, so the supplier lists the product in the shop's choice.
+	 * @return array{0: string, 1: string, 2: bool} Why it stays hidden, the status to return to, trash after saving.
+	 */
+	private function visibility( \WC_Product $product, ?object $link, bool $in_stock, bool $listed ): array {
+		$hidden = null === $link ? '' : (string) $link->hidden;
+		$back   = null === $link ? '' : (string) $link->hidden_status;
+		$action = (string) $this->settings['out_of_stock'];
+		$hide   = ! $in_stock && Settings::LEAVE !== $action;
+
+		if ( ( $listed && in_array( $hidden, array( self::MISSING, self::EXCLUDED, self::PAUSED ), true ) ) || ( self::SOLD_OUT === $hidden && ! $hide ) ) {
+			if ( 'trash' === $product->get_status() ) {
+				wp_untrash_post( $product->get_id() );
+			}
+
+			$product->set_status( in_array( $back, array( '', 'trash' ), true ) ? (string) $this->settings['product_status'] : $back );
+
+			$hidden = '';
+			$back   = '';
+		}
+
+		if ( '' !== $hidden || ! $hide ) {
+			return array( $hidden, $back, false );
+		}
+
+		$back = $product->get_status();
+
+		if ( Settings::DRAFT === $action ) {
+			$product->set_status( 'draft' );
+		}
+
+		return array( self::SOLD_OUT, $back, Settings::TRASH === $action );
+	}
+
+	/**
+	 * @param list<string> $path Supplier category ids from the top down.
+	 */
+	private function price( \WC_Product $product, ?float $cost, array $path, string $brand, string $sku ): void {
+		if ( null === $cost ) {
+			return;
+		}
+
+		$price = Calculator::price( $cost, Margins::pricing( $this->supplier, $path, $brand, $sku ) );
+
+		$product->set_regular_price( $price > 0 ? wc_format_decimal( $price ) : '' );
+	}
+
+	/**
+	 * Category ids of the item from the top down; the margin follows the deepest one that has a margin.
+	 *
+	 * @param array<string, mixed> $item
+	 * @return list<string>
+	 */
+	private static function path( array $item ): array {
+		$path = array();
+
+		foreach ( is_array( $item['category'] ?? null ) ? $item['category'] : array() as $node ) {
+			$id = is_array( $node ) ? Catalog::category_id( $node[0] ?? '' ) : '';
+
+			if ( '' !== $id ) {
+				$path[] = $id;
+			}
+		}
+
+		return $path;
+	}
+
+	/**
+	 * The SKU's row, with the number of offers on its product.
+	 */
+	private function link( string $sku ): ?object {
+		global $wpdb;
+
+		$table = Schema::products();
+		$row   = $wpdb->get_row( $wpdb->prepare( "SELECT c.product_id, c.hash, c.offer_hash, c.cost, c.stock, c.in_stock, c.ean, c.owner, c.category_path, c.brand, c.hidden, c.hidden_status, ( SELECT COUNT(*) FROM {$table} o WHERE o.product_id = c.product_id ) AS offers FROM {$table} c WHERE c.supplier = %s AND c.sku = %s", $this->supplier, $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+
+		return is_object( $row ) ? $row : null;
+	}
+
+	private function product( ?object $link ): ?\WC_Product {
+		$product = null === $link ? null : wc_get_product( (int) $link->product_id );
+
+		return $product instanceof \WC_Product ? $product : null;
+	}
+
+	/**
+	 * Writes the given columns; NULL stays NULL. The run column belongs to the import.
+	 *
+	 * @param array<string, mixed> $columns
+	 */
+	private function save_link( string $sku, bool $exists, array $columns ): void {
+		global $wpdb;
+
+		if ( $exists ) {
+			$wpdb->update(
+				Schema::products(),
+				$columns,
+				array(
+					'supplier' => $this->supplier,
+					'sku'      => $sku,
+				)
+			);
+			return;
+		}
+
+		$wpdb->insert(
+			Schema::products(),
+			array(
+				'supplier' => $this->supplier,
+				'sku'      => $sku,
+			) + $columns
+		);
+	}
+
+	private function forget( string $sku ): void {
+		global $wpdb;
+
+		$wpdb->delete(
+			Schema::products(),
+			array(
+				'supplier' => $this->supplier,
+				'sku'      => $sku,
+			)
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $fields Woo target => value. The regular price comes from price().
+	 */
+	private function fields( \WC_Product $product, array $fields ): void {
+		foreach ( $fields as $target => $value ) {
+			if ( ! is_scalar( $value ) ) {
+				continue;
+			}
+
+			$value = (string) $value;
+
+			if ( in_array( $target, self::DIMENSIONS, true ) ) {
+				$product->{'set_' . $target}( wc_format_decimal( $value ) );
+				continue;
+			}
+
+			switch ( $target ) {
+				case 'name':
+					$product->set_name( wp_strip_all_tags( $value ) );
+					break;
+				case 'description':
+					$product->set_description( wp_kses_post( $value ) );
+					break;
+				case 'short_description':
+					$product->set_short_description( wp_kses_post( $value ) );
+					break;
+				case 'global_unique_id':
+					$this->gtin( $product, $value );
+					break;
+			}
+		}
+	}
+
+	private function gtin( \WC_Product $product, string $value ): void {
+		if ( ! method_exists( $product, 'set_global_unique_id' ) ) {
+			return;
+		}
+
+		try {
+			$product->set_global_unique_id( preg_replace( '/\D+/', '', $value ) ?? '' );
+		} catch ( \WC_Data_Exception $e ) {
+			// A GTIN another product already holds stays with that product.
+			return;
+		}
+	}
+
+	/**
+	 * @param array<string, mixed>|null $stock {quantity: int|null, in_stock: bool}.
+	 */
+	private function stock( \WC_Product $product, ?array $stock ): void {
+		if ( null === $stock ) {
+			return;
+		}
+
+		if ( is_numeric( $stock['quantity'] ?? null ) ) {
+			$product->set_manage_stock( true );
+			$product->set_stock_quantity( max( 0, (int) $stock['quantity'] ) );
+			return;
+		}
+
+		$product->set_manage_stock( false );
+		$product->set_stock_status( empty( $stock['in_stock'] ) ? 'outofstock' : 'instock' );
+	}
+
+	/**
+	 * Global attributes (pa_*) go on the product before saving; Woo assigns their terms on save.
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	private function attributes( \WC_Product $product, array $fields ): void {
+		$attributes = $product->get_attributes();
+		$changed    = false;
+
+		foreach ( $fields as $target => $value ) {
+			if ( ! str_starts_with( (string) $target, 'pa_' ) || ! is_scalar( $value ) || ! taxonomy_exists( $target ) ) {
+				continue;
+			}
+
+			$name = sanitize_text_field( (string) $value );
+			$term = '' === $name ? 0 : $this->term_id( $name, $target );
+
+			if ( 0 === $term ) {
+				continue;
+			}
+
+			$attribute = new \WC_Product_Attribute();
+			$attribute->set_id( wc_attribute_taxonomy_id_by_name( $target ) );
+			$attribute->set_name( $target );
+			$attribute->set_options( array( $term ) );
+			$attribute->set_visible( true );
+
+			$attributes[ $target ] = $attribute;
+			$changed               = true;
+		}
+
+		if ( $changed ) {
+			$product->set_attributes( $attributes );
+		}
+	}
+
+	/**
+	 * The specification table as the product's own attributes, shown under additional information. Each
+	 * import replaces the attributes the table added before; one the shop set up under the same name
+	 * stays as the shop keeps it.
+	 *
+	 * @param array<int, mixed> $specs [name, value] rows in the supplier's order.
+	 */
+	private function specs( \WC_Product $product, array $specs ): void {
+		$attributes = $product->get_attributes();
+		$owned      = $product->get_meta( self::SPEC_KEYS, true );
+
+		foreach ( is_array( $owned ) ? $owned : array() as $key ) {
+			unset( $attributes[ $key ] );
+		}
+
+		$position = 0;
+
+		foreach ( $attributes as $attribute ) {
+			$position = max( $position, $attribute->get_position() + 1 );
+		}
+
+		$table = array();
+
+		foreach ( $specs as $spec ) {
+			$name  = is_array( $spec ) ? mb_substr( self::spec_text( $spec[0] ?? '' ), 0, self::SPEC_NAME_LENGTH ) : '';
+			$value = is_array( $spec ) ? self::spec_text( $spec[1] ?? '' ) : '';
+			$key   = sanitize_title( $name );
+
+			if ( '' === $name || '' === $value || '' === $key || isset( $attributes[ $key ] ) ) {
+				continue;
+			}
+
+			if ( ! isset( $table[ $key ] ) ) {
+				$table[ $key ] = array( $name, array( $value ) );
+			} elseif ( ! in_array( $value, $table[ $key ][1], true ) ) {
+				$table[ $key ][1][] = $value;
+			}
+		}
+
+		foreach ( $table as $key => [ $name, $values ] ) {
+			$attribute = new \WC_Product_Attribute();
+			$attribute->set_id( 0 );
+			$attribute->set_name( $name );
+			$attribute->set_options( array( implode( ', ', $values ) ) );
+			$attribute->set_position( $position++ );
+			$attribute->set_visible( true );
+			$attribute->set_variation( false );
+
+			$attributes[ $key ] = $attribute;
+		}
+
+		$product->set_attributes( $attributes );
+
+		if ( array() === $table ) {
+			$product->delete_meta_data( self::SPEC_KEYS );
+		} else {
+			$product->update_meta_data( self::SPEC_KEYS, array_map( 'strval', array_keys( $table ) ) );
+		}
+	}
+
+	/**
+	 * Plain text for a specification: tags out, spaces collapsed, and no Woo value separator, which would
+	 * split one value into several. A value such as "<5 ms" stays as it is.
+	 *
+	 * @param mixed $text
+	 */
+	private static function spec_text( $text ): string {
+		if ( ! is_scalar( $text ) ) {
+			return '';
+		}
+
+		$text = preg_replace( '/<\/?[a-z][^>]*>/i', ' ', str_replace( WC_DELIMITER, '/', (string) $text ) );
+
+		return trim( (string) preg_replace( '/\s+/u', ' ', (string) $text ) );
+	}
+
+	/**
+	 * Brand and tags, which Woo keeps as plain taxonomies on the saved product.
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	private function terms( int $id, array $fields ): void {
+		$brand = is_scalar( $fields['brand'] ?? null ) ? sanitize_text_field( (string) $fields['brand'] ) : '';
+
+		if ( '' !== $brand && taxonomy_exists( 'product_brand' ) ) {
+			$term = $this->term_id( $brand, 'product_brand' );
+
+			if ( $term > 0 ) {
+				wp_set_object_terms( $id, array( $term ), 'product_brand' );
+			}
+		}
+
+		$tags = is_scalar( $fields['tags'] ?? null ) ? array_filter( array_map( 'sanitize_text_field', explode( ',', (string) $fields['tags'] ) ) ) : array();
+
+		if ( array() !== $tags ) {
+			wp_set_object_terms( $id, array_values( $tags ), 'product_tag' );
+		}
+	}
+
+	private function term_id( string $name, string $taxonomy ): int {
+		$found = term_exists( $name, $taxonomy );
+
+		if ( empty( $found ) ) {
+			$found = wp_insert_term( $name, $taxonomy );
+
+			if ( is_wp_error( $found ) ) {
+				return (int) $found->get_error_data( 'term_exists' );
+			}
+		}
+
+		return (int) ( is_array( $found ) ? $found['term_id'] : $found );
+	}
+}

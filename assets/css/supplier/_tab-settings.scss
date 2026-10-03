@@ -147,7 +147,12 @@
       margin-top: 12px;
     }
 
-    strong {
+    > div {
+      flex: 1;
+      min-width: 0;
+    }
+
+    > div > strong {
       display: block;
       margin-bottom: 4px;
       font-size: 13px;
@@ -160,6 +165,24 @@
       font-size: 12px;
       line-height: 1.5;
       color: $text;
+    }
+
+    p + p {
+      margin-top: 8px;
+    }
+
+    .cdc-pick {
+      margin: 14px 0 12px;
+    }
+
+    .cdc-settings-danger__state {
+      margin-top: 12px;
+      font-weight: 600;
+      color: $heading;
+
+      &.is-on {
+        color: #d63638;
+      }
     }
 
     .cdc-btn {

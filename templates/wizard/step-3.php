@@ -1,45 +1,68 @@
 <?php
 /**
- * Wizard — Korak 3: Mapiranje kategorija
+ * Wizard — Korak 3: Kategorije.
+ *
+ * The server downloads the supplier catalog after the connection check; wizard.js follows it
+ * and draws the category tree here. On the supplier page this is the Kategorije tab.
+ *
+ * @var bool   $cbc_tabs
+ * @var string $cbc_supplier_tab
  *
  * @package ConnectByCode
  */
 
-use ConnectByCode\Admin\Wizard_Controller;
-use ConnectByCode\Pricing\Calculator;
-use ConnectByCode\Settings\Plugin_Settings;
-
 defined( 'ABSPATH' ) || exit;
 
-$cbc_plugin       = Plugin_Settings::get();
-$cbc_w_margin     = '';
-$cbc_w_min        = '';
-$cbc_w_vat        = '';
-$cbc_w_rounding   = 'inherit';
-$cbc_w_rounds     = Calculator::rounding_labels_for_supplier();
-$cbc_w_prefix     = Wizard_Controller::sanitize_sku_prefix( (string) ( $cbc_plugin['sku_prefix'] ?? '' ) );
-$cbc_ph_margin    = (string) (float) $cbc_plugin['margin'];
-$cbc_ph_min       = (string) (float) $cbc_plugin['min_profit'];
-$cbc_ph_vat       = (string) (float) $cbc_plugin['vat_rate'];
-$cbc_ph_round     = Calculator::sanitize_rounding( (string) $cbc_plugin['rounding'] );
+$cbc_help = static fn ( string $text ): string => '<button type="button" class="help dashicons dashicons-editor-help" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
 ?>
-<div class="cdc-wizard-panel step-3" data-step="3">
-
+<div class="cdc-wizard-panel step-3<?php echo 'categories' === $cbc_supplier_tab ? ' is-active' : ''; ?>" data-step="3" data-tab="categories">
     <div class="cdc-wizard-main">
 
+        <div class="cdc-notice cdc-notice--success" id="cbc-catalog-success" role="status" style="display:none;">
+            <span class="cdc-notice__icon dashicons dashicons-yes"></span>
+            <p data-cbc-success-text></p>
+            <button type="button" class="cdc-notice__close" aria-label="Zatvori">
+                <span class="dashicons dashicons-no-alt"></span>
+            </button>
+        </div>
+
+        <div class="cdc-notice cdc-notice--error" id="cbc-catalog-error" role="alert" style="display:none;">
+            <span class="cdc-notice__icon dashicons dashicons-warning"></span>
+            <p data-cbc-error-text></p>
+            <button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm cdc-notice__action" data-wizard="catalog-retry">
+                <span class="dashicons dashicons-update"></span>
+                <span data-cbc-retry-text>Pokušaj ponovo</span>
+            </button>
+        </div>
+
         <div class="cdc-categories">
-            <div class="cdc-categories__main">
+            <div class="cdc-categories__main" id="cbc-categories-main">
+
+                <div class="cdc-categories__busy" id="cbc-catalog-busy" hidden>
+                    <div class="cdc-categories__busy-card">
+                        <span class="cdc-categories__spinner" aria-hidden="true"></span>
+                        <p class="cdc-categories__busy-status" id="cbc-catalog-status" aria-live="polite">Server priprema preuzimanje kataloga…</p>
+                        <div class="cdc-categories__progress">
+                            <div class="cdc-overview__bar" aria-hidden="true">
+                                <span class="cdc-overview__bar-fill" id="cbc-catalog-fill" style="width:0%"></span>
+                            </div>
+                            <span class="cdc-categories__pct" id="cbc-catalog-pct">0%</span>
+                        </div>
+                        <p class="cdc-categories__busy-note" id="cbc-catalog-note" hidden></p>
+                    </div>
+                </div>
+
                 <div class="cdc-tab-head">
                     <span class="dashicons dashicons-category cdc-tab-head__icon" aria-hidden="true"></span>
                     <div>
-                        <h2>Odaberite kategorije proizvoda</h2>
-                        <p data-cbc-cat-intro>Odaberite kategorije iz kataloga dobavljača koje želite uvesti u svoj webshop.</p>
+                        <h2>Odaberi kategorije</h2>
+                        <p>Označi kategorije iz kataloga dobavljača koje želiš u svojoj trgovini. Nadređena kategorija označava i sve svoje podkategorije.</p>
                     </div>
                 </div>
 
                 <div class="cdc-categories__tools">
                     <div class="cdc-search">
-                        <input type="search" id="cbc-cat-search" placeholder="Pretraži kategorije...">
+                        <input type="search" id="cbc-cat-search" placeholder="Pretraži kategorije..." autocomplete="off">
                         <button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
                             <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                                 <path
@@ -48,114 +71,53 @@ $cbc_ph_round     = Calculator::sanitize_rounding( (string) $cbc_plugin['roundin
                             </svg>
                         </button>
                     </div>
-                    <button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm" id="cbc-cat-refresh">
-                        <span class="dashicons dashicons-update"></span>
-                        Osvježi kategorije
-                    </button>
+                    <label class="cdc-toggle">
+                        <input type="checkbox" id="cbc-cat-empty">
+                        <span></span>
+                        Prikaži prazne kategorije
+                    </label>
                 </div>
 
                 <div class="cdc-table">
                     <table class="cdc-data-table cdc-category-table">
                         <thead>
                             <tr>
-                                <th class="cdc-data-table__checkbox"><input type="checkbox" id="cbc-cat-check-all"></th>
-                                <th class="cdc-data-table__name" data-cbc-cat-col>Kategorija</th>
-                                <th class="cdc-data-table__products">Proizvoda</th>
+                                <th class="cdc-data-table__checkbox"><input type="checkbox" id="cbc-cat-check-all" aria-label="Označi sve kategorije"></th>
+                                <th class="cdc-data-table__name">Kategorija dobavljača</th>
+                                <th class="cdc-data-table__products">Artikala</th>
                                 <th class="cdc-data-table__type">WooCommerce kategorija</th>
-                                <th class="cdc-data-table__mapping">Marža <button type="button" class="help dashicons dashicons-editor-help" data-tooltip="Prazno: zadana marža dobavljača, ili iz postavki dodatka. 0: cijena bez marže." aria-label="Prazno: zadana marža dobavljača, ili iz postavki dodatka. 0: cijena bez marže."></button></th>
-                                <th class="cdc-data-table__status">Status</th>
+                                <th class="cdc-data-table__mapping">Marža <?php echo $cbc_help( 'Prazno: marža nadređene kategorije ili zadana marža dobavljača. 0: cijena bez marže.' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?></th>
                             </tr>
                         </thead>
                         <tbody id="cbc-category-rows">
+                            <tr class="cdc-categories__empty-row">
+                                <td colspan="5">Katalog dobavljača se učitava.</td>
+                            </tr>
                         </tbody>
                     </table>
                 </div>
 
                 <div class="cdc-categories__foot">
-                    <span class="cdc-categories__count" id="cbc-cat-count">Odabrano 0 od 0 kategorija</span>
+                    <span class="cdc-categories__count" id="cbc-cat-count">Odabrano 0 kategorija</span>
                 </div>
             </div>
         </div>
 
+        <?php
+        if ( $cbc_tabs ) :
+            $cbc_tab_action = 'save';
+            include CBC_PATH . 'templates/wizard/partial-tab-footer.php';
+        else :
+            ?>
         <div class="cdc-wizard-bottom-grid">
-
-            <div class="cdc-wizard-card">
-                <div class="cdc-wizard-card__head">
-                    <span class="dashicons dashicons-tag"></span>
-                    <div class="cdc-wizard-card__title">
-                        <strong>Osnovne postavke cijena</strong>
-                        <p>Postavite osnovnu maržu i pravila za izračun cijena. Prazna polja koriste postavke dodatka.</p>
-                    </div>
-                </div>
-
-                <div class="cdc-wizard-card__body">
-                    <div class="cdc-wizard-card__body-item">
-                        <label class="cdc-wizard-card__body-item-label" for="cbc_margin">
-                            Zadana marža <button type="button" class="help dashicons dashicons-editor-help"
-                                data-tooltip="Prazno koristi postavke dodatka. Upis ostaje samo za ovog dobavljača." aria-label="Prazno koristi postavke dodatka."></button>
-                        </label>
-                        <div class="cdc-suffix-input">
-                            <input type="number" id="cbc_margin" name="cbc_margin"
-                                class="cdc-wizard-card__body-item-input-field" min="0" step="any" placeholder="<?php echo esc_attr( $cbc_ph_margin ); ?>" value="<?php echo esc_attr( $cbc_w_margin ); ?>">
-                            <span class="suffix">%</span>
-                        </div>
-                    </div>
-                    <div class="cdc-wizard-card__body-item">
-                        <label class="cdc-wizard-card__body-item-label" for="cbc_min_profit">Min. zarada po
-                            proizvodu</label>
-                        <div class="cdc-suffix-input">
-                            <input type="number" id="cbc_min_profit" name="cbc_min_profit"
-                                class="cdc-wizard-card__body-item-input-field" min="0" step="any" placeholder="<?php echo esc_attr( $cbc_ph_min ); ?>" value="<?php echo esc_attr( $cbc_w_min ); ?>">
-                            <span class="suffix">€</span>
-                        </div>
-                    </div>
-                    <div class="cdc-wizard-card__body-item">
-                        <label class="cdc-wizard-card__body-item-label" for="cbc_vat_rate">PDV</label>
-                        <div class="cdc-suffix-input">
-                            <input type="number" id="cbc_vat_rate" name="cbc_vat_rate"
-                                class="cdc-wizard-card__body-item-input-field" min="0" step="any" placeholder="<?php echo esc_attr( $cbc_ph_vat ); ?>" value="<?php echo esc_attr( $cbc_w_vat ); ?>">
-                            <span class="suffix">%</span>
-                        </div>
-                    </div>
-                    <div class="cdc-wizard-card__body-item">
-                        <label class="cdc-wizard-card__body-item-label" for="cbc_rounding">Zaokruživanje cijena</label>
-                        <div class="cdc-dropdown">
-                            <input type="hidden" id="cbc_rounding" name="cbc_rounding" value="<?php echo esc_attr( $cbc_w_rounding ); ?>">
-                            <button type="button" class="cdc-dropdown__trigger" aria-haspopup="listbox"
-                                aria-expanded="false">
-                                <span class="cdc-dropdown__trigger-text"><?php echo esc_html( $cbc_w_rounds[ $cbc_w_rounding ] ?? $cbc_w_rounds['inherit'] ); ?></span>
-                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
-                                    stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
-                                    stroke-linejoin="round">
-                                    <polyline points="6 9 12 15 18 9"></polyline>
-                                </svg>
-                            </button>
-                            <ul class="cdc-dropdown__menu" role="listbox">
-                                <?php foreach ( $cbc_w_rounds as $cbc_rk => $cbc_rt ) : ?>
-                                <li class="cdc-dropdown__option<?php echo $cbc_w_rounding === $cbc_rk ? ' is-selected' : ''; ?>"
-                                    role="option" data-value="<?php echo esc_attr( $cbc_rk ); ?>"
-                                    aria-selected="<?php echo $cbc_w_rounding === $cbc_rk ? 'true' : 'false'; ?>">
-                                    <?php echo esc_html( $cbc_rt ); ?></li>
-                                <?php endforeach; ?>
-                            </ul>
-                        </div>
-                    </div>
-                    <div class="cdc-wizard-card__body-item">
-                        <label class="cdc-wizard-card__body-item-label" for="cbc_sku_prefix">SKU prefiks</label>
-                        <input type="text" id="cbc_sku_prefix" name="cbc_sku_prefix"
-                            class="cdc-wizard-card__body-item-input-field" maxlength="32" placeholder="npr. ML-"
-                            value="<?php echo esc_attr( $cbc_w_prefix ); ?>">
-                    </div>
-                </div>
-            </div>
-
+            <?php include CBC_PATH . 'templates/wizard/partial-pricing-card.php'; ?>
         </div>
 
         <div class="cdc-wizard-footer">
             <div class="cdc-wizard-footer__step" data-footer-step="3">
                 <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="prev">
                     <span class="dashicons dashicons-arrow-left-alt"></span>
-                    Natrag
+                    Nazad
                 </button>
                 <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="next">
                     Nastavi
@@ -163,41 +125,42 @@ $cbc_ph_round     = Calculator::sanitize_rounding( (string) $cbc_plugin['roundin
                 </button>
             </div>
         </div>
+        <?php endif; ?>
     </div>
 
     <aside class="cdc-wizard-sidebar">
-
         <div class="cdc-summary-card">
             <div class="cdc-summary-card__head">
                 <span class="dashicons dashicons-media-document"></span>
                 <strong>Sažetak</strong>
             </div>
-            <p class="cdc-summary-card__sub">Provjerite odabrane postavke prije spremanja.</p>
+            <p class="cdc-summary-card__sub">Brojevi se osvježavaju dok označavaš kategorije.</p>
             <dl class="cdc-summary-card__list">
                 <dt>Dobavljač</dt>
                 <dd data-cbc-summary="label">—</dd>
-                <dt>Tip povezivanja</dt>
-                <dd data-cbc-summary="connection">—</dd>
+                <dt>Katalog</dt>
+                <dd data-cbc-summary="catalog">—</dd>
+                <dt>Preuzeto</dt>
+                <dd data-cbc-summary="refreshed">—</dd>
                 <dt>Odabrane kategorije</dt>
-                <dd data-cbc-summary="cats">0 od 0</dd>
+                <dd data-cbc-summary="cats">0</dd>
+                <dt>Artikala u odabiru</dt>
+                <dd data-cbc-summary="products">0</dd>
                 <dt>Zadana marža</dt>
                 <dd data-cbc-summary="margin">—</dd>
-                <dt>PDV</dt>
-                <dd data-cbc-summary="vat">—</dd>
-                <dt>SKU prefiks</dt>
-                <dd data-cbc-summary="sku-prefix">—</dd>
+                <dt>Kategorija s maržom</dt>
+                <dd data-cbc-summary="catMargins">0</dd>
             </dl>
         </div>
 
         <div class="cdc-help-box">
             <div class="cdc-help-box__head">
                 <span class="dashicons dashicons-lightbulb"></span>
-                <strong>Što dalje?</strong>
+                <strong>WooCommerce kategorija</strong>
             </div>
-            <p>Nakon spremanja možete dodatno urediti mapiranje polja, pravila cijena i ostale napredne
-                postavke.</p>
+            <p>„Automatski” stvara kategoriju istog imena u WooCommerceu, ispod nadređene. Odaberi postojeću kategoriju kad je već imaš; podkategorije dobavljača tada idu ispod nje.</p>
         </div>
 
+        <?php include CBC_PATH . 'templates/wizard/partial-margin-order.php'; ?>
     </aside>
-
 </div>

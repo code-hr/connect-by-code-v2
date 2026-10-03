@@ -1,132 +1,147 @@
 <?php
 /**
- * Wizard — Korak 5: Mapiranje polja
+ * Wizard — Korak 4: Marža po brendu.
+ *
+ * Brands from the categories chosen in step 3, each with its own margin. Every brand from those
+ * categories goes into the shop. Pro and Business only: Starter skips this step and has no tab.
+ *
+ * @var bool   $cbc_tabs
+ * @var string $cbc_supplier_tab
  *
  * @package ConnectByCode
  */
 
+use ConnectByCode\License\License;
+
 defined( 'ABSPATH' ) || exit;
+
+$cbc_brand_margin = License::allows_brand_margin();
+$cbc_brand_cols   = $cbc_brand_margin ? 4 : 3;
 ?>
-<!-- ===================================================================
-     KORAK 5 — Mapiranje polja
-     =================================================================== -->
-<div class="cdc-wizard-panel step-4" data-step="5">
+<div class="cdc-wizard-panel step-brands<?php echo 'brands' === $cbc_supplier_tab ? ' is-active' : ''; ?>" data-step="4" data-tab="brands">
+    <div class="cdc-wizard-main">
 
-    <div class="cdc-fields">
-    <div class="cdc-fields__main">
-
-        <div class="cdc-tab-head">
-            <span class="dashicons dashicons-tag cdc-tab-head__icon" aria-hidden="true"></span>
-            <div>
-                <h2>Mapiranje polja</h2>
-                <p data-cbc-field-intro>Povežite polja iz kataloga dobavljača s poljima u vašem WooCommerce webshopu. Obavezno mapirajte Naziv, Cijenu, EAN / GTIN i Zalihu (označeno *). Šifra (SKU) se postavlja automatski.</p>
-            </div>
-        </div>
-
-        <div class="cdc-fields__tools">
-            <div class="cdc-search">
-                <input type="search" id="cbc-field-search" placeholder="Pretraži polja...">
-                <button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path
-                            d="M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z"
-                            stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
-                    </svg>
-                </button>
-            </div>
-
-            <button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm" id="cbc-field-refresh">
-                <span class="dashicons dashicons-update"></span>
-                Osvježi polja
+        <div class="cdc-notice cdc-notice--error" id="cbc-brands-error" role="alert" style="display:none;">
+            <span class="cdc-notice__icon dashicons dashicons-warning"></span>
+            <p data-cbc-error-text></p>
+            <button type="button" class="cdc-notice__close" aria-label="Zatvori">
+                <span class="dashicons dashicons-no-alt"></span>
             </button>
         </div>
 
-        <div class="cdc-table">
-            <table class="cdc-data-table cdc-field-table">
-                <thead>
-                    <tr>
-                        <th class="cdc-data-table__checkbox"><input type="checkbox" id="cbc-field-check-all"></th>
-                        <th class="cdc-field-table__source">Polje dobavljača</th>
-                        <th class="cdc-field-table__values">Primjer vrijednosti</th>
-                        <th class="cdc-field-table__woo">WooCommerce polje</th>
-                        <th class="cdc-field-table__maptype">Tip mapiranja</th>
-                    </tr>
-                </thead>
-                <tbody id="cbc-field-rows"></tbody>
-            </table>
-        </div>
+        <div class="cdc-categories">
+            <div class="cdc-categories__main">
+                <div class="cdc-tab-head">
+                    <span class="dashicons dashicons-awards cdc-tab-head__icon" aria-hidden="true"></span>
+                    <div>
+                        <h2>Marža po brendu</h2>
+                        <p>Brendovi iz odabranih kategorija. Upiši maržu brendu kojem želiš drugačiju cijenu; ostali zadržavaju maržu kategorije. Strelica otvara kategorije brenda, za drugačiju maržu u pojedinoj kategoriji.</p>
+                    </div>
+                </div>
 
-        <div class="cdc-fields__foot">
-            <span class="cdc-fields__count" id="cbc-field-count">Odabrano 0 od 0 polja</span>
+                <div class="cdc-categories__tools">
+                    <div class="cdc-search">
+                        <input type="search" id="cbc-brand-search" placeholder="Pretraži brendove..." autocomplete="off">
+                        <button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path
+                                    d="M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z"
+                                    stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="cdc-table">
+                    <table class="cdc-data-table cdc-category-table cdc-brand-table">
+                        <thead>
+                            <tr>
+                                <th class="cdc-data-table__name">Brend</th>
+                                <th class="cdc-data-table__products">Artikala</th>
+                                <th class="cdc-data-table__products">Dostupno</th>
+                                <?php if ( $cbc_brand_margin ) : ?>
+                                <th class="cdc-data-table__mapping">Marža <button type="button" class="help dashicons dashicons-editor-help" data-tooltip="Prazno: marža kategorije ili zadana marža dobavljača. 0: cijena bez marže." aria-label="Prazno: marža kategorije ili zadana marža dobavljača. 0: cijena bez marže."></button></th>
+                                <?php endif; ?>
+                            </tr>
+                        </thead>
+                        <tbody id="cbc-brand-rows">
+                            <tr class="cdc-categories__empty-row">
+                                <td colspan="<?php echo (int) $cbc_brand_cols; ?>">Brendovi se učitavaju nakon odabira kategorija.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="cdc-categories__foot">
+                    <span class="cdc-categories__count" id="cbc-brand-count">0 brendova</span>
+                </div>
+            </div>
         </div>
-        <p class="cdc-fields__spec" id="cbc-spec-hint" hidden>Tema ih prikazuje na stranici proizvoda. Nisu filteri i nisu varijacije.</p>
 
         <?php
-        $cbc_stock_mode    = 'qty';
-        $cbc_stock_kind    = 'quantity';
-        $cbc_stock_values  = array();
-        $cbc_stock_visible = false;
-        include CBC_PATH . 'templates/partial-stock-card.php';
-        ?>
-
+        if ( $cbc_tabs ) :
+            $cbc_tab_action = 'save';
+            include CBC_PATH . 'templates/wizard/partial-tab-footer.php';
+        else :
+            ?>
         <div class="cdc-wizard-footer">
-            <div class="cdc-wizard-footer__step" data-footer-step="5">
+            <div class="cdc-wizard-footer__step" data-footer-step="4">
                 <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="prev">
                     <span class="dashicons dashicons-arrow-left-alt"></span>
-                    Natrag
+                    Nazad
                 </button>
-                <div class="cdc-wizard-footer__actions">
-                    <button type="submit" class="cdc-btn cdc-btn--primary" name="cbc_after_save" value="sync" data-wizard="save-sync">
-                        <span class="dashicons dashicons-update"></span>
-                        <?php echo esc_html__( 'Završi i pokreni sinkronizaciju', 'connect-by-code' ); ?>
-                    </button>
-                    <button type="submit" class="cdc-btn cdc-btn--ghost" name="cbc_after_save" value="later" data-wizard="save">
-                        <?php echo esc_html__( 'Preskoči sinkronizaciju', 'connect-by-code' ); ?>
-                    </button>
-                </div>
+                <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="next">
+                    Nastavi
+                    <span class="dashicons dashicons-arrow-right-alt"></span>
+                </button>
             </div>
         </div>
+        <?php endif; ?>
+    </div>
 
-    </div><!-- /cdc-fields__main -->
-
-    <aside class="cdc-fields__aside">
-
-        <div class="cdc-xml-viewer">
-            <div class="cdc-xml-viewer__head">
-                <div class="cdc-xml-viewer__tabs">
-                    <button type="button" class="cdc-xml-viewer__tab is-active" data-xml-tab="xml">XML</button>
-                    <button type="button" class="cdc-xml-viewer__tab" data-xml-tab="json">JSON</button>
-                    <button type="button" class="cdc-xml-viewer__tab" data-xml-tab="example">Primjer proizvoda</button>
-                </div>
-                <button type="button" class="cdc-xml-viewer__copy" data-xml-copy title="Kopiraj u međuspremnik">
-                    <span class="dashicons dashicons-clipboard"></span>
-                    Kopiraj
-                </button>
+    <aside class="cdc-wizard-sidebar">
+        <div class="cdc-summary-card">
+            <div class="cdc-summary-card__head">
+                <span class="dashicons dashicons-media-document"></span>
+                <strong>Sažetak</strong>
             </div>
+            <p class="cdc-summary-card__sub">Svi brendovi iz odabranih kategorija ulaze u trgovinu.</p>
+            <dl class="cdc-summary-card__list">
+                <dt>Odabrane kategorije</dt>
+                <dd data-cbc-summary="cats">0</dd>
+                <dt>Brendova u odabiru</dt>
+                <dd data-cbc-summary="brands">0</dd>
+                <dt>Artikala u odabiru</dt>
+                <dd data-cbc-summary="selection">0</dd>
+                <?php if ( $cbc_brand_margin ) : ?>
+                <dt>Brendova s maržom</dt>
+                <dd data-cbc-summary="brandMargins">0</dd>
+                <?php endif; ?>
+            </dl>
+        </div>
 
-            <div class="cdc-xml-viewer__body is-active" data-xml-panel="xml">
-                <div class="cdc-xml-tree" id="cbc-xml-tree">
-                    <p class="cdc-xml-viewer__empty">Pripremite katalog da biste vidjeli uzorak proizvoda.</p>
-                </div>
+        <div class="cdc-help-box">
+            <div class="cdc-help-box__head">
+                <span class="dashicons dashicons-chart-line"></span>
+                <strong>Marža po brendu</strong>
             </div>
+            <p>Marža brenda vrijedi pred maržom kategorije, za sve artikle tog brenda kod ovog dobavljača. Prazno polje ostavlja maržu kategorije.</p>
+        </div>
 
-            <div class="cdc-xml-viewer__body" data-xml-panel="json">
-                <pre class="cdc-xml-json" id="cbc-xml-json"></pre>
+        <div class="cdc-help-box">
+            <div class="cdc-help-box__head">
+                <span class="dashicons dashicons-category"></span>
+                <strong>Brend u kategoriji</strong>
             </div>
+            <p>Marža upisana kod kategorije brenda vrijedi samo za taj brend u toj kategoriji i njezinim podkategorijama, npr. HP monitori 12 %, a HP laptopi 8 %. Siva brojka pokazuje maržu koja vrijedi dok je polje prazno.</p>
+        </div>
 
-            <div class="cdc-xml-viewer__body" data-xml-panel="example">
-                <div class="cdc-xml-example">
-                    <p class="cdc-xml-example__intro">Mapirana polja iz uzorka proizvoda ovog dobavljača:</p>
-                    <dl class="cdc-xml-example__list" id="cbc-field-example">
-                        <dt class="is-empty"></dt>
-                        <dd class="is-empty">Nema mapiranih polja.</dd>
-                    </dl>
-                </div>
+        <div class="cdc-help-box">
+            <div class="cdc-help-box__head">
+                <span class="dashicons dashicons-lightbulb"></span>
+                <strong>Novi brendovi</strong>
             </div>
-
-        </div><!-- /cdc-xml-viewer -->
-
+            <p>Brend koji dobavljač doda kasnije ulazi u trgovinu s maržom svoje kategorije. Vlastitu maržu mu možeš upisati kad se pojavi na popisu.</p>
+        </div>
     </aside>
-    </div><!-- /cdc-fields -->
-
-</div><!-- /cdc-wizard-panel.step-4 -->
+</div>

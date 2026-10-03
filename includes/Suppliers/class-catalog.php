@@ -1,0 +1,242 @@
+<?php
+/**
+ * Supplier catalog on the server: its state, category tree, brands and fields,
+ * and the shop's choice of what to import.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Suppliers;
+
+use ConnectByCode\Hub\Hub_Client;
+
+defined( 'ABSPATH' ) || exit;
+
+class Catalog {
+
+	private const STATUSES = array( 'none', 'queued', 'loading', 'waiting', 'ready', 'failed' );
+
+	/**
+	 * State only until the first download finished, then also the tree, brands, fields and saved choice.
+	 *
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public static function get( string $supplier ) {
+		$body = Hub_Client::request( 'GET', self::path( $supplier, 'catalog' ), null, 20 );
+
+		if ( is_wp_error( $body ) ) {
+			return $body;
+		}
+
+		$catalog = array( 'catalog' => self::state( $body['catalog'] ?? array() ) );
+
+		if ( $catalog['catalog']['refreshed_at'] > 0 ) {
+			$catalog += array(
+				'categories' => self::categories( $body['categories'] ?? array() ),
+				'brands'     => self::brands_list( $body['brands'] ?? array() ),
+				'fields'     => self::fields( $body['fields'] ?? array() ),
+				'settings'   => self::settings( $body['settings'] ?? null ),
+			);
+		}
+
+		return $catalog;
+	}
+
+	/**
+	 * Asks the server to download the catalog again.
+	 *
+	 * @return array<string, mixed>|\WP_Error The new state.
+	 */
+	public static function refresh( string $supplier ) {
+		$body = Hub_Client::request( 'POST', self::path( $supplier, 'catalog' ), array(), 15 );
+
+		return is_wp_error( $body ) ? $body : self::state( $body['catalog'] ?? array() );
+	}
+
+	/**
+	 * Brands in the given categories, each with its counts per category.
+	 *
+	 * @param list<string> $categories
+	 * @return list<array{0: string, 1: int, 2: int, 3: list<array{0: string, 1: int, 2: int}>}>|\WP_Error
+	 */
+	public static function brands( string $supplier, array $categories ) {
+		$body = Hub_Client::request( 'POST', self::path( $supplier, 'brands' ), array( 'categories' => array_values( $categories ) ), 20 );
+
+		return is_wp_error( $body ) ? $body : self::brands_list( $body['brands'] ?? array() );
+	}
+
+	/**
+	 * @param array{categories: list<string>, woo: array<string, int>, fields: array<string, string>} $settings
+	 * @return array{products: int, categories: int, catalog_categories: int}|\WP_Error Products the choice covers, chosen and catalog categories holding products.
+	 */
+	public static function save( string $supplier, array $settings ) {
+		$settings['woo'] = (object) $settings['woo'];
+
+		$body = Hub_Client::request( 'POST', self::path( $supplier, 'settings' ), $settings, 20 );
+
+		if ( is_wp_error( $body ) ) {
+			return $body;
+		}
+
+		return array(
+			'products'           => max( 0, (int) ( $body['products'] ?? 0 ) ),
+			'categories'         => max( 0, (int) ( $body['categories'] ?? count( $settings['categories'] ) ) ),
+			'catalog_categories' => max( 0, (int) ( $body['catalog_categories'] ?? 0 ) ),
+		);
+	}
+
+	/**
+	 * A supplier category id as the server sends it.
+	 */
+	public static function category_id( $value ): string {
+		$id = is_scalar( $value ) ? (string) $value : '';
+
+		return preg_match( '/^[A-Za-z0-9_.-]{1,64}$/', $id ) ? $id : '';
+	}
+
+	private static function path( string $supplier, string $part ): string {
+		return '/v1/connections/' . rawurlencode( $supplier ) . '/' . $part;
+	}
+
+	/**
+	 * @param mixed $raw
+	 * @return array{status: string, stage: string, progress: int, message: string, error: string, products: int, available: int, categories: int, brands: int, refreshed_at: int, specs_at: int}
+	 */
+	private static function state( $raw ): array {
+		$raw    = is_array( $raw ) ? $raw : array();
+		$status = (string) ( $raw['status'] ?? '' );
+
+		return array(
+			'status'       => in_array( $status, self::STATUSES, true ) ? $status : 'none',
+			'stage'        => sanitize_key( (string) ( $raw['stage'] ?? '' ) ),
+			'progress'     => min( 100, max( 0, (int) ( $raw['progress'] ?? 0 ) ) ),
+			'message'      => sanitize_text_field( (string) ( $raw['message'] ?? '' ) ),
+			'error'        => sanitize_key( (string) ( $raw['error'] ?? '' ) ),
+			'products'     => max( 0, (int) ( $raw['products'] ?? 0 ) ),
+			'available'    => max( 0, (int) ( $raw['available'] ?? 0 ) ),
+			'categories'   => max( 0, (int) ( $raw['categories'] ?? 0 ) ),
+			'brands'       => max( 0, (int) ( $raw['brands'] ?? 0 ) ),
+			'refreshed_at' => max( 0, (int) ( $raw['refreshed_at'] ?? 0 ) ),
+			'specs_at'     => max( 0, (int) ( $raw['specs_at'] ?? 0 ) ),
+		);
+	}
+
+	/**
+	 * Rows: id, parent id, name, products directly in it, of those available.
+	 *
+	 * @param mixed $raw
+	 * @return list<array{0: string, 1: string, 2: string, 3: int, 4: int}>
+	 */
+	private static function categories( $raw ): array {
+		$out = array();
+
+		foreach ( is_array( $raw ) ? $raw : array() as $row ) {
+			$id = is_array( $row ) ? self::category_id( $row[0] ?? '' ) : '';
+
+			if ( '' === $id ) {
+				continue;
+			}
+
+			$out[] = array(
+				$id,
+				self::category_id( $row[1] ?? '' ),
+				sanitize_text_field( (string) ( $row[2] ?? '' ) ),
+				max( 0, (int) ( $row[3] ?? 0 ) ),
+				max( 0, (int) ( $row[4] ?? 0 ) ),
+			);
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Rows: brand ('' for products without one), products, of those available, and the same per category.
+	 *
+	 * @param mixed $raw
+	 * @return list<array{0: string, 1: int, 2: int, 3: list<array{0: string, 1: int, 2: int}>}>
+	 */
+	private static function brands_list( $raw ): array {
+		$out = array();
+
+		foreach ( is_array( $raw ) ? $raw : array() as $row ) {
+			if ( is_array( $row ) && is_scalar( $row[0] ?? null ) ) {
+				$split = array();
+
+				foreach ( is_array( $row[3] ?? null ) ? $row[3] : array() as $part ) {
+					$id = is_array( $part ) ? self::category_id( $part[0] ?? '' ) : '';
+
+					if ( '' !== $id ) {
+						$split[] = array( $id, max( 0, (int) ( $part[1] ?? 0 ) ), max( 0, (int) ( $part[2] ?? 0 ) ) );
+					}
+				}
+
+				$out[] = array(
+					sanitize_text_field( (string) $row[0] ),
+					max( 0, (int) ( $row[1] ?? 0 ) ),
+					max( 0, (int) ( $row[2] ?? 0 ) ),
+					$split,
+				);
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * @param mixed $raw
+	 * @return list<array{key: string, label: string, target: string, sample: string}>
+	 */
+	private static function fields( $raw ): array {
+		$out = array();
+
+		foreach ( is_array( $raw ) ? $raw : array() as $field ) {
+			$key = is_array( $field ) ? sanitize_key( (string) ( $field['key'] ?? '' ) ) : '';
+
+			if ( '' === $key ) {
+				continue;
+			}
+
+			$out[] = array(
+				'key'    => $key,
+				'label'  => sanitize_text_field( (string) ( $field['label'] ?? $key ) ),
+				'target' => sanitize_key( (string) ( $field['target'] ?? '' ) ),
+				'sample' => wp_check_invalid_utf8( wp_strip_all_tags( (string) ( $field['sample'] ?? '' ) ) ),
+			);
+		}
+
+		return $out;
+	}
+
+	/**
+	 * @param mixed $raw
+	 * @return array{categories: list<string>, woo: array<string, int>, brands_excluded: list<string>, fields: array<string, string>}|null
+	 */
+	private static function settings( $raw ): ?array {
+		if ( ! is_array( $raw ) ) {
+			return null;
+		}
+
+		$woo = array();
+
+		foreach ( is_array( $raw['woo'] ?? null ) ? $raw['woo'] : array() as $category => $term ) {
+			$id = self::category_id( $category );
+
+			if ( '' !== $id && (int) $term > 0 ) {
+				$woo[ $id ] = (int) $term;
+			}
+		}
+
+		$fields = array();
+
+		foreach ( is_array( $raw['fields'] ?? null ) ? $raw['fields'] : array() as $key => $target ) {
+			$fields[ sanitize_key( (string) $key ) ] = sanitize_key( (string) $target );
+		}
+
+		return array(
+			'categories'      => array_values( array_filter( array_map( array( self::class, 'category_id' ), is_array( $raw['categories'] ?? null ) ? $raw['categories'] : array() ) ) ),
+			'woo'             => $woo,
+			'brands_excluded' => array_values( array_map( static fn ( $brand ): string => sanitize_text_field( (string) $brand ), array_filter( is_array( $raw['brands_excluded'] ?? null ) ? $raw['brands_excluded'] : array(), 'is_scalar' ) ) ),
+			'fields'          => $fields,
+		);
+	}
+}
