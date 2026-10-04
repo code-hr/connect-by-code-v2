@@ -15,6 +15,7 @@ use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Schema;
 use ConnectByCode\Import\Sync;
 use ConnectByCode\Import\Withdrawal;
+use ConnectByCode\License\License;
 use ConnectByCode\Pricing\Repricer;
 use ConnectByCode\Settings\Settings;
 use ConnectByCode\Update\Updater;
@@ -34,6 +35,7 @@ class Plugin {
 		Image_Copies::boot();
 		Withdrawal::boot();
 		Product_Images::register();
+		License::register();
 
 		if ( is_admin() ) {
 			( new Admin() )->register();

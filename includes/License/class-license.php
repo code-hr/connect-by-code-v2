@@ -86,6 +86,40 @@ class License {
 	}
 
 	/**
+	 * The hub calls this when a plan change has been saved, so the shop does not wait for the next check.
+	 */
+	public static function register(): void {
+		add_action( 'rest_api_init', array( self::class, 'route' ) );
+	}
+
+	public static function route(): void {
+		register_rest_route(
+			'connect-by-code/v1',
+			'/license/refresh',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( self::class, 'refresh_ping' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+	}
+
+	public static function refresh_ping(): \WP_REST_Response {
+		if ( null === self::stored() ) {
+			return new \WP_REST_Response( array( 'ok' => false ), 404 );
+		}
+
+		if ( get_transient( 'cbc_license_ping' ) ) {
+			return new \WP_REST_Response( array( 'ok' => true ), 200 );
+		}
+
+		set_transient( 'cbc_license_ping', 1, 20 );
+		self::refresh( true );
+
+		return new \WP_REST_Response( array( 'ok' => true ), 200 );
+	}
+
+	/**
 	 * Asks the server for the current license. Keeps the last answer while the server is unreachable.
 	 */
 	public static function refresh( bool $force = false ): void {
@@ -95,7 +129,7 @@ class License {
 			return;
 		}
 
-		$body = Hub_Client::request( 'GET', '/v1/site', null, 10 );
+		$body = Hub_Client::request( 'GET', $force ? '/v1/site?fresh=1' : '/v1/site', null, 10 );
 
 		if ( is_wp_error( $body ) && 'token' === $body->get_error_code() ) {
 			delete_option( self::OPTION );
