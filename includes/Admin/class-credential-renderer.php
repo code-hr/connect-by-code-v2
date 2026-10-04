@@ -39,8 +39,12 @@ class Credential_Renderer {
 		$required = $field['required'];
 		$classes  = array( 'cdc-form-row' );
 
-		if ( in_array( $type, array( 'url', 'choice' ), true ) ) {
+		if ( in_array( $type, array( 'url', 'choice' ), true ) || ( 'also' === $slug && 'link' === $name ) ) {
 			$classes[] = 'full-width';
+		}
+
+		if ( 'also' === $slug && in_array( $name, array( 'sftp_user', 'sftp_password', 'sci' ), true ) ) {
+			$classes[] = 'is-third';
 		}
 
 		printf(

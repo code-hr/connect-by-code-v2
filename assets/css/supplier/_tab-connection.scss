@@ -32,17 +32,22 @@
 
   &__form {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 16px;
 
     .cdc-form-row {
       display: flex;
       flex-direction: column;
       gap: 6px;
+      grid-column: span 3;
 
       &[hidden],
       &.is-advanced {
         display: none !important;
+      }
+
+      &.is-third {
+        grid-column: span 2;
       }
 
       &.full-width {
@@ -226,6 +231,12 @@
 
     &__form {
       grid-template-columns: 1fr;
+
+      .cdc-form-row,
+      .cdc-form-row.is-third,
+      .cdc-form-row.full-width {
+        grid-column: auto;
+      }
     }
   }
 }
