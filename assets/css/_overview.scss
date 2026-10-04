@@ -116,13 +116,15 @@
     }
 
     .cdc-overview__facts {
+      margin: 0;
+      padding: 0;
       list-style: none;
       color: $heading;
       font-size: 13px;
       line-height: 1.5;
 
       li + li {
-        margin-top: 6px;
+        margin-top: 10px;
       }
     }
 

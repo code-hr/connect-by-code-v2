@@ -909,13 +909,15 @@ textarea:focus-visible {
   line-height: 1.45;
 }
 .cdc-overview .cdc-overview__card .cdc-overview__facts {
+  margin: 0;
+  padding: 0;
   list-style: none;
   color: #333;
   font-size: 13px;
   line-height: 1.5;
 }
 .cdc-overview .cdc-overview__card .cdc-overview__facts li + li {
-  margin-top: 6px;
+  margin-top: 10px;
 }
 .cdc-overview .cdc-overview__card .cdc-overview__progress {
   display: flex;

@@ -8,6 +8,7 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Admin\Admin;
 use ConnectByCode\Admin\Imports;
 use ConnectByCode\Admin\Wizard;
 use ConnectByCode\Import\Import;
@@ -193,23 +194,36 @@ $cbc_paused    = Slots::paused();
                 <?php endif; ?>
             </div>
             <?php if ( ! empty( $cbc_license['is_active'] ) ) : ?>
-            <p class="cdc-overview__empty">
-                <?php
-				echo esc_html(
-					sprintf(
-						/* translators: 1: plan name, 2: expiry date */
-						__( '%1$s · Ističe %2$s', 'connect-by-code' ),
-						(string) $cbc_license['plan'],
-						(string) $cbc_license['expires_label']
-					)
-				);
-				?>
-            </p>
-            <a class="cdc-btn cdc-btn--ghost cdc-btn--block cdc-overview__renew"
-                href="<?php echo esc_url( $cbc_license_url ); ?>">
-                <span class="dashicons dashicons-admin-network"></span>
-                Pregled licence
-            </a>
+            <ul class="cdc-overview__facts">
+                <li>
+                    <?php echo esc_html__( 'Tip licence:', 'connect-by-code' ); ?>
+                    <?php echo esc_html( (string) $cbc_license['plan'] ); ?>
+                </li>
+                <li>
+                    <?php echo esc_html__( 'Aktivirana:', 'connect-by-code' ); ?>
+                    <?php echo esc_html( (string) $cbc_license['activated_label'] ); ?>
+                </li>
+                <li>
+                    <?php echo esc_html__( 'Ističe:', 'connect-by-code' ); ?>
+                    <?php echo esc_html( (string) $cbc_license['expires_label'] ); ?>
+                </li>
+            </ul>
+            <div class="cdc-overview__links">
+                <a class="cdc-btn cdc-btn--link" href="<?php echo esc_url( $cbc_license_url ); ?>">
+                    <?php echo esc_html__( 'Pregled licence', 'connect-by-code' ); ?>
+                </a>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <input type="hidden" name="action" value="cbc_license_deactivate">
+                    <?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
+                    <button class="cdc-btn cdc-btn--link" type="submit"
+                        data-cbc-confirm-danger
+                        data-cdc-confirm-title="<?php echo esc_attr__( 'Deaktiviraj licencu', 'connect-by-code' ); ?>"
+                        data-cbc-confirm="<?php echo esc_attr__( 'Licenca će se ukloniti s ovog shopa. Sinkronizacija se gasi dok ponovno ne uneseš ključ.', 'connect-by-code' ); ?>"
+                        data-cdc-confirm-ok="<?php echo esc_attr__( 'Deaktiviraj', 'connect-by-code' ); ?>">
+                        <?php echo esc_html__( 'Deaktiviraj licencu', 'connect-by-code' ); ?>
+                    </button>
+                </form>
+            </div>
             <?php elseif ( ! empty( $cbc_license['is_expired'] ) ) : ?>
             <p class="cdc-overview__empty">Licenca je istekla. Obnovite ključ kako biste nastavili sinkronizaciju.</p>
             <a class="cdc-btn cdc-btn--ghost cdc-btn--block cdc-overview__renew"
