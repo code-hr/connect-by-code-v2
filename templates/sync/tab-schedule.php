@@ -134,7 +134,7 @@ $cbc_schedule_return = isset( $cbc_schedule_return ) ? (string) $cbc_schedule_re
 						<div>
 							<span class="dashicons dashicons-store" tabindex="0"
 								data-tooltip="<?php echo esc_attr__( 'Trgovina', 'connect-by-code' ); ?>" aria-label="<?php echo esc_attr__( 'Trgovina', 'connect-by-code' ); ?>"></span>
-							<strong tabindex="0" data-tooltip="<?php echo esc_attr__( 'Zadnji upis u trgovinu', 'connect-by-code' ); ?>" data-cbc-row-last><?php echo esc_html( $cbc_row['last'] ); ?></strong>
+							<strong tabindex="0" data-tooltip="<?php echo esc_attr__( 'Zadnja provjera izmjena', 'connect-by-code' ); ?>" data-cbc-row-last><?php echo esc_html( $cbc_row['last'] ); ?></strong>
 							<span class="cdc-sync-table__when-sep" aria-hidden="true">→</span>
 							<small tabindex="0" data-tooltip="<?php echo esc_attr__( 'Sljedeća provjera izmjena', 'connect-by-code' ); ?>" data-cbc-row-next><?php echo esc_html( $cbc_row['next'] ); ?></small>
 						</div>

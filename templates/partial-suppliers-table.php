@@ -23,8 +23,8 @@ $cbc_can_import = License::is_active();
                 <th class="cdc-data-table__type">Tip povezivanja</th>
                 <th class="cdc-data-table__products">Proizvodi</th>
                 <th class="cdc-data-table__mapping">Mapiranje <button type="button" class="help dashicons dashicons-editor-help" data-tooltip="Odabrane kategorije za uvoz u odnosu na ukupni broj u katalogu." aria-label="Odabrane kategorije za uvoz u odnosu na ukupni broj u katalogu."></button></th>
-                <th class="cdc-data-table__last-sync">Zadnji sync</th>
-                <th class="cdc-data-table__next-sync">Sljedeći sync</th>
+                <th class="cdc-data-table__last-sync">Zadnja provjera</th>
+                <th class="cdc-data-table__next-sync">Sljedeća provjera</th>
                 <th class="cdc-data-table__status">Status</th>
                 <th class="cdc-data-table__actions"></th>
             </tr>

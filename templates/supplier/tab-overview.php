@@ -99,7 +99,7 @@ if ( $cbc_shared['shared'] > 0 ) {
 			<div class="cdc-stats__top">
 				<span class="cdc-stats__icon dashicons dashicons-update"></span>
 				<div class="cdc-stats__copy">
-					<span><?php echo esc_html__( 'Zadnji upis u trgovinu', 'connect-by-code' ); ?></span>
+					<span><?php echo esc_html__( 'Zadnja provjera izmjena', 'connect-by-code' ); ?></span>
 					<strong><?php echo esc_html( null !== $cbc_row ? $cbc_row['last'] : '—' ); ?></strong>
 				</div>
 			</div>

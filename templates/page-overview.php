@@ -125,7 +125,7 @@ $cbc_paused    = Slots::paused();
             <div class="cdc-stats__top">
                 <span class="cdc-stats__icon dashicons dashicons-update"></span>
                 <div class="cdc-stats__copy">
-                    <span>Zadnja sinkronizacija</span>
+                    <span>Zadnja provjera</span>
                     <?php if ( $cbc_last_sync > 0 ) : ?>
                     <strong><?php echo esc_html( Format::when( $cbc_last_sync ) ); ?></strong>
                     <?php else : ?>
@@ -285,7 +285,7 @@ $cbc_paused    = Slots::paused();
             </div>
             <ul class="cdc-overview__jobs">
                 <li>
-                    <span>Zadnji upis</span>
+                    <span>Zadnja provjera</span>
                     <span class="cdc-overview__data"><?php echo esc_html( Format::when( $cbc_last_sync ) ); ?></span>
                 </li>
                 <li>
