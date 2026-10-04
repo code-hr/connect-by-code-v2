@@ -9,6 +9,7 @@
  */
 
 use ConnectByCode\Admin\Admin;
+use ConnectByCode\Admin\Imports;
 use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Admin\Wizard;
 use ConnectByCode\License\License;
@@ -156,19 +157,15 @@ $cbc_schedule_return = isset( $cbc_schedule_return ) ? (string) $cbc_schedule_re
 						<?php elseif ( $cbc_can_run ) : ?>
 						<div class="cdc-table-actions">
 							<?php
-							$cbc_buttons = array(
-								array( 'changes', 'download', __( 'Upiši izmjene sada', 'connect-by-code' ) ),
-								array( 'full', 'update', __( 'Uvezi ponovo', 'connect-by-code' ) ),
-							);
-							foreach ( $cbc_buttons as $cbc_button ) :
-								$cbc_tip = $cbc_busy ? __( 'Uvoz je u tijeku.', 'connect-by-code' ) : $cbc_button[2];
+							foreach ( Imports::buttons() as $cbc_button_kind => $cbc_button ) :
+								$cbc_tip = $cbc_busy ? Imports::running_tip( (string) $cbc_row['import']['label'] ) : $cbc_button['tip'];
 								?>
 							<span class="cdc-table-actions__hit" data-tooltip="<?php echo esc_attr( $cbc_tip ); ?>" data-cbc-import-tip>
-								<button type="button" class="cdc-btn cdc-btn--ghost cdc-table-actions__btn<?php echo $cbc_kind === $cbc_button[0] ? ' is-running' : ''; ?>"
-									data-cbc-import-start="<?php echo esc_attr( $cbc_id ); ?>" data-cbc-import-kind="<?php echo esc_attr( $cbc_button[0] ); ?>"
-									data-cbc-import-label="<?php echo esc_attr( $cbc_button[2] ); ?>"
-									aria-label="<?php echo esc_attr( $cbc_tip ); ?>" <?php disabled( $cbc_busy ); ?>>
-									<span class="dashicons dashicons-<?php echo esc_attr( $cbc_button[1] ); ?>" aria-hidden="true"></span>
+								<button type="button" class="cdc-btn cdc-btn--ghost cdc-table-actions__btn<?php echo $cbc_kind === $cbc_button_kind ? ' is-running' : ''; ?>"
+									data-cbc-import-start="<?php echo esc_attr( $cbc_id ); ?>" data-cbc-import-kind="<?php echo esc_attr( $cbc_button_kind ); ?>"
+									data-cbc-import-label="<?php echo esc_attr( $cbc_button['label'] ); ?>" data-cbc-import-hint="<?php echo esc_attr( $cbc_button['tip'] ); ?>"
+									aria-label="<?php echo esc_attr( $cbc_button['label'] ); ?>" <?php disabled( $cbc_busy ); ?>>
+									<span class="dashicons dashicons-<?php echo esc_attr( $cbc_button['icon'] ); ?>" aria-hidden="true"></span>
 								</button>
 							</span>
 							<?php endforeach; ?>

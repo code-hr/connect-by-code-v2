@@ -2161,7 +2161,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   font-size: 12px;
   font-weight: 400;
   line-height: 1.4;
-  white-space: normal;
+  white-space: pre-line;
   text-align: left;
   pointer-events: none;
   box-shadow: 0 8px 20px rgba(29, 35, 39, 0.18);

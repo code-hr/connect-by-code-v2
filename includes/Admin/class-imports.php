@@ -51,10 +51,45 @@ class Imports {
 			'nonce' => wp_create_nonce( self::NONCE ),
 			'texts' => array(
 				'offline' => __( 'Stanje uvoza se trenutno ne učitava. Pokušavam ponovo.', 'connect-by-code' ),
-				'running' => __( 'Uvoz je u tijeku.', 'connect-by-code' ),
-				'again'   => __( 'Uvezi ponovo', 'connect-by-code' ),
+				'running' => self::running_tip( '%s' ),
 			),
 		);
+	}
+
+	/**
+	 * Icon, name and tooltip of the import buttons, by kind.
+	 *
+	 * @return array<string, array{icon: string, label: string, tip: string}>
+	 */
+	public static function buttons(): array {
+		$buttons = array(
+			Import::CHANGES => array(
+				'icon'  => 'download',
+				'label' => __( 'Provjeri izmjene sada', 'connect-by-code' ),
+				'tip'   => __( 'Odmah upisuje cijene, zalihe i proizvode koje je server preuzeo od zadnje provjere. Trgovina to i sama radi svakih 15 minuta.', 'connect-by-code' ),
+			),
+			Import::FULL    => array(
+				'icon'  => 'update',
+				'label' => __( 'Uskladi sve proizvode', 'connect-by-code' ),
+				'tip'   => __( 'Prolazi kroz sve proizvode iz odabranih kategorija: dodaje one koji nedostaju, a postojeće osvježava, bez duplikata. Traje dulje od provjere izmjena.', 'connect-by-code' ),
+			),
+		);
+
+		foreach ( $buttons as $kind => $button ) {
+			$buttons[ $kind ]['tip'] = $button['label'] . "\n" . $button['tip'];
+		}
+
+		return $buttons;
+	}
+
+	/**
+	 * Tooltip of the import buttons while an import runs.
+	 *
+	 * @param string $label The running import's label from Import::view().
+	 */
+	public static function running_tip( string $label ): string {
+		/* translators: %s: "Uvoz u tijeku" or "Sinkronizacija u tijeku" */
+		return sprintf( __( '%s. Pričekaj da završi.', 'connect-by-code' ), $label );
 	}
 
 	public function status(): void {

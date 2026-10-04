@@ -106,7 +106,8 @@
 		}
 
 		tr.querySelectorAll( '[data-cbc-import-start]' ).forEach( function ( button ) {
-			const label = running ? config.texts.running : button.getAttribute( 'data-cbc-import-label' ) || config.texts.again;
+			const label = button.getAttribute( 'data-cbc-import-label' ) || '';
+			const hint  = running ? config.texts.running.replace( '%s', row.import.label ) : button.getAttribute( 'data-cbc-import-hint' ) || label;
 			const tip   = button.closest( '[data-cbc-import-tip]' );
 
 			button.disabled = running;
@@ -114,7 +115,7 @@
 			button.setAttribute( 'aria-label', label );
 
 			if ( tip ) {
-				tip.setAttribute( 'data-tooltip', label );
+				tip.setAttribute( 'data-tooltip', hint );
 			}
 		} );
 	}

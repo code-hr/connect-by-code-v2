@@ -7,12 +7,15 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Admin\Imports;
 use ConnectByCode\Admin\Wizard;
+use ConnectByCode\Import\Import;
 use ConnectByCode\License\License;
 
 defined( 'ABSPATH' ) || exit;
 
 $cbc_can_import = License::is_active();
+$cbc_full       = Imports::buttons()[ Import::FULL ];
 ?>
 <div class="cdc-table">
     <table class="cdc-data-table">
@@ -33,7 +36,7 @@ $cbc_can_import = License::is_active();
             <?php
 			foreach ( $cbc_rows as $cbc_row ) :
 				$cbc_row_busy = is_array( $cbc_row['import'] ) && $cbc_row['import']['busy'];
-				$cbc_row_tip  = $cbc_row_busy ? __( 'Uvoz je u tijeku.', 'connect-by-code' ) : __( 'Uvezi ponovo', 'connect-by-code' );
+				$cbc_row_tip  = $cbc_row_busy ? Imports::running_tip( (string) $cbc_row['import']['label'] ) : $cbc_full['tip'];
 				?>
             <tr class="is-clickable" data-href="<?php echo esc_url( $cbc_row['edit_url'] ); ?>"
                 data-supplier-id="<?php echo esc_attr( $cbc_row['id'] ); ?>"
@@ -83,9 +86,10 @@ $cbc_can_import = License::is_active();
                         <?php if ( $cbc_can_import && '' === $cbc_row['paused'] ) : ?>
                         <span class="cdc-table-actions__hit" data-tooltip="<?php echo esc_attr( $cbc_row_tip ); ?>" data-cbc-import-tip>
                             <button type="button" class="cdc-btn cdc-btn--ghost cdc-table-actions__btn<?php echo $cbc_row_busy ? ' is-running' : ''; ?>"
-                                data-cbc-import-start="<?php echo esc_attr( $cbc_row['id'] ); ?>"
-                                aria-label="<?php echo esc_attr( $cbc_row_tip ); ?>" <?php disabled( $cbc_row_busy ); ?>>
-                                <span class="dashicons dashicons-update" aria-hidden="true"></span>
+                                data-cbc-import-start="<?php echo esc_attr( $cbc_row['id'] ); ?>" data-cbc-import-kind="<?php echo esc_attr( Import::FULL ); ?>"
+                                data-cbc-import-label="<?php echo esc_attr( $cbc_full['label'] ); ?>" data-cbc-import-hint="<?php echo esc_attr( $cbc_full['tip'] ); ?>"
+                                aria-label="<?php echo esc_attr( $cbc_full['label'] ); ?>" <?php disabled( $cbc_row_busy ); ?>>
+                                <span class="dashicons dashicons-<?php echo esc_attr( $cbc_full['icon'] ); ?>" aria-hidden="true"></span>
                             </button>
                         </span>
                         <?php endif; ?>
