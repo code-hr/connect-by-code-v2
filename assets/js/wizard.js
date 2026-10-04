@@ -20,7 +20,8 @@
 	}
 
 	const POLL_EVERY = 2000;
-	const POLL_LIMIT = 5 * 60 * 1000;
+	const POLL_SLOW  = 15000;
+	const POLL_LIMIT = 70 * 60 * 1000;
 
 	const panels         = form.querySelectorAll( '.cdc-wizard-panel' );
 	const stepEls        = document.querySelectorAll( '.cdc-wizard-step' );
@@ -46,6 +47,8 @@
 	let displayPct = 0;
 	let finishing  = false;
 	let pollTimer  = 0;
+	let waitUntil  = 0;
+	let waitTimer  = 0;
 
 	form.addEventListener( 'submit', function ( e ) {
 		e.preventDefault();
@@ -85,6 +88,10 @@
 
 		if ( step >= 3 ) {
 			syncSummary();
+		}
+
+		if ( 2 === step ) {
+			loadWait();
 		}
 
 		window.scrollTo( { top: 0, behavior: 'smooth' } );
@@ -233,6 +240,11 @@
 		}
 
 		if ( e.target.closest( '[data-wizard="connect"]' ) ) {
+			if ( waitUntil > Date.now() ) {
+				showWait();
+				return;
+			}
+
 			connect();
 		}
 	} );
@@ -533,12 +545,18 @@
 		}
 
 		if ( 'failed' === connection.status ) {
+			if ( connection.retry_at > Math.floor( Date.now() / 1000 ) ) {
+				stopBusy( false );
+				applyWait( connection.retry_at );
+				return;
+			}
+
 			fail( connection.message );
 			return;
 		}
 
 		if ( Date.now() - started > POLL_LIMIT ) {
-			fail( texts.timeout );
+			fail( connection.message || texts.timeout );
 			return;
 		}
 
@@ -557,10 +575,89 @@
 				.catch( function () {
 					fail( texts.network );
 				} );
-		}, POLL_EVERY );
+		}, Date.now() - started > 5 * 60 * 1000 ? POLL_SLOW : POLL_EVERY );
+	}
+
+	function waitMinutes() {
+		return Math.max( 1, Math.ceil( ( waitUntil - Date.now() ) / 60000 ) );
+	}
+
+	function showWait() {
+		const text = ( texts.alsoWait || 'Pokušajte ponovo za %d min.' ).replace( '%d', String( waitMinutes() ) );
+
+		showNotice( errorNotice, text );
+	}
+
+	function connectButtons() {
+		return form.querySelectorAll( '[data-wizard="connect"]' );
+	}
+
+	function applyWait( until ) {
+		waitUntil = until > Math.floor( Date.now() / 1000 ) ? until * 1000 : 0;
+
+		if ( waitTimer ) {
+			clearInterval( waitTimer );
+			waitTimer = 0;
+		}
+
+		connectButtons().forEach( function ( button ) {
+			button.disabled = waitUntil > Date.now();
+		} );
+
+		if ( ! waitUntil || 'also' !== selectedSupplier() ) {
+			waitUntil = 0;
+			connectButtons().forEach( function ( button ) {
+				button.disabled = false;
+			} );
+
+			return;
+		}
+
+		showWait();
+
+		waitTimer = window.setInterval( function () {
+			if ( Date.now() >= waitUntil ) {
+				clearInterval( waitTimer );
+				waitTimer = 0;
+				waitUntil = 0;
+				connectButtons().forEach( function ( button ) {
+					button.disabled = false;
+				} );
+				hideNotices();
+
+				return;
+			}
+
+			if ( errorNotice && 'none' !== errorNotice.style.display ) {
+				showWait();
+			}
+		}, 15000 );
+	}
+
+	function loadWait() {
+		if ( 'also' !== selectedSupplier() ) {
+			applyWait( 0 );
+			return;
+		}
+
+		const body = new FormData();
+
+		body.set( 'action', 'cbc_connection_status' );
+		body.set( 'cbc_supplier', 'also' );
+
+		post( body )
+			.then( function ( result ) {
+				applyWait( result && result.success && result.data ? result.data.retry_at || 0 : 0 );
+			} )
+			.catch( function () {} );
 	}
 
 	function connect() {
+		if ( waitUntil > Date.now() ) {
+			showWait();
+			return;
+		}
+
 		const block    = activeBlock();
 		const supplier = selectedSupplier();
 

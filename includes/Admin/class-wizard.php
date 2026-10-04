@@ -75,7 +75,8 @@ class Wizard {
 				'checking'       => __( 'Provjeravam vezu s dobavljačem…', 'connect-by-code' ),
 				'required'       => __( 'Ispuni označena polja.', 'connect-by-code' ),
 				'network'        => __( 'Veza sa serverom je prekinuta. Pokušaj ponovo.', 'connect-by-code' ),
-				'timeout'        => __( 'Provjera traje dulje nego obično. Pokušaj ponovo za nekoliko minuta.', 'connect-by-code' ),
+				'timeout'        => __( 'Provjera još traje na serveru. Možeš zatvoriti stranicu, dohvat se nastavlja sam.', 'connect-by-code' ),
+				'alsoWait'       => __( 'ALSO prima jedan XML katalog na sat. Pokušajte ponovo za %d min.', 'connect-by-code' ),
 				'catalogQueued'  => __( 'Server priprema preuzimanje kataloga…', 'connect-by-code' ),
 				'retry'          => __( 'Pokušaj ponovo', 'connect-by-code' ),
 				'redownload'     => __( 'Preuzmi ponovo', 'connect-by-code' ),
@@ -527,8 +528,8 @@ class Wizard {
 
 	/**
 	 * @param array<string, mixed>                                                                    $supplier
-	 * @param array{supplier: string, status: string, error: string, message: string, cert_expires_at: int} $connection
-	 * @return array<string, string>
+	 * @param array{supplier: string, status: string, error: string, message: string, cert_expires_at: int, retry_at: int} $connection
+	 * @return array<string, string|int>
 	 */
 	private function view( array $supplier, array $connection ): array {
 		$message = $connection['message'];
@@ -550,9 +551,10 @@ class Wizard {
 		}
 
 		return array(
-			'status'  => $connection['status'],
-			'error'   => $connection['error'],
-			'message' => $message,
+			'status'   => $connection['status'],
+			'error'    => $connection['error'],
+			'message'  => $message,
+			'retry_at' => (int) ( $connection['retry_at'] ?? 0 ),
 		);
 	}
 

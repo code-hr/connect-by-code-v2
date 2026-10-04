@@ -48,7 +48,7 @@ class Connections {
 
 	/**
 	 * @param mixed $raw
-	 * @return array{supplier: string, status: string, error: string, message: string, cert_expires_at: int}
+	 * @return array{supplier: string, status: string, error: string, message: string, cert_expires_at: int, retry_at: int}
 	 */
 	private static function clean( $raw ): array {
 		$raw    = is_array( $raw ) ? $raw : array();
@@ -60,6 +60,7 @@ class Connections {
 			'error'           => sanitize_key( (string) ( $raw['error'] ?? '' ) ),
 			'message'         => sanitize_text_field( (string) ( $raw['message'] ?? '' ) ),
 			'cert_expires_at' => max( 0, (int) ( $raw['cert_expires_at'] ?? 0 ) ),
+			'retry_at'        => max( 0, (int) ( $raw['retry_at'] ?? 0 ) ),
 		);
 	}
 }
