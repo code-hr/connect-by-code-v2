@@ -1211,6 +1211,13 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-notice--success {
   border-color: #b8d4b8;
   background: #edf7ed;
+  color: #333;
+}
+.cdc-notice--success p {
+  color: #333;
+}
+.cdc-notice--success p a {
+  color: #333;
 }
 .cdc-notice--success .cdc-notice__icon {
   background: #00a32a;
@@ -4204,11 +4211,11 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   gap: 6px;
   grid-column: span 3;
 }
-.cdc-wizard-form .cdc-form-row.is-third {
-  grid-column: span 2;
-}
 .cdc-wizard-form .cdc-form-row[hidden], .cdc-wizard-form .cdc-form-row.is-advanced {
   display: none !important;
+}
+.cdc-wizard-form .cdc-form-row.is-third {
+  grid-column: span 2;
 }
 .cdc-wizard-form .cdc-form-row.cdc-form-row--inline {
   flex-direction: row;
@@ -5434,11 +5441,11 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   gap: 6px;
   grid-column: span 3;
 }
-.cdc-connection__form .cdc-form-row.is-third {
-  grid-column: span 2;
-}
 .cdc-connection__form .cdc-form-row[hidden], .cdc-connection__form .cdc-form-row.is-advanced {
   display: none !important;
+}
+.cdc-connection__form .cdc-form-row.is-third {
+  grid-column: span 2;
 }
 .cdc-connection__form .cdc-form-row.full-width {
   grid-column: 1/-1;
@@ -7392,6 +7399,4 @@ body.post-type-product .wp-list-table .column-cbc_supplier {
 
 body.post-type-product .tablenav .actions {
   margin-bottom: 10px;
-}
-
-/*# sourceMappingURL=admin.css.map */
+}/*# sourceMappingURL=admin.css.map */

@@ -115,6 +115,15 @@
   &--success {
     border-color: #b8d4b8;
     background: #edf7ed;
+    color: $heading;
+
+    p {
+      color: $heading;
+
+      a {
+        color: $heading;
+      }
+    }
 
     .cdc-notice__icon {
       background: #00a32a;
