@@ -39,7 +39,7 @@ class Credential_Renderer {
 		$required = $field['required'];
 		$classes  = array( 'cdc-form-row' );
 
-		if ( in_array( $type, array( 'url', 'choice' ), true ) || ( 'also' === $slug && 'link' === $name ) ) {
+		if ( in_array( $type, array( 'url', 'choice' ), true ) || ( in_array( $slug, array( 'also', 'asbis' ), true ) && 'link' === $name ) ) {
 			$classes[] = 'full-width';
 		}
 
