@@ -57,6 +57,10 @@
       color: #a7aaad;
       cursor: not-allowed;
       pointer-events: auto;
+
+      .dashicons {
+        color: #a7aaad;
+      }
     }
 
     .dashicons {
@@ -66,10 +70,12 @@
     &:hover,
     &:focus,
     &:focus-visible {
-      background: #c92508;
-      color: #fff;
-      border-radius: 8px;
-      box-shadow: none;
+      &:not(:disabled) {
+        background: #c92508;
+        color: #fff;
+        border-radius: 8px;
+        box-shadow: none;
+      }
     }
   }
 

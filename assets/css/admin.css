@@ -450,10 +450,13 @@ textarea:focus-visible {
   cursor: not-allowed;
   pointer-events: auto;
 }
+.cdc-btn--primary:disabled .dashicons {
+  color: #a7aaad;
+}
 .cdc-btn--primary .dashicons {
   color: #fff;
 }
-.cdc-btn--primary:hover, .cdc-btn--primary:focus, .cdc-btn--primary:focus-visible {
+.cdc-btn--primary:hover:not(:disabled), .cdc-btn--primary:focus:not(:disabled), .cdc-btn--primary:focus-visible:not(:disabled) {
   background: #c92508;
   color: #fff;
   border-radius: 8px;
