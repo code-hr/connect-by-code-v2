@@ -76,7 +76,7 @@ class Wizard {
 				'required'       => __( 'Ispuni označena polja.', 'connect-by-code' ),
 				'network'        => __( 'Veza sa serverom je prekinuta. Pokušaj ponovo.', 'connect-by-code' ),
 				'timeout'        => __( 'Provjera još traje na serveru. Možeš zatvoriti stranicu, dohvat se nastavlja sam.', 'connect-by-code' ),
-				'alsoWait'       => __( 'ALSO prima jedan XML katalog na sat. Pokušajte ponovo za %d min.', 'connect-by-code' ),
+				'alsoWait'       => __( 'ALSO prima jedan pokušaj povezivanja unutar sat vremena. Pokušajte ponovo za %d min.', 'connect-by-code' ),
 				'catalogQueued'  => __( 'Server priprema preuzimanje kataloga…', 'connect-by-code' ),
 				'retry'          => __( 'Pokušaj ponovo', 'connect-by-code' ),
 				'redownload'     => __( 'Preuzmi ponovo', 'connect-by-code' ),
