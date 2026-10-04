@@ -17,7 +17,9 @@ class Updater {
 
 	private const ENDPOINT = 'https://connect.code.hr/wp-json/cbc/v1/plugin';
 
-	/** @var array{version: string, download: string, requires: string, requires_php: string, tested: string, homepage: string}|null */
+	private const ICON = 'https://connect.code.hr/wp-content/themes/connect-by-code/assets/images/plugin-icon.svg';
+
+	/** @var array{version: string, download: string, requires: string, requires_php: string, tested: string, homepage: string, icon: string}|null */
 	private static ?array $fetched = null;
 
 	private static bool $did_fetch = false;
@@ -56,6 +58,9 @@ class Updater {
 			'tested'       => $remote['tested'],
 			'requires'     => $remote['requires'],
 			'requires_php' => $remote['requires_php'],
+			'icons'        => array(
+				'svg' => self::icon( $remote ),
+			),
 		);
 
 		return $transient;
@@ -88,6 +93,9 @@ class Updater {
 			'requires'      => $remote['requires'],
 			'requires_php'  => $remote['requires_php'],
 			'tested'        => $remote['tested'],
+			'icons'         => array(
+				'svg' => self::icon( $remote ),
+			),
 			'sections'      => array(
 				'description' => 'Ažuriranje Connect by CODE. plugina.',
 			),
@@ -95,7 +103,7 @@ class Updater {
 	}
 
 	/**
-	 * @return array{version: string, download: string, requires: string, requires_php: string, tested: string, homepage: string}|null
+	 * @return array{version: string, download: string, requires: string, requires_php: string, tested: string, homepage: string, icon: string}|null
 	 */
 	private static function remote( bool $refresh = false ): ?array {
 		if ( self::$did_fetch ) {
@@ -130,6 +138,7 @@ class Updater {
 			'requires_php' => '8.0',
 			'tested'       => '',
 			'homepage'     => 'https://connect.code.hr/',
+			'icon'         => '',
 		);
 
 		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
@@ -150,6 +159,7 @@ class Updater {
 			$data['requires_php'] = sanitize_text_field( (string) ( $body['requires_php'] ?? '8.0' ) );
 			$data['tested']       = sanitize_text_field( (string) ( $body['tested'] ?? '' ) );
 			$data['homepage']     = esc_url_raw( (string) ( $body['homepage'] ?? 'https://connect.code.hr/' ) );
+			$data['icon']         = esc_url_raw( (string) ( $body['icon'] ?? '' ) );
 		}
 
 		if ( '' === $data['version'] || ! self::package_allowed( $data['download'] ) ) {
@@ -165,6 +175,19 @@ class Updater {
 		self::$fetched   = $data;
 
 		return $data;
+	}
+
+	/**
+	 * @param array{icon?: string} $remote
+	 */
+	private static function icon( array $remote ): string {
+		$icon = (string) ( $remote['icon'] ?? '' );
+
+		if ( '' === $icon || ! self::package_allowed( $icon ) ) {
+			return self::ICON;
+		}
+
+		return $icon;
 	}
 
 	private static function package_allowed( string $url ): bool {
