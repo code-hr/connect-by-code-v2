@@ -33,6 +33,9 @@ class Log {
 	/** Same option the supplier list caches the server's suppliers in. */
 	private const SUPPLIERS = 'cbc_hub_suppliers';
 
+	/** Server news that is not a write into the shop. Errors of those parts stay visible. */
+	private const QUIET = array( 'connection.ok', 'catalog.ok', 'offers.ok' );
+
 	/**
 	 * @return array<string, string> Event => title.
 	 */
@@ -52,8 +55,8 @@ class Log {
 			'supplier.paused'  => __( 'Dobavljač pauziran', 'connect-by-code' ),
 			'supplier.resumed' => __( 'Dobavljač opet radi', 'connect-by-code' ),
 			'supplier.deleted' => __( 'Dobavljač obrisan', 'connect-by-code' ),
-			'import.full'      => __( 'Uvoz završen', 'connect-by-code' ),
-			'import.changes'   => __( 'Izmjene upisane', 'connect-by-code' ),
+			'import.full'      => __( 'Uvoz', 'connect-by-code' ),
+			'import.changes'   => __( 'Ažuriranje', 'connect-by-code' ),
 			'import.error'     => $parts['import'][0],
 			'license.ok'       => __( 'Licenca je aktivna', 'connect-by-code' ),
 			'license.plan'     => __( 'Plan promijenjen', 'connect-by-code' ),
@@ -214,19 +217,19 @@ class Log {
 	/**
 	 * For the cards above the log.
 	 *
-	 * @return array{today: int, errors: int, catalog: array<string, mixed>|null}
+	 * @return array{today: int, errors: int, import: array<string, mixed>|null}
 	 */
 	public static function summary(): array {
 		global $wpdb;
 
 		$table   = Schema::logs();
 		$today   = ( new \DateTimeImmutable( 'today', wp_timezone() ) )->getTimestamp();
-		$catalog = $wpdb->get_row( "SELECT * FROM {$table} WHERE event = 'catalog.ok' ORDER BY created_at DESC, id DESC LIMIT 1", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+		$import = $wpdb->get_row( "SELECT * FROM {$table} WHERE event IN ('import.full', 'import.changes') ORDER BY created_at DESC, id DESC LIMIT 1", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 
 		return array(
-			'today'   => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE created_at >= %s", gmdate( 'Y-m-d H:i:s', $today ) ) ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+			'today'   => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE created_at >= %s AND " . self::visible(), gmdate( 'Y-m-d H:i:s', $today ) ) ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, event list is fixed.
 			'errors'  => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE event LIKE %s AND created_at >= %s", '%.error', gmdate( 'Y-m-d H:i:s', time() - 7 * DAY_IN_SECONDS ) ) ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
-			'catalog' => is_array( $catalog ) ? self::view( $catalog ) : null,
+			'import'  => is_array( $import ) ? self::view( $import ) : null,
 		);
 	}
 
@@ -237,7 +240,7 @@ class Log {
 		global $wpdb;
 
 		$table = Schema::logs();
-		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} ORDER BY created_at DESC, id DESC LIMIT %d", $limit ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE " . self::visible() . ' ORDER BY created_at DESC, id DESC LIMIT %d', $limit ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, event list is fixed.
 
 		return array_map( array( self::class, 'view' ), is_array( $rows ) ? $rows : array() );
 	}
@@ -345,13 +348,20 @@ class Log {
 	}
 
 	/**
+	 * Events the shop stores for itself, and does not list for the merchant.
+	 */
+	private static function visible(): string {
+		return "event NOT IN ('" . implode( "','", self::QUIET ) . "')";
+	}
+
+	/**
 	 * @param array{type?: string, supplier?: string, s?: string} $args
 	 * @return array{0: string, 1: list<string>} SQL with placeholders and its values.
 	 */
 	private static function where( array $args ): array {
 		global $wpdb;
 
-		$sql    = array( '1 = 1' );
+		$sql    = array( self::visible() );
 		$values = array();
 		$type   = (string) ( $args['type'] ?? '' );
 

@@ -18,20 +18,29 @@ defined( 'ABSPATH' ) || exit;
 $cbc_slots_done  = isset( $_GET['cbc_slots'] ) ? sanitize_key( wp_unslash( $_GET['cbc_slots'] ) ) : '';
 $cbc_slots_error = isset( $_GET['cbc_slots_error'] ) ? sanitize_key( wp_unslash( $_GET['cbc_slots_error'] ) ) : '';
 $cbc_slots_label = isset( $_GET['cbc_label'] ) ? sanitize_text_field( rawurldecode( wp_unslash( $_GET['cbc_label'] ) ) ) : '';
+$cbc_slots_count = isset( $_GET['cbc_count'] ) ? absint( $_GET['cbc_count'] ) : 0;
 // phpcs:enable
 
 $cbc_slots_sources = Sources::all();
 $cbc_slots_name    = static fn ( string $id ): string => (string) ( $cbc_slots_sources[ $id ]['label'] ?? $id );
 $cbc_slots_working = array_map( $cbc_slots_name, array_values( array_diff( array_keys( $cbc_slots_sources ), Slots::paused() ) ) );
 $cbc_slots_done_texts = array(
-	'paused'  => __( 'Dobavljač je pauziran.', 'connect-by-code' ) . ' ' . Slots::products_note(),
+	'paused'  => $cbc_slots_count > 1
+		/* translators: %s: number of suppliers */
+		? sprintf( __( 'Pauzirano je %s dobavljača.', 'connect-by-code' ), number_format_i18n( $cbc_slots_count ) ) . ' ' . Slots::products_note()
+		: __( 'Dobavljač je pauziran.', 'connect-by-code' ) . ' ' . Slots::products_note(),
+	'paused_none' => __( 'Odabrani dobavljači su već pauzirani.', 'connect-by-code' ),
 	'resumed' => __( 'Dobavljač opet radi. Puni uvoz je pokrenut.', 'connect-by-code' ),
 	'kept'    => array() === $cbc_slots_working
 		? __( 'Odabir je spremljen. Svi dobavljači su pauzirani.', 'connect-by-code' )
 		/* translators: %s: supplier names */
 		: sprintf( __( 'Odabir je spremljen. Rade: %s.', 'connect-by-code' ), implode( ', ', $cbc_slots_working ) ),
 	/* translators: %s: supplier name */
-	'deleted' => sprintf( __( 'Dobavljač %s je obrisan. Proizvodi se obrađuju u pozadini.', 'connect-by-code' ), $cbc_slots_label ),
+	'deleted' => $cbc_slots_count > 1
+		/* translators: %s: number of suppliers */
+		? sprintf( __( 'Obrisano je %s dobavljača. Proizvodi se obrađuju u pozadini.', 'connect-by-code' ), number_format_i18n( $cbc_slots_count ) )
+		/* translators: %s: supplier name */
+		: sprintf( __( 'Dobavljač %s je obrisan. Proizvodi se obrađuju u pozadini.', 'connect-by-code' ), $cbc_slots_label ),
 );
 $cbc_slots_error_texts = array(
 	'limit'    => __( 'Plan je popunjen. Pauziraj ili obriši drugog dobavljača, ili prijeđi na veći plan.', 'connect-by-code' ),

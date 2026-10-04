@@ -41,6 +41,9 @@ class Import {
 	public const FULL    = 'full';
 	public const CHANGES = 'changes';
 
+	/** Price and stock of products already in the shop. Does not add or remove any. */
+	public const OFFERS = 'offers';
+
 	/** Seconds one background step writes products. */
 	public const BUDGET = 10;
 
@@ -63,6 +66,9 @@ class Import {
 	private const MAX_ERRORS = 10;
 
 	private const COUNTS = array( Product_Writer::CREATED, Product_Writer::UPDATED, Product_Writer::UNCHANGED, Product_Writer::SKIPPED, Product_Writer::FAILED, Product_Writer::REMOVED );
+
+	/** Last import and last product update written into the shop, per supplier. */
+	private const STORY = 'cbc_sync_story_';
 
 	/** Option that asks for a full import of every supplier, e.g. after the table gained columns. */
 	public const RESCAN = 'cbc_rescan';
@@ -93,20 +99,24 @@ class Import {
 	/**
 	 * Starts an import of the supplier's current choice; an import already under way starts over.
 	 *
-	 * @param string $kind self::FULL or self::CHANGES.
+	 * @param string $kind self::FULL, self::CHANGES or self::OFFERS.
 	 */
 	public static function start( string $supplier, string $kind = self::FULL ): void {
 		if ( ! Slots::active( $supplier ) ) {
 			return;
 		}
 
+		if ( ! in_array( $kind, array( self::CHANGES, self::OFFERS ), true ) ) {
+			$kind = self::FULL;
+		}
+
 		$state = array(
 			'run'         => wp_generate_uuid4(),
-			'kind'        => self::CHANGES === $kind ? self::CHANGES : self::FULL,
+			'kind'        => $kind,
 			'status'      => self::QUEUED,
 			'phase'       => self::FEED,
 			'after'       => '',
-			'since'       => self::CHANGES === $kind ? self::since( $supplier ) : 0,
+			'since'       => self::FULL === $kind ? 0 : self::since( $supplier ),
 			'fetch'       => array(),
 			'total'       => 0,
 			'done'        => 0,
@@ -172,6 +182,26 @@ class Import {
 	public static function forget( string $supplier ): void {
 		delete_option( self::option( $supplier ) );
 		delete_option( 'cbc_since_' . $supplier );
+		delete_option( self::STORY . $supplier );
+	}
+
+	/**
+	 * Last time this shop wrote new products, and last time it updated existing ones.
+	 *
+	 * @return array{imported_at: int, imported: int, updated_at: int, updated: int}
+	 */
+	public static function story( string $supplier ): array {
+		$stored = get_option( self::STORY . $supplier, null );
+
+		if ( is_array( $stored ) && array_key_exists( 'imported_at', $stored ) ) {
+			return self::story_clean( $stored );
+		}
+
+		$story = self::story_from_log( $supplier );
+
+		update_option( self::STORY . $supplier, $story, false );
+
+		return $story;
 	}
 
 	/**
@@ -227,7 +257,7 @@ class Import {
 				self::schedule( $supplier, $run, $state['errors'] > 0 ? self::RETRY : 0 );
 			}
 
-			if ( self::DONE === $state['status'] && $state['as_of'] > 0 ) {
+			if ( self::DONE === $state['status'] && $state['as_of'] > 0 && self::OFFERS !== $state['kind'] ) {
 				update_option( 'cbc_since_' . $supplier, (int) $state['as_of'], false );
 			}
 
@@ -242,7 +272,7 @@ class Import {
 			License::refresh( true );
 		}
 
-		if ( self::DONE === $state['status'] ) {
+		if ( self::DONE === $state['status'] && self::OFFERS !== $state['kind'] ) {
 			Image_Copies::schedule( $supplier );
 		}
 	}
@@ -338,7 +368,7 @@ class Import {
 		return array(
 			'status'      => $status,
 			'kind'        => (string) $state['kind'],
-			'label'       => self::FULL === $state['kind'] ? __( 'Uvoz u tijeku', 'connect-by-code' ) : __( 'Sinkronizacija u tijeku', 'connect-by-code' ),
+			'label'       => self::label( (string) $state['kind'] ),
 			'busy'        => $busy,
 			'percent'     => $percent,
 			'total'       => $total,
@@ -419,13 +449,28 @@ class Import {
 		}
 
 		$items  = is_array( $page['items'] ?? null ) ? $page['items'] : array();
-		$create = ! empty( Settings::get()['create_new'] );
+		$offers = self::OFFERS === $state['kind'];
+		$create = ! $offers && ! empty( Settings::get()['create_new'] );
 		$seen   = array();
 		$cut    = false;
 
 		foreach ( $items as $item ) {
-			$sku    = is_array( $item ) && is_string( $item['sku'] ?? null ) ? $item['sku'] : '';
-			$result = is_array( $item ) ? self::apply( $writer, $item ) : Product_Writer::FAILED;
+			$sku = is_array( $item ) && is_string( $item['sku'] ?? null ) ? $item['sku'] : '';
+
+			if ( $offers && ( ! is_array( $item ) || in_array( (string) ( $item['part'] ?? '' ), array( 'removed', 'excluded' ), true ) ) ) {
+				if ( '' !== $sku ) {
+					$state['after'] = $sku;
+				}
+
+				if ( microtime( true ) >= $deadline ) {
+					$cut = true;
+					break;
+				}
+
+				continue;
+			}
+
+			$result = ! is_array( $item ) ? Product_Writer::FAILED : ( $offers ? $writer->offer( $item ) : self::apply( $writer, $item ) );
 
 			if ( Product_Writer::UNKNOWN !== $result ) {
 				++$state[ $result ];
@@ -467,6 +512,10 @@ class Import {
 		if ( '' !== $next ) {
 			$state['after'] = $next;
 			return $state;
+		}
+
+		if ( self::OFFERS === $state['kind'] ) {
+			return self::finish( $state );
 		}
 
 		$state['phase'] = self::SWEEP;
@@ -640,40 +689,120 @@ class Import {
 		$updated = (int) $state['updated'];
 		$removed = (int) $state['removed'];
 		$failed  = (int) $state['failed'];
-		$full    = self::FULL === $state['kind'];
+		$full   = self::FULL === $state['kind'];
+		$offers = self::OFFERS === $state['kind'];
 
-		if ( ! $full && 0 === $created + $updated + $removed + $failed ) {
+		if ( ( ! $full && 0 === $created + $updated + $removed + $failed ) || ( $offers && 0 === $updated + $failed ) ) {
 			Alerts::clear( 'import', $supplier );
 			return;
 		}
 
-		$text = $full
-			? sprintf(
-				/* translators: 1: products, 2: new, 3: changed, 4: unchanged */
-				__( 'Artikala: %1$s. Novih %2$s, izmijenjenih %3$s, bez promjene %4$s.', 'connect-by-code' ),
-				number_format_i18n( (int) $state['done'] ),
-				number_format_i18n( $created ),
-				number_format_i18n( $updated ),
-				number_format_i18n( (int) $state['unchanged'] )
-			)
-			: sprintf(
-				/* translators: 1: new, 2: changed */
-				__( 'Novih %1$s, izmijenjenih %2$s.', 'connect-by-code' ),
-				number_format_i18n( $created ),
-				number_format_i18n( $updated )
-			);
+		$parts = array();
+
+		if ( $created > 0 ) {
+			/* translators: %s: new products written into the shop */
+			$parts[] = sprintf( __( 'Uvezeno %s novih proizvoda.', 'connect-by-code' ), number_format_i18n( $created ) );
+		}
+
+		if ( $updated > 0 ) {
+			/* translators: %s: existing products whose price or stock was written */
+			$parts[] = sprintf( __( 'Ažurirano %s proizvoda, cijene i zalihe.', 'connect-by-code' ), number_format_i18n( $updated ) );
+		}
+
+		if ( array() === $parts && $full ) {
+			/* translators: %s: products read */
+			$parts[] = sprintf( __( 'Prošlo %s proizvoda, bez novih i bez izmjena.', 'connect-by-code' ), number_format_i18n( (int) $state['done'] ) );
+		}
 
 		if ( $removed > 0 ) {
 			/* translators: %s: products taken out of the shop */
-			$text .= ' ' . sprintf( __( 'Uklonjenih iz ponude: %s.', 'connect-by-code' ), number_format_i18n( $removed ) );
+			$parts[] = sprintf( __( 'Uklonjenih iz ponude: %s.', 'connect-by-code' ), number_format_i18n( $removed ) );
 		}
 
 		if ( $failed > 0 ) {
 			/* translators: %s: products the import could not write */
-			$text .= ' ' . sprintf( __( 'Neupisanih: %s.', 'connect-by-code' ), number_format_i18n( $failed ) );
+			$parts[] = sprintf( __( 'Neupisanih: %s.', 'connect-by-code' ), number_format_i18n( $failed ) );
 		}
 
-		Log::add( $full ? 'import.full' : 'import.changes', $supplier, $text );
+		self::remember_story( $supplier, $offers ? 0 : $created, $updated, time() );
+		Log::add( $full ? 'import.full' : 'import.changes', $supplier, implode( ' ', $parts ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $raw
+	 * @return array{imported_at: int, imported: int, updated_at: int, updated: int}
+	 */
+	private static function story_clean( array $raw ): array {
+		return array(
+			'imported_at' => max( 0, (int) ( $raw['imported_at'] ?? 0 ) ),
+			'imported'    => max( 0, (int) ( $raw['imported'] ?? 0 ) ),
+			'updated_at'  => max( 0, (int) ( $raw['updated_at'] ?? 0 ) ),
+			'updated'     => max( 0, (int) ( $raw['updated'] ?? 0 ) ),
+		);
+	}
+
+	/**
+	 * @return array{imported_at: int, imported: int, updated_at: int, updated: int}
+	 */
+	private static function story_from_log( string $supplier ): array {
+		global $wpdb;
+
+		$table = Schema::logs();
+		$rows  = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT created_at, message FROM {$table} WHERE supplier = %s AND event IN ('import.full', 'import.changes') ORDER BY id DESC LIMIT 40",
+				$supplier
+			),
+			ARRAY_A
+		);
+		$story = self::story_clean( array() );
+
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			$time    = (int) strtotime( (string) $row['created_at'] . ' UTC' );
+			$message = (string) $row['message'];
+			$created = max( self::logged_count( $message, 'Novih' ), self::logged_count( $message, 'Uvezeno' ) );
+			$updated = max( self::logged_count( $message, 'izmijenjenih' ), self::logged_count( $message, 'Ažurirano' ) );
+
+			if ( 0 === $story['imported_at'] && $created > 0 ) {
+				$story['imported_at'] = $time;
+				$story['imported']    = $created;
+			}
+
+			if ( 0 === $story['updated_at'] && $updated > 0 ) {
+				$story['updated_at'] = $time;
+				$story['updated']    = $updated;
+			}
+
+			if ( $story['imported_at'] > 0 && $story['updated_at'] > 0 ) {
+				break;
+			}
+		}
+
+		return $story;
+	}
+
+	private static function logged_count( string $message, string $word ): int {
+		if ( ! preg_match( '/' . preg_quote( $word, '/' ) . '\s+([\d.\s\x{00A0}]+)/u', $message, $found ) ) {
+			return 0;
+		}
+
+		return (int) preg_replace( '/\D/', '', $found[1] );
+	}
+
+	private static function remember_story( string $supplier, int $created, int $updated, int $time ): void {
+		$story = self::story( $supplier );
+
+		if ( $created > 0 ) {
+			$story['imported_at'] = $time;
+			$story['imported']    = $created;
+		}
+
+		if ( $updated > 0 ) {
+			$story['updated_at'] = $time;
+			$story['updated']    = $updated;
+		}
+
+		update_option( self::STORY . $supplier, $story, false );
 	}
 
 	/**
@@ -717,6 +846,10 @@ class Import {
 
 		switch ( $state['status'] ) {
 			case self::DONE:
+				if ( self::OFFERS === $state['kind'] ) {
+					return self::summary_offers( $state );
+				}
+
 				return $full ? self::summary_full( $state ) : self::summary_changes( $state );
 			case self::FAILED:
 				return sprintf(
@@ -736,15 +869,55 @@ class Import {
 		}
 
 		if ( 0 === $total ) {
-			return $full ? __( 'Uvoz se pokreće.', 'connect-by-code' ) : __( 'Tražim izmjene na serveru.', 'connect-by-code' );
+			if ( $full ) {
+				return __( 'Uvoz se pokreće.', 'connect-by-code' );
+			}
+
+			return self::OFFERS === $state['kind']
+				? __( 'Tražim nove cijene i zalihe.', 'connect-by-code' )
+				: __( 'Tražim izmjene na serveru.', 'connect-by-code' );
+		}
+
+		if ( self::OFFERS === $state['kind'] ) {
+			$running = __( 'Upisujem cijene i zalihe: %1$s od %2$s.', 'connect-by-code' );
+		} elseif ( $full ) {
+			$running = __( 'Upisujem artikle: %1$s od %2$s.', 'connect-by-code' );
+		} else {
+			$running = __( 'Preuzimam izmjene: %1$s od %2$s.', 'connect-by-code' );
 		}
 
 		return sprintf(
 			/* translators: 1: done, 2: total */
-			$full ? __( 'Upisujem artikle: %1$s od %2$s.', 'connect-by-code' ) : __( 'Preuzimam izmjene: %1$s od %2$s.', 'connect-by-code' ),
+			$running,
 			number_format_i18n( min( $done, $total ) ),
 			number_format_i18n( $total )
 		);
+	}
+
+	private static function label( string $kind ): string {
+		if ( self::FULL === $kind ) {
+			return __( 'Sinkronizacija svega u tijeku', 'connect-by-code' );
+		}
+
+		if ( self::OFFERS === $kind ) {
+			return __( 'Cijene i zalihe u tijeku', 'connect-by-code' );
+		}
+
+		return __( 'Sinkronizacija u tijeku', 'connect-by-code' );
+	}
+
+	/**
+	 * @param array<string, mixed> $state
+	 */
+	private static function summary_offers( array $state ): string {
+		$updated = (int) $state['updated'];
+
+		if ( 0 === $updated ) {
+			return __( 'Cijene i zalihe su već jednake onima kod dobavljača.', 'connect-by-code' );
+		}
+
+		/* translators: %s: products whose price or stock was written */
+		return sprintf( __( 'Ažurirano %s proizvoda, cijene i zalihe.', 'connect-by-code' ), number_format_i18n( $updated ) );
 	}
 
 	/**

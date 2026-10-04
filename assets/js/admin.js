@@ -986,38 +986,88 @@
 ( function () {
 	'use strict';
 
-	function bindSupplierFilterBar( bar ) {
-		const table = bar.nextElementSibling && bar.nextElementSibling.querySelector
-			? bar.nextElementSibling.querySelector( 'table.cdc-data-table' )
-			: null;
+	function supplierTable( bar ) {
+		let node = bar.nextElementSibling;
 
-		if ( ! table ) {
+		while ( node ) {
+			if ( node.matches && node.matches( 'table.cdc-data-table' ) ) {
+				return node;
+			}
+
+			const found = node.querySelector && node.querySelector( 'table.cdc-data-table' );
+
+			if ( found ) {
+				return found;
+			}
+
+			node = node.nextElementSibling;
+		}
+
+		return null;
+	}
+
+	function bindSupplierFilterBar( bar ) {
+		const table = supplierTable( bar );
+
+		if ( ! table || ! window.cbcDropdown ) {
 			return;
 		}
 
-		const buttons = bar.querySelectorAll( '[data-filter]' );
-		const search  = bar.querySelector( '.cdc-search input' );
-		const rows    = table.querySelectorAll( 'tbody tr.is-clickable' );
-		const empty   = table.querySelector( 'tbody tr.cdc-data-table__filter-empty' );
-		let filter    = 'all';
+		const dropdown = bar.querySelector( '[data-supplier-filter]' );
+		const search   = bar.querySelector( '.cdc-search input' );
+		const rows     = table.querySelectorAll( 'tbody tr.is-clickable' );
+		const empty    = table.querySelector( 'tbody tr.cdc-data-table__filter-empty' );
+		const allBox   = table.querySelector( '[data-supplier-check-all]' );
+		const bulk     = bar.querySelector( '[data-supplier-bulk]' );
+		const pauseDlg = document.getElementById( 'cbc-bulk-pause' );
+		const deleteDlg = document.getElementById( 'cbc-bulk-delete' );
+		let filter     = 'all';
+
+		function boxes( onlyVisible ) {
+			return Array.prototype.filter.call( rows, function ( row ) {
+				return ! onlyVisible || ! row.hidden;
+			} ).map( function ( row ) {
+				return row.querySelector( '[data-supplier-check]' );
+			} ).filter( Boolean );
+		}
+
+		function chosen() {
+			return boxes( true ).filter( function ( box ) {
+				return box.checked;
+			} );
+		}
+
+		function syncChecks() {
+			const visible = boxes( true );
+			const picked  = chosen();
+
+			if ( allBox ) {
+				allBox.checked = visible.length > 0 && picked.length === visible.length;
+				allBox.indeterminate = picked.length > 0 && picked.length < visible.length;
+			}
+
+			if ( bulk ) {
+				bulk.hidden = picked.length < 1;
+			}
+		}
 
 		function apply() {
 			const query = search ? search.value.trim().toLowerCase() : '';
 			let visible = 0;
 
 			rows.forEach( function ( row ) {
-				const status = ( row.getAttribute( 'data-status' ) || '' ).toLowerCase();
-				const name   = ( row.getAttribute( 'data-name' ) || '' ).toLowerCase();
+				const status   = ( row.getAttribute( 'data-status' ) || '' ).toLowerCase();
+				const name     = ( row.getAttribute( 'data-name' ) || '' ).toLowerCase();
 				const statusOk = 'all' === filter || status === filter;
 				const searchOk = '' === query || name.indexOf( query ) !== -1;
-				const show = statusOk && searchOk;
+				const show     = statusOk && searchOk;
 
 				row.hidden = ! show;
 
 				if ( show ) {
 					visible += 1;
 				} else {
-					const box = row.querySelector( '.cdc-data-table__checkbox input[type="checkbox"]' );
+					const box = row.querySelector( '[data-supplier-check]' );
 
 					if ( box ) {
 						box.checked = false;
@@ -1028,29 +1078,154 @@
 			if ( empty ) {
 				empty.hidden = visible > 0;
 			}
+
+			syncChecks();
 		}
 
-		buttons.forEach( function ( button ) {
-			button.addEventListener( 'click', function ( e ) {
-				e.preventDefault();
-				filter = button.getAttribute( 'data-filter' ) || 'all';
+		function names( list ) {
+			return list.map( function ( box ) {
+				const row = box.closest( 'tr' );
 
-				buttons.forEach( function ( other ) {
-					const on = other === button;
-					other.classList.toggle( 'active', on );
-					other.setAttribute( 'aria-pressed', on ? 'true' : 'false' );
+				return row ? row.getAttribute( 'data-name' ) || box.value : box.value;
+			} ).join( ', ' );
+		}
+
+		function fill( dialog, list ) {
+			const holder = dialog.querySelector( '[data-supplier-fields]' );
+			const line   = dialog.querySelector( '[data-supplier-names]' );
+
+			if ( holder ) {
+				holder.replaceChildren();
+				list.forEach( function ( box ) {
+					const input = document.createElement( 'input' );
+
+					input.type = 'hidden';
+					input.name = 'cbc_suppliers[]';
+					input.value = box.value;
+					holder.appendChild( input );
+				} );
+			}
+
+			if ( line ) {
+				line.textContent = names( list );
+			}
+		}
+
+		function openDialog( dialog ) {
+			const list = chosen();
+
+			if ( ! dialog || list.length < 1 ) {
+				return;
+			}
+
+			fill( dialog, list );
+
+			if ( typeof dialog.showModal === 'function' ) {
+				dialog.showModal();
+			}
+		}
+
+		if ( dropdown ) {
+			dropdown.addEventListener( 'click', function ( e ) {
+				const trigger = e.target.closest( '.cdc-dropdown__trigger' );
+
+				if ( trigger ) {
+					e.preventDefault();
+					e.stopPropagation();
+					const open = dropdown.classList.contains( 'is-open' );
+
+					window.cbcDropdown.close( dropdown );
+
+					if ( ! open ) {
+						dropdown.classList.add( 'is-open' );
+						trigger.setAttribute( 'aria-expanded', 'true' );
+						window.cbcDropdown.place( dropdown );
+					}
+
+					return;
+				}
+
+				const option = e.target.closest( '.cdc-dropdown__option' );
+
+				if ( ! option ) {
+					return;
+				}
+
+				filter = option.getAttribute( 'data-filter' ) || 'all';
+				dropdown.querySelectorAll( '.cdc-dropdown__option' ).forEach( function ( other ) {
+					const on = other === option;
+
+					other.classList.toggle( 'is-selected', on );
+					other.setAttribute( 'aria-selected', on ? 'true' : 'false' );
 				} );
 
+				const text = dropdown.querySelector( '.cdc-dropdown__trigger-text' );
+
+				if ( text ) {
+					text.textContent = option.textContent.trim();
+				}
+
+				window.cbcDropdown.close( dropdown );
 				apply();
 			} );
-		} );
+		}
 
 		if ( search ) {
 			search.addEventListener( 'input', apply );
 		}
+
+		if ( allBox ) {
+			allBox.addEventListener( 'change', function () {
+				boxes( true ).forEach( function ( box ) {
+					box.checked = allBox.checked;
+				} );
+				syncChecks();
+			} );
+		}
+
+		table.addEventListener( 'change', function ( e ) {
+			if ( e.target && e.target.matches( '[data-supplier-check]' ) ) {
+				syncChecks();
+			}
+		} );
+
+		const pauseBtn = bar.querySelector( '[data-supplier-pause]' );
+		const deleteBtn = bar.querySelector( '[data-supplier-delete]' );
+
+		if ( pauseBtn ) {
+			pauseBtn.addEventListener( 'click', function () {
+				openDialog( pauseDlg );
+			} );
+		}
+
+		if ( deleteBtn ) {
+			deleteBtn.addEventListener( 'click', function () {
+				openDialog( deleteDlg );
+			} );
+		}
+
+		document.querySelectorAll( '[data-supplier-dialog-close]' ).forEach( function ( button ) {
+			button.addEventListener( 'click', function () {
+				const dialog = button.closest( 'dialog' );
+
+				if ( dialog ) {
+					dialog.close();
+				}
+			} );
+		} );
 	}
 
-	document.querySelectorAll( '.cdc-filter-bar' ).forEach( bindSupplierFilterBar );
+	document.querySelectorAll( '[data-supplier-tools]' ).forEach( bindSupplierFilterBar );
+
+	document.addEventListener( 'click', function ( e ) {
+		if ( e.target.closest( '[data-supplier-filter]' ) ) {
+			return;
+		}
+
+		document.querySelectorAll( '[data-supplier-filter].is-open' ).forEach( function ( dropdown ) {
+			window.cbcDropdown.close( dropdown );
+		} );
+	} );
 } )();
 
 ( function () {

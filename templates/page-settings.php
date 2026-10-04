@@ -6,11 +6,12 @@
  */
 
 use ConnectByCode\Admin\Admin;
+use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Offers;
-use ConnectByCode\Import\Sync;
 use ConnectByCode\License\License;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Settings\Settings;
+use ConnectByCode\Support\Format;
 use ConnectByCode\Suppliers\Sources;
 
 defined( 'ABSPATH' ) || exit;
@@ -19,10 +20,16 @@ $cbc_head_title    = 'Postavke';
 $cbc_head_subtitle = 'Tko smije u plugin, obavijesti, pravila za proizvode i cijene.';
 $cbc_head_new_url  = '';
 
-$cbc_settings = Settings::get();
-$cbc_post     = admin_url( 'admin-post.php' );
-$cbc_next     = Sync::next();
-$cbc_linked   = 0;
+$cbc_settings    = Settings::get();
+$cbc_post        = admin_url( 'admin-post.php' );
+$cbc_linked      = 0;
+$cbc_last_update = 0;
+
+foreach ( array_keys( Sources::all() ) as $cbc_source_id ) {
+	$cbc_story = Import::story( (string) $cbc_source_id );
+
+	$cbc_last_update = max( $cbc_last_update, $cbc_story['updated_at'], $cbc_story['imported_at'] );
+}
 
 foreach ( array_keys( Sources::all() ) as $cbc_source ) {
 	$cbc_linked += Sources::imported( (string) $cbc_source );
@@ -159,13 +166,13 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 					<div class="cdc-stats__top">
 						<span class="cdc-stats__icon dashicons dashicons-update"></span>
 						<div class="cdc-stats__copy">
-							<span><?php echo esc_html__( 'Sljedeća provjera izmjena', 'connect-by-code' ); ?></span>
-							<strong><?php echo esc_html( $cbc_next > 0 ? wp_date( 'H:i', $cbc_next ) : '—' ); ?></strong>
+							<span><?php echo esc_html__( 'Zadnji upis u trgovinu', 'connect-by-code' ); ?></span>
+							<strong><?php echo esc_html( Format::when( $cbc_last_update ) ); ?></strong>
 						</div>
 					</div>
 					<p class="cdc-stats__foot is-muted">
 						<span class="dashicons dashicons-info"></span>
-						<span><?php echo esc_html__( 'Trgovina svakih 15 minuta preuzima izmjene sa servera', 'connect-by-code' ); ?></span>
+						<span><?php echo esc_html__( 'Novi proizvodi, cijene i zalihe', 'connect-by-code' ); ?></span>
 					</p>
 				</section>
 

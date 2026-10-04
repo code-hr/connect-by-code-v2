@@ -10,6 +10,27 @@
   border-radius: 5px;
   margin-bottom: 20px;
 
+  &[data-supplier-tools] .cdc-dropdown {
+    min-width: 190px;
+    margin-left: auto;
+  }
+
+  .cdc-bulk {
+    display: flex;
+    gap: 8px;
+    margin-left: 12px;
+
+    &[hidden] {
+      display: none;
+    }
+
+    .cdc-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+  }
+
   .cdc-filters {
     display: flex;
     gap: 10px;

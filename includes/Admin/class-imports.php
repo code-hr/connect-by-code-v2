@@ -8,9 +8,9 @@
 namespace ConnectByCode\Admin;
 
 use ConnectByCode\Import\Import;
-use ConnectByCode\Import\Sync;
 use ConnectByCode\License\License;
 use ConnectByCode\Logs\Alerts;
+use ConnectByCode\Suppliers\Schedule;
 use ConnectByCode\Suppliers\Slots;
 use ConnectByCode\Suppliers\Sources;
 use ConnectByCode\Support\Format;
@@ -33,9 +33,13 @@ class Imports {
 	 * @return list<array<string, mixed>>
 	 */
 	public static function rows(): array {
+		$sources = Sources::all();
+
+		Schedule::warm( array_map( 'strval', array_keys( $sources ) ) );
+
 		$rows = array();
 
-		foreach ( Sources::all() as $id => $source ) {
+		foreach ( $sources as $id => $source ) {
 			$rows[] = self::row( (string) $id, $source );
 		}
 
@@ -63,15 +67,15 @@ class Imports {
 	 */
 	public static function buttons(): array {
 		$buttons = array(
-			Import::CHANGES => array(
-				'icon'  => 'download',
-				'label' => __( 'Provjeri izmjene sada', 'connect-by-code' ),
-				'tip'   => __( 'Odmah upisuje cijene, zalihe i proizvode koje je server preuzeo od zadnje provjere. Trgovina to i sama radi svakih 15 minuta.', 'connect-by-code' ),
+			Import::OFFERS => array(
+				'icon'  => 'money-alt',
+				'label' => __( 'Sinkroniziraj cijene i zalihe', 'connect-by-code' ),
+				'tip'   => __( 'Upisuje cijenu i zalihu na proizvodima koji su već u trgovini. Novi proizvod ne dodaje i ništa ne briše.', 'connect-by-code' ),
 			),
-			Import::FULL    => array(
+			Import::FULL   => array(
 				'icon'  => 'update',
-				'label' => __( 'Uskladi sve proizvode', 'connect-by-code' ),
-				'tip'   => __( 'Prolazi kroz sve proizvode iz odabranih kategorija: dodaje one koji nedostaju, a postojeće osvježava, bez duplikata. Traje dulje od provjere izmjena.', 'connect-by-code' ),
+				'label' => __( 'Sinkroniziraj sve', 'connect-by-code' ),
+				'tip'   => __( 'Prolazi sve proizvode iz odabranih kategorija. Nove dodaje, postojećima upisuje cijene, zalihe i ostale podatke, a one koji više nisu u odabiru vadi iz ponude.', 'connect-by-code' ),
 			),
 		);
 
@@ -128,7 +132,19 @@ class Imports {
 		}
 
 		$current = Import::view( $id );
-		$kind    = isset( $_POST['kind'] ) && Import::CHANGES === $_POST['kind'] && Import::since( $id ) > 0 ? Import::CHANGES : Import::FULL; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in guard().
+		$posted  = isset( $_POST['kind'] ) ? sanitize_key( wp_unslash( $_POST['kind'] ) ) : Import::FULL; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in guard().
+
+		if ( Import::OFFERS === $posted && Import::since( $id ) < 1 ) {
+			wp_send_json_error( array( 'message' => __( 'Cijene i zalihe možeš sinkronizirati nakon prve pune sinkronizacije.', 'connect-by-code' ) ) );
+		}
+
+		if ( Import::OFFERS === $posted ) {
+			$kind = Import::OFFERS;
+		} elseif ( Import::CHANGES === $posted && Import::since( $id ) > 0 ) {
+			$kind = Import::CHANGES;
+		} else {
+			$kind = Import::FULL;
+		}
 
 		if ( null === $current || ! $current['busy'] ) {
 			Import::start( $id, $kind );
@@ -143,6 +159,7 @@ class Imports {
 	 */
 	private static function row( string $id, array $source ): array {
 		$import     = Import::view( $id );
+		$story      = Import::story( $id );
 		$categories = (int) ( $source['categories'] ?? 0 );
 		$catalog    = (int) ( $source['catalog_categories'] ?? 0 );
 		$paused     = Slots::state( $id );
@@ -159,8 +176,13 @@ class Imports {
 				'pct'      => $catalog > 0 ? min( 100, (int) round( $categories * 100 / $catalog ) ) : 0,
 				'label'    => $catalog > 0 ? number_format_i18n( $categories ) . ' / ' . number_format_i18n( $catalog ) : '—',
 			),
-			'last'       => null !== $import && Import::DONE === $import['status'] ? Format::when( (int) $import['finished_at'] ) : '—',
-			'next'       => License::is_active() && '' === $paused && Import::since( $id ) > 0 ? Format::when( Sync::next() ) : '—',
+			'imported_at'    => $story['imported_at'],
+			'imported'       => $story['imported'],
+			'updated_at'     => $story['updated_at'],
+			'updated'        => $story['updated'],
+			'imported_label' => self::moment( $story['imported_at'], $story['imported'], __( '%s novih', 'connect-by-code' ) ),
+			'updated_label'  => self::moment( $story['updated_at'], $story['updated'], __( '%s ažuriranih', 'connect-by-code' ) ),
+			'rhythm'         => Schedule::rhythm( $id ),
 			'paused'     => $paused,
 			'status'     => $state,
 			'import'     => $import,
@@ -231,6 +253,17 @@ class Imports {
 			? __( 'Pauziran ručno. Nastavi ga u postavkama dobavljača.', 'connect-by-code' )
 			/* translators: 1: plan name, 2: supplier slots */
 			: sprintf( __( 'Plan %1$s dopušta %2$s dobavljača. Pauziran dok ne odabereš koji rade.', 'connect-by-code' ), ucfirst( License::plan() ), number_format_i18n( Slots::limit() ) );
+	}
+
+	/**
+	 * Time and count, or an em dash before the shop has written anything of that kind.
+	 */
+	private static function moment( int $at, int $count, string $count_label ): string {
+		if ( $at <= 0 ) {
+			return '—';
+		}
+
+		return Format::when( $at ) . ' · ' . sprintf( $count_label, number_format_i18n( $count ) );
 	}
 
 	private function guard(): void {

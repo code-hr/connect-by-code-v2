@@ -34,7 +34,7 @@ $cbc_schedule_return = isset( $cbc_schedule_return ) ? (string) $cbc_schedule_re
 		<span class="dashicons dashicons-update cdc-tab-head__icon" aria-hidden="true"></span>
 		<div>
 			<h2><?php echo esc_html( '' !== $cbc_schedule_return ? __( 'Sinkronizacija', 'connect-by-code' ) : __( 'Dobavljači', 'connect-by-code' ) ); ?></h2>
-			<p><?php echo esc_html__( 'Server preuzima katalog, cijene i zalihe unutar kvota dobavljača. Trgovina svakih 15 minuta upisuje izmjene.', 'connect-by-code' ); ?></p>
+			<p><?php echo esc_html__( 'Odaberi koliko često server preuzima katalog te cijene i zalihe. Trgovina upisuje nove proizvode i izmjene.', 'connect-by-code' ); ?></p>
 		</div>
 	</div>
 
@@ -132,13 +132,6 @@ $cbc_schedule_return = isset( $cbc_schedule_return ) ? (string) $cbc_schedule_re
 							<small tabindex="0" data-tooltip="<?php echo esc_attr__( 'Sljedeće osvježavanje', 'connect-by-code' ); ?>"><?php echo esc_html( $cbc_when( (int) $cbc_line[3] ) ); ?></small>
 						</div>
 						<?php endforeach; ?>
-						<div>
-							<span class="dashicons dashicons-store" tabindex="0"
-								data-tooltip="<?php echo esc_attr__( 'Trgovina', 'connect-by-code' ); ?>" aria-label="<?php echo esc_attr__( 'Trgovina', 'connect-by-code' ); ?>"></span>
-							<strong tabindex="0" data-tooltip="<?php echo esc_attr__( 'Zadnja provjera izmjena', 'connect-by-code' ); ?>" data-cbc-row-last><?php echo esc_html( $cbc_row['last'] ); ?></strong>
-							<span class="cdc-sync-table__when-sep" aria-hidden="true">→</span>
-							<small tabindex="0" data-tooltip="<?php echo esc_attr__( 'Sljedeća provjera izmjena', 'connect-by-code' ); ?>" data-cbc-row-next><?php echo esc_html( $cbc_row['next'] ); ?></small>
-						</div>
 					</td>
 					<td>
 						<ul class="cdc-sync-table__ready">

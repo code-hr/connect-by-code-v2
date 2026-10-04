@@ -73,7 +73,7 @@ $cbc_url = static function ( array $changes ) use ( $cbc_args ): string {
 };
 
 $cbc_head_title    = 'Logovi';
-$cbc_head_subtitle = 'Veze, katalozi, cijene i zalihe, uvozi i licenca.';
+$cbc_head_subtitle = 'Uvozi, ažuriranja proizvoda, dobavljači i licenca.';
 $cbc_head_new_url  = '';
 $cbc_head_extra    = '';
 $cbc_chevron       = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
@@ -94,7 +94,7 @@ $cbc_chevron       = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24
 			</div>
 			<p class="cdc-stats__foot is-muted">
 				<span class="dashicons dashicons-clock"></span>
-				<span><?php echo esc_html( $cbc_summary['today'] > 0 ? __( 'Server i trgovina, od ponoći', 'connect-by-code' ) : __( 'Danas još bez zapisa', 'connect-by-code' ) ); ?></span>
+				<span><?php echo esc_html( $cbc_summary['today'] > 0 ? __( 'Uvozi, ažuriranja i greške, od ponoći', 'connect-by-code' ) : __( 'Danas još bez zapisa', 'connect-by-code' ) ); ?></span>
 			</p>
 		</section>
 
@@ -123,9 +123,9 @@ $cbc_chevron       = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24
 			<div class="cdc-stats__top">
 				<span class="cdc-stats__icon dashicons dashicons-update"></span>
 				<div class="cdc-stats__copy">
-					<span><?php echo esc_html__( 'Zadnji katalog', 'connect-by-code' ); ?></span>
-					<?php if ( null !== $cbc_summary['catalog'] ) : ?>
-					<strong><?php echo esc_html( Format::when( (int) $cbc_summary['catalog']['time'] ) ); ?></strong>
+					<span><?php echo esc_html__( 'Zadnji upis', 'connect-by-code' ); ?></span>
+					<?php if ( null !== $cbc_summary['import'] ) : ?>
+					<strong><?php echo esc_html( Format::when( (int) $cbc_summary['import']['time'] ) ); ?></strong>
 					<?php else : ?>
 					<strong class="is-empty">&mdash;</strong>
 					<?php endif; ?>
@@ -133,7 +133,7 @@ $cbc_chevron       = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24
 			</div>
 			<p class="cdc-stats__foot is-muted">
 				<span class="dashicons dashicons-clock"></span>
-				<span><?php echo esc_html( null !== $cbc_summary['catalog'] ? (string) $cbc_summary['catalog']['label'] : __( 'Katalog još nije osvježen', 'connect-by-code' ) ); ?></span>
+				<span><?php echo esc_html( null !== $cbc_summary['import'] ? ( '' !== (string) $cbc_summary['import']['message'] ? (string) $cbc_summary['import']['message'] : (string) $cbc_summary['import']['label'] ) : __( 'Proizvodi još nisu upisani', 'connect-by-code' ) ); ?></span>
 			</p>
 		</section>
 
@@ -236,7 +236,7 @@ $cbc_chevron       = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24
 								</div>
 								<?php else : ?>
 								<strong><?php echo esc_html__( 'Još nema zapisa', 'connect-by-code' ); ?></strong>
-								<p><?php echo esc_html__( 'Pojavit će se nakon provjere veze, osvježavanja kataloga ili prvog uvoza.', 'connect-by-code' ); ?></p>
+								<p><?php echo esc_html__( 'Pojavit će se kad trgovina uveze nove proizvode ili ažurira postojeće.', 'connect-by-code' ); ?></p>
 								<div class="cdc-data-table__actions">
 									<a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-suppliers' ) ); ?>"
 										class="cdc-btn cdc-btn--primary">
@@ -247,15 +247,15 @@ $cbc_chevron       = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24
 								<div class="info-sections">
 									<div class="info-section">
 										<span class="dashicons dashicons-admin-plugins"></span>
-										<p><?php echo esc_html__( 'Provjera veze i greške prijave', 'connect-by-code' ); ?></p>
+										<p><?php echo esc_html__( 'Greške veze, kataloga i cijena', 'connect-by-code' ); ?></p>
 									</div>
 									<div class="info-section">
 										<span class="dashicons dashicons-update"></span>
-										<p><?php echo esc_html__( 'Katalog, cijene i zalihe', 'connect-by-code' ); ?></p>
+										<p><?php echo esc_html__( 'Ažurirane cijene i zalihe', 'connect-by-code' ); ?></p>
 									</div>
 									<div class="info-section">
 										<span class="dashicons dashicons-products"></span>
-										<p><?php echo esc_html__( 'Uvozi u trgovinu', 'connect-by-code' ); ?></p>
+										<p><?php echo esc_html__( 'Novi proizvodi u trgovini', 'connect-by-code' ); ?></p>
 									</div>
 								</div>
 								<?php endif; ?>

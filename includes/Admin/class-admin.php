@@ -68,6 +68,8 @@ class Admin {
 		add_action( 'admin_post_cbc_test_mail', array( $this, 'test_mail' ) );
 		add_action( 'admin_post_cbc_supplier_pause', array( $this, 'pause_supplier' ) );
 		add_action( 'admin_post_cbc_supplier_delete', array( $this, 'delete_supplier' ) );
+		add_action( 'admin_post_cbc_suppliers_pause', array( $this, 'pause_suppliers' ) );
+		add_action( 'admin_post_cbc_suppliers_delete', array( $this, 'delete_suppliers' ) );
 		add_action( 'admin_post_cbc_keep_suppliers', array( $this, 'keep_suppliers' ) );
 		add_action( 'wp_ajax_cbc_slots_seen', array( $this, 'slots_seen' ) );
 		add_filter( 'plugin_row_meta', array( $this, 'row_meta' ), 10, 2 );
@@ -390,6 +392,102 @@ class Admin {
 		}
 
 		wp_safe_redirect( add_query_arg( self::slots_result( $result, $paused ? 'paused' : 'resumed' ), Supplier_Page::url( $supplier, 'settings' ) ) );
+		exit;
+	}
+
+	/**
+	 * POST cbc_suppliers[]: pauses every selected supplier that is still working.
+	 */
+	public function pause_suppliers(): void {
+		$this->guard();
+
+		$paused = 0;
+		$error  = null;
+
+		foreach ( self::posted_suppliers() as $supplier ) {
+			if ( null === Sources::get( $supplier ) || '' !== Slots::state( $supplier ) ) {
+				continue;
+			}
+
+			$result = Slots::pause( $supplier, true );
+
+			if ( is_wp_error( $result ) ) {
+				$error = $result;
+				break;
+			}
+
+			++$paused;
+		}
+
+		if ( $paused > 0 ) {
+			Slots::seen();
+		}
+
+		$args = is_wp_error( $error )
+			? self::slots_result( $error, '' )
+			: array(
+				'cbc_slots' => $paused > 0 ? 'paused' : 'paused_none',
+				'cbc_count' => (string) $paused,
+			);
+
+		$this->back( $args );
+	}
+
+	/**
+	 * POST cbc_suppliers[], cbc_products keep or trash: removes every selected supplier.
+	 */
+	public function delete_suppliers(): void {
+		$this->guard();
+
+		$trash   = isset( $_POST['cbc_products'] ) && 'trash' === $_POST['cbc_products']; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in guard().
+		$deleted = 0;
+		$error   = null;
+
+		foreach ( self::posted_suppliers() as $supplier ) {
+			if ( null === Sources::get( $supplier ) ) {
+				continue;
+			}
+
+			$result = Slots::remove( $supplier, $trash );
+
+			if ( is_wp_error( $result ) ) {
+				$error = $result;
+				break;
+			}
+
+			++$deleted;
+		}
+
+		if ( $deleted > 0 ) {
+			Slots::seen();
+		}
+
+		$args = is_wp_error( $error )
+			? self::slots_result( $error, '' )
+			: array(
+				'cbc_slots' => 'deleted',
+				'cbc_count' => (string) $deleted,
+			);
+
+		$this->back( $args );
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	private static function posted_suppliers(): array {
+		$posted = isset( $_POST['cbc_suppliers'] ) && is_array( $_POST['cbc_suppliers'] ) ? wp_unslash( $_POST['cbc_suppliers'] ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in guard().
+
+		return array_values( array_unique( array_filter( array_map( 'sanitize_key', $posted ) ) ) );
+	}
+
+	/**
+	 * @param array<string, string> $args
+	 */
+	private function back( array $args ): void {
+		$back = (string) wp_get_referer();
+
+		wp_safe_redirect( add_query_arg( $args, remove_query_arg( array( 'cbc_slots', 'cbc_slots_error', 'cbc_label', 'cbc_count' ), '' !== $back ? $back : admin_url( 'admin.php?page=connect-by-code' ) ) ) );
 		exit;
 	}
 

@@ -91,8 +91,9 @@
 
 		tr.setAttribute( 'data-status', row.status.key );
 		set( tr, '[data-cbc-row-products]', row.products > 0 ? number( row.products ) : '—' );
-		set( tr, '[data-cbc-row-last]', row.last );
-		set( tr, '[data-cbc-row-next]', row.next );
+		set( tr, '[data-cbc-row-imported]', row.imported_label );
+		set( tr, '[data-cbc-row-updated]', row.updated_label );
+		set( tr, '[data-cbc-row-rhythm]', row.rhythm );
 
 		if ( status ) {
 			status.className = 'cdc-data-table__status ' + row.status.class;

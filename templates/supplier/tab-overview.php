@@ -99,16 +99,24 @@ if ( $cbc_shared['shared'] > 0 ) {
 			<div class="cdc-stats__top">
 				<span class="cdc-stats__icon dashicons dashicons-update"></span>
 				<div class="cdc-stats__copy">
-					<span><?php echo esc_html__( 'Zadnja provjera izmjena', 'connect-by-code' ); ?></span>
-					<strong><?php echo esc_html( null !== $cbc_row ? $cbc_row['last'] : '—' ); ?></strong>
+					<span><?php echo esc_html__( 'Zadnji uvoz', 'connect-by-code' ); ?></span>
+					<strong><?php echo esc_html( null !== $cbc_row ? $cbc_row['imported_label'] : '—' ); ?></strong>
 				</div>
 			</div>
 			<p class="cdc-stats__foot is-muted">
-				<span class="dashicons dashicons-clock"></span>
+				<span class="dashicons dashicons-update"></span>
 				<span>
 					<?php
-					/* translators: %s: next check, e.g. danas u 14:15 */
-					echo esc_html( sprintf( __( 'Sljedeća provjera: %s', 'connect-by-code' ), null !== $cbc_row ? $cbc_row['next'] : '—' ) );
+					echo esc_html(
+						null !== $cbc_row
+							? sprintf(
+								/* translators: 1: last update, 2: schedule */
+								__( 'Ažuriranje: %1$s · %2$s', 'connect-by-code' ),
+								$cbc_row['updated_label'],
+								$cbc_row['rhythm']
+							)
+							: '—'
+					);
 					?>
 				</span>
 			</p>

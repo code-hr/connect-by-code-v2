@@ -1792,6 +1792,23 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   border-radius: 5px;
   margin-bottom: 20px;
 }
+.cdc-filter-bar[data-supplier-tools] .cdc-dropdown {
+  min-width: 190px;
+  margin-left: auto;
+}
+.cdc-filter-bar .cdc-bulk {
+  display: flex;
+  gap: 8px;
+  margin-left: 12px;
+}
+.cdc-filter-bar .cdc-bulk[hidden] {
+  display: none;
+}
+.cdc-filter-bar .cdc-bulk .cdc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .cdc-filter-bar .cdc-filters {
   display: flex;
   gap: 10px;
@@ -2097,6 +2114,13 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   font-size: 12px;
   color: #646970;
   line-height: normal;
+}
+.cdc-data-table tbody tr td.cdc-data-table__rhythm {
+  max-width: 220px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: #646970;
 }
 .cdc-data-table tbody tr td.cdc-data-table__status {
   font-weight: 500;

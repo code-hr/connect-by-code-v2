@@ -21,13 +21,14 @@ $cbc_full       = Imports::buttons()[ Import::FULL ];
     <table class="cdc-data-table">
         <thead>
             <tr>
-                <th class="cdc-data-table__checkbox"><input type="checkbox"></th>
+                <th class="cdc-data-table__checkbox"><input type="checkbox" data-supplier-check-all aria-label="<?php echo esc_attr__( 'Označi sve', 'connect-by-code' ); ?>"></th>
                 <th class="cdc-data-table__name">Dobavljač</th>
                 <th class="cdc-data-table__type">Tip povezivanja</th>
                 <th class="cdc-data-table__products">Proizvodi</th>
                 <th class="cdc-data-table__mapping">Mapiranje <button type="button" class="help dashicons dashicons-editor-help" data-tooltip="Odabrane kategorije za uvoz u odnosu na ukupni broj u katalogu." aria-label="Odabrane kategorije za uvoz u odnosu na ukupni broj u katalogu."></button></th>
-                <th class="cdc-data-table__last-sync">Zadnja provjera</th>
-                <th class="cdc-data-table__next-sync">Sljedeća provjera</th>
+                <th class="cdc-data-table__last-sync">Zadnji uvoz</th>
+                <th class="cdc-data-table__next-sync">Zadnje ažuriranje</th>
+                <th class="cdc-data-table__rhythm">Raspored</th>
                 <th class="cdc-data-table__status">Status</th>
                 <th class="cdc-data-table__actions"></th>
             </tr>
@@ -42,7 +43,7 @@ $cbc_full       = Imports::buttons()[ Import::FULL ];
                 data-supplier-id="<?php echo esc_attr( $cbc_row['id'] ); ?>"
                 data-status="<?php echo esc_attr( $cbc_row['status']['key'] ); ?>"
                 data-name="<?php echo esc_attr( $cbc_row['label'] ); ?>">
-                <td class="cdc-data-table__checkbox"><input type="checkbox"></td>
+                <td class="cdc-data-table__checkbox"><input type="checkbox" data-supplier-check value="<?php echo esc_attr( $cbc_row['id'] ); ?>" aria-label="<?php echo esc_attr( $cbc_row['label'] ); ?>"></td>
                 <td class="cdc-data-table__name">
                     <a href="<?php echo esc_url( $cbc_row['edit_url'] ); ?>" class="cdc-data-table__name-link">
                         <?php if ( '' !== $cbc_row['logo'] ) : ?>
@@ -69,8 +70,9 @@ $cbc_full       = Imports::buttons()[ Import::FULL ];
                     </div>
                     <?php endif; ?>
                 </td>
-                <td class="cdc-data-table__last-sync" data-cbc-row-last><?php echo esc_html( $cbc_row['last'] ); ?></td>
-                <td class="cdc-data-table__next-sync" data-cbc-row-next><?php echo esc_html( $cbc_row['next'] ); ?></td>
+                <td class="cdc-data-table__last-sync" data-cbc-row-imported><?php echo esc_html( $cbc_row['imported_label'] ); ?></td>
+                <td class="cdc-data-table__next-sync" data-cbc-row-updated><?php echo esc_html( $cbc_row['updated_label'] ); ?></td>
+                <td class="cdc-data-table__rhythm" data-cbc-row-rhythm><?php echo esc_html( $cbc_row['rhythm'] ); ?></td>
                 <td class="cdc-data-table__status <?php echo esc_attr( $cbc_row['status']['class'] ); ?>" data-cbc-row-status
                     <?php echo '' !== $cbc_row['status']['title'] ? 'title="' . esc_attr( $cbc_row['status']['title'] ) . '"' : ''; ?>>
                     <span><?php echo esc_html( $cbc_row['status']['label'] ); ?></span>
@@ -99,11 +101,11 @@ $cbc_full       = Imports::buttons()[ Import::FULL ];
             <?php endforeach; ?>
             <?php if ( array() !== $cbc_rows ) : ?>
             <tr class="cdc-data-table__filter-empty" hidden>
-                <td colspan="9"><?php echo esc_html__( 'Nema dobavljača koji odgovaraju ovom filteru.', 'connect-by-code' ); ?></td>
+                <td colspan="10"><?php echo esc_html__( 'Nema dobavljača koji odgovaraju ovom filteru.', 'connect-by-code' ); ?></td>
             </tr>
             <?php else : ?>
             <tr class="cdc-data-table__empty-row">
-                <td colspan="9">
+                <td colspan="10">
                     <div class="cdc-data-table__empty">
                         <img src="<?php echo esc_url( CBC_URL . 'assets/img/illustrations/empty-suppliers.webp' ); ?>"
                             alt="Još nema povezanih dobavljača">

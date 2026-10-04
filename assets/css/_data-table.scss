@@ -293,6 +293,14 @@
           }
         }
 
+        &.cdc-data-table__rhythm {
+          max-width: 220px;
+          font-size: 12px;
+          font-weight: 400;
+          line-height: 1.35;
+          color: $text;
+        }
+
         &.cdc-data-table__status {
           font-weight: 500;
           font-size: 12px;

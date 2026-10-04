@@ -14,6 +14,10 @@ defined( 'ABSPATH' ) || exit;
 
 class Schedule {
 
+	private const RHYTHM = 'cbc_supplier_rhythm';
+
+	private const WARM = 'cbc_supplier_rhythm_warm';
+
 	/**
 	 * The schedule with the connection and catalog state it depends on.
 	 *
@@ -26,10 +30,14 @@ class Schedule {
 			return $body;
 		}
 
+		$schedule = self::clean( $body['schedule'] ?? array() );
+
+		self::remember( $supplier, $schedule['catalog_every'], $schedule['offers_every'] );
+
 		return array(
 			'connection' => sanitize_key( (string) ( $body['connection']['status'] ?? '' ) ),
 			'catalog'    => sanitize_key( (string) ( $body['catalog']['status'] ?? '' ) ),
-		) + self::clean( $body['schedule'] ?? array() );
+		) + $schedule;
 	}
 
 	/**
@@ -46,7 +54,15 @@ class Schedule {
 			10
 		);
 
-		return is_wp_error( $body ) ? $body : self::clean( $body['schedule'] ?? array() );
+		if ( is_wp_error( $body ) ) {
+			return $body;
+		}
+
+		$schedule = self::clean( $body['schedule'] ?? array() );
+
+		self::remember( $supplier, $schedule['catalog_every'], $schedule['offers_every'] );
+
+		return $schedule;
 	}
 
 	/**
@@ -67,6 +83,55 @@ class Schedule {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Keeps the chosen rhythm in the shop, so lists can show it without asking the server again.
+	 */
+	public static function remember( string $supplier, int $catalog, int $offers ): void {
+		$all              = get_option( self::RHYTHM, array() );
+		$all              = is_array( $all ) ? $all : array();
+		$all[ $supplier ] = array(
+			'catalog' => $catalog,
+			'offers'  => $offers,
+		);
+
+		update_option( self::RHYTHM, $all, false );
+	}
+
+	/**
+	 * E.g. Katalog 2× dnevno, cijene i zalihe svaki sat.
+	 */
+	/**
+	 * Refreshes stored rhythms from the server, at most once every ten minutes.
+	 *
+	 * @param list<string> $ids
+	 */
+	public static function warm( array $ids ): void {
+		if ( array() === $ids || false !== get_transient( self::WARM ) ) {
+			return;
+		}
+
+		set_transient( self::WARM, 1, 10 * MINUTE_IN_SECONDS );
+
+		foreach ( $ids as $id ) {
+			self::get( $id );
+		}
+	}
+
+	public static function rhythm( string $supplier ): string {
+		$all     = get_option( self::RHYTHM, array() );
+		$row     = is_array( $all ) && is_array( $all[ $supplier ] ?? null ) ? $all[ $supplier ] : array();
+		$catalog = Settings::catalog_intervals();
+		$offers  = Settings::offer_intervals();
+		$every   = Settings::get();
+
+		return sprintf(
+			/* translators: 1: catalog rhythm, 2: price and stock rhythm */
+			__( 'Katalog %1$s, cijene i zalihe %2$s', 'connect-by-code' ),
+			$catalog[ (int) ( $row['catalog'] ?? 0 ) ] ?? $catalog[ $every['catalog_every'] ],
+			mb_strtolower( $offers[ (int) ( $row['offers'] ?? 0 ) ] ?? $offers[ $every['offers_every'] ] )
+		);
 	}
 
 	private static function path( string $supplier ): string {
