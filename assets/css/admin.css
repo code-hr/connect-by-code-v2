@@ -969,16 +969,32 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
   padding: 8px 0;
   border-bottom: 1px solid #f0f0f1;
   font-size: 13px;
   color: #333;
+}
+.cdc-overview .cdc-overview__card .cdc-overview__jobs li > span:first-child {
+  flex-shrink: 0;
 }
 .cdc-overview .cdc-overview__card .cdc-overview__jobs li:first-child {
   padding-top: 0;
 }
 .cdc-overview .cdc-overview__card .cdc-overview__jobs li:last-child {
   border-bottom: 0;
+}
+.cdc-overview .cdc-overview__card .cdc-overview__jobs li.is-rhythm {
+  align-items: flex-start;
+}
+.cdc-overview .cdc-overview__card .cdc-overview__jobs li.is-rhythm .cdc-overview__rhythm {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  white-space: normal;
+  text-align: right;
+  line-height: 1.35;
 }
 .cdc-overview .cdc-overview__card .cdc-overview__logs {
   list-style: none;
@@ -2092,11 +2108,13 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   font-size: 13px;
   font-weight: 500;
   line-height: normal;
+  white-space: nowrap;
 }
 .cdc-data-table tbody tr td.cdc-data-table__last-sync .cdc-data-table__last-sync-wrap .cdc-data-table__last-sync-ago {
   font-size: 12px;
   color: #646970;
   line-height: normal;
+  white-space: nowrap;
 }
 .cdc-data-table tbody tr td.cdc-data-table__next-sync {
   font-weight: 300;
@@ -2109,17 +2127,30 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   font-size: 13px;
   font-weight: 500;
   line-height: normal;
+  white-space: nowrap;
 }
 .cdc-data-table tbody tr td.cdc-data-table__next-sync .cdc-data-table__next-sync-wrap .cdc-data-table__next-sync-text {
   font-size: 12px;
   color: #646970;
   line-height: normal;
+  white-space: nowrap;
 }
 .cdc-data-table tbody tr td.cdc-data-table__rhythm {
-  max-width: 220px;
+  font-weight: 300;
+}
+.cdc-data-table tbody tr td.cdc-data-table__rhythm .cdc-data-table__rhythm-wrap {
+  display: flex;
+  flex-direction: column;
+}
+.cdc-data-table tbody tr td.cdc-data-table__rhythm .cdc-data-table__rhythm-wrap .cdc-data-table__rhythm-line {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: normal;
+  white-space: nowrap;
+}
+.cdc-data-table tbody tr td.cdc-data-table__rhythm .cdc-data-table__rhythm-wrap .cdc-data-table__rhythm-line + .cdc-data-table__rhythm-line {
   font-size: 12px;
   font-weight: 400;
-  line-height: 1.35;
   color: #646970;
 }
 .cdc-data-table tbody tr td.cdc-data-table__status {

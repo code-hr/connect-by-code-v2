@@ -100,9 +100,6 @@ class Schedule {
 	}
 
 	/**
-	 * E.g. Katalog 2× dnevno, cijene i zalihe svaki sat.
-	 */
-	/**
 	 * Refreshes stored rhythms from the server, at most once every ten minutes.
 	 *
 	 * @param list<string> $ids
@@ -119,18 +116,55 @@ class Schedule {
 		}
 	}
 
+	/**
+	 * E.g. Katalog 2× dnevno, cijene i zalihe svaki sat.
+	 */
 	public static function rhythm( string $supplier ): string {
+		$parts = self::parts( $supplier );
+
+		return sprintf(
+			/* translators: 1: catalog rhythm, 2: price and stock rhythm */
+			__( 'Katalog %1$s, cijene i zalihe %2$s', 'connect-by-code' ),
+			$parts['catalog'],
+			mb_strtolower( $parts['offers'] )
+		);
+	}
+
+	/**
+	 * Two lines for the suppliers table.
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	public static function lines( string $supplier ): array {
+		$parts = self::parts( $supplier );
+
+		return array(
+			sprintf(
+				/* translators: %s: catalog rhythm */
+				__( 'Katalog %s', 'connect-by-code' ),
+				$parts['catalog']
+			),
+			sprintf(
+				/* translators: %s: price and stock rhythm */
+				__( 'Cijene i zalihe %s', 'connect-by-code' ),
+				mb_strtolower( $parts['offers'] )
+			),
+		);
+	}
+
+	/**
+	 * @return array{catalog: string, offers: string}
+	 */
+	private static function parts( string $supplier ): array {
 		$all     = get_option( self::RHYTHM, array() );
 		$row     = is_array( $all ) && is_array( $all[ $supplier ] ?? null ) ? $all[ $supplier ] : array();
 		$catalog = Settings::catalog_intervals();
 		$offers  = Settings::offer_intervals();
 		$every   = Settings::get();
 
-		return sprintf(
-			/* translators: 1: catalog rhythm, 2: price and stock rhythm */
-			__( 'Katalog %1$s, cijene i zalihe %2$s', 'connect-by-code' ),
-			$catalog[ (int) ( $row['catalog'] ?? 0 ) ] ?? $catalog[ $every['catalog_every'] ],
-			mb_strtolower( $offers[ (int) ( $row['offers'] ?? 0 ) ] ?? $offers[ $every['offers_every'] ] )
+		return array(
+			'catalog' => $catalog[ (int) ( $row['catalog'] ?? 0 ) ] ?? $catalog[ $every['catalog_every'] ],
+			'offers'  => $offers[ (int) ( $row['offers'] ?? 0 ) ] ?? $offers[ $every['offers_every'] ],
 		);
 	}
 

@@ -47,6 +47,19 @@
 		}
 	}
 
+	function pair( root, selector, lines ) {
+		const cell = root ? root.querySelector( selector ) : null;
+		const bits = cell ? cell.querySelectorAll( 'span' ) : [];
+
+		if ( ! cell || bits.length < 2 || ! Array.isArray( lines ) ) {
+			return;
+		}
+
+		bits[0].textContent = lines[0] || '—';
+		bits[1].textContent = lines[1] || '';
+		bits[1].hidden = ! lines[1];
+	}
+
 	function paintCard( row ) {
 		const card = document.querySelector( '[data-cbc-import="' + row.id + '"]' );
 		const job  = row.import;
@@ -91,9 +104,9 @@
 
 		tr.setAttribute( 'data-status', row.status.key );
 		set( tr, '[data-cbc-row-products]', row.products > 0 ? number( row.products ) : '—' );
-		set( tr, '[data-cbc-row-imported]', row.imported_label );
-		set( tr, '[data-cbc-row-updated]', row.updated_label );
-		set( tr, '[data-cbc-row-rhythm]', row.rhythm );
+		pair( tr, '[data-cbc-row-imported]', row.imported_lines );
+		pair( tr, '[data-cbc-row-updated]', row.updated_lines );
+		pair( tr, '[data-cbc-row-rhythm]', row.rhythm_lines );
 
 		if ( status ) {
 			status.className = 'cdc-data-table__status ' + row.status.class;

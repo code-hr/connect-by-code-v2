@@ -70,9 +70,24 @@ $cbc_full       = Imports::buttons()[ Import::FULL ];
                     </div>
                     <?php endif; ?>
                 </td>
-                <td class="cdc-data-table__last-sync" data-cbc-row-imported><?php echo esc_html( $cbc_row['imported_label'] ); ?></td>
-                <td class="cdc-data-table__next-sync" data-cbc-row-updated><?php echo esc_html( $cbc_row['updated_label'] ); ?></td>
-                <td class="cdc-data-table__rhythm" data-cbc-row-rhythm><?php echo esc_html( $cbc_row['rhythm'] ); ?></td>
+                <td class="cdc-data-table__last-sync" data-cbc-row-imported>
+                    <div class="cdc-data-table__last-sync-wrap">
+                        <span class="cdc-data-table__last-sync-time"><?php echo esc_html( $cbc_row['imported_lines'][0] ); ?></span>
+                        <span class="cdc-data-table__last-sync-ago"<?php echo '' === $cbc_row['imported_lines'][1] ? ' hidden' : ''; ?>><?php echo esc_html( $cbc_row['imported_lines'][1] ); ?></span>
+                    </div>
+                </td>
+                <td class="cdc-data-table__next-sync" data-cbc-row-updated>
+                    <div class="cdc-data-table__next-sync-wrap">
+                        <span class="cdc-data-table__next-sync-time"><?php echo esc_html( $cbc_row['updated_lines'][0] ); ?></span>
+                        <span class="cdc-data-table__next-sync-text"<?php echo '' === $cbc_row['updated_lines'][1] ? ' hidden' : ''; ?>><?php echo esc_html( $cbc_row['updated_lines'][1] ); ?></span>
+                    </div>
+                </td>
+                <td class="cdc-data-table__rhythm" data-cbc-row-rhythm>
+                    <div class="cdc-data-table__rhythm-wrap">
+                        <span class="cdc-data-table__rhythm-line"><?php echo esc_html( $cbc_row['rhythm_lines'][0] ); ?></span>
+                        <span class="cdc-data-table__rhythm-line"><?php echo esc_html( $cbc_row['rhythm_lines'][1] ); ?></span>
+                    </div>
+                </td>
                 <td class="cdc-data-table__status <?php echo esc_attr( $cbc_row['status']['class'] ); ?>" data-cbc-row-status
                     <?php echo '' !== $cbc_row['status']['title'] ? 'title="' . esc_attr( $cbc_row['status']['title'] ) . '"' : ''; ?>>
                     <span><?php echo esc_html( $cbc_row['status']['label'] ); ?></span>

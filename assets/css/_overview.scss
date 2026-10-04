@@ -187,10 +187,15 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
+        min-width: 0;
         padding: 8px 0;
         border-bottom: 1px solid #f0f0f1;
         font-size: 13px;
         color: $heading;
+
+        > span:first-child {
+          flex-shrink: 0;
+        }
 
         &:first-child {
           padding-top: 0;
@@ -198,6 +203,20 @@
 
         &:last-child {
           border-bottom: 0;
+        }
+
+        &.is-rhythm {
+          align-items: flex-start;
+
+          .cdc-overview__rhythm {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            min-width: 0;
+            white-space: normal;
+            text-align: right;
+            line-height: 1.35;
+          }
         }
       }
     }

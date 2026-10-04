@@ -182,7 +182,10 @@ class Imports {
 			'updated'        => $story['updated'],
 			'imported_label' => self::moment( $story['imported_at'], $story['imported'], __( '%s novih', 'connect-by-code' ) ),
 			'updated_label'  => self::moment( $story['updated_at'], $story['updated'], __( '%s ažuriranih', 'connect-by-code' ) ),
+			'imported_lines' => self::lines( (int) $story['imported_at'], (int) $story['imported'], 'imported' ),
+			'updated_lines'  => self::lines( (int) $story['updated_at'], (int) $story['updated'], 'updated' ),
 			'rhythm'         => Schedule::rhythm( $id ),
+			'rhythm_lines'   => Schedule::lines( $id ),
 			'paused'     => $paused,
 			'status'     => $state,
 			'import'     => $import,
@@ -264,6 +267,48 @@ class Imports {
 		}
 
 		return Format::when( $at ) . ' · ' . sprintf( $count_label, number_format_i18n( $count ) );
+	}
+
+	/**
+	 * Two lines for the suppliers table: when it happened, then how many products.
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	private static function lines( int $at, int $count, string $kind ): array {
+		if ( $at <= 0 ) {
+			return array( '—', '' );
+		}
+
+		$when = Format::when( $at );
+
+		return array(
+			mb_strtoupper( mb_substr( $when, 0, 1 ) ) . mb_substr( $when, 1 ),
+			self::products( $count, $kind ),
+		);
+	}
+
+	/**
+	 * Croatian count for new or updated products.
+	 */
+	private static function products( int $count, string $kind ): string {
+		$n      = abs( $count );
+		$mod10  = $n % 10;
+		$mod100 = $n % 100;
+		$form   = ( 1 === $mod10 && 11 !== $mod100 ) ? 'one' : ( ( $mod10 >= 2 && $mod10 <= 4 && ( $mod100 < 12 || $mod100 > 14 ) ) ? 'few' : 'many' );
+		$labels = array(
+			'imported' => array(
+				'one'  => __( '%s novi proizvod', 'connect-by-code' ),
+				'few'  => __( '%s nova proizvoda', 'connect-by-code' ),
+				'many' => __( '%s novih proizvoda', 'connect-by-code' ),
+			),
+			'updated'  => array(
+				'one'  => __( '%s ažurirani proizvod', 'connect-by-code' ),
+				'few'  => __( '%s ažurirana proizvoda', 'connect-by-code' ),
+				'many' => __( '%s ažuriranih proizvoda', 'connect-by-code' ),
+			),
+		);
+
+		return sprintf( $labels[ $kind ][ $form ], number_format_i18n( $count ) );
 	}
 
 	private function guard(): void {

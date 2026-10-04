@@ -262,12 +262,14 @@
               font-size: 13px;
               font-weight: 500;
               line-height: normal;
+              white-space: nowrap;
             }
 
             .cdc-data-table__last-sync-ago {
               font-size: 12px;
               color: $text;
               line-height: normal;
+              white-space: nowrap;
             }
           }
         }
@@ -283,22 +285,38 @@
               font-size: 13px;
               font-weight: 500;
               line-height: normal;
+              white-space: nowrap;
             }
 
             .cdc-data-table__next-sync-text {
               font-size: 12px;
               color: $text;
               line-height: normal;
+              white-space: nowrap;
             }
           }
         }
 
         &.cdc-data-table__rhythm {
-          max-width: 220px;
-          font-size: 12px;
-          font-weight: 400;
-          line-height: 1.35;
-          color: $text;
+          font-weight: 300;
+
+          .cdc-data-table__rhythm-wrap {
+            display: flex;
+            flex-direction: column;
+
+            .cdc-data-table__rhythm-line {
+              font-size: 13px;
+              font-weight: 500;
+              line-height: normal;
+              white-space: nowrap;
+
+              & + .cdc-data-table__rhythm-line {
+                font-size: 12px;
+                font-weight: 400;
+                color: $text;
+              }
+            }
+          }
         }
 
         &.cdc-data-table__status {

@@ -47,10 +47,10 @@ foreach ( $cbc_rows as $cbc_row ) {
 		);
 	}
 
-	$cbc_rhythms[ (string) $cbc_row['rhythm'] ] = true;
+	$cbc_rhythms[ implode( "\n", $cbc_row['rhythm_lines'] ) ] = $cbc_row['rhythm_lines'];
 }
 
-$cbc_rhythm   = 1 === count( $cbc_rhythms ) ? (string) array_key_first( $cbc_rhythms ) : __( 'Po dobavljaču, u tablici', 'connect-by-code' );
+$cbc_rhythm_lines = 1 === count( $cbc_rhythms ) ? array_values( $cbc_rhythms )[0] : null;
 $cbc_problems = Alerts::problems();
 $cbc_activity  = Log::recent( 4 );
 $cbc_paused    = Slots::paused();
@@ -331,9 +331,18 @@ $cbc_paused    = Slots::paused();
 						?>
                     </span>
                 </li>
-                <li>
+                <li class="<?php echo is_array( $cbc_rhythm_lines ) ? 'is-rhythm' : ''; ?>">
                     <span>Raspored</span>
-                    <span class="cdc-overview__data"><?php echo esc_html( array() !== $cbc_rows ? $cbc_rhythm : '—' ); ?></span>
+                    <?php if ( array() === $cbc_rows ) : ?>
+                    <span class="cdc-overview__data">—</span>
+                    <?php elseif ( is_array( $cbc_rhythm_lines ) ) : ?>
+                    <span class="cdc-overview__data cdc-overview__rhythm">
+                        <span><?php echo esc_html( $cbc_rhythm_lines[0] ); ?></span>
+                        <span><?php echo esc_html( $cbc_rhythm_lines[1] ); ?></span>
+                    </span>
+                    <?php else : ?>
+                    <span class="cdc-overview__data"><?php esc_html_e( 'Po dobavljaču, u tablici', 'connect-by-code' ); ?></span>
+                    <?php endif; ?>
                 </li>
             </ul>
             <div class="cdc-overview__links">
