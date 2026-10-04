@@ -184,7 +184,7 @@ class Product_Images {
 		return sprintf(
 			'<p class="cbc-admin-image hide-if-no-js"><img src="%1$s" alt="" /><span class="cbc-admin-image__note">%2$s</span></p>',
 			esc_url( $urls[0] ),
-			esc_html__( 'Slika dobavljača (Connect by CODE). Vlastita slika proizvoda ima prednost.', 'connect-by-code' )
+			esc_html__( 'Slika dobavljača (Connect by CODE.). Vlastita slika proizvoda ima prednost.', 'connect-by-code' )
 		) . $content;
 	}
 

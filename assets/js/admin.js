@@ -1,5 +1,5 @@
 /**
- * Admin chrome for Connect by CODE screens.
+ * Admin chrome for Connect by CODE. screens.
  *
  * WordPress / Chromium start a View Transition on in-admin navigation.
  * A full page load skips it and logs: AbortError: Transition was skipped.

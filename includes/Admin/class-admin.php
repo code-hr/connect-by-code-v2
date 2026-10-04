@@ -80,8 +80,8 @@ class Admin {
 
 	public function register_menu(): void {
 		add_menu_page(
-			'Connect by CODE',
-			'Connect by CODE',
+			'Connect by CODE.',
+			'Connect by CODE.',
 			self::CAPABILITY,
 			'connect-by-code',
 			array( $this, 'render' ),

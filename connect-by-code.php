@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name: Connect by CODE
+ * Plugin Name: Connect by CODE.
  * Description: WooCommerce connector za dobavljače — sinkronizacija, mapiranja i upravljanje katalogom.
- * Version:           0.2.35
+ * Version:           0.2.36
  * Author: CODE. d.o.o.
  * Text Domain: connect-by-code
  * Domain Path: /languages
@@ -15,7 +15,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'CBC_VERSION', '0.2.35' );
+define( 'CBC_VERSION', '0.2.36' );
 define( 'CBC_FILE', __FILE__ );
 define( 'CBC_PATH', plugin_dir_path( __FILE__ ) );
 define( 'CBC_URL', plugin_dir_url( __FILE__ ) );

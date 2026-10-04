@@ -79,7 +79,7 @@ class Updater {
 		}
 
 		return (object) array(
-			'name'          => 'Connect by CODE',
+			'name'          => 'Connect by CODE.',
 			'slug'          => 'connect-by-code',
 			'version'       => $remote['version'],
 			'author'        => 'CODE. d.o.o.',
@@ -89,7 +89,7 @@ class Updater {
 			'requires_php'  => $remote['requires_php'],
 			'tested'        => $remote['tested'],
 			'sections'      => array(
-				'description' => 'Ažuriranje Connect by CODE plugina.',
+				'description' => 'Ažuriranje Connect by CODE. plugina.',
 			),
 		);
 	}

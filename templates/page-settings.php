@@ -103,7 +103,7 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 							<div class="cdc-wizard-card__body-item">
 								<label class="cdc-wizard-card__body-item-label" for="cbc_role">
 									<?php echo esc_html__( 'Uloga', 'connect-by-code' ); ?>
-									<?php echo $cbc_help( __( 'Tko vidi Connect by CODE u izborniku. Administratori uvijek mogu ući.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
+									<?php echo $cbc_help( __( 'Tko vidi Connect by CODE. u izborniku. Administratori uvijek mogu ući.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
 								</label>
 								<?php
 								$cbc_dd_name    = 'cbc_role';

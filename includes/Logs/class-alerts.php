@@ -240,7 +240,7 @@ class Alerts {
 			sprintf( __( 'Obavijesti uređuješ u Postavkama: %s', 'connect-by-code' ), admin_url( 'admin.php?page=connect-by-code-settings' ) ),
 		);
 
-		return wp_mail( $to, '[Connect by CODE] ' . $subject, $body . "\n\n--\n" . implode( "\n", $foot ) );
+		return wp_mail( $to, '[Connect by CODE.] ' . $subject, $body . "\n\n--\n" . implode( "\n", $foot ) );
 	}
 
 	/**

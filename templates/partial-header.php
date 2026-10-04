@@ -24,7 +24,7 @@ $cbc_head_brand_alt  = isset( $cbc_head_brand_alt )  ? (string) $cbc_head_brand_
 ?>
 <header class="cdc-head">
     <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code' ) ); ?>" class="cdc-head__logo">
-        <img src="<?php echo esc_url( CBC_URL . 'assets/img/connect-logo.svg' ); ?>" alt="Connect by CODE">
+        <img src="<?php echo esc_url( CBC_URL . 'assets/img/connect-logo.svg' ); ?>" alt="Connect by CODE.">
     </a>
     <div class="cdc-head__titles">
         <h1>

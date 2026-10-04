@@ -26,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
 </footer>
 
 <footer class="under-footer">
-    <p>Copyright © 2026 Connect By CODE. • Verzija <?php echo CBC_VERSION; ?></p>
-    <p>Hvala što koristite Connect By CODE. ❤️</p>
+    <p>Copyright © 2026 Connect by CODE. • Verzija <?php echo CBC_VERSION; ?></p>
+    <p>Hvala što koristite Connect by CODE. ❤️</p>
 
 </footer>

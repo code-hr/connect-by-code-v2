@@ -37,7 +37,7 @@ $cbc_hero_img        = is_readable( CBC_PATH . 'assets/img/licenca.webp' ) ? CBC
 $cbc_head_new_url    = '';
 
 if ( $show_activate_form ) :
-	$cbc_head_title    = 'Connect by CODE';
+	$cbc_head_title    = 'Connect by CODE.';
 	$cbc_head_subtitle = 'Aktiviraj licencu kako bi otključao sinkronizaciju, mapiranja i napredne značajke plugina.';
 	?>
 <div class="wrap cdc-license cdc-license--activate">
@@ -64,7 +64,7 @@ if ( $show_activate_form ) :
 		<?php endif; ?>
 		<div class="cdc-license__hero-form">
 			<h2>Aktiviraj licencu</h2>
-			<p>Unesi svoj licencni ključ kako bi aktivirao Connect by CODE i omogućio sinkronizaciju, mapiranja i podršku.</p>
+			<p>Unesi svoj licencni ključ kako bi aktivirao Connect by CODE. i omogućio sinkronizaciju, mapiranja i podršku.</p>
 			<form method="post" action="<?php echo esc_url( $cbc_post ); ?>">
 				<input type="hidden" name="action" value="cbc_license_activate">
 				<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
@@ -131,7 +131,7 @@ if ( $show_activate_form ) :
 endif;
 
 $cbc_head_title    = 'Upravljanje licencom';
-$cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE licencu za automatske sinkronizacije i podršku.';
+$cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE. licencu za automatske sinkronizacije i podršku.';
 ?>
 <div class="wrap cdc-license">
 	<?php include CBC_PATH . 'templates/partial-header.php'; ?>
@@ -161,7 +161,7 @@ $cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE licencu za automatske sink
 				echo esc_html(
 					sprintf(
 						/* translators: %s: expiry date */
-						__( 'Vaša Connect by CODE licenca je aktivna. Ističe %s', 'connect-by-code' ),
+						__( 'Vaša Connect by CODE. licenca je aktivna. Ističe %s', 'connect-by-code' ),
 						(string) ( $cbc_license['expires_label'] ?? '—' )
 					)
 				);

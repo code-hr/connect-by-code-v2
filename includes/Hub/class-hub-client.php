@@ -1,6 +1,6 @@
 <?php
 /**
- * HTTP calls from the shop to the Connect by CODE server.
+ * HTTP calls from the shop to the Connect by CODE. server.
  *
  * Shops talk to hub.code.hr; CBC_HUB_URL in wp-config.php points a development
  * shop at another server. Once the license is connected, every call carries
