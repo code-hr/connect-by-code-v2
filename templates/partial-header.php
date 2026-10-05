@@ -12,6 +12,7 @@
  */
 
 use ConnectByCode\Suppliers\Slots;
+use ConnectByCode\Support\Links;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -39,10 +40,10 @@ $cbc_head_brand_alt  = isset( $cbc_head_brand_alt )  ? (string) $cbc_head_brand_
         <img src="<?php echo esc_url( $cbc_head_brand_logo ); ?>" alt="<?php echo esc_attr( $cbc_head_brand_alt ); ?>"
             class="cdc-head__brand">
         <?php else : ?>
-        <button type="button" class="cdc-btn cdc-btn--ghost">
+        <a class="cdc-btn cdc-btn--ghost" href="<?php echo esc_url( Links::CONTACT ); ?>" target="_blank" rel="noopener noreferrer">
             <span class="dashicons dashicons-editor-help"></span>
             Pomoć
-        </button>
+        </a>
         <?php endif; ?>
         <?php if ( '' !== $cbc_head_extra ) : ?>
         <?php echo $cbc_head_extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>

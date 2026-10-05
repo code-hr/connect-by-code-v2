@@ -7197,6 +7197,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   font-weight: 600;
   line-height: 1.4;
   border: 1px solid;
+  text-wrap: nowrap;
 }
 .cdc-supplier-overview .cdc-product-table__badge.is-created {
   border-color: #b8e0c4;

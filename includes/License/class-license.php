@@ -13,6 +13,7 @@ namespace ConnectByCode\License;
 use ConnectByCode\Hub\Hub_Client;
 use ConnectByCode\Logs\Log;
 use ConnectByCode\Suppliers\Slots;
+use ConnectByCode\Suppliers\Sources;
 use ConnectByCode\Support\Crypto;
 use ConnectByCode\Support\Format;
 
@@ -411,7 +412,12 @@ class License {
 			$field = 'invalid' === $error ? __( 'Neispravan ili nepostojeći licencni ključ.', 'connect-by-code' ) : self::message( $error );
 		}
 
-		$host = wp_parse_url( home_url(), PHP_URL_HOST );
+		$host     = wp_parse_url( home_url(), PHP_URL_HOST );
+		$sku_used = 0;
+
+		foreach ( array_keys( Sources::all() ) as $id ) {
+			$sku_used += Sources::imported( $id );
+		}
 
 		return array(
 			'has_license'        => $has_license,
@@ -433,8 +439,8 @@ class License {
 			'activate_field'     => $field,
 			'posted_key'         => (string) ( $flags['posted_key'] ?? '' ),
 			'license_flash'      => ! empty( $flags['flash'] ) && $is_active,
-			'sku_used'           => 0,
-			'sync_30d'           => 0,
+			'sku_used'           => $sku_used,
+			'sync_30d'           => Log::imports_since( 30 ),
 			'suppliers_used'     => $suppliers_used,
 			'suppliers_limit'    => $limit,
 			'suppliers_note'     => $suppliers_note,

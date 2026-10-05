@@ -5,6 +5,8 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Support\Links;
+
 defined( 'ABSPATH' ) || exit;
 ?>
 <footer class="cdc-foot">
@@ -12,16 +14,16 @@ defined( 'ABSPATH' ) || exit;
         <span class="cdc-foot__icon">
             <img src="<?php echo esc_url( CBC_URL . 'assets/img/support.svg' ); ?>" alt="">
         </span>
-        Trebate pomoć? Pogledajte dokumentaciju ili kontaktirajte podršku.
+        Pogledajte vodič ili kontaktirajte podršku.
     </p>
     <div class="cdc-foot__actions">
-        <button type="button" class="cdc-btn cdc-btn--ghost">
+        <a class="cdc-btn cdc-btn--ghost" href="<?php echo esc_url( Links::GUIDE ); ?>" target="_blank" rel="noopener noreferrer">
             <span class="dashicons dashicons-media-document"></span>
-            Pogledaj dokumentaciju
-        </button>
-        <button type="button" class="cdc-btn cdc-btn--link">
+            Pogledaj vodič
+        </a>
+        <a class="cdc-btn cdc-btn--link" href="<?php echo esc_url( Links::CONTACT ); ?>" target="_blank" rel="noopener noreferrer">
             Kontaktiraj podršku
-        </button>
+        </a>
     </div>
 </footer>
 

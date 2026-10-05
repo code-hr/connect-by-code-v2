@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Supplier_Products {
 
-	public const PER_PAGE = 25;
+	public const PER_PAGE = 10;
 
 	/**
 	 * @return array{rows: list<array<string, mixed>>, total: int, page: int, pages: int, q: string}

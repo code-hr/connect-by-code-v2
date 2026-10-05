@@ -234,6 +234,22 @@ class Log {
 	}
 
 	/**
+	 * Completed shop imports in the last N days (UTC, same clock as add()).
+	 */
+	public static function imports_since( int $days = 30 ): int {
+		global $wpdb;
+
+		$table = Schema::logs();
+
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$table} WHERE event IN ('import.full', 'import.changes') AND created_at >= %s", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				gmdate( 'Y-m-d H:i:s', time() - max( 1, $days ) * DAY_IN_SECONDS )
+			)
+		);
+	}
+
+	/**
 	 * @return list<array<string, mixed>>
 	 */
 	public static function recent( int $limit ): array {

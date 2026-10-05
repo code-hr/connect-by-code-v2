@@ -8,6 +8,7 @@
  */
 
 use ConnectByCode\Admin\Admin;
+use ConnectByCode\Support\Links;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -80,7 +81,7 @@ if ( $show_activate_form ) :
 					<button class="cdc-btn cdc-btn--primary" type="submit">
 						Aktiviraj licencu
 					</button>
-					<a class="cdc-btn cdc-btn--ghost" href="https://code.hr/" target="_blank" rel="noopener noreferrer">
+					<a class="cdc-btn cdc-btn--ghost" href="<?php echo esc_url( Links::PRICING ); ?>" target="_blank" rel="noopener noreferrer">
 						Kako do licence?
 					</a>
 				</div>

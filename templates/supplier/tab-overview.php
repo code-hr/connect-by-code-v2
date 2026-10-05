@@ -15,49 +15,83 @@ use ConnectByCode\Import\Offers;
 use ConnectByCode\License\License;
 use ConnectByCode\Pricing\Margins;
 use ConnectByCode\Settings\Settings;
+use ConnectByCode\Suppliers\Schedule;
+use ConnectByCode\Support\Format;
 
 defined( 'ABSPATH' ) || exit;
 
-$cbc_row         = $cbc_rows[0] ?? null;
-$cbc_margins     = Margins::get( $cbc_supplier_id );
-$cbc_own_margin  = $cbc_margins['pricing']['margin'];
-$cbc_margin      = null !== $cbc_own_margin ? $cbc_own_margin : (float) Settings::pricing()['margin'];
-$cbc_rule_counts = sprintf(
-	/* translators: %s: number of categories */
-	__( 'Kategorije s maržom: %s', 'connect-by-code' ),
-	number_format_i18n( count( $cbc_margins['categories'] ) )
-);
+$cbc_row        = $cbc_rows[0] ?? null;
+$cbc_margins    = Margins::get( $cbc_supplier_id );
+$cbc_own_margin = $cbc_margins['pricing']['margin'];
+$cbc_margin     = null !== $cbc_own_margin ? $cbc_own_margin : (float) Settings::pricing()['margin'];
+$cbc_rule_bits  = array();
+$cbc_cats       = count( $cbc_margins['categories'] );
+
+if ( $cbc_cats > 0 ) {
+	$cbc_rule_bits[] = sprintf(
+		/* translators: %s: number of categories with a margin */
+		_n( '%s kategorija', '%s kategorije', $cbc_cats, 'connect-by-code' ),
+		number_format_i18n( $cbc_cats )
+	);
+}
 
 if ( License::allows_brand_margin() ) {
-	$cbc_rule_counts .= ' · ' . sprintf(
-		/* translators: %s: number of brands */
-		__( 'brendovi s maržom: %s', 'connect-by-code' ),
-		number_format_i18n( count( array_unique( array_merge( array_keys( $cbc_margins['brands'] ), array_keys( $cbc_margins['brand_categories'] ) ) ) ) )
-	);
+	$cbc_brands = count( array_unique( array_merge( array_keys( $cbc_margins['brands'] ), array_keys( $cbc_margins['brand_categories'] ) ) ) );
+
+	if ( $cbc_brands > 0 ) {
+		$cbc_rule_bits[] = sprintf(
+			/* translators: %s: number of brands with a margin */
+			_n( '%s brend', '%s brendovi', $cbc_brands, 'connect-by-code' ),
+			number_format_i18n( $cbc_brands )
+		);
+	}
 }
 
 if ( License::allows_article_margin() ) {
-	$cbc_rule_counts .= ' · ' . sprintf(
-		/* translators: %s: number of articles */
-		__( 'artikli s maržom: %s', 'connect-by-code' ),
-		number_format_i18n( count( $cbc_margins['articles'] ) )
-	);
+	$cbc_articles = count( $cbc_margins['articles'] );
+
+	if ( $cbc_articles > 0 ) {
+		$cbc_rule_bits[] = sprintf(
+			/* translators: %s: number of articles with a margin */
+			_n( '%s artikl', '%s artikli', $cbc_articles, 'connect-by-code' ),
+			number_format_i18n( $cbc_articles )
+		);
+	}
 }
+
+$cbc_rule_counts = $cbc_rule_bits ? implode( ' · ', $cbc_rule_bits ) : __( 'Uredi marže', 'connect-by-code' );
 $cbc_imported    = null !== $cbc_row ? (int) $cbc_row['products'] : 0;
 $cbc_tab_link    = static fn ( string $tab, string $label ): string => '<a href="' . esc_url( Supplier_Page::url( $cbc_supplier_id, $tab ) ) . '" data-cbc-tab="' . esc_attr( $tab ) . '">' . esc_html( $label ) . '</a>';
 $cbc_in_choice   = sprintf(
 	/* translators: %s: number of products */
-	__( 'Artikala u odabiru: %s', 'connect-by-code' ),
+	__( '%s u odabiru', 'connect-by-code' ),
 	number_format_i18n( (int) ( $cbc_source['products'] ?? 0 ) )
 );
-$cbc_shared      = License::allows_ean() ? Offers::counts( $cbc_supplier_id ) : array( 'shared' => 0 );
+$cbc_shared = License::allows_ean() ? Offers::counts( $cbc_supplier_id ) : array( 'shared' => 0, 'winning' => 0 );
 
 if ( $cbc_shared['shared'] > 0 ) {
 	$cbc_in_choice .= ' · ' . sprintf(
 		/* translators: 1: products another supplier offers under the same EAN, 2: of those, where this supplier's offer wins */
-		__( 'isti barkod kod drugog dobavljača: %1$s, pobjeđuje na %2$s', 'connect-by-code' ),
+		__( '%1$s dijeljenih EAN, %2$s pobjeda', 'connect-by-code' ),
 		number_format_i18n( $cbc_shared['shared'] ),
 		number_format_i18n( $cbc_shared['winning'] )
+	);
+}
+
+if ( null === $cbc_row ) {
+	$cbc_update_foot = '—';
+} elseif ( (int) $cbc_row['updated_at'] > 0 ) {
+	$cbc_update_foot = sprintf(
+		/* translators: 1: when prices last updated, 2: catalog rhythm */
+		__( 'Cijene %1$s · katalog %2$s', 'connect-by-code' ),
+		Format::when( (int) $cbc_row['updated_at'] ),
+		Schedule::parts( $cbc_supplier_id )['catalog']
+	);
+} else {
+	$cbc_update_foot = sprintf(
+		/* translators: %s: catalog rhythm */
+		__( 'Katalog %s', 'connect-by-code' ),
+		Schedule::parts( $cbc_supplier_id )['catalog']
 	);
 }
 ?>
@@ -105,20 +139,7 @@ if ( $cbc_shared['shared'] > 0 ) {
 			</div>
 			<p class="cdc-stats__foot is-muted">
 				<span class="dashicons dashicons-update"></span>
-				<span>
-					<?php
-					echo esc_html(
-						null !== $cbc_row
-							? sprintf(
-								/* translators: 1: last update, 2: schedule */
-								__( 'Ažuriranje: %1$s · %2$s', 'connect-by-code' ),
-								$cbc_row['updated_label'],
-								$cbc_row['rhythm']
-							)
-							: '—'
-					);
-					?>
-				</span>
+				<span><?php echo esc_html( $cbc_update_foot ); ?></span>
 			</p>
 		</section>
 

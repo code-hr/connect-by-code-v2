@@ -10,6 +10,7 @@ use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Admin\Wizard;
 use ConnectByCode\License\License;
 use ConnectByCode\Suppliers\Suppliers;
+use ConnectByCode\Support\Links;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -67,9 +68,9 @@ $cbc_saved_supplier = '' !== $cbc_saved ? Suppliers::ready( $cbc_saved ) : null;
                     <span>Licenca</span>
                 </a>
                 <?php endif; ?>
-                <button class="cdc-btn cdc-btn--link">
+                <a class="cdc-btn cdc-btn--link" href="<?php echo esc_url( Links::SUPPLIERS ); ?>" target="_blank" rel="noopener noreferrer">
                     Pogledaj podržane dobavljače
-                </button>
+                </a>
             </div>
 
         </div>
@@ -77,19 +78,19 @@ $cbc_saved_supplier = '' !== $cbc_saved ? Suppliers::ready( $cbc_saved ) : null;
             <div class="cdc-new-suppliers__item-wrap">
                 <span class="cbc-icon cbc-icon-book"></span>
                 <div class="cdc-new-suppliers__item-content">
-                    <h3>Dokumentacija</h3>
+                    <h3>Vodič</h3>
                     <p>Detaljne upute za povezivanje i konfiguraciju dobavljača.</p>
                 </div>
             </div>
 
             <div class="cdc-new-suppliers__item-actions">
-                <button class="cdc-btn cdc-btn--ghost">
+                <a class="cdc-btn cdc-btn--ghost" href="<?php echo esc_url( Links::GUIDE ); ?>" target="_blank" rel="noopener noreferrer">
                     <span class="dashicons dashicons-media-document"></span>
-                    <span>Pogledaj dokumentaciju</span>
-                </button>
-                <button class="cdc-btn cdc-btn--link">
+                    <span>Pogledaj vodič</span>
+                </a>
+                <a class="cdc-btn cdc-btn--link" href="<?php echo esc_url( Links::CONTACT ); ?>" target="_blank" rel="noopener noreferrer">
                     Otvori centar za podršku
-                </button>
+                </a>
             </div>
 
         </div>

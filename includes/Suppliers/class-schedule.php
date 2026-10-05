@@ -155,7 +155,7 @@ class Schedule {
 	/**
 	 * @return array{catalog: string, offers: string}
 	 */
-	private static function parts( string $supplier ): array {
+	public static function parts( string $supplier ): array {
 		$all     = get_option( self::RHYTHM, array() );
 		$row     = is_array( $all ) && is_array( $all[ $supplier ] ?? null ) ? $all[ $supplier ] : array();
 		$catalog = Settings::catalog_intervals();
