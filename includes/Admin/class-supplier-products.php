@@ -81,13 +81,13 @@ class Supplier_Products {
 			update_meta_cache( 'post', $ids );
 		}
 
-		$terms = self::supplier_terms( $supplier, array_column( $raw, 'leaf' ) );
-		$rows  = array();
+		$terms    = self::supplier_terms( $supplier, array_column( $raw, 'leaf' ) );
+		$woo_cats = self::woo_categories( $ids );
+		$rows     = array();
 
 		foreach ( $raw as $item ) {
 			$row     = $item['row'];
 			$id      = (int) $row->product_id;
-			$woo     = get_the_terms( $id, 'product_cat' );
 			$cost    = isset( $row->cost ) && null !== $row->cost && '' !== $row->cost ? (float) $row->cost : 0.0;
 			$winner  = 1 === (int) ( $row->winner ?? 1 );
 			$explain = Margins::explain( $supplier, $item['path'], (string) ( $row->brand ?? '' ), (string) $row->sku );
@@ -110,7 +110,7 @@ class Supplier_Products {
 				'image'        => self::image( $id ),
 				'url'          => (string) get_edit_post_link( $id, 'raw' ),
 				'supplier_cat' => '' !== $leaf && isset( $terms[ $leaf ] ) ? $terms[ $leaf ] : '',
-				'woo_cat'      => is_array( $woo ) && isset( $woo[0] ) ? (string) $woo[0]->name : '',
+				'woo_cat'      => $woo_cats[ $id ] ?? '',
 				'cost'         => $cost > 0 ? self::money( $cost ) : '',
 				'price'        => $sale > 0 ? self::money( $sale ) : '',
 				'tip'          => self::price_tip( $cost, $sale, $explain, $winner ),
@@ -161,29 +161,53 @@ class Supplier_Products {
 		$in    = implode( ',', array_fill( 0, count( $category_ids ), '%s' ) );
 		$found = $wpdb->get_results(
 			$wpdb->prepare(
-				'SELECT category_id, term_id FROM ' . Schema::terms() . " WHERE supplier = %s AND category_id IN ({$in})", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table name from Schema, one placeholder per id.
+				'SELECT c.category_id, t.name FROM ' . Schema::terms() . " c INNER JOIN {$wpdb->terms} t ON t.term_id = c.term_id WHERE c.supplier = %s AND c.category_id IN ({$in})", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table name from Schema, one placeholder per id.
 				$supplier,
 				...$category_ids
 			)
 		);
 
-		$ids = array();
+		$out = array();
 
 		foreach ( is_array( $found ) ? $found : array() as $row ) {
-			$ids[] = (int) $row->term_id;
+			$out[ (string) $row->category_id ] = (string) $row->name;
 		}
 
-		if ( array() !== $ids ) {
-			update_term_cache( $ids, 'product_cat' );
+		return $out;
+	}
+
+	/**
+	 * First product_cat name per product, from the tables. get_the_terms() clones the cache and fatals
+	 * when Woo left term IDs there instead of WP_Term objects.
+	 *
+	 * @param list<int> $ids
+	 * @return array<int, string>
+	 */
+	private static function woo_categories( array $ids ): array {
+		global $wpdb;
+
+		$ids = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
+
+		if ( array() === $ids ) {
+			return array();
 		}
+
+		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		$found = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT tr.object_id, t.name FROM {$wpdb->term_relationships} tr INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id INNER JOIN {$wpdb->terms} t ON t.term_id = tt.term_id WHERE tt.taxonomy = %s AND tr.object_id IN ({$in}) ORDER BY tr.term_order ASC, t.name ASC", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- one placeholder per id.
+				'product_cat',
+				...$ids
+			)
+		);
 
 		$out = array();
 
 		foreach ( is_array( $found ) ? $found : array() as $row ) {
-			$term = get_term( (int) $row->term_id, 'product_cat' );
+			$id = (int) $row->object_id;
 
-			if ( $term instanceof \WP_Term ) {
-				$out[ (string) $row->category_id ] = $term->name;
+			if ( ! isset( $out[ $id ] ) ) {
+				$out[ $id ] = (string) $row->name;
 			}
 		}
 
