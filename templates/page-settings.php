@@ -278,7 +278,7 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 				</aside>
 			</div>
 
-			<div class="cdc-plugin-settings__split cdc-plugin-settings__split--half">
+			<div class="cdc-plugin-settings__split cdc-plugin-settings__split--third">
 				<div class="cdc-wizard-card">
 					<div class="cdc-wizard-card__head">
 						<span class="dashicons dashicons-admin-generic"></span>
@@ -366,6 +366,31 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 						</div>
 					</div>
 				</div>
+
+				<section class="cdc-settings-danger cdc-settings-danger--card" id="cbc-danger" aria-labelledby="cbc-danger-title">
+					<h3 id="cbc-danger-title"><?php echo esc_html__( 'Opasna zona', 'connect-by-code' ); ?></h3>
+					<div class="cdc-settings-danger__row">
+						<div>
+							<strong><?php echo esc_html__( 'Obriši podatke zajedno s pluginom', 'connect-by-code' ); ?></strong>
+							<p><?php echo esc_html__( 'Kad obrišeš plugin u Dodacima, s njim odlaze dobavljači s vezama i katalozima na serveru, odabir kategorija, marže, logovi, postavke i kopije slika, a licenca se odspaja od ove trgovine. Proizvodi ostaju u trgovini, bez slika dobavljača, jer njih prikazuje plugin.', 'connect-by-code' ); ?></p>
+							<p><?php echo esc_html__( 'Proizvode dobavljača prije toga možeš premjestiti u smeće brisanjem dobavljača, u njegovim Postavkama.', 'connect-by-code' ); ?></p>
+							<p class="cdc-settings-danger__state<?php echo $cbc_settings['erase'] ? ' is-on' : ''; ?>">
+								<?php echo esc_html( $cbc_settings['erase'] ? __( 'Uključeno: brisanje plugina briše i sve njegove podatke.', 'connect-by-code' ) : __( 'Isključeno: podaci ostaju spremljeni i kad obrišeš plugin.', 'connect-by-code' ) ); ?>
+							</p>
+						</div>
+						<?php if ( $cbc_settings['erase'] ) : ?>
+						<button type="submit" form="cbc-erase-form" class="cdc-btn cdc-btn--ghost"><?php echo esc_html__( 'Isključi brisanje', 'connect-by-code' ); ?></button>
+						<?php else : ?>
+						<button type="submit" form="cbc-erase-form" class="cdc-btn cdc-btn--danger"
+							data-cdc-confirm-danger
+							data-cdc-confirm-title="<?php echo esc_attr__( 'Brisati podatke zajedno s pluginom?', 'connect-by-code' ); ?>"
+							data-cdc-confirm="<?php echo esc_attr__( 'Kad obrišeš plugin u Dodacima, njegovi podaci odlaze trajno i trgovina se odspaja od servera. Isključivanje plugina zadržava sve podatke.', 'connect-by-code' ); ?>"
+							data-cdc-confirm-ok="<?php echo esc_attr__( 'Uključi', 'connect-by-code' ); ?>">
+							<?php echo esc_html__( 'Uključi brisanje', 'connect-by-code' ); ?>
+						</button>
+						<?php endif; ?>
+					</div>
+				</section>
 			</div>
 
 			<div class="cdc-settings__actions">
@@ -375,33 +400,11 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 			</div>
 		</form>
 
-		<section class="cdc-settings-danger" id="cbc-danger" aria-labelledby="cbc-danger-title">
-			<h3 id="cbc-danger-title"><?php echo esc_html__( 'Opasna zona', 'connect-by-code' ); ?></h3>
-			<form class="cdc-settings-danger__row" method="post" action="<?php echo esc_url( $cbc_post ); ?>">
-				<input type="hidden" name="action" value="cbc_save_settings">
-				<input type="hidden" name="cbc_erase" value="<?php echo $cbc_settings['erase'] ? '0' : '1'; ?>">
-				<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
-				<div>
-					<strong><?php echo esc_html__( 'Obriši podatke zajedno s pluginom', 'connect-by-code' ); ?></strong>
-					<p><?php echo esc_html__( 'Kad obrišeš plugin u Dodacima, s njim odlaze dobavljači s vezama i katalozima na serveru, odabir kategorija, marže, logovi, postavke i kopije slika, a licenca se odspaja od ove trgovine. Proizvodi ostaju u trgovini, bez slika dobavljača, jer njih prikazuje plugin.', 'connect-by-code' ); ?></p>
-					<p><?php echo esc_html__( 'Proizvode dobavljača prije toga možeš premjestiti u smeće brisanjem dobavljača, u njegovim Postavkama.', 'connect-by-code' ); ?></p>
-					<p class="cdc-settings-danger__state<?php echo $cbc_settings['erase'] ? ' is-on' : ''; ?>">
-						<?php echo esc_html( $cbc_settings['erase'] ? __( 'Uključeno: brisanje plugina briše i sve njegove podatke.', 'connect-by-code' ) : __( 'Isključeno: podaci ostaju spremljeni i kad obrišeš plugin.', 'connect-by-code' ) ); ?>
-					</p>
-				</div>
-				<?php if ( $cbc_settings['erase'] ) : ?>
-				<button type="submit" class="cdc-btn cdc-btn--ghost"><?php echo esc_html__( 'Isključi brisanje', 'connect-by-code' ); ?></button>
-				<?php else : ?>
-				<button type="submit" class="cdc-btn cdc-btn--danger"
-					data-cdc-confirm-danger
-					data-cdc-confirm-title="<?php echo esc_attr__( 'Brisati podatke zajedno s pluginom?', 'connect-by-code' ); ?>"
-					data-cdc-confirm="<?php echo esc_attr__( 'Kad obrišeš plugin u Dodacima, njegovi podaci odlaze trajno i trgovina se odspaja od servera. Isključivanje plugina zadržava sve podatke.', 'connect-by-code' ); ?>"
-					data-cdc-confirm-ok="<?php echo esc_attr__( 'Uključi', 'connect-by-code' ); ?>">
-					<?php echo esc_html__( 'Uključi brisanje', 'connect-by-code' ); ?>
-				</button>
-				<?php endif; ?>
-			</form>
-		</section>
+		<form id="cbc-erase-form" method="post" action="<?php echo esc_url( $cbc_post ); ?>">
+			<input type="hidden" name="action" value="cbc_save_settings">
+			<input type="hidden" name="cbc_erase" value="<?php echo $cbc_settings['erase'] ? '0' : '1'; ?>">
+			<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
+		</form>
 	</div>
 
 	<?php include CBC_PATH . 'templates/partial-footer.php'; ?>

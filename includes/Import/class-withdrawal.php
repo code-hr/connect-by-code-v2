@@ -39,7 +39,7 @@ class Withdrawal {
 	 * @param mixed $after
 	 */
 	public static function rule_changed( $before, $after ): void {
-		$rule = static fn ( $settings ): string => (string) ( is_array( $settings ) ? $settings['paused'] ?? Settings::OUT : Settings::OUT );
+		$rule = static fn ( $settings ): string => (string) ( is_array( $settings ) ? $settings['paused'] ?? Settings::DRAFT : Settings::DRAFT );
 
 		if ( $rule( $before ) === $rule( $after ) ) {
 			return;

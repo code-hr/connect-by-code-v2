@@ -38,6 +38,8 @@ class Admin {
 		'connect-by-code-license'      => array( 'Licenca', 'page-license' ),
 	);
 
+	private const LICENSE_PAGE = 'connect-by-code-license';
+
 	/** Error codes the license page can show after a redirect. */
 	private const LICENSE_ERRORS = array( 'empty', 'invalid', 'expired', 'site', 'local', 'public', 'offline', 'site_url', 'hub_offline', 'hub_url', 'hub_status' );
 
@@ -55,9 +57,10 @@ class Admin {
 	private const RULES = array( 'create_new', 'skip_no_stock', 'skip_no_image', 'out_of_stock', 'missing', 'excluded' );
 
 	public function register(): void {
+		add_action( 'admin_menu', array( $this, 'route_license' ), 9 );
 		add_action( 'admin_menu', array( $this, 'register_menu' ) );
 		add_action( 'admin_init', array( $this, 'route_supplier' ) );
-		add_action( 'admin_head', array( $this, 'hide_supplier_page' ) );
+		add_action( 'admin_head', array( $this, 'hide_pages' ) );
 		add_filter( 'parent_file', array( $this, 'supplier_parent' ) );
 		add_filter( 'submenu_file', array( $this, 'supplier_submenu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
@@ -90,11 +93,33 @@ class Admin {
 			57
 		);
 
+		$locked = ! License::has_license();
+
 		foreach ( self::PAGES as $slug => $page ) {
+			if ( $locked && self::LICENSE_PAGE !== $slug ) {
+				continue;
+			}
+
 			add_submenu_page( 'connect-by-code', $page[0], $page[0], self::CAPABILITY, $slug, array( $this, 'render' ) );
 		}
 
-		add_submenu_page( 'connect-by-code', 'Dobavljač', 'Dobavljač', self::CAPABILITY, Supplier_Page::PAGE, array( $this, 'render' ) );
+		if ( ! $locked ) {
+			add_submenu_page( 'connect-by-code', 'Dobavljač', 'Dobavljač', self::CAPABILITY, Supplier_Page::PAGE, array( $this, 'render' ) );
+		}
+	}
+
+	/**
+	 * Without a license key only the license page opens. Runs before WordPress checks access to the page.
+	 */
+	public function route_license(): void {
+		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which page to show.
+
+		if ( self::LICENSE_PAGE === $page || ( ! isset( self::PAGES[ $page ] ) && Supplier_Page::PAGE !== $page ) || License::has_license() ) {
+			return;
+		}
+
+		wp_safe_redirect( License::page_url() );
+		exit;
 	}
 
 	/**
@@ -118,10 +143,13 @@ class Admin {
 	}
 
 	/**
-	 * The page stays registered so WordPress allows it; only its menu entry is hidden.
+	 * The supplier page stays registered so WordPress allows it; only its menu entry is hidden.
+	 * Without a license WordPress still lists the top-level page first, and that entry only leads to Licenca.
 	 */
-	public function hide_supplier_page(): void {
-		echo '<style>#toplevel_page_connect-by-code .wp-submenu a[href="admin.php?page=' . esc_attr( Supplier_Page::PAGE ) . '"]{display:none!important}</style>';
+	public function hide_pages(): void {
+		$slug = License::has_license() ? Supplier_Page::PAGE : 'connect-by-code';
+
+		echo '<style>#toplevel_page_connect-by-code .wp-submenu a[href="admin.php?page=' . esc_attr( $slug ) . '"]{display:none!important}</style>';
 	}
 
 	public function supplier_parent( $file ) {

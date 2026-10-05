@@ -37,7 +37,7 @@ if ( '' === $cbc_state ) {
 
 $cbc_resume_blocked = Slots::MANUAL === $cbc_state && ! Slots::free();
 ?>
-<div class="cdc-supplier-settings" data-tab="settings"<?php echo 'settings' === $cbc_supplier_tab || ! $cbc_editable ? '' : ' hidden'; ?>>
+<div class="cdc-supplier-settings<?php echo $cbc_editable ? ' cdc-supplier-settings--split' : ''; ?>" data-tab="settings"<?php echo 'settings' === $cbc_supplier_tab || ! $cbc_editable ? '' : ' hidden'; ?>>
 	<?php if ( $cbc_editable ) : ?>
 	<div class="cdc-wizard-card">
 		<div class="cdc-wizard-card__head">
@@ -101,7 +101,7 @@ $cbc_resume_blocked = Slots::MANUAL === $cbc_state && ! Slots::free();
 	</div>
 	<?php endif; ?>
 
-	<section class="cdc-settings-danger" aria-labelledby="cbc-supplier-danger-title">
+	<section class="cdc-settings-danger<?php echo $cbc_editable ? ' cdc-settings-danger--card' : ''; ?>" aria-labelledby="cbc-supplier-danger-title">
 		<h3 id="cbc-supplier-danger-title"><?php echo esc_html__( 'Opasna zona', 'connect-by-code' ); ?></h3>
 		<form class="cdc-settings-danger__row" method="post" action="<?php echo esc_url( $cbc_post_url ); ?>">
 			<input type="hidden" name="action" value="cbc_supplier_delete">

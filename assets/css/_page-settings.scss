@@ -46,8 +46,8 @@
       grid-template-columns: 1.5fr 1fr;
     }
 
-    &--half {
-      grid-template-columns: 1fr 1fr;
+    &--third {
+      grid-template-columns: 1fr 1fr 1fr;
     }
 
     .cdc-wizard-card {
@@ -134,9 +134,5 @@
     padding: 20px 0 0;
     margin-top: 20px;
     border-top: 1px solid #e2e4e7;
-  }
-
-  .cdc-settings-danger {
-    margin-top: 28px;
   }
 }
