@@ -76,6 +76,7 @@ class Admin {
 
 		( new Wizard() )->register();
 		( new Imports() )->register();
+		( new Product_List() )->register();
 	}
 
 	public function register_menu(): void {
