@@ -7047,9 +7047,55 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   pointer-events: none;
   opacity: 0.45;
 }
+.cdc-supplier-overview .cdc-product-table__head .cdc-search {
+  display: flex;
+  position: relative;
+}
+.cdc-supplier-overview .cdc-product-table__head .cdc-search input {
+  width: 280px;
+  padding: 0 12px 0 40px;
+  height: 34px;
+  min-height: unset;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 300;
+  color: #333;
+  outline: none;
+  box-shadow: none;
+}
+.cdc-supplier-overview .cdc-product-table__head .cdc-search input:hover, .cdc-supplier-overview .cdc-product-table__head .cdc-search input:focus, .cdc-supplier-overview .cdc-product-table__head .cdc-search input:focus-visible {
+  border-color: #f84525;
+}
+.cdc-supplier-overview .cdc-product-table__head .cdc-search .cdc-button {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #646970;
+  z-index: 1;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  margin: 0;
+  height: 100%;
+  width: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.cdc-supplier-overview .cdc-product-table__head .cdc-search .cdc-button svg {
+  width: 18px;
+  height: 18px;
+}
+.cdc-supplier-overview .cdc-product-table__head .cdc-search .cdc-button svg path {
+  stroke: #646970;
+}
 .cdc-supplier-overview .cdc-product-table {
   margin: 0 0 20px;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid #e2e4e7;
   border-radius: 8px;
   background: #fff;
@@ -7079,11 +7125,42 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   white-space: nowrap;
   font-weight: 500;
 }
+.cdc-supplier-overview .cdc-product-table__price [data-tooltip] {
+  position: relative;
+  cursor: help;
+  border-bottom: 1px dashed #c3c4c7;
+}
+.cdc-supplier-overview .cdc-product-table__price [data-tooltip]:hover::after, .cdc-supplier-overview .cdc-product-table__price [data-tooltip]:focus-visible::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 50;
+  width: -moz-max-content;
+  width: max-content;
+  max-width: 280px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #333;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: pre-line;
+  text-align: left;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(29, 35, 39, 0.18);
+}
 .cdc-supplier-overview .cdc-product-table__product {
   display: inline-flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
+  text-decoration: none;
+  color: inherit;
+}
+.cdc-supplier-overview .cdc-product-table__product:hover strong {
+  color: #f84525;
 }
 .cdc-supplier-overview .cdc-product-table__product img {
   width: 48px;

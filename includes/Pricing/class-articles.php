@@ -110,7 +110,7 @@ class Articles {
 	/**
 	 * The shop's own photo when it has one, otherwise the supplier's.
 	 */
-	private static function image( int $id ): string {
+	public static function image( int $id ): string {
 		$photo = (int) get_post_thumbnail_id( $id );
 		$url   = $photo > 0 ? wp_get_attachment_image_url( $photo, 'thumbnail' ) : '';
 

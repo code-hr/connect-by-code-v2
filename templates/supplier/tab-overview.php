@@ -137,6 +137,8 @@ if ( $cbc_shared['shared'] > 0 ) {
 		</section>
 	</div>
 
+	<?php include CBC_PATH . 'templates/supplier/partial-products.php'; ?>
+
 	<?php
 	$cbc_schedule_return = $cbc_supplier_id;
 	include CBC_PATH . 'templates/sync/tab-schedule.php';

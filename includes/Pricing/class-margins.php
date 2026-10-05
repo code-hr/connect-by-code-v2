@@ -92,8 +92,27 @@ class Margins {
 	 * @return array{margin: float, min_profit: float, vat: float, rounding: string}
 	 */
 	public static function pricing( string $supplier, array $path, string $brand, string $sku = '' ): array {
+		$pricing = self::explain( $supplier, $path, $brand, $sku );
+
+		unset( $pricing['source'] );
+
+		return $pricing;
+	}
+
+	/**
+	 * Same rules as pricing(), plus which margin won.
+	 *
+	 * @param list<string> $path
+	 * @return array{margin: float, min_profit: float, vat: float, rounding: string, source: string}
+	 */
+	public static function explain( string $supplier, array $path, string $brand, string $sku = '' ): array {
 		$rules   = self::get( $supplier );
 		$pricing = Settings::pricing();
+		$source  = 'settings';
+
+		if ( null !== $rules['pricing']['margin'] ) {
+			$source = 'supplier';
+		}
 
 		foreach ( $rules['pricing'] as $key => $value ) {
 			if ( null !== $value ) {
@@ -104,24 +123,30 @@ class Margins {
 		foreach ( $path as $category ) {
 			if ( isset( $rules['categories'][ $category ] ) ) {
 				$pricing['margin'] = $rules['categories'][ $category ];
+				$source            = 'category';
 			}
 		}
 
 		if ( self::brand_margins_on() ) {
 			if ( isset( $rules['brands'][ $brand ] ) ) {
 				$pricing['margin'] = $rules['brands'][ $brand ];
+				$source            = 'brand';
 			}
 
 			foreach ( $path as $category ) {
 				if ( isset( $rules['brand_categories'][ $brand ][ $category ] ) ) {
 					$pricing['margin'] = $rules['brand_categories'][ $brand ][ $category ];
+					$source            = 'brand';
 				}
 			}
 		}
 
 		if ( '' !== $sku && isset( $rules['articles'][ $sku ] ) && self::article_margins_on() ) {
 			$pricing['margin'] = $rules['articles'][ $sku ];
+			$source            = 'article';
 		}
+
+		$pricing['source'] = $source;
 
 		return $pricing;
 	}
