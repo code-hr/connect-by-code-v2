@@ -2805,7 +2805,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
   gap: 24px;
   align-items: start;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 @media (max-width: 1100px) {
   .cdc-plugin-settings .cdc-plugin-settings__layout {
@@ -2829,26 +2829,17 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   color: #f84525;
   text-decoration: underline;
 }
-.cdc-plugin-settings .cdc-plugin-settings__panel {
-  position: relative;
-  padding: 16px;
-  border: 1px solid #e2e4e7;
-  border-radius: 8px;
-  min-width: 0;
-}
-.cdc-plugin-settings .cdc-plugin-settings__panel .cdc-wizard-card {
-  padding: 0;
-  border: 0;
-}
-.cdc-plugin-settings .cdc-tab-head .cdc-btn {
-  flex-shrink: 0;
-  margin-top: 4px;
-}
 .cdc-plugin-settings .cdc-plugin-settings__split {
   display: grid;
-  grid-template-columns: 1.5fr 1fr 1fr;
   gap: 16px;
   align-items: stretch;
+  min-width: 0;
+}
+.cdc-plugin-settings .cdc-plugin-settings__split--top {
+  grid-template-columns: 1.5fr 1fr;
+}
+.cdc-plugin-settings .cdc-plugin-settings__split--half {
+  grid-template-columns: 1fr 1fr;
 }
 .cdc-plugin-settings .cdc-plugin-settings__split .cdc-wizard-card {
   margin-top: 0;
@@ -2872,8 +2863,19 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
     grid-template-columns: 1fr;
   }
 }
-.cdc-plugin-settings .cdc-plugin-settings__policy {
-  margin-top: 8px;
+.cdc-plugin-settings .cdc-plugin-settings__mail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cdc-plugin-settings .cdc-plugin-settings__mail .cdc-wizard-card__body-item-input-field {
+  flex: 1 1 200px;
+}
+.cdc-plugin-settings .cdc-plugin-settings__mail .cdc-btn {
+  flex-shrink: 0;
+  height: 32px;
+  white-space: nowrap;
 }
 .cdc-plugin-settings .cdc-plugin-settings__note {
   margin: 0;
