@@ -17,9 +17,35 @@ $cbc_products_q    = isset( $_GET['cbc_q'] ) ? sanitize_text_field( wp_unslash( 
 $cbc_products_page = isset( $_GET['cbc_p'] ) ? absint( $_GET['cbc_p'] ) : 1;
 // phpcs:enable
 
-$cbc_products = Supplier_Products::page( $cbc_supplier_id, $cbc_products_page, $cbc_products_q );
-$cbc_empty    = array() === $cbc_products['rows'];
-$cbc_dash     = '—';
+$cbc_dash           = '—';
+$cbc_products_error = '';
+$cbc_products       = array(
+	'rows'  => array(),
+	'total' => 0,
+	'page'  => 1,
+	'pages' => 1,
+	'q'     => $cbc_products_q,
+);
+
+if ( ! class_exists( Supplier_Products::class, false ) ) {
+	$file = CBC_PATH . 'includes/Admin/class-supplier-products.php';
+
+	if ( is_readable( $file ) ) {
+		require_once $file;
+	}
+}
+
+try {
+	$cbc_products = Supplier_Products::page( (string) $cbc_supplier_id, $cbc_products_page, $cbc_products_q );
+} catch ( \Throwable $e ) {
+	$cbc_products_error = $e->getMessage();
+
+	if ( function_exists( 'error_log' ) ) {
+		error_log( 'CBC products table: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine() );
+	}
+}
+
+$cbc_empty = array() === $cbc_products['rows'];
 ?>
 <div class="cdc-product-table__head">
 	<h2><?php echo esc_html__( 'Proizvodi', 'connect-by-code' ); ?></h2>
@@ -51,7 +77,18 @@ $cbc_dash     = '—';
 			</tr>
 		</thead>
 		<tbody>
-			<?php if ( $cbc_empty ) : ?>
+			<?php if ( '' !== $cbc_products_error ) : ?>
+			<tr class="cdc-data-table__empty-row">
+				<td colspan="7">
+					<div class="cdc-data-table__empty">
+						<div class="cdc-data-table__empty-content">
+							<strong><?php echo esc_html__( 'Tablica proizvoda se nije učitala.', 'connect-by-code' ); ?></strong>
+							<p><?php echo esc_html( $cbc_products_error ); ?></p>
+						</div>
+					</div>
+				</td>
+			</tr>
+			<?php elseif ( $cbc_empty ) : ?>
 			<tr class="cdc-data-table__empty-row">
 				<td colspan="7">
 					<div class="cdc-data-table__empty">

@@ -7,9 +7,8 @@
 
 namespace ConnectByCode\Admin;
 
-use ConnectByCode\Import\Product_Writer;
+use ConnectByCode\Images\Product_Images;
 use ConnectByCode\Import\Schema;
-use ConnectByCode\Pricing\Articles;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Pricing\Margins;
 
@@ -41,8 +40,8 @@ class Supplier_Products {
 
 		$total = (int) $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM {$table} c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where}", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
-				$args
+				'SELECT COUNT(*) FROM ' . $table . " c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where}", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
+				...$args
 			)
 		);
 
@@ -54,40 +53,61 @@ class Supplier_Products {
 			? array()
 			: $wpdb->get_results(
 				$wpdb->prepare(
-					"SELECT c.sku, c.ean, c.cost, c.in_stock, c.winner, c.category_path, c.brand, c.hidden, c.product_id, p.post_title, p.post_status FROM {$table} c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where} ORDER BY p.post_title ASC, c.sku ASC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
-					$select
+					'SELECT c.sku, c.ean, c.cost, c.in_stock, c.winner, c.category_path, c.brand, c.hidden, c.product_id, p.post_title, p.post_status FROM ' . $table . " c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where} ORDER BY p.post_title ASC, c.sku ASC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
+					...$select
 				)
 			);
 
-		$ids = array_map(
-			static fn ( object $row ): int => (int) $row->product_id,
-			is_array( $found ) ? $found : array()
-		);
+		$found = is_array( $found ) ? $found : array();
+		$ids   = array();
+		$raw   = array();
+
+		foreach ( $found as $row ) {
+			if ( ! is_object( $row ) ) {
+				continue;
+			}
+
+			$path  = Margins::decode_path( (string) ( $row->category_path ?? '' ) );
+			$leaf  = array() !== $path ? (string) $path[ array_key_last( $path ) ] : '';
+			$ids[] = (int) $row->product_id;
+			$raw[] = array(
+				'row'  => $row,
+				'path' => $path,
+				'leaf' => $leaf,
+			);
+		}
 
 		if ( array() !== $ids ) {
 			update_meta_cache( 'post', $ids );
-			update_object_term_cache( $ids, 'product' );
 		}
 
-		$terms = self::supplier_terms( $supplier );
+		$terms = self::supplier_terms( $supplier, array_column( $raw, 'leaf' ) );
 		$rows  = array();
 
-		foreach ( is_array( $found ) ? $found : array() as $row ) {
+		foreach ( $raw as $item ) {
+			$row     = $item['row'];
 			$id      = (int) $row->product_id;
-			$path    = Margins::decode_path( (string) $row->category_path );
-			$leaf    = array() !== $path ? (string) end( $path ) : '';
 			$woo     = get_the_terms( $id, 'product_cat' );
-			$cost    = null !== $row->cost && '' !== $row->cost ? (float) $row->cost : 0.0;
-			$winner  = 1 === (int) $row->winner;
-			$explain = Margins::explain( $supplier, $path, (string) $row->brand, (string) $row->sku );
-			$sale    = Calculator::price( $cost, $explain );
-			$state   = self::state( (string) $row->hidden, $row->in_stock, (string) $row->post_status, $winner );
+			$cost    = isset( $row->cost ) && null !== $row->cost && '' !== $row->cost ? (float) $row->cost : 0.0;
+			$winner  = 1 === (int) ( $row->winner ?? 1 );
+			$explain = Margins::explain( $supplier, $item['path'], (string) ( $row->brand ?? '' ), (string) $row->sku );
+			$sale    = Calculator::price(
+				$cost,
+				array(
+					'margin'     => (float) ( $explain['margin'] ?? 0 ),
+					'min_profit' => (float) ( $explain['min_profit'] ?? 0 ),
+					'vat'        => (float) ( $explain['vat'] ?? 0 ),
+					'rounding'   => (string) ( $explain['rounding'] ?? Calculator::NONE ),
+				)
+			);
+			$state   = self::state( (string) ( $row->hidden ?? '' ), $row->in_stock ?? null, (string) ( $row->post_status ?? '' ), $winner );
+			$leaf    = $item['leaf'];
 
 			$rows[] = array(
 				'sku'          => (string) $row->sku,
-				'ean'          => (string) $row->ean,
+				'ean'          => (string) ( $row->ean ?? '' ),
 				'name'         => html_entity_decode( (string) $row->post_title, ENT_QUOTES, 'UTF-8' ),
-				'image'        => Articles::image( $id ),
+				'image'        => self::image( $id ),
 				'url'          => (string) get_edit_post_link( $id, 'raw' ),
 				'supplier_cat' => '' !== $leaf && isset( $terms[ $leaf ] ) ? $terms[ $leaf ] : '',
 				'woo_cat'      => is_array( $woo ) && isset( $woo[0] ) ? (string) $woo[0]->name : '',
@@ -126,15 +146,24 @@ class Supplier_Products {
 	}
 
 	/**
+	 * @param list<string> $category_ids Leaf supplier category ids on this page.
 	 * @return array<string, string> Supplier category id => Woo term name.
 	 */
-	private static function supplier_terms( string $supplier ): array {
+	private static function supplier_terms( string $supplier, array $category_ids ): array {
 		global $wpdb;
 
+		$category_ids = array_values( array_unique( array_filter( $category_ids ) ) );
+
+		if ( array() === $category_ids ) {
+			return array();
+		}
+
+		$in    = implode( ',', array_fill( 0, count( $category_ids ), '%s' ) );
 		$found = $wpdb->get_results(
 			$wpdb->prepare(
-				'SELECT category_id, term_id FROM ' . Schema::terms() . ' WHERE supplier = %s', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
-				$supplier
+				'SELECT category_id, term_id FROM ' . Schema::terms() . " WHERE supplier = %s AND category_id IN ({$in})", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table name from Schema, one placeholder per id.
+				$supplier,
+				...$category_ids
 			)
 		);
 
@@ -166,19 +195,19 @@ class Supplier_Products {
 	 * @return array{label: string, class: string}
 	 */
 	private static function state( string $hidden, $stock, string $status, bool $winner ): array {
-		if ( Product_Writer::MISSING === $hidden ) {
+		if ( 'missing' === $hidden ) {
 			return array( 'label' => __( 'Maknut iz kataloga', 'connect-by-code' ), 'class' => 'is-skipped' );
 		}
 
-		if ( Product_Writer::PAUSED === $hidden ) {
+		if ( 'paused' === $hidden ) {
 			return array( 'label' => __( 'Pauziran', 'connect-by-code' ), 'class' => 'is-skipped' );
 		}
 
-		if ( Product_Writer::EXCLUDED === $hidden ) {
+		if ( 'excluded' === $hidden ) {
 			return array( 'label' => __( 'Maknut iz odabira', 'connect-by-code' ), 'class' => 'is-skipped' );
 		}
 
-		if ( Product_Writer::SOLD_OUT === $hidden || ( null !== $stock && '' !== $stock && ! (int) $stock ) ) {
+		if ( 'stock' === $hidden || ( null !== $stock && '' !== $stock && ! (int) $stock ) ) {
 			return array( 'label' => __( 'Nije na stanju', 'connect-by-code' ), 'class' => 'is-skipped' );
 		}
 
@@ -244,9 +273,10 @@ class Supplier_Products {
 			self::percent( (float) $explain['vat'] )
 		);
 
-		$rounding = Calculator::roundings()[ $explain['rounding'] ] ?? '';
+		$rounding_key = (string) ( $explain['rounding'] ?? Calculator::NONE );
+		$rounding     = Calculator::roundings()[ $rounding_key ] ?? '';
 
-		if ( Calculator::NONE !== $explain['rounding'] && '' !== $rounding ) {
+		if ( Calculator::NONE !== $rounding_key && '' !== $rounding ) {
 			$lines[] = sprintf(
 				/* translators: %s: rounding label */
 				__( 'Zaokruživanje: %s', 'connect-by-code' ),
@@ -265,6 +295,13 @@ class Supplier_Products {
 		}
 
 		return implode( "\n", $lines );
+	}
+
+	private static function image( int $id ): string {
+		$photo = (int) get_post_thumbnail_id( $id );
+		$url   = $photo > 0 ? wp_get_attachment_image_url( $photo, 'thumbnail' ) : '';
+
+		return is_string( $url ) && '' !== $url ? $url : Product_Images::sanitize_url( get_post_meta( $id, Product_Images::META_IMAGE, true ) );
 	}
 
 	private static function money( float $value ): string {
