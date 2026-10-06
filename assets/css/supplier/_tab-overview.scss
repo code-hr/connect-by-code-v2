@@ -183,22 +183,13 @@
     &__product {
       display: inline-flex;
       align-items: center;
-      gap: 12px;
+      gap: 20px;
       min-width: 0;
       text-decoration: none;
       color: inherit;
 
       &:hover strong {
         color: #f84525;
-      }
-
-      img {
-        width: 48px;
-        height: 48px;
-        margin-right: 0;
-        object-fit: contain;
-        border-radius: 6px;
-        background: #f6f7f7;
       }
     }
 
