@@ -442,7 +442,7 @@ class Wizard {
 	 * Files travel as base64. Passwords stay exactly as typed.
 	 *
 	 * @param array<string, mixed> $supplier
-	 * @return array<string, string>|\WP_Error
+	 * @return array<string, mixed>|\WP_Error
 	 */
 	private function collect( array $supplier ) {
 		$id = $supplier['id'];
@@ -462,6 +462,7 @@ class Wizard {
 		}
 
 		$credentials = $chosen;
+		$filenames   = array();
 
 		foreach ( $supplier['fields'] as $field ) {
 			$name = $field['name'];
@@ -482,12 +483,25 @@ class Wizard {
 				}
 
 				$credentials[ $name ] = $file;
+
+				if ( '' !== $file ) {
+					$original = sanitize_file_name( (string) ( $files['name'][ $id ][ $name ] ?? '' ) );
+
+					if ( '' !== $original ) {
+						$filenames[ $name ] = $original;
+					}
+				}
+
 				continue;
 			}
 
 			$value = is_scalar( $posted[ $name ] ?? null ) ? (string) $posted[ $name ] : '';
 
 			$credentials[ $name ] = 'password' === $field['type'] ? $value : sanitize_text_field( $value );
+		}
+
+		if ( array() !== $filenames ) {
+			$credentials['filenames'] = $filenames;
 		}
 
 		return $credentials;

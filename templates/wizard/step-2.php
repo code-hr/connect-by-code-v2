@@ -8,6 +8,7 @@
  * @var list<array<string, mixed>> $cbc_suppliers
  * @var bool                       $cbc_tabs
  * @var string                     $cbc_supplier_tab
+ * @var array<string, string>      $cbc_form Saved fields on the supplier page.
  *
  * @package ConnectByCode
  */
@@ -72,7 +73,7 @@ defined( 'ABSPATH' ) || exit;
             <?php if ( $cbc_supplier['ready'] ) : ?>
             <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="<?php echo esc_attr( $cbc_supplier['id'] ); ?>"
                 data-supplier-label="<?php echo esc_attr( $cbc_supplier['label'] ); ?>" hidden>
-                <?php Credential_Renderer::render( $cbc_supplier ); ?>
+                <?php Credential_Renderer::render( $cbc_supplier, ! empty( $cbc_tabs ) && isset( $cbc_form ) && is_array( $cbc_form ) ? $cbc_form : array() ); ?>
             </div>
             <?php endif; ?>
         <?php endforeach; ?>

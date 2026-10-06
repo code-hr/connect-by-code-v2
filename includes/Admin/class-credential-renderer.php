@@ -14,18 +14,70 @@ defined( 'ABSPATH' ) || exit;
 class Credential_Renderer {
 
 	/**
-	 * @param array<string, mixed> $supplier One entry from Suppliers::all().
+	 * @param array<string, mixed>  $supplier One entry from Suppliers::all().
+	 * @param array<string, string> $values   Saved fields for the supplier page. Empty in the wizard.
 	 */
-	public static function render( array $supplier ): void {
+	public static function render( array $supplier, array $values = array() ): void {
+		$sole = self::sole( $supplier['fields'] );
+
 		foreach ( $supplier['fields'] as $field ) {
-			self::field( $supplier['id'], $field );
+			self::field( $supplier['id'], $field, $values, $sole );
 		}
 	}
 
 	/**
-	 * @param array<string, mixed> $field
+	 * A mode with a single visible input spans the row. Two inputs, such as code and password, stay side by side.
+	 *
+	 * @param list<array<string, mixed>> $fields
+	 * @return array<string, true> Field names.
 	 */
-	private static function field( string $slug, array $field ): void {
+	private static function sole( array $fields ): array {
+		$modes  = array();
+		$inputs = array();
+
+		foreach ( $fields as $field ) {
+			if ( 'choice' === $field['type'] ) {
+				foreach ( array_keys( $field['options'] ) as $key ) {
+					$modes[ (string) $key ] = true;
+				}
+			}
+
+			if ( ! in_array( $field['type'], array( 'choice', 'note' ), true ) ) {
+				$inputs[] = $field;
+			}
+		}
+
+		if ( array() === $modes ) {
+			$modes[''] = true;
+		}
+
+		$sole = array();
+
+		foreach ( array_keys( $modes ) as $mode ) {
+			$visible = array();
+
+			foreach ( $inputs as $field ) {
+				$when = (string) $field['show_when'];
+
+				if ( '' === $when || $when === $mode ) {
+					$visible[] = (string) $field['name'];
+				}
+			}
+
+			if ( 1 === count( $visible ) ) {
+				$sole[ $visible[0] ] = true;
+			}
+		}
+
+		return $sole;
+	}
+
+	/**
+	 * @param array<string, mixed>  $field
+	 * @param array<string, string> $values
+	 * @param array<string, true>   $sole
+	 */
+	private static function field( string $slug, array $field, array $values, array $sole ): void {
 		$name = $field['name'];
 		$type = $field['type'];
 
@@ -36,10 +88,12 @@ class Credential_Renderer {
 
 		$input_id = 'cbc_' . $slug . '_' . $name;
 		$input_nm = 'credentials[' . $slug . '][' . $name . ']';
-		$required = $field['required'];
+		$stored   = (string) ( $values[ 'file_' . $name ] ?? '' );
+		$required = $field['required'] && ( 'file' !== $type || '' === $stored );
+		$value    = (string) ( $values[ $name ] ?? '' );
 		$classes  = array( 'cdc-form-row' );
 
-		if ( in_array( $type, array( 'url', 'choice' ), true ) || ( in_array( $slug, array( 'also', 'asbis' ), true ) && 'link' === $name ) ) {
+		if ( isset( $sole[ $name ] ) || in_array( $type, array( 'url', 'choice' ), true ) || ( in_array( $slug, array( 'also', 'asbis' ), true ) && 'link' === $name ) ) {
 			$classes[] = 'full-width';
 		}
 
@@ -64,24 +118,28 @@ class Credential_Renderer {
 
 		switch ( $type ) {
 			case 'password':
-				self::password( $input_id, $input_nm, $required );
+				self::password( $input_id, $input_nm, $required, $value );
 				break;
 
 			case 'file':
-				self::file( $input_id, $input_nm, $field['accept'], $required );
+				self::file( $input_id, $input_nm, $field['accept'], $required, $stored );
 				break;
 
 			case 'choice':
-				self::choice( $slug, $field );
+				self::choice( $slug, $field, '' !== $value ? $value : (string) $field['default'] );
 				break;
 
 			default:
-				self::text( $input_id, $input_nm, $type, $field['default'], $required );
+				self::text( $input_id, $input_nm, $type, '' !== $value ? $value : (string) $field['default'], $required );
 				break;
 		}
 
 		if ( '' !== $field['description'] ) {
 			printf( '<p class="cdc-form-hint">%s</p>', esc_html( $field['description'] ) );
+		}
+
+		if ( 'file' === $type && '' !== $stored ) {
+			echo '<p class="cdc-form-hint is-stored">' . esc_html__( 'Ako ne odabereš novu datoteku, ostaje spremljeni certifikat.', 'connect-by-code' ) . '</p>';
 		}
 
 		echo '</div>';
@@ -109,11 +167,11 @@ class Credential_Renderer {
 		);
 	}
 
-	private static function password( string $id, string $name, bool $required ): void {
+	private static function password( string $id, string $name, bool $required, string $value ): void {
 		?>
 		<div class="cdc-form-input-wrap">
 			<input type="password" id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( $name ); ?>"
-				class="cdc-form-input" value="" autocomplete="new-password"<?php echo $required ? ' data-cbc-required="1"' : ''; ?>>
+				class="cdc-form-input" value="<?php echo esc_attr( $value ); ?>" autocomplete="<?php echo '' !== $value ? 'off' : 'new-password'; ?>"<?php echo $required ? ' data-cbc-required="1"' : ''; ?>>
 			<button type="button" class="cdc-form-input-toggle" aria-label="<?php esc_attr_e( 'Prikaži/sakrij lozinku', 'connect-by-code' ); ?>">
 				<span class="dashicons dashicons-visibility"></span>
 			</button>
@@ -121,17 +179,18 @@ class Credential_Renderer {
 		<?php
 	}
 
-	private static function file( string $id, string $name, string $accept, bool $required ): void {
+	private static function file( string $id, string $name, string $accept, bool $required, string $stored ): void {
 		$empty = __( 'Nije odabrana datoteka', 'connect-by-code' );
+		$label = '' !== $stored ? $stored : $empty;
 		?>
-		<div class="cdc-form-file">
+		<div class="cdc-form-file<?php echo '' !== $stored ? ' has-file' : ''; ?>">
 			<input type="file" id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( $name ); ?>"
 				class="cdc-form-file-input"<?php echo '' !== $accept ? ' accept="' . esc_attr( $accept ) . '"' : ''; ?><?php echo $required ? ' data-cbc-required="1"' : ''; ?>>
 			<label class="cdc-form-file__btn" for="<?php echo esc_attr( $id ); ?>">
 				<span class="dashicons dashicons-upload" aria-hidden="true"></span>
 				<?php esc_html_e( 'Odaberi datoteku', 'connect-by-code' ); ?>
 			</label>
-			<span class="cdc-form-file__name" data-empty="<?php echo esc_attr( $empty ); ?>"><?php echo esc_html( $empty ); ?></span>
+			<span class="cdc-form-file__name" data-empty="<?php echo esc_attr( $empty ); ?>"<?php echo '' !== $stored ? ' data-stored="' . esc_attr( $stored ) . '"' : ''; ?>><?php echo esc_html( $label ); ?></span>
 			<button type="button" class="cdc-form-file-remove" hidden
 				aria-label="<?php esc_attr_e( 'Ukloni odabranu datoteku', 'connect-by-code' ); ?>">
 				<span class="dashicons dashicons-no-alt" aria-hidden="true"></span>
@@ -143,7 +202,7 @@ class Credential_Renderer {
 	/**
 	 * @param array<string, mixed> $field
 	 */
-	private static function choice( string $slug, array $field ): void {
+	private static function choice( string $slug, array $field, string $selected ): void {
 		$name  = $field['name'];
 		$group = 'cbc_' . $slug . '_' . $name;
 
@@ -155,7 +214,7 @@ class Credential_Renderer {
 
 		foreach ( $field['options'] as $key => $option ) {
 			$key     = (string) $key;
-			$checked = $key === $field['default'];
+			$checked = $key === $selected;
 			$icon    = '' !== $option['icon'] ? $option['icon'] : 'dashicons-admin-network';
 			?>
 			<label class="cdc-choice cdc-supplier-card<?php echo $checked ? ' is-selected' : ''; ?>">

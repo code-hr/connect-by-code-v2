@@ -1326,12 +1326,13 @@
 		const nameEl = wrap.querySelector( '.cdc-form-file__name' );
 		const remove = wrap.querySelector( '.cdc-form-file-remove' );
 		const file   = input.files && input.files[ 0 ];
+		const stored = nameEl ? ( nameEl.getAttribute( 'data-stored' ) || '' ) : '';
 
 		if ( nameEl ) {
-			nameEl.textContent = file ? file.name : emptyLabel( nameEl );
+			nameEl.textContent = file ? file.name : ( stored || emptyLabel( nameEl ) );
 		}
 
-		wrap.classList.toggle( 'has-file', !! file );
+		wrap.classList.toggle( 'has-file', !! file || '' !== stored );
 
 		if ( remove ) {
 			remove.hidden = ! file;

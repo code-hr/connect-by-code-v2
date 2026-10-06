@@ -17,6 +17,7 @@
 
 use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\License\License;
+use ConnectByCode\Suppliers\Connections;
 use ConnectByCode\Suppliers\Slots;
 
 defined( 'ABSPATH' ) || exit;
@@ -27,6 +28,7 @@ $cbc_head_new_url    = '';
 $cbc_head_brand_logo = '' !== (string) ( $cbc_source['logo'] ?? '' ) ? CBC_URL . 'assets/img/suppliers/' . $cbc_source['logo'] : '';
 $cbc_tabs            = true;
 $cbc_editable        = License::is_active() && null !== $cbc_hub_supplier;
+$cbc_form            = $cbc_editable ? Connections::form( $cbc_supplier_id ) : array();
 
 if ( ! $cbc_editable ) {
 	$cbc_supplier_tab = 'overview';

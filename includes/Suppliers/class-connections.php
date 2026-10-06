@@ -2,7 +2,7 @@
 /**
  * Supplier connections on the server: send credentials, read the check result.
  *
- * Credentials stay on the server. The shop keeps nothing but the answer.
+ * Certificate bytes stay on the server. The supplier page can show the saved fields again.
  *
  * @package ConnectByCode
  */
@@ -44,6 +44,37 @@ class Connections {
 		$body = Hub_Client::request( 'GET', '/v1/connections/' . rawurlencode( $supplier ), null, 10 );
 
 		return is_wp_error( $body ) ? $body : self::clean( $body['connection'] ?? array() );
+	}
+
+	/**
+	 * Saved fields the supplier page can show again. Certificate bytes stay on the hub.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function form( string $supplier ): array {
+		$body = Hub_Client::request( 'GET', '/v1/connections/' . rawurlencode( $supplier ), null, 10 );
+
+		if ( is_wp_error( $body ) || ! is_array( $body['form'] ?? null ) ) {
+			return array();
+		}
+
+		$form = array();
+
+		foreach ( $body['form'] as $key => $value ) {
+			$key = sanitize_key( (string) $key );
+
+			if ( '' === $key || ! is_scalar( $value ) ) {
+				continue;
+			}
+
+			$text = wp_check_invalid_utf8( (string) $value );
+
+			if ( '' !== $text && strlen( $text ) <= 2000 && ! str_contains( $text, 'BEGIN ' ) ) {
+				$form[ $key ] = $text;
+			}
+		}
+
+		return $form;
 	}
 
 	/**
