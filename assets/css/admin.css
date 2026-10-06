@@ -2049,7 +2049,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-data-table tbody tr td.cdc-data-table__name img {
   vertical-align: middle;
   -o-object-fit: contain;
-  object-fit: cover;
+  object-fit: contain;
   width: 42px;
   height: 42px;
   flex-shrink: 0;
@@ -7161,6 +7161,15 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-supplier-overview .cdc-product-table__product:hover strong {
   color: #f84525;
+}
+.cdc-supplier-overview .cdc-product-table__product img {
+  width: 48px !important;
+  height: 48px !important;
+  margin-right: 0 !important;
+  -o-object-fit: cover !important;
+     object-fit: cover !important;
+  border-radius: 6px !important;
+  background: #f6f7f7 !important;
 }
 .cdc-supplier-overview .cdc-product-table__product-copy {
   display: flex;
