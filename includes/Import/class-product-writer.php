@@ -48,6 +48,12 @@ class Product_Writer {
 	/** Product meta with the keys of the attributes the specification table added. */
 	public const SPEC_KEYS = '_cbc_spec_keys';
 
+	/** The shop asked that imports leave this product completely alone. */
+	public const LOCKED = '_cbc_locked';
+
+	/** Imports write the price and the stock, and still follow the hide rules. Content stays. */
+	public const PRICES_ONLY = '_cbc_prices_only';
+
 	private const SPEC_NAME_LENGTH = 200;
 
 	private string $supplier;
@@ -106,6 +112,12 @@ class Product_Writer {
 			return self::SKIPPED;
 		}
 
+		if ( null !== $product && self::is_locked( $product ) ) {
+			return self::SKIPPED;
+		}
+
+		$prices_only = null !== $product && self::prices_only( $product );
+
 		// What this SKU offers stays on its row, whichever product the row stands on.
 		$terms = array(
 			'cost'          => $cost,
@@ -116,7 +128,7 @@ class Product_Writer {
 			'brand'         => $brand,
 		);
 
-		$home = $merge ? Offers::home( $ean, $own ) : 0;
+		$home = $merge && ! $prices_only ? Offers::home( $ean, $own ) : 0;
 
 		if ( $home > 0 && $home !== $own ) {
 			return $this->join(
@@ -147,7 +159,9 @@ class Product_Writer {
 		}
 
 		if ( null !== $product ) {
-			if ( $link->hash === $hash && $link->offer_hash === $offer && '' !== (string) $link->category_path && ( $group || $this->settled( $link, $in_stock ) ) ) {
+			$content_same = $prices_only || $link->hash === $hash;
+
+			if ( $content_same && $link->offer_hash === $offer && '' !== (string) $link->category_path && ( $group || $this->settled( $link, $in_stock ) ) ) {
 				if ( (string) $link->ean !== $ean || ( null === $link->in_stock && null !== $stock ) ) {
 					$this->save_link( $sku, true, $terms );
 				}
@@ -159,7 +173,7 @@ class Product_Writer {
 		}
 
 		$created = null === $product;
-		$images  = is_array( $item['images'] ?? null ) ? Image_Copies::resolve( $this->supplier, $sku, $item['images'] ) : null;
+		$images  = ! $prices_only && is_array( $item['images'] ?? null ) ? Image_Copies::resolve( $this->supplier, $sku, $item['images'] ) : null;
 		$before  = array();
 		$winner  = null;
 
@@ -175,7 +189,9 @@ class Product_Writer {
 				$product->set_status( (string) $this->settings['product_status'] );
 			}
 
-			$this->fields( $product, $fields );
+			if ( ! $prices_only ) {
+				$this->fields( $product, $fields );
+			}
 
 			if ( null === $winner ) {
 				$this->price( $product, $cost, $path, $brand, $sku );
@@ -184,21 +200,23 @@ class Product_Writer {
 				$this->offer_on( $product, $winner );
 			}
 
-			$this->attributes( $product, $fields );
+			if ( ! $prices_only ) {
+				$this->attributes( $product, $fields );
 
-			if ( is_array( $item['specs'] ?? null ) ) {
-				$this->specs( $product, $item['specs'] );
-			}
+				if ( is_array( $item['specs'] ?? null ) ) {
+					$this->specs( $product, $item['specs'] );
+				}
 
-			if ( null !== $images ) {
-				$before = Product_Images::urls( $product );
-				Product_Images::set( $product, $images['urls'] );
-			}
+				if ( null !== $images ) {
+					$before = Product_Images::urls( $product );
+					Product_Images::set( $product, $images['urls'] );
+				}
 
-			$term = $this->categories->term( is_array( $item['category'] ?? null ) ? $item['category'] : array() );
+				$term = $this->categories->term( is_array( $item['category'] ?? null ) ? $item['category'] : array() );
 
-			if ( $term > 0 ) {
-				$product->set_category_ids( array( $term ) );
+				if ( $term > 0 ) {
+					$product->set_category_ids( array( $term ) );
+				}
 			}
 
 			$shown = $this->visibility( $product, $created ? null : $link, null === $winner ? $in_stock : Offers::in_stock( $winner ), true );
@@ -215,24 +233,31 @@ class Product_Writer {
 			return self::FAILED;
 		}
 
-		$this->terms( $id, $fields );
+		if ( ! $prices_only ) {
+			$this->terms( $id, $fields );
+		}
 
 		if ( null !== $images ) {
 			Image_Copies::prune( $this->supplier, $before, Product_Images::urls( $product ) );
 		}
 
+		$stored = $terms + array(
+			'product_id'    => $id,
+			'offer_hash'    => $offer,
+			'hidden'        => $shown[0],
+			'hidden_status' => $shown[1],
+			'synced_at'     => current_time( 'mysql', true ),
+		);
+
+		if ( ! $prices_only ) {
+			$stored['hash']   = $hash;
+			$stored['images'] = null !== $images && $images['waiting'] ? Image_Copies::pending( $images['entries'] ) : null;
+		}
+
 		$this->save_link(
 			$sku,
 			null !== $link,
-			$terms + array(
-				'product_id'    => $id,
-				'hash'          => $hash,
-				'offer_hash'    => $offer,
-				'hidden'        => $shown[0],
-				'hidden_status' => $shown[1],
-				'synced_at'     => current_time( 'mysql', true ),
-				'images'        => null !== $images && $images['waiting'] ? Image_Copies::pending( $images['entries'] ) : null,
-			) + ( $group ? array() : array(
+			$stored + ( $group ? array() : array(
 				'owner'  => 1,
 				'winner' => 1,
 			) )
@@ -294,7 +319,7 @@ class Product_Writer {
 
 		$product = wc_get_product( $product_id );
 
-		if ( ! $product instanceof \WC_Product || self::user_trashed( $product, $offers[0] ) ) {
+		if ( ! $product instanceof \WC_Product || self::user_trashed( $product, $offers[0] ) || self::is_locked( $product ) ) {
 			return false;
 		}
 
@@ -328,7 +353,7 @@ class Product_Writer {
 	private function take_over( int $product_id, object $offer ): bool {
 		$product = wc_get_product( $product_id );
 
-		if ( ! $product instanceof \WC_Product || self::user_trashed( $product, $offer ) ) {
+		if ( ! $product instanceof \WC_Product || self::user_trashed( $product, $offer ) || self::is_locked( $product ) ) {
 			return false;
 		}
 
@@ -429,11 +454,12 @@ class Product_Writer {
 			return self::UNKNOWN;
 		}
 
-		if ( self::user_trashed( $product, $link ) ) {
+		if ( self::user_trashed( $product, $link ) || self::is_locked( $product ) ) {
 			return self::SKIPPED;
 		}
 
-		$fields   = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
+		$prices_only = self::prices_only( $product );
+		$fields      = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
 		$stock    = is_array( $item['stock'] ?? null ) ? $item['stock'] : null;
 		$cost     = array_key_exists( 'regular_price', $fields ) ? self::cost( $fields ) : ( null === $link->cost ? null : (float) $link->cost );
 		$in_stock = self::in_stock( $stock );
@@ -457,10 +483,16 @@ class Product_Writer {
 		}
 
 		try {
-			$this->fields( $product, $fields );
+			if ( ! $prices_only ) {
+				$this->fields( $product, $fields );
+			}
+
 			$this->price( $product, $cost, Margins::decode_path( (string) $link->category_path ), (string) $link->brand, $sku );
 			$this->stock( $product, $stock );
-			$this->attributes( $product, $fields );
+
+			if ( ! $prices_only ) {
+				$this->attributes( $product, $fields );
+			}
 
 			$shown   = $this->visibility( $product, $link, $in_stock, false );
 			$changed = array() !== $product->get_changes();
@@ -502,7 +534,12 @@ class Product_Writer {
 		}
 
 		$product = $this->product( $link );
-		$action  = (string) $this->settings[ self::MISSING === $reason || self::PAUSED === $reason ? $reason : 'excluded' ];
+
+		if ( null !== $product && self::is_locked( $product ) ) {
+			return self::UNCHANGED;
+		}
+
+		$action = (string) $this->settings[ self::MISSING === $reason || self::PAUSED === $reason ? $reason : 'excluded' ];
 
 		if ( null !== $product && (int) $link->offers > 1 ) {
 			return $this->guarded(
@@ -673,7 +710,7 @@ class Product_Writer {
 	public static function reprice( int $product_id, float $cost, array $pricing ): bool {
 		$product = wc_get_product( $product_id );
 
-		if ( ! $product instanceof \WC_Product ) {
+		if ( ! $product instanceof \WC_Product || self::is_locked( $product ) ) {
 			return false;
 		}
 
@@ -746,6 +783,35 @@ class Product_Writer {
 		}
 
 		return is_numeric( $stock['quantity'] ?? null ) ? (int) $stock['quantity'] > 0 : ! empty( $stock['in_stock'] );
+	}
+
+	/**
+	 * Imports leave a locked product exactly as the shop saved it, including the hide rules.
+	 */
+	public static function is_locked( \WC_Product $product ): bool {
+		return 'yes' === (string) $product->get_meta( self::LOCKED );
+	}
+
+	/**
+	 * Price and stock still move. Name, text and images stay.
+	 */
+	public static function prices_only( \WC_Product $product ): bool {
+		return ! self::is_locked( $product ) && 'yes' === (string) $product->get_meta( self::PRICES_ONLY );
+	}
+
+	/**
+	 * A product the plugin imported, so the edit screen can offer the two choices.
+	 */
+	public static function linked( int $product_id ): bool {
+		if ( $product_id < 1 ) {
+			return false;
+		}
+
+		global $wpdb;
+
+		$found = $wpdb->get_var( $wpdb->prepare( 'SELECT product_id FROM ' . Schema::products() . ' WHERE product_id = %d LIMIT 1', $product_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+
+		return null !== $found;
 	}
 
 	/**

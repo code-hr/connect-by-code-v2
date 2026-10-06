@@ -78,6 +78,7 @@ class Admin {
 		add_filter( 'plugin_row_meta', array( $this, 'row_meta' ), 10, 2 );
 
 		( new Wizard() )->register();
+		Product_Lock::register();
 		( new Imports() )->register();
 		( new Product_List() )->register();
 	}
