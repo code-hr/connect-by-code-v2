@@ -172,8 +172,9 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 								<?php
 								$cbc_toggles = array(
 									'create_new'    => array( __( 'Stvaraj nove proizvode', 'connect-by-code' ), __( 'Isključeno: uvoz samo ažurira proizvode koji su već u trgovini.', 'connect-by-code' ) ),
-									'skip_no_stock' => array( __( 'Preskoči bez zalihe', 'connect-by-code' ), __( 'Proizvod se stvara kad dobavljač opet ima zalihu.', 'connect-by-code' ) ),
-									'skip_no_image' => array( __( 'Preskoči bez slike', 'connect-by-code' ), '' ),
+									'skip_no_stock'     => array( __( 'Preskoči bez zalihe', 'connect-by-code' ), __( 'Proizvod se stvara kad dobavljač opet ima zalihu.', 'connect-by-code' ) ),
+									'import_on_request' => array( __( 'Uvezi artikle na upit', 'connect-by-code' ), __( 'Dobavljač nudi artikl bez komada (ALSO Na upit, Microline samo narudžba).', 'connect-by-code' ) ),
+									'skip_no_image'     => array( __( 'Preskoči bez slike', 'connect-by-code' ), '' ),
 								);
 								foreach ( $cbc_toggles as $cbc_key => $cbc_toggle ) :
 									?>
@@ -189,6 +190,19 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 									</label>
 								</div>
 								<?php endforeach; ?>
+								<div class="cdc-wizard-card__body-item" data-cdc-when="cbc_import_on_request">
+									<label class="cdc-wizard-card__body-item-label" for="cbc_on_request_status">
+										<?php echo esc_html__( 'Status na upit', 'connect-by-code' ); ?>
+										<?php echo $cbc_help( __( 'Bez praćenja komada. Na zalihi: kupac naručuje kao dostupno, ti šalješ upit dobavljaču. U procesu nabave: Woo backorder.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
+									</label>
+									<?php
+									$cbc_dd_name    = 'cbc_on_request_status';
+									$cbc_dd_id      = 'cbc_on_request_status';
+									$cbc_dd_value   = $cbc_settings['on_request_status'];
+									$cbc_dd_choices = Settings::on_request_statuses();
+									include CBC_PATH . 'templates/partial-dropdown.php';
+									?>
+								</div>
 								<div class="cdc-wizard-card__body-item">
 									<label class="cdc-wizard-card__body-item-label" for="cbc_product_status"><?php echo esc_html__( 'Status novih', 'connect-by-code' ); ?></label>
 									<?php

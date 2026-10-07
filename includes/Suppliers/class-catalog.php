@@ -57,7 +57,7 @@ class Catalog {
 	 * Brands in the given categories, each with its counts per category.
 	 *
 	 * @param list<string> $categories
-	 * @return list<array{0: string, 1: int, 2: int, 3: list<array{0: string, 1: int, 2: int}>}>|\WP_Error
+	 * @return list<array{0: string, 1: int, 2: int, 3: int, 4: list<array{0: string, 1: int, 2: int, 3: int}>}>|\WP_Error
 	 */
 	public static function brands( string $supplier, array $categories ) {
 		$body = Hub_Client::request( 'POST', self::path( $supplier, 'brands' ), array( 'categories' => array_values( $categories ) ), 20 );
@@ -100,7 +100,7 @@ class Catalog {
 
 	/**
 	 * @param mixed $raw
-	 * @return array{status: string, stage: string, progress: int, message: string, error: string, products: int, available: int, categories: int, brands: int, refreshed_at: int, specs_at: int}
+	 * @return array{status: string, stage: string, progress: int, message: string, error: string, products: int, available: int, requested: int, categories: int, brands: int, refreshed_at: int, specs_at: int}
 	 */
 	private static function state( $raw ): array {
 		$raw    = is_array( $raw ) ? $raw : array();
@@ -114,6 +114,7 @@ class Catalog {
 			'error'        => sanitize_key( (string) ( $raw['error'] ?? '' ) ),
 			'products'     => max( 0, (int) ( $raw['products'] ?? 0 ) ),
 			'available'    => max( 0, (int) ( $raw['available'] ?? 0 ) ),
+			'requested'    => max( 0, (int) ( $raw['requested'] ?? 0 ) ),
 			'categories'   => max( 0, (int) ( $raw['categories'] ?? 0 ) ),
 			'brands'       => max( 0, (int) ( $raw['brands'] ?? 0 ) ),
 			'refreshed_at' => max( 0, (int) ( $raw['refreshed_at'] ?? 0 ) ),
@@ -122,10 +123,10 @@ class Catalog {
 	}
 
 	/**
-	 * Rows: id, parent id, name, products directly in it, of those available.
+	 * Rows: id, parent id, name, products directly in it, of those available, of those on request.
 	 *
 	 * @param mixed $raw
-	 * @return list<array{0: string, 1: string, 2: string, 3: int, 4: int}>
+	 * @return list<array{0: string, 1: string, 2: string, 3: int, 4: int, 5: int}>
 	 */
 	private static function categories( $raw ): array {
 		$out = array();
@@ -143,6 +144,7 @@ class Catalog {
 				sanitize_text_field( (string) ( $row[2] ?? '' ) ),
 				max( 0, (int) ( $row[3] ?? 0 ) ),
 				max( 0, (int) ( $row[4] ?? 0 ) ),
+				max( 0, (int) ( $row[5] ?? 0 ) ),
 			);
 		}
 
@@ -150,23 +152,24 @@ class Catalog {
 	}
 
 	/**
-	 * Rows: brand ('' for products without one), products, of those available, and the same per category.
+	 * Rows: brand ('' for products without one), products, available, on request, and the same per category.
 	 *
 	 * @param mixed $raw
-	 * @return list<array{0: string, 1: int, 2: int, 3: list<array{0: string, 1: int, 2: int}>}>
+	 * @return list<array{0: string, 1: int, 2: int, 3: int, 4: list<array{0: string, 1: int, 2: int, 3: int}>}>
 	 */
 	private static function brands_list( $raw ): array {
 		$out = array();
 
 		foreach ( is_array( $raw ) ? $raw : array() as $row ) {
 			if ( is_array( $row ) && is_scalar( $row[0] ?? null ) ) {
-				$split = array();
+				$legacy = is_array( $row[3] ?? null );
+				$split  = array();
 
-				foreach ( is_array( $row[3] ?? null ) ? $row[3] : array() as $part ) {
+				foreach ( $legacy ? $row[3] : ( is_array( $row[4] ?? null ) ? $row[4] : array() ) as $part ) {
 					$id = is_array( $part ) ? self::category_id( $part[0] ?? '' ) : '';
 
 					if ( '' !== $id ) {
-						$split[] = array( $id, max( 0, (int) ( $part[1] ?? 0 ) ), max( 0, (int) ( $part[2] ?? 0 ) ) );
+						$split[] = array( $id, max( 0, (int) ( $part[1] ?? 0 ) ), max( 0, (int) ( $part[2] ?? 0 ) ), max( 0, (int) ( $part[3] ?? 0 ) ) );
 					}
 				}
 
@@ -174,6 +177,7 @@ class Catalog {
 					sanitize_text_field( (string) $row[0] ),
 					max( 0, (int) ( $row[1] ?? 0 ) ),
 					max( 0, (int) ( $row[2] ?? 0 ) ),
+					$legacy ? 0 : max( 0, (int) ( $row[3] ?? 0 ) ),
 					$split,
 				);
 			}

@@ -18,7 +18,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	private const VERSION = 7;
+	private const VERSION = 8;
 
 	private const OPTION = 'cbc_db_version';
 
@@ -64,6 +64,7 @@ class Schema {
   cost decimal(14,4) NULL,
   stock int(11) NULL,
   in_stock tinyint(1) NULL,
+  on_request tinyint(1) NULL,
   ean varchar(14) NOT NULL DEFAULT '',
   owner tinyint(1) NOT NULL DEFAULT 1,
   winner tinyint(1) NOT NULL DEFAULT 1,

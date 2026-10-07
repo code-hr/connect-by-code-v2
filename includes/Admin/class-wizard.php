@@ -85,6 +85,7 @@ class Wizard {
 				'auto'           => __( 'Automatski', 'connect-by-code' ),
 				'autoHint'       => __( 'Stvara istu kategoriju u WooCommerceu', 'connect-by-code' ),
 				'available'      => __( 'dostupno', 'connect-by-code' ),
+				'on_request'     => __( 'na upit', 'connect-by-code' ),
 				'noBrand'        => __( 'Bez brenda', 'connect-by-code' ),
 				'noCategories'   => __( 'Odaberi barem jednu kategoriju s artiklima.', 'connect-by-code' ),
 				'noMatches'      => __( 'Nijedna kategorija ne odgovara pretrazi.', 'connect-by-code' ),

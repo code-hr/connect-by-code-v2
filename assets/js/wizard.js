@@ -795,6 +795,14 @@
 		return ten >= 2 && ten <= 4 && ( hundred < 12 || hundred > 14 ) ? few : many;
 	}
 
+	function stockHint( available, requested ) {
+		return count( available ) + ' ' + texts.available + ' · ' + count( requested ) + ' ' + texts.on_request;
+	}
+
+	function withStock( n, available, requested ) {
+		return count( n ) + ' (' + stockHint( available, requested ) + ')';
+	}
+
 	function normalize( text ) {
 		return String( text ).toLowerCase().normalize( 'NFD' ).replace( /[\u0300-\u036f]/g, '' ).replace( /đ/g, 'd' );
 	}
@@ -1261,8 +1269,10 @@
 				key: normalize( row[ 2 ] ),
 				own: row[ 3 ],
 				ownAvail: row[ 4 ],
+				ownRequested: row[ 5 ] || 0,
 				total: row[ 3 ],
 				avail: row[ 4 ],
+				requested: row[ 5 ] || 0,
 				children: [],
 				parent: null,
 				depth: 0,
@@ -1316,6 +1326,7 @@
 			if ( node.parent ) {
 				node.parent.total += node.total;
 				node.parent.avail += node.avail;
+				node.parent.requested += node.requested;
 			}
 		}
 
@@ -1567,15 +1578,16 @@
 	}
 
 	function selection() {
-		const out = { categories: 0, products: 0, available: 0 };
+		const out = { categories: 0, products: 0, available: 0, requested: 0 };
 
 		catalog.selected.forEach( function ( id ) {
 			const node = catalog.nodes.get( id );
 
 			if ( node && node.own > 0 ) {
 				out.categories++;
-				out.products  += node.own;
-				out.available += node.ownAvail;
+				out.products   += node.own;
+				out.available  += node.ownAvail;
+				out.requested  += node.ownRequested;
 			}
 		} );
 
@@ -1587,7 +1599,7 @@
 
 		catCount.textContent = 'Odabrano: ' + count( chosen.categories ) + ' ' + plural( chosen.categories, 'kategorija', 'kategorije', 'kategorija' ) +
 			' · ' + count( chosen.products ) + ' ' + plural( chosen.products, 'artikl', 'artikla', 'artikala' ) +
-			' (' + count( chosen.available ) + ' ' + texts.available + ')';
+			' (' + stockHint( chosen.available, chosen.requested ) + ')';
 	}
 
 	catRows.addEventListener( 'click', function ( e ) {
@@ -2025,15 +2037,23 @@
 		updateBrandCount();
 	}
 
+	function brandSplits( brand ) {
+		return Array.isArray( brand[ 4 ] ) ? brand[ 4 ] : ( Array.isArray( brand[ 3 ] ) ? brand[ 3 ] : [] );
+	}
+
+	function brandRequested( brand ) {
+		return Array.isArray( brand[ 3 ] ) ? 0 : ( brand[ 3 ] || 0 );
+	}
+
 	function splitsByCategory( brand ) {
-		return !! settings.brandMargin && Array.isArray( brand[ 3 ] ) && brand[ 3 ].length > 0;
+		return !! settings.brandMargin && brandSplits( brand ).length > 0;
 	}
 
 	// The brand's categories with their parents, in tree order, each with the brand's products under it.
 	function brandTree( brand ) {
 		const counts = new Map();
 
-		brand[ 3 ].forEach( function ( part ) {
+		brandSplits( brand ).forEach( function ( part ) {
 			for ( let node = catalog.nodes.get( part[ 0 ] ); node; node = node.parent ) {
 				const at = counts.get( node.id ) || [ 0, 0 ];
 
@@ -2205,13 +2225,14 @@
 	}
 
 	function brandSelection() {
-		const out = { brands: 0, products: 0, available: 0 };
+		const out = { brands: 0, products: 0, available: 0, requested: 0 };
 
 		catalog.brands.forEach( function ( brand ) {
 			if ( brand[ 1 ] > 0 ) {
 				out.brands++;
-				out.products  += brand[ 1 ];
-				out.available += brand[ 2 ];
+				out.products   += brand[ 1 ];
+				out.available  += brand[ 2 ];
+				out.requested  += brandRequested( brand );
 			}
 		} );
 
@@ -2224,7 +2245,7 @@
 		brandCount.textContent = catalog.brandsReady
 			? count( all.brands ) + ' ' + plural( all.brands, 'brend', 'brenda', 'brendova' ) +
 				' · ' + count( all.products ) + ' ' + plural( all.products, 'artikl', 'artikla', 'artikala' ) +
-				' (' + count( all.available ) + ' ' + texts.available + ')'
+				' (' + stockHint( all.available, all.requested ) + ')'
 			: '';
 
 		syncSummary();
@@ -2952,19 +2973,19 @@
 
 	function syncSummary() {
 		const state  = catalog.state || {};
-		const chosen = catalog.loaded ? selection() : { categories: 0, products: 0, available: 0 };
+		const chosen = catalog.loaded ? selection() : { categories: 0, products: 0, available: 0, requested: 0 };
 		const brands = brandSelection();
 		const used   = catalog.fields.filter( function ( field ) {
 			return !! catalog.targets[ field.key ];
 		} ).length;
 
 		setSummary( 'label', catalog.label || '—' );
-		setSummary( 'catalog', state.products ? count( state.products ) + ' ' + plural( state.products, 'artikl', 'artikla', 'artikala' ) + ' · ' + count( state.available ) + ' ' + texts.available : '—' );
+		setSummary( 'catalog', state.products ? count( state.products ) + ' ' + plural( state.products, 'artikl', 'artikla', 'artikala' ) + ' (' + stockHint( state.available, state.requested || 0 ) + ')' : '—' );
 		setSummary( 'refreshed', state.refreshed_at ? dates.format( new Date( state.refreshed_at * 1000 ) ) : '—' );
 		setSummary( 'cats', count( chosen.categories ) );
-		setSummary( 'products', count( chosen.products ) + ' (' + count( chosen.available ) + ' ' + texts.available + ')' );
+		setSummary( 'products', withStock( chosen.products, chosen.available, chosen.requested ) );
 		setSummary( 'brands', catalog.brandsReady ? count( brands.brands ) : '—' );
-		setSummary( 'selection', catalog.brandsReady ? count( brands.products ) + ' (' + count( brands.available ) + ' ' + texts.available + ')' : '—' );
+		setSummary( 'selection', catalog.brandsReady ? withStock( brands.products, brands.available, brands.requested ) : '—' );
 		setSummary( 'fields', count( used ) + ' od ' + count( catalog.fields.length ) );
 
 		const margin = defaultMargin();

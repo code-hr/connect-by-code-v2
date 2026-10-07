@@ -129,6 +129,7 @@ class Product_Writer {
 			'cost'          => $cost,
 			'stock'         => self::quantity( $stock ),
 			'in_stock'      => null === $stock ? null : (int) $in_stock,
+			'on_request'    => null === $stock ? null : (int) self::on_request( $stock ),
 			'ean'           => $ean,
 			'category_path' => Margins::encode_path( $path ),
 			'brand'         => $brand,
@@ -237,7 +238,7 @@ class Product_Writer {
 				}
 			}
 
-			$shown = $this->visibility( $product, $created ? null : $link, null === $winner ? $in_stock : Offers::in_stock( $winner ), true );
+			$shown = $this->visibility( $product, $created ? null : $link, null === $winner ? $in_stock : Offers::in_stock( $winner ), null === $winner ? self::on_request( $stock ) : Offers::on_request( $winner ), true );
 			$this->saw_hide( $shown, null !== $link ? (string) $link->hidden : '' );
 			$id    = (int) $product->save();
 
@@ -348,7 +349,7 @@ class Product_Writer {
 		try {
 			$this->offer_on( $product, $winner );
 
-			$shown   = $this->visibility( $product, $offers[0], Offers::in_stock( $winner ), true );
+			$shown   = $this->visibility( $product, $offers[0], Offers::in_stock( $winner ), Offers::on_request( $winner ), true );
 			$changed = array() !== $product->get_changes();
 
 			if ( $changed ) {
@@ -380,7 +381,7 @@ class Product_Writer {
 		try {
 			$this->offer_on( $product, $offer );
 
-			$shown   = $this->visibility( $product, $offer, Offers::in_stock( $offer ), false );
+			$shown   = $this->visibility( $product, $offer, Offers::in_stock( $offer ), Offers::on_request( $offer ), false );
 			$changed = array() !== $product->get_changes();
 
 			if ( $changed ) {
@@ -427,8 +428,9 @@ class Product_Writer {
 			$this->stock(
 				$product,
 				array(
-					'quantity' => null === $offer->stock ? null : (int) $offer->stock,
-					'in_stock' => (bool) (int) $offer->in_stock,
+					'quantity'   => null === $offer->stock ? null : (int) $offer->stock,
+					'in_stock'   => (bool) (int) $offer->in_stock,
+					'on_request' => Offers::on_request( $offer ),
 				)
 			);
 		}
@@ -489,6 +491,7 @@ class Product_Writer {
 			'cost'       => $cost,
 			'stock'      => self::quantity( $stock ),
 			'in_stock'   => null === $stock ? null : (int) $in_stock,
+			'on_request' => null === $stock ? null : (int) self::on_request( $stock ),
 			'synced_at'  => current_time( 'mysql', true ),
 		);
 
@@ -515,7 +518,7 @@ class Product_Writer {
 				$this->attributes( $product, $fields );
 			}
 
-			$shown   = $this->visibility( $product, $link, $in_stock, false );
+			$shown   = $this->visibility( $product, $link, $in_stock, self::on_request( $stock ), false );
 			$this->saw_hide( $shown, (string) $link->hidden );
 			$changed = array() !== $product->get_changes();
 
@@ -812,6 +815,19 @@ class Product_Writer {
 	}
 
 	/**
+	 * Supplier lists the item without pieces (ALSO Na upit, Microline order-only).
+	 *
+	 * @param array<string, mixed>|null $stock
+	 */
+	private static function on_request( ?array $stock ): bool {
+		return null !== $stock && ! empty( $stock['on_request'] ) && ! self::in_stock( $stock );
+	}
+
+	private function imports_on_request( bool $on_request ): bool {
+		return $on_request && ! empty( $this->settings['import_on_request'] );
+	}
+
+	/**
 	 * Imports leave a locked product exactly as the shop saved it, including the hide rules.
 	 */
 	public static function is_locked( \WC_Product $product ): bool {
@@ -851,7 +867,7 @@ class Product_Writer {
 	 * Whether the product already stands as the stock rule asks.
 	 */
 	private function settled( object $link, bool $in_stock ): bool {
-		$hide = ! $in_stock && Settings::LEAVE !== $this->settings['out_of_stock'];
+		$hide = $this->hides_stock( $in_stock, ! empty( $link->on_request ) );
 
 		switch ( (string) $link->hidden ) {
 			case '':
@@ -970,7 +986,9 @@ class Product_Writer {
 			return false;
 		}
 
-		if ( ! $in_stock && ( ! empty( $this->settings['skip_no_stock'] ) || Settings::TRASH === $this->settings['out_of_stock'] ) ) {
+		$on_request = self::on_request( is_array( $item['stock'] ?? null ) ? $item['stock'] : null );
+
+		if ( ! $in_stock && ! $this->imports_on_request( $on_request ) && ( ! empty( $this->settings['skip_no_stock'] ) || Settings::TRASH === $this->settings['out_of_stock'] ) ) {
 			return false;
 		}
 
@@ -988,11 +1006,11 @@ class Product_Writer {
 	 * @param bool $listed The whole item came, so the supplier lists the product in the shop's choice.
 	 * @return array{0: string, 1: string, 2: bool} Why it stays hidden, the status to return to, trash after saving.
 	 */
-	private function visibility( \WC_Product $product, ?object $link, bool $in_stock, bool $listed ): array {
+	private function visibility( \WC_Product $product, ?object $link, bool $in_stock, bool $on_request, bool $listed ): array {
 		$hidden = null === $link ? '' : (string) $link->hidden;
 		$back   = null === $link ? '' : (string) $link->hidden_status;
 		$action = (string) $this->settings['out_of_stock'];
-		$hide   = ! $in_stock && Settings::LEAVE !== $action;
+		$hide   = $this->hides_stock( $in_stock, $on_request );
 
 		if ( ( $listed && in_array( $hidden, array( self::MISSING, self::EXCLUDED, self::PAUSED ), true ) ) || ( self::SOLD_OUT === $hidden && ! $hide ) ) {
 			if ( 'trash' === $product->get_status() ) {
@@ -1016,6 +1034,14 @@ class Product_Writer {
 		}
 
 		return array( self::SOLD_OUT, $back, Settings::TRASH === $action );
+	}
+
+	private function hides_stock( bool $in_stock, bool $on_request ): bool {
+		if ( $in_stock || $this->imports_on_request( $on_request ) ) {
+			return false;
+		}
+
+		return Settings::LEAVE !== $this->settings['out_of_stock'];
 	}
 
 	/**
@@ -1058,7 +1084,7 @@ class Product_Writer {
 		global $wpdb;
 
 		$table = Schema::products();
-		$row   = $wpdb->get_row( $wpdb->prepare( "SELECT c.product_id, c.hash, c.offer_hash, c.cost, c.stock, c.in_stock, c.ean, c.owner, c.category_path, c.brand, c.hidden, c.hidden_status, ( SELECT COUNT(*) FROM {$table} o WHERE o.product_id = c.product_id ) AS offers FROM {$table} c WHERE c.supplier = %s AND c.sku = %s", $this->supplier, $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+		$row   = $wpdb->get_row( $wpdb->prepare( "SELECT c.product_id, c.hash, c.offer_hash, c.cost, c.stock, c.in_stock, c.on_request, c.ean, c.owner, c.category_path, c.brand, c.hidden, c.hidden_status, ( SELECT COUNT(*) FROM {$table} o WHERE o.product_id = c.product_id ) AS offers FROM {$table} c WHERE c.supplier = %s AND c.sku = %s", $this->supplier, $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 
 		return is_object( $row ) ? $row : null;
 	}
@@ -1189,10 +1215,18 @@ class Product_Writer {
 	}
 
 	/**
-	 * @param array<string, mixed>|null $stock {quantity: int|null, in_stock: bool}.
+	 * @param array<string, mixed>|null $stock {quantity: int|null, in_stock: bool, on_request?: bool}.
 	 */
 	private function stock( \WC_Product $product, ?array $stock ): void {
 		if ( null === $stock ) {
+			return;
+		}
+
+		if ( $this->imports_on_request( self::on_request( $stock ) ) ) {
+			$status = (string) $this->settings['on_request_status'];
+
+			$product->set_manage_stock( false );
+			$product->set_stock_status( in_array( $status, array( 'instock', 'onbackorder' ), true ) ? $status : 'instock' );
 			return;
 		}
 

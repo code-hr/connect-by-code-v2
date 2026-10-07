@@ -2848,6 +2848,12 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   align-items: start;
   gap: 6px;
 }
+.cdc-plugin-settings .cdc-wizard-card__body-item.is-disabled {
+  opacity: 0.45;
+}
+.cdc-plugin-settings .cdc-wizard-card__body-item.is-disabled .cdc-dropdown {
+  pointer-events: none;
+}
 .cdc-plugin-settings .cdc-plugin-settings__split .cdc-wizard-card__group--full .cdc-wizard-card__body-item {
   grid-template-columns: auto 1fr;
   align-items: center;

@@ -50,6 +50,10 @@
 			const trigger = e.target.closest( '.cdc-dropdown__trigger' );
 
 			if ( trigger ) {
+				if ( trigger.disabled ) {
+					return;
+				}
+
 				e.stopPropagation();
 
 				const dropdown = trigger.closest( '.cdc-dropdown' );
@@ -81,4 +85,30 @@
 
 		roots.forEach( closeAll );
 	} );
+
+	const settingsPage = document.getElementById( 'cbc-settings-page' );
+
+	if ( settingsPage ) {
+		function syncWhen() {
+			settingsPage.querySelectorAll( '[data-cdc-when]' ).forEach( function ( row ) {
+				const box     = settingsPage.querySelector( 'input[type="checkbox"][name="' + row.getAttribute( 'data-cdc-when' ) + '"]' );
+				const on      = ! ! ( box && box.checked );
+				const trigger = row.querySelector( '.cdc-dropdown__trigger' );
+
+				row.classList.toggle( 'is-disabled', ! on );
+
+				if ( trigger ) {
+					trigger.disabled = ! on;
+				}
+			} );
+		}
+
+		settingsPage.addEventListener( 'change', function ( e ) {
+			if ( e.target.matches( 'input[type="checkbox"]' ) ) {
+				syncWhen();
+			}
+		} );
+
+		syncWhen();
+	}
 } )();

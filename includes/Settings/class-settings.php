@@ -46,8 +46,10 @@ class Settings {
 		'role'           => 'administrator',
 		'create_new'     => true,
 		'product_status' => 'publish',
-		'skip_no_stock'  => true,
-		'skip_no_image'  => true,
+		'skip_no_stock'     => true,
+		'import_on_request' => false,
+		'on_request_status' => 'instock',
+		'skip_no_image'     => true,
 		'out_of_stock'   => self::DRAFT,
 		'missing'        => self::DRAFT,
 		'excluded'       => self::DELETE,
@@ -99,7 +101,7 @@ class Settings {
 	}
 
 	/**
-	 * @return array{role: string, create_new: bool, product_status: string, skip_no_stock: bool, skip_no_image: bool, out_of_stock: string, missing: string, excluded: string, paused: string, margin: float, min_profit: float, vat: float, rounding: string, ean_rule: string, prior: string, catalog_every: int, offers_every: int, notify: bool, notify_email: string, erase: bool}
+	 * @return array{role: string, create_new: bool, product_status: string, skip_no_stock: bool, import_on_request: bool, on_request_status: string, skip_no_image: bool, out_of_stock: string, missing: string, excluded: string, paused: string, margin: float, min_profit: float, vat: float, rounding: string, ean_rule: string, prior: string, catalog_every: int, offers_every: int, notify: bool, notify_email: string, erase: bool}
 	 */
 	public static function get(): array {
 		if ( null === self::$cache ) {
@@ -165,6 +167,18 @@ class Settings {
 		return array(
 			'publish' => __( 'Objavljeno', 'connect-by-code' ),
 			'draft'   => __( 'Skica', 'connect-by-code' ),
+		);
+	}
+
+	/**
+	 * Woo stock status for supplier products listed only on request.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function on_request_statuses(): array {
+		return array(
+			'instock'     => __( 'Na zalihi', 'connect-by-code' ),
+			'onbackorder' => __( 'U procesu nabave', 'connect-by-code' ),
 		);
 	}
 
@@ -282,7 +296,7 @@ class Settings {
 	private static function clean( array $raw ): array {
 		$out = self::DEFAULTS;
 
-		foreach ( array( 'create_new', 'skip_no_stock', 'skip_no_image', 'notify', 'erase' ) as $key ) {
+		foreach ( array( 'create_new', 'skip_no_stock', 'import_on_request', 'skip_no_image', 'notify', 'erase' ) as $key ) {
 			if ( isset( $raw[ $key ] ) ) {
 				$out[ $key ] = (bool) $raw[ $key ];
 			}
@@ -295,7 +309,8 @@ class Settings {
 		}
 
 		$out['role']           = self::pick( $raw['role'] ?? null, array_keys( self::roles() ), $out['role'] );
-		$out['product_status'] = self::pick( $raw['product_status'] ?? null, array_keys( self::statuses() ), $out['product_status'] );
+		$out['product_status']     = self::pick( $raw['product_status'] ?? null, array_keys( self::statuses() ), $out['product_status'] );
+		$out['on_request_status']  = self::pick( $raw['on_request_status'] ?? null, array_keys( self::on_request_statuses() ), $out['on_request_status'] );
 		$out['out_of_stock']   = self::pick( $raw['out_of_stock'] ?? null, array_keys( self::hide_actions() ), $out['out_of_stock'] );
 		$out['missing']        = self::pick( $raw['missing'] ?? null, array_keys( self::hide_actions() ), $out['missing'] );
 		$out['excluded']       = self::pick( $raw['excluded'] ?? null, array_keys( self::excluded_actions() ), $out['excluded'] );

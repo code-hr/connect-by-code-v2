@@ -84,7 +84,7 @@ class Offers {
 	 * one without; the stock rule counts an offer in stock without a quantity as one piece. On a tie the
 	 * current winner stays, so equal offers do not take turns.
 	 *
-	 * @param list<object> $offers Rows with supplier, sku, cost, stock, in_stock and winner.
+	 * @param list<object> $offers Rows with supplier, sku, cost, stock, in_stock, on_request and winner.
 	 */
 	public static function pick( array $offers, string $rule ): ?object {
 		$best  = null;
@@ -124,7 +124,7 @@ class Offers {
 			$value = self::DEAREST === $rule ? -$cost : $cost;
 		}
 
-		return array( $in_stock ? 0 : 1, $value, $current );
+		return array( $in_stock ? 0 : ( self::on_request( $offer ) ? 1 : 2 ), $value, $current );
 	}
 
 	/**
@@ -136,6 +136,10 @@ class Offers {
 		}
 
 		return (bool) (int) $offer->in_stock;
+	}
+
+	public static function on_request( object $offer ): bool {
+		return ! self::in_stock( $offer ) && ! empty( $offer->on_request );
 	}
 
 	/**
@@ -163,7 +167,7 @@ class Offers {
 	public static function of( int $product_id ): array {
 		global $wpdb;
 
-		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT supplier, sku, cost, stock, in_stock, ean, owner, winner, category_path, brand, hidden, hidden_status FROM ' . Schema::products() . ' WHERE product_id = %d ORDER BY owner DESC, supplier, sku', $product_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT supplier, sku, cost, stock, in_stock, on_request, ean, owner, winner, category_path, brand, hidden, hidden_status FROM ' . Schema::products() . ' WHERE product_id = %d ORDER BY owner DESC, supplier, sku', $product_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
 	}
 
 	/**
