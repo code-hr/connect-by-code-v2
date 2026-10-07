@@ -259,6 +259,13 @@ class License {
 	}
 
 	/**
+	 * Map a supplier field onto an ACF product field.
+	 */
+	public static function allows_acf(): bool {
+		return 'business' === self::plan();
+	}
+
+	/**
 	 * Suppliers with the same EAN share one product.
 	 */
 	public static function allows_ean(): bool {

@@ -2585,6 +2585,10 @@
 		catalog.targets = {};
 		catalog.locked  = new Set( ( settings.required || [] ).concat( stockKey ? [ stockKey ] : [] ) );
 
+		if ( -1 !== keys.indexOf( 'sku' ) ) {
+			catalog.locked.add( 'sku' );
+		}
+
 		catalog.fields.forEach( function ( field ) {
 			let target = field.target;
 
@@ -2630,10 +2634,13 @@
 		}
 
 		const product   = wooTargets.filter( function ( target ) {
-			return 'product' === target[ 2 ];
+			return 'product' === target[ 2 ] && 'sku' !== target[ 0 ];
 		} );
 		const attribute = wooTargets.filter( function ( target ) {
 			return 'attribute' === target[ 2 ];
+		} );
+		const acf = wooTargets.filter( function ( target ) {
+			return 'acf' === target[ 2 ];
 		} );
 
 		let html = '<li class="cdc-dropdown__option' + ( chosen ? '' : ' is-selected' ) + '" role="option" data-value="" aria-selected="' + ( chosen ? 'false' : 'true' ) + '">' + esc( texts.skip ) + '</li>';
@@ -2644,6 +2651,11 @@
 		if ( attribute.length ) {
 			html += '<li class="cdc-dropdown__option is-header" role="presentation">' + esc( texts.attributes ) + '</li>';
 			html += attribute.map( option ).join( '' );
+		}
+
+		if ( acf.length ) {
+			html += '<li class="cdc-dropdown__option is-header" role="presentation">' + esc( texts.acf ) + '</li>';
+			html += acf.map( option ).join( '' );
 		}
 
 		return html;

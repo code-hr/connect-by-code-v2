@@ -93,6 +93,7 @@ class Wizard {
 				'skip'           => __( '— Ne preuzimaj —', 'connect-by-code' ),
 				'productFields'  => __( 'Polja proizvoda', 'connect-by-code' ),
 				'attributes'     => __( 'Atributi', 'connect-by-code' ),
+				'acf'            => __( 'ACF', 'connect-by-code' ),
 				'saving'         => __( 'Spremam postavke…', 'connect-by-code' ),
 				'open'           => __( 'Otvori podkategorije', 'connect-by-code' ),
 				'close'          => __( 'Zatvori podkategorije', 'connect-by-code' ),
@@ -168,12 +169,13 @@ class Wizard {
 	}
 
 	/**
-	 * Where a supplier field can go: product fields, then global attributes. Value, label, group.
+	 * Where a supplier field can go: product fields, global attributes, then ACF. Value, label, group.
 	 *
 	 * @return list<array{0: string, 1: string, 2: string}>
 	 */
 	private static function woo_targets(): array {
 		$targets = array(
+			array( 'sku', __( 'SKU', 'connect-by-code' ), 'product' ),
 			array( 'name', __( 'Naziv', 'connect-by-code' ), 'product' ),
 			array( 'regular_price', __( 'Cijena', 'connect-by-code' ), 'product' ),
 			array( 'stock', __( 'Zaliha', 'connect-by-code' ), 'product' ),
@@ -200,7 +202,55 @@ class Wizard {
 			}
 		}
 
-		return $targets;
+		return array_merge( $targets, self::acf_targets() );
+	}
+
+	/**
+	 * Simple ACF fields on the product, Business plan only. Target key is acf_{name}.
+	 *
+	 * @return list<array{0: string, 1: string, 2: string}>
+	 */
+	private static function acf_targets(): array {
+		if ( ! License::allows_acf() || ! function_exists( 'acf_get_field_groups' ) || ! function_exists( 'acf_get_fields' ) ) {
+			return array();
+		}
+
+		$groups = acf_get_field_groups( array( 'post_type' => 'product' ) );
+
+		if ( ! is_array( $groups ) || array() === $groups ) {
+			return array();
+		}
+
+		$allowed = array( 'text', 'textarea', 'wysiwyg', 'number', 'email', 'url', 'select', 'radio' );
+		$seen    = array();
+		$out     = array();
+
+		foreach ( $groups as $group ) {
+			$fields = acf_get_fields( $group );
+
+			if ( ! is_array( $fields ) ) {
+				continue;
+			}
+
+			foreach ( $fields as $field ) {
+				$type = is_array( $field ) ? (string) ( $field['type'] ?? '' ) : '';
+				$name = is_array( $field ) ? sanitize_key( (string) ( $field['name'] ?? '' ) ) : '';
+				$key  = 'acf_' . $name;
+
+				if ( '' === $name || isset( $seen[ $name ] ) || ! in_array( $type, $allowed, true ) || ! preg_match( '/^[a-z0-9_-]{1,64}$/', $key ) ) {
+					continue;
+				}
+
+				if ( 'select' === $type && ! empty( $field['multiple'] ) ) {
+					continue;
+				}
+
+				$seen[ $name ] = true;
+				$out[]         = array( $key, (string) ( $field['label'] ?? $name ), 'acf' );
+			}
+		}
+
+		return $out;
 	}
 
 	/**

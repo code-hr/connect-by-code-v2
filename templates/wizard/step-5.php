@@ -32,7 +32,7 @@ defined( 'ABSPATH' ) || exit;
                     <span class="dashicons dashicons-tag cdc-tab-head__icon" aria-hidden="true"></span>
                     <div>
                         <h2>Polja proizvoda</h2>
-                        <p>Za svako polje dobavljača odaberi WooCommerce polje koje puni. Naziv i cijena uvijek se preuzimaju, a šifra (SKU) dolazi od dobavljača.</p>
+                        <p>Za svako polje dobavljača odaberi WooCommerce polje koje puni. SKU, naziv i cijena uvijek se preuzimaju.</p>
                     </div>
                 </div>
 

@@ -17,6 +17,7 @@ namespace ConnectByCode\Import;
 
 use ConnectByCode\Images\Image_Copies;
 use ConnectByCode\Images\Product_Images;
+use ConnectByCode\License\License;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Pricing\Margins;
 use ConnectByCode\Settings\Settings;
@@ -247,6 +248,7 @@ class Product_Writer {
 
 		if ( ! $prices_only ) {
 			$this->terms( $id, $fields );
+			$this->acf( $id, $fields );
 		}
 
 		if ( null !== $images ) {
@@ -1292,6 +1294,31 @@ class Product_Writer {
 
 		if ( array() !== $tags ) {
 			wp_set_object_terms( $id, array_values( $tags ), 'product_tag' );
+		}
+	}
+
+	/**
+	 * Business-plan ACF product fields. The hub key is acf_{name}.
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	private function acf( int $id, array $fields ): void {
+		if ( ! License::allows_acf() || ! function_exists( 'update_field' ) ) {
+			return;
+		}
+
+		foreach ( $fields as $target => $value ) {
+			if ( ! is_string( $target ) || ! str_starts_with( $target, 'acf_' ) || ! is_scalar( $value ) ) {
+				continue;
+			}
+
+			$name = substr( $target, 4 );
+
+			if ( '' === $name || ! preg_match( '/^[a-z0-9_-]{1,60}$/', $name ) ) {
+				continue;
+			}
+
+			update_field( $name, wp_kses_post( (string) $value ), $id );
 		}
 	}
 
