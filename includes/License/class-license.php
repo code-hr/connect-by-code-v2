@@ -367,6 +367,7 @@ class License {
 
 		if ( 'business' === $license['plan'] ) {
 			$includes[] = __( 'Postavljanje marže na pojedinačnom artiklu', 'connect-by-code' );
+			$includes[] = __( 'Mapiranje u ACF polja proizvoda', 'connect-by-code' );
 		}
 
 		if ( 4 === $limit ) {
