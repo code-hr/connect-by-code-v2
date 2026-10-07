@@ -104,8 +104,7 @@ class Wizard {
 				'fromSettings'   => __( 'Postavke', 'connect-by-code' ),
 				/* translators: %s: number of products */
 				'saved'          => __( 'Promjene su spremljene i uvoz je pokrenut. Artikala u odabiru: %s.', 'connect-by-code' ),
-				/* translators: %s: number of products */
-				'savedSettings'  => __( 'Promjene su spremljene. Artikala u odabiru: %s.', 'connect-by-code' ),
+				'savedSettings'  => __( 'Promjene su spremljene.', 'connect-by-code' ),
 				'notLoaded'      => __( 'Katalog dobavljača se još učitava. Spremi kad se pojave kategorije.', 'connect-by-code' ),
 				'noArticles'     => __( 'Pretraži šifru ili naziv artikla i dodaj mu vlastitu maržu.', 'connect-by-code' ),
 				'noHits'         => __( 'Nijedan artikl ovog dobavljača u trgovini ne odgovara pretrazi.', 'connect-by-code' ),

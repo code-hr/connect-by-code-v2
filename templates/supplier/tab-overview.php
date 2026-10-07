@@ -11,11 +11,9 @@
  */
 
 use ConnectByCode\Admin\Supplier_Page;
-use ConnectByCode\Import\Offers;
 use ConnectByCode\License\License;
 use ConnectByCode\Pricing\Margins;
 use ConnectByCode\Settings\Settings;
-use ConnectByCode\Suppliers\Schedule;
 use ConnectByCode\Support\Format;
 
 defined( 'ABSPATH' ) || exit;
@@ -62,37 +60,16 @@ if ( License::allows_article_margin() ) {
 $cbc_rule_counts = $cbc_rule_bits ? implode( ' · ', $cbc_rule_bits ) : __( 'Uredi marže', 'connect-by-code' );
 $cbc_imported    = null !== $cbc_row ? (int) $cbc_row['products'] : 0;
 $cbc_tab_link    = static fn ( string $tab, string $label ): string => '<a href="' . esc_url( Supplier_Page::url( $cbc_supplier_id, $tab ) ) . '" data-cbc-tab="' . esc_attr( $tab ) . '">' . esc_html( $label ) . '</a>';
-$cbc_in_choice   = sprintf(
-	/* translators: %s: number of products */
-	__( '%s u odabiru', 'connect-by-code' ),
-	number_format_i18n( (int) ( $cbc_source['products'] ?? 0 ) )
-);
-$cbc_shared = License::allows_ean() ? Offers::counts( $cbc_supplier_id ) : array( 'shared' => 0, 'winning' => 0 );
+$cbc_imported_at = null !== $cbc_row && (int) $cbc_row['imported_at'] > 0 ? Format::when( (int) $cbc_row['imported_at'] ) : '—';
 
-if ( $cbc_shared['shared'] > 0 ) {
-	$cbc_in_choice .= ' · ' . sprintf(
-		/* translators: 1: products another supplier offers under the same EAN, 2: of those, where this supplier's offer wins */
-		__( '%1$s dijeljenih EAN, %2$s pobjeda', 'connect-by-code' ),
-		number_format_i18n( $cbc_shared['shared'] ),
-		number_format_i18n( $cbc_shared['winning'] )
-	);
-}
-
-if ( null === $cbc_row ) {
-	$cbc_update_foot = '—';
-} elseif ( (int) $cbc_row['updated_at'] > 0 ) {
+if ( null !== $cbc_row && (int) $cbc_row['updated_at'] > 0 ) {
 	$cbc_update_foot = sprintf(
-		/* translators: 1: when prices last updated, 2: catalog rhythm */
-		__( 'Cijene %1$s · katalog %2$s', 'connect-by-code' ),
-		Format::when( (int) $cbc_row['updated_at'] ),
-		Schedule::parts( $cbc_supplier_id )['catalog']
+		/* translators: %s: when prices last updated */
+		__( 'Cijene %s', 'connect-by-code' ),
+		Format::when( (int) $cbc_row['updated_at'] )
 	);
 } else {
-	$cbc_update_foot = sprintf(
-		/* translators: %s: catalog rhythm */
-		__( 'Katalog %s', 'connect-by-code' ),
-		Schedule::parts( $cbc_supplier_id )['catalog']
-	);
+	$cbc_update_foot = '—';
 }
 ?>
 <div class="cdc-supplier-overview" data-tab="overview"<?php echo 'overview' === $cbc_supplier_tab ? '' : ' hidden'; ?>>
@@ -109,10 +86,6 @@ if ( null === $cbc_row ) {
 					<?php endif; ?>
 				</div>
 			</div>
-			<p class="cdc-stats__foot is-muted">
-				<span class="dashicons dashicons-info"></span>
-				<span><?php echo esc_html( $cbc_in_choice ); ?></span>
-			</p>
 		</section>
 
 		<section class="cdc-stats__card">
@@ -134,7 +107,7 @@ if ( null === $cbc_row ) {
 				<span class="cdc-stats__icon dashicons dashicons-update"></span>
 				<div class="cdc-stats__copy">
 					<span><?php echo esc_html__( 'Zadnji uvoz', 'connect-by-code' ); ?></span>
-					<strong><?php echo esc_html( null !== $cbc_row ? $cbc_row['imported_label'] : '—' ); ?></strong>
+					<strong><?php echo esc_html( $cbc_imported_at ); ?></strong>
 				</div>
 			</div>
 			<p class="cdc-stats__foot is-muted">

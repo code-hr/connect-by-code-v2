@@ -2922,7 +2922,7 @@
 				}
 
 				setSaving( false );
-				showNotice( saveSuccess, texts.savedSettings.replace( '%s', count( result.data.products ) ) );
+				showNotice( saveSuccess, texts.savedSettings );
 			} )
 			.catch( function () {
 				setSaving( false );
