@@ -100,6 +100,59 @@
     line-height: 1.5;
   }
 
+  .cdc-prior {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .cdc-prior__choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 0;
+
+    input {
+      margin-top: 3px;
+    }
+
+    ul {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      color: #646970;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    li + li {
+      margin-top: 4px;
+    }
+  }
+
+  .cdc-prior__purge {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid #e2e4e7;
+
+    p {
+      margin: 0;
+      color: #646970;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+  }
+
+  .cdc-prior__sure {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+  }
+
   .cdc-wizard-card + .cdc-wizard-card {
     margin-top: 16px;
   }

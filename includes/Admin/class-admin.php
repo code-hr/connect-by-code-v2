@@ -9,6 +9,7 @@ namespace ConnectByCode\Admin;
 
 use ConnectByCode\Hub\Hub_Client;
 use ConnectByCode\Import\Import;
+use ConnectByCode\Import\Prior;
 use ConnectByCode\License\License;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
@@ -44,7 +45,7 @@ class Admin {
 	private const LICENSE_ERRORS = array( 'empty', 'invalid', 'expired', 'site', 'local', 'public', 'offline', 'site_url', 'hub_offline', 'hub_url', 'hub_status' );
 
 	/** Settings posted as cbc_{key}, by how they are read. */
-	private const CHOICES = array( 'role', 'product_status', 'out_of_stock', 'missing', 'excluded', 'paused', 'rounding', 'ean_rule' );
+	private const CHOICES = array( 'role', 'product_status', 'out_of_stock', 'missing', 'excluded', 'paused', 'rounding', 'ean_rule', 'prior' );
 	private const TOGGLES = array( 'create_new', 'skip_no_stock', 'skip_no_image', 'notify', 'erase' );
 	private const TEXTS   = array( 'notify_email' );
 	private const AMOUNTS = array( 'margin', 'min_profit', 'vat' );
@@ -67,6 +68,7 @@ class Admin {
 		add_action( 'admin_post_cbc_license_activate', array( $this, 'activate_license' ) );
 		add_action( 'admin_post_cbc_license_deactivate', array( $this, 'deactivate_license' ) );
 		add_action( 'admin_post_cbc_save_settings', array( $this, 'save_settings' ) );
+		add_action( 'admin_post_cbc_purge_prior', array( $this, 'purge_prior' ) );
 		add_action( 'admin_post_cbc_save_schedule', array( $this, 'save_schedule' ) );
 		add_action( 'admin_post_cbc_test_mail', array( $this, 'test_mail' ) );
 		add_action( 'admin_post_cbc_supplier_pause', array( $this, 'pause_supplier' ) );
@@ -313,8 +315,10 @@ class Admin {
 
 		$before = array_intersect_key( Settings::get(), array_flip( self::RULES ) );
 		$erase  = Settings::get()['erase'];
+		$prior  = (string) Settings::get()['prior'];
 		$prices = Settings::save( $changes );
 		$rules  = array_intersect_key( Settings::get(), array_flip( self::RULES ) ) !== $before;
+		$link   = $prior !== (string) Settings::get()['prior'] && in_array( Settings::get()['prior'], array( Settings::PRIOR_PRICES, Settings::PRIOR_ADOPT ), true );
 		$args   = array( 'cbc_saved' => '1' );
 
 		if ( Settings::get()['erase'] !== $erase ) {
@@ -326,15 +330,44 @@ class Admin {
 			$args['cbc_prices'] = '1';
 		}
 
-		if ( $rules && License::is_active() ) {
+		if ( ( $rules || $link ) && License::is_active() ) {
 			foreach ( array_keys( Sources::all() ) as $supplier ) {
 				Import::start( (string) $supplier );
 			}
 
-			$args['cbc_rules'] = '1';
+			if ( $rules ) {
+				$args['cbc_rules'] = '1';
+			}
+
+			if ( $link ) {
+				$args['cbc_prior'] = '1';
+			}
 		}
 
 		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php?page=connect-by-code-settings' ) ) );
+		exit;
+	}
+
+	/**
+	 * POST cbc_prior_sure: permanently deletes products the plugin never imported.
+	 */
+	public function purge_prior(): void {
+		$this->guard();
+
+		$sure = isset( $_POST['cbc_prior_sure'] ) && '1' === (string) wp_unslash( $_POST['cbc_prior_sure'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in guard().
+
+		if ( $sure && Prior::count() > 0 ) {
+			Prior::start();
+		}
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'cbc_purge' => $sure ? '1' : 'need',
+				),
+				admin_url( 'admin.php?page=connect-by-code-settings' )
+			)
+		);
 		exit;
 	}
 

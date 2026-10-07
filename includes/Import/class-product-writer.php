@@ -158,7 +158,7 @@ class Product_Writer {
 			return $this->settle( $own ) ? self::UPDATED : self::UNCHANGED;
 		}
 
-		if ( null !== $product ) {
+		if ( null !== $product && null !== $link ) {
 			$content_same = $prices_only || $link->hash === $hash;
 
 			if ( $content_same && $link->offer_hash === $offer && '' !== (string) $link->category_path && ( $group || $this->settled( $link, $in_stock ) ) ) {
@@ -168,8 +168,20 @@ class Product_Writer {
 
 				return $group && $this->settle( $own ) ? self::UPDATED : self::UNCHANGED;
 			}
-		} elseif ( ! $this->may_create( $sku, $item, $in_stock ) ) {
-			return self::SKIPPED;
+		} elseif ( null === $product ) {
+			$claimed = $this->claim_prior( $sku, $ean, $terms, $hash, $offer );
+
+			if ( is_string( $claimed ) ) {
+				return $claimed;
+			}
+
+			if ( is_array( $claimed ) ) {
+				$product     = $claimed['product'];
+				$own         = $claimed['id'];
+				$prices_only = $claimed['prices_only'];
+			} elseif ( ! $this->may_create( $sku, $item, $in_stock ) ) {
+				return self::SKIPPED;
+			}
 		}
 
 		$created = null === $product;
@@ -835,6 +847,105 @@ class Product_Writer {
 		}
 
 		return false;
+	}
+
+	/**
+	 * A simple product the shop already had, matched by supplier SKU and then by its barcode.
+	 * Leave skips it. Price and stock, or a full take-over, continues as an update of that product.
+	 * A variable product, a variation or a group is skipped and does not get a second product.
+	 *
+	 * @param array<string, mixed> $terms
+	 * @return string|array{product: \WC_Product, id: int, prices_only: bool}|null String is a finished result. Null means no match.
+	 */
+	private function claim_prior( string $sku, string $ean, array $terms, string $hash, string $offer ) {
+		$found = $this->find_shop( $sku, $ean );
+
+		if ( null === $found ) {
+			return null;
+		}
+
+		if ( $found['blocked'] ) {
+			return self::SKIPPED;
+		}
+
+		$product = $found['product'];
+		$id      = $product->get_id();
+
+		if ( self::linked( $id ) ) {
+			if ( Offers::merging() && '' !== $ean ) {
+				return $this->join(
+					$sku,
+					false,
+					$id,
+					$terms + array(
+						'hash'       => $hash,
+						'offer_hash' => $offer,
+					)
+				);
+			}
+
+			return self::SKIPPED;
+		}
+
+		$mode = (string) $this->settings['prior'];
+
+		if ( Settings::PRIOR_PRICES !== $mode && Settings::PRIOR_ADOPT !== $mode ) {
+			return self::SKIPPED;
+		}
+
+		$prices_only = Settings::PRIOR_PRICES === $mode;
+
+		if ( $prices_only ) {
+			update_post_meta( $id, self::PRICES_ONLY, '1' );
+		} else {
+			delete_post_meta( $id, self::PRICES_ONLY );
+		}
+
+		return array(
+			'product'     => $product,
+			'id'          => $id,
+			'prices_only' => $prices_only,
+		);
+	}
+
+	/**
+	 * @return array{blocked: bool, product: \WC_Product|null}|null Null when the shop has no such product.
+	 */
+	private function find_shop( string $sku, string $ean ): ?array {
+		$id = (int) wc_get_product_id_by_sku( $sku );
+
+		if ( $id < 1 && '' !== $ean ) {
+			$id = $this->id_by_gtin( $ean );
+		}
+
+		if ( $id < 1 ) {
+			return null;
+		}
+
+		$product = wc_get_product( $id );
+
+		if ( ! $product instanceof \WC_Product || 'trash' === $product->get_status() || 'simple' !== $product->get_type() ) {
+			return array(
+				'blocked' => true,
+				'product' => null,
+			);
+		}
+
+		return array(
+			'blocked' => false,
+			'product' => $product,
+		);
+	}
+
+	private function id_by_gtin( string $ean ): int {
+		global $wpdb;
+
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT p.ID FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE m.meta_key = '_global_unique_id' AND m.meta_value = %s AND p.post_type IN ('product', 'product_variation') AND p.post_status NOT IN ('trash', 'auto-draft') ORDER BY p.ID ASC LIMIT 1",
+				$ean
+			)
+		);
 	}
 
 	/**

@@ -2884,6 +2884,51 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   font-size: 12px;
   line-height: 1.5;
 }
+.cdc-plugin-settings .cdc-prior {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.cdc-plugin-settings .cdc-prior__choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+}
+.cdc-plugin-settings .cdc-prior__choice input {
+  margin-top: 3px;
+}
+.cdc-plugin-settings .cdc-prior__choice ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: #646970;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.cdc-plugin-settings .cdc-prior__choice li + li {
+  margin-top: 4px;
+}
+.cdc-plugin-settings .cdc-prior__purge {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #e2e4e7;
+}
+.cdc-plugin-settings .cdc-prior__purge p {
+  margin: 0;
+  color: #646970;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.cdc-plugin-settings .cdc-prior__sure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
 .cdc-plugin-settings .cdc-wizard-card + .cdc-wizard-card {
   margin-top: 16px;
 }

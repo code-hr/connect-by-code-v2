@@ -8,6 +8,7 @@
 use ConnectByCode\Admin\Admin;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Offers;
+use ConnectByCode\Import\Prior;
 use ConnectByCode\License\License;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Settings\Settings;
@@ -41,6 +42,8 @@ $cbc_prices = isset( $_GET['cbc_prices'] );
 $cbc_rules  = isset( $_GET['cbc_rules'] );
 $cbc_mail   = isset( $_GET['cbc_mail'] ) ? sanitize_key( wp_unslash( $_GET['cbc_mail'] ) ) : '';
 $cbc_erase  = isset( $_GET['cbc_erase'] ) ? sanitize_key( wp_unslash( $_GET['cbc_erase'] ) ) : '';
+$cbc_prior  = isset( $_GET['cbc_prior'] );
+$cbc_purge  = isset( $_GET['cbc_purge'] ) ? sanitize_key( wp_unslash( $_GET['cbc_purge'] ) ) : '';
 // phpcs:enable
 
 $cbc_amount = static fn ( float $value ): string => $value > 0 ? (string) $value : '';
@@ -62,12 +65,26 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 			$cbc_notice_message .= ' ' . __( 'Uvoz primjenjuje nova pravila na postojeće proizvode.', 'connect-by-code' );
 		}
 
+		if ( $cbc_prior ) {
+			$cbc_notice_message .= ' ' . __( 'Uvoz povezuje proizvode koji su u trgovini bili prije plugina.', 'connect-by-code' );
+		}
+
 		if ( 'on' === $cbc_erase ) {
 			$cbc_notice_message .= ' ' . __( 'Brisanje plugina sada briše i sve njegove podatke.', 'connect-by-code' );
 		} elseif ( 'off' === $cbc_erase ) {
 			$cbc_notice_message .= ' ' . __( 'Podaci ostaju spremljeni i kad obrišeš plugin.', 'connect-by-code' );
 		}
 
+		include CBC_PATH . 'templates/partial-notice.php';
+	}
+
+	if ( '1' === $cbc_purge ) {
+		$cbc_notice_type    = 'success';
+		$cbc_notice_message = __( 'Trajno brisanje proizvoda koji nisu uvezeni pluginom je pokrenuto. Traje u pozadini.', 'connect-by-code' );
+		include CBC_PATH . 'templates/partial-notice.php';
+	} elseif ( 'need' === $cbc_purge ) {
+		$cbc_notice_type    = 'error';
+		$cbc_notice_message = __( 'Označi da razumiješ da se ti proizvodi brišu trajno.', 'connect-by-code' );
 		include CBC_PATH . 'templates/partial-notice.php';
 	}
 
@@ -367,6 +384,68 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 					</div>
 				</div>
 
+				<?php
+				$cbc_prior_count   = Prior::count();
+				$cbc_prior_running = Prior::running();
+				$cbc_prior_choices = Settings::prior_choices();
+				?>
+				<div class="cdc-wizard-card">
+					<div class="cdc-wizard-card__head">
+						<span class="dashicons dashicons-archive"></span>
+						<div class="cdc-wizard-card__title">
+							<strong><?php echo esc_html__( 'Proizvodi prije plugina', 'connect-by-code' ); ?></strong>
+							<p><?php echo esc_html__( 'Prvo se traži isti SKU. Ako ga nema, traži se isti EAN, Woo barkod. Vrijedi samo dok proizvod još nije povezan s pluginom.', 'connect-by-code' ); ?></p>
+						</div>
+					</div>
+					<div class="cdc-wizard-card__body">
+						<div class="cdc-prior">
+							<?php foreach ( $cbc_prior_choices as $cbc_prior_value => $cbc_prior_choice ) : ?>
+							<label class="cdc-prior__choice">
+								<input type="radio" name="cbc_prior" value="<?php echo esc_attr( $cbc_prior_value ); ?>"<?php checked( $cbc_settings['prior'], $cbc_prior_value ); ?>>
+								<span>
+									<strong><?php echo esc_html( $cbc_prior_choice['label'] ); ?></strong>
+									<ul>
+										<?php foreach ( $cbc_prior_choice['lines'] as $cbc_prior_line ) : ?>
+										<li><?php echo esc_html( $cbc_prior_line ); ?></li>
+										<?php endforeach; ?>
+									</ul>
+								</span>
+							</label>
+							<?php endforeach; ?>
+						</div>
+						<div class="cdc-prior__purge">
+							<p>
+								<?php
+								echo esc_html(
+									sprintf(
+										/* translators: %s: number of products */
+										_n( '%s proizvod nije uvezen pluginom. Trajno brisanje ga uklanja zajedno sa slikama. Narudžbe ostaju. Povezani proizvodi ostaju, pa i oni koje je plugin stavio u smeće. Povratka nema.', '%s proizvoda nije uvezeno pluginom. Trajno brisanje ih uklanja zajedno sa slikama. Narudžbe ostaju. Povezani proizvodi ostaju, pa i oni koje je plugin stavio u smeće. Povratka nema.', $cbc_prior_count, 'connect-by-code' ),
+										number_format_i18n( $cbc_prior_count )
+									)
+								);
+								?>
+							</p>
+							<label class="cdc-prior__sure">
+								<input type="checkbox" name="cbc_prior_sure" value="1" form="cbc-prior-purge"<?php disabled( $cbc_prior_count < 1 || $cbc_prior_running ); ?>>
+								<?php echo esc_html__( 'Razumijem da se ovi proizvodi brišu trajno.', 'connect-by-code' ); ?>
+							</label>
+							<button type="submit" class="cdc-btn cdc-btn--danger" form="cbc-prior-purge"<?php disabled( $cbc_prior_count < 1 || $cbc_prior_running ); ?>>
+								<?php
+								echo esc_html(
+									$cbc_prior_running
+										? __( 'Brisanje je u tijeku', 'connect-by-code' )
+										: sprintf(
+											/* translators: %s: number of products */
+											__( 'Trajno obriši %s', 'connect-by-code' ),
+											number_format_i18n( $cbc_prior_count )
+										)
+								);
+								?>
+							</button>
+						</div>
+					</div>
+				</div>
+
 				<section class="cdc-settings-danger cdc-settings-danger--card" id="cbc-danger" aria-labelledby="cbc-danger-title">
 					<h3 id="cbc-danger-title"><?php echo esc_html__( 'Opasna zona', 'connect-by-code' ); ?></h3>
 					<div class="cdc-settings-danger__row">
@@ -398,6 +477,11 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 					<?php echo esc_html__( 'Spremi pravila', 'connect-by-code' ); ?>
 				</button>
 			</div>
+		</form>
+
+		<form id="cbc-prior-purge" method="post" action="<?php echo esc_url( $cbc_post ); ?>">
+			<input type="hidden" name="action" value="cbc_purge_prior">
+			<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
 		</form>
 
 		<form id="cbc-erase-form" method="post" action="<?php echo esc_url( $cbc_post ); ?>">

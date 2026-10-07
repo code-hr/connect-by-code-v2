@@ -25,6 +25,12 @@ class Settings {
 	public const DELETE = 'delete';
 	public const OUT    = 'outofstock';
 
+	/** A product that was in the shop before the plugin takes the supplier price and stock. */
+	public const PRIOR_PRICES = 'prices';
+
+	/** A product that was in the shop before the plugin is led like one the plugin imported. */
+	public const PRIOR_ADOPT = 'adopt';
+
 	/** Seconds between full catalog refreshes on the server. */
 	public const CATALOG_EVERY = array( 43200, 86400, 604800 );
 
@@ -51,6 +57,7 @@ class Settings {
 		'vat'            => 25.0,
 		'rounding'       => Calculator::NONE,
 		'ean_rule'       => Offers::CHEAPEST,
+		'prior'          => self::LEAVE,
 		'catalog_every'  => 43200,
 		'offers_every'   => 7200,
 		'notify'         => true,
@@ -92,7 +99,7 @@ class Settings {
 	}
 
 	/**
-	 * @return array{role: string, create_new: bool, product_status: string, skip_no_stock: bool, skip_no_image: bool, out_of_stock: string, missing: string, excluded: string, paused: string, margin: float, min_profit: float, vat: float, rounding: string, ean_rule: string, catalog_every: int, offers_every: int, notify: bool, notify_email: string, erase: bool}
+	 * @return array{role: string, create_new: bool, product_status: string, skip_no_stock: bool, skip_no_image: bool, out_of_stock: string, missing: string, excluded: string, paused: string, margin: float, min_profit: float, vat: float, rounding: string, ean_rule: string, prior: string, catalog_every: int, offers_every: int, notify: bool, notify_email: string, erase: bool}
 	 */
 	public static function get(): array {
 		if ( null === self::$cache ) {
@@ -224,6 +231,40 @@ class Settings {
 	/**
 	 * @return array<string, string> Role => name.
 	 */
+	/**
+	 * What an import does with a product the shop already had. The lines are the text under each choice.
+	 *
+	 * @return array<string, array{label: string, lines: list<string>}>
+	 */
+	public static function prior_choices(): array {
+		return array(
+			self::LEAVE        => array(
+				'label' => __( 'Ostavi ih', 'connect-by-code' ),
+				'lines' => array(
+					__( 'Isti SKU: stari proizvod ostaje kakav jest. Novi se ne stvara i ništa se na starom ne mijenja.', 'connect-by-code' ),
+					__( 'Isti EAN, drugi SKU: isto. Stari ostaje, drugi proizvod s tim barkodom se ne otvara.', 'connect-by-code' ),
+					__( 'Nema poklapanja: artikl dobavljača dobije svoj novi proizvod, ako je uključeno stvaranje novih.', 'connect-by-code' ),
+				),
+			),
+			self::PRIOR_PRICES => array(
+				'label' => __( 'Poveži cijenu i zalihu', 'connect-by-code' ),
+				'lines' => array(
+					__( 'Isti SKU: taj proizvod ostaje. Naziv, opisi, slike, kategorija i njegov SKU se ne mijenjaju. Cijena s maržom i zaliha od tada dolaze od dobavljača. Ostaje označeno „Ažuriraj samo zalihe i cijenu”.', 'connect-by-code' ),
+					__( 'Isti EAN, drugi SKU: veže se taj stari proizvod. Njegov SKU ostaje, sadržaj se ne dira, a cijena i zaliha dolaze od dobavljača. Drugi proizvod se ne otvara.', 'connect-by-code' ),
+					__( 'Nema poklapanja: artikl dobije svoj novi proizvod, ako je uključeno stvaranje novih.', 'connect-by-code' ),
+				),
+			),
+			self::PRIOR_ADOPT  => array(
+				'label' => __( 'Poveži i vodi kao uvezene', 'connect-by-code' ),
+				'lines' => array(
+					__( 'Isti SKU: taj proizvod dobije naziv, opise, slike, kategoriju, cijenu i zalihu od dobavljača. SKU koji već ima ostaje. Dalje vrijede pravila za nestanak iz kataloga i za zalihu.', 'connect-by-code' ),
+					__( 'Isti EAN, drugi SKU: isto na tom starom proizvodu. Njegov SKU se ne zamjenjuje SKU-om dobavljača. Drugi proizvod se ne otvara.', 'connect-by-code' ),
+					__( 'Nema poklapanja: artikl dobije svoj novi proizvod, sa SKU-om dobavljača, ako je uključeno stvaranje novih.', 'connect-by-code' ),
+				),
+			),
+		);
+	}
+
 	public static function roles(): array {
 		$roles = array();
 
@@ -261,6 +302,7 @@ class Settings {
 		$out['paused']         = self::pick( $raw['paused'] ?? null, array_keys( self::paused_actions() ), $out['paused'] );
 		$out['rounding']       = self::pick( $raw['rounding'] ?? null, array_keys( Calculator::roundings() ), $out['rounding'] );
 		$out['ean_rule']       = self::pick( $raw['ean_rule'] ?? null, array_keys( Offers::rules() ), $out['ean_rule'] );
+		$out['prior']          = self::pick( $raw['prior'] ?? null, array_keys( self::prior_choices() ), $out['prior'] );
 		$out['catalog_every']  = (int) self::pick( (int) ( $raw['catalog_every'] ?? 0 ), self::CATALOG_EVERY, $out['catalog_every'] );
 		$out['offers_every']   = (int) self::pick( (int) ( $raw['offers_every'] ?? 0 ), self::OFFERS_EVERY, $out['offers_every'] );
 		$out['notify_email']   = self::emails( $raw['notify_email'] ?? '' );
