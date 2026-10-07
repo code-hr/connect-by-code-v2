@@ -6109,6 +6109,29 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   box-shadow: none;
 }
 
+.cdc-fields-quantity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+}
+.cdc-fields-quantity[hidden] {
+  display: none !important;
+}
+.cdc-fields-quantity .cdc-wizard-card__body-item-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #333;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .cdc-fields {
   display: grid;
   grid-template-columns: 1fr 350px;

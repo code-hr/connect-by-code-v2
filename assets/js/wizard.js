@@ -725,8 +725,10 @@
 	const articleMenu   = document.getElementById( 'cbc-article-results' );
 	const articleRows   = document.getElementById( 'cbc-article-rows' );
 	const articleCount  = document.getElementById( 'cbc-article-count' );
-	const fieldRows     = document.getElementById( 'cbc-field-rows' );
-	const fieldCount    = document.getElementById( 'cbc-field-count' );
+	const fieldRows      = document.getElementById( 'cbc-field-rows' );
+	const fieldCount     = document.getElementById( 'cbc-field-count' );
+	const quantityBox    = document.getElementById( 'cbc-import-quantity' );
+	const quantityToggle = document.getElementById( 'cbc-import-quantity-toggle' );
 	const pricingCard   = document.getElementById( 'cbc-supplier-pricing' );
 	const brandCols     = settings.brandMargin ? 4 : 3;
 
@@ -761,6 +763,7 @@
 		brandsReady: false,
 		fields: [],
 		targets: {},
+		importQuantity: !! settings.importQuantity,
 		locked: new Set(),
 		timer: 0,
 		started: 0,
@@ -895,9 +898,10 @@
 		const block = form.querySelector( '[data-supplier-fields="' + supplier + '"]' );
 
 		if ( catalog.supplier !== supplier ) {
-			catalog.loaded      = false;
-			catalog.brandsReady = false;
-			catalog.brandsKey   = '';
+			catalog.loaded         = false;
+			catalog.brandsReady    = false;
+			catalog.brandsKey      = '';
+			catalog.importQuantity = supplier === settings.resume && !! settings.importQuantity;
 		}
 
 		catalog.supplier = supplier;
@@ -1088,6 +1092,7 @@
 
 		renderCategories();
 		renderFields();
+		syncQuantityToggle();
 
 		if ( 'brands' === currentTab ) {
 			loadBrands();
@@ -2866,8 +2871,24 @@
 		updateFieldCount();
 	}
 
+	function hasStockField() {
+		return catalog.fields.some( function ( field ) {
+			return 'stock' === field.key;
+		} );
+	}
+
+	function syncQuantityToggle() {
+		if ( ! quantityBox || ! quantityToggle ) {
+			return;
+		}
+
+		quantityBox.hidden     = ! hasStockField();
+		quantityToggle.checked = !! catalog.importQuantity;
+	}
+
 	function renderFields() {
 		closeFieldMenus();
+		syncQuantityToggle();
 
 		if ( ! catalog.fields.length ) {
 			fieldRows.innerHTML = emptyRow( 3, '' );
@@ -2961,6 +2982,12 @@
 		closeFieldMenus();
 	} );
 
+	if ( quantityToggle ) {
+		quantityToggle.addEventListener( 'change', function () {
+			catalog.importQuantity = !! quantityToggle.checked;
+		} );
+	}
+
 	// ---------------------------------------------------------------------------
 	// Summary cards and save
 	// ---------------------------------------------------------------------------
@@ -3051,12 +3078,18 @@
 		if ( skip ) {
 			body.set( 'skip_import', '1' );
 		}
-		body.set( 'settings', JSON.stringify( {
+		const payload = {
 			categories: Array.from( catalog.selected ),
 			woo: wooForSelection(),
 			fields: catalog.targets,
 			margins: marginsForSave(),
-		} ) );
+		};
+
+		if ( hasStockField() ) {
+			payload.import_quantity = !! catalog.importQuantity;
+		}
+
+		body.set( 'settings', JSON.stringify( payload ) );
 
 		setSaving( true );
 

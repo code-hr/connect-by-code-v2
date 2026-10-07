@@ -170,13 +170,43 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 							<div class="cdc-wizard-card__group">
 								<h3 class="cdc-wizard-card__group-title"><?php echo esc_html__( 'Novi proizvodi', 'connect-by-code' ); ?></h3>
 								<?php
-								$cbc_toggles = array(
+								$cbc_toggles_before = array(
 									'create_new'    => array( __( 'Stvaraj nove proizvode', 'connect-by-code' ), __( 'Isključeno: uvoz samo ažurira proizvode koji su već u trgovini.', 'connect-by-code' ) ),
-									'skip_no_stock'     => array( __( 'Preskoči bez zalihe', 'connect-by-code' ), __( 'Proizvod se stvara kad dobavljač opet ima zalihu.', 'connect-by-code' ) ),
+									'skip_no_stock' => array( __( 'Preskoči bez zalihe', 'connect-by-code' ), __( 'Proizvod se stvara kad dobavljač opet ima zalihu.', 'connect-by-code' ) ),
+								);
+								foreach ( $cbc_toggles_before as $cbc_key => $cbc_toggle ) :
+									?>
+								<div class="cdc-wizard-card__body-item">
+									<span class="cdc-wizard-card__body-item-label">
+										<?php echo esc_html( $cbc_toggle[0] ); ?>
+										<?php echo '' !== $cbc_toggle[1] ? $cbc_help( $cbc_toggle[1] ) : ''; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
+									</span>
+									<input type="hidden" name="cbc_<?php echo esc_attr( $cbc_key ); ?>" value="0">
+									<label class="cdc-toggle">
+										<input type="checkbox" name="cbc_<?php echo esc_attr( $cbc_key ); ?>" value="1"<?php checked( ! empty( $cbc_settings[ $cbc_key ] ) ); ?>>
+										<span></span>
+									</label>
+								</div>
+								<?php endforeach; ?>
+								<div class="cdc-wizard-card__body-item">
+									<label class="cdc-wizard-card__body-item-label" for="cbc_stock_mode">
+										<?php echo esc_html__( 'Zaliha', 'connect-by-code' ); ?>
+										<?php echo $cbc_help( __( 'Samo status: Na zalihi ili nije, bez praćenja komada. Količinu zalihe: Woo prati komade. Na dobavljaču s poljem stock checkbox na Poljima može uključiti količinu.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
+									</label>
+									<?php
+									$cbc_dd_name    = 'cbc_stock_mode';
+									$cbc_dd_id      = 'cbc_stock_mode';
+									$cbc_dd_value   = $cbc_settings['stock_mode'];
+									$cbc_dd_choices = Settings::stock_modes();
+									include CBC_PATH . 'templates/partial-dropdown.php';
+									?>
+								</div>
+								<?php
+								$cbc_toggles_after = array(
 									'import_on_request' => array( __( 'Uvezi artikle na upit', 'connect-by-code' ), __( 'Dobavljač nudi artikl bez komada (ALSO Na upit, Microline samo narudžba).', 'connect-by-code' ) ),
 									'skip_no_image'     => array( __( 'Preskoči bez slike', 'connect-by-code' ), '' ),
 								);
-								foreach ( $cbc_toggles as $cbc_key => $cbc_toggle ) :
+								foreach ( $cbc_toggles_after as $cbc_key => $cbc_toggle ) :
 									?>
 								<div class="cdc-wizard-card__body-item">
 									<span class="cdc-wizard-card__body-item-label">

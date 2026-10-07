@@ -45,7 +45,7 @@ class Admin {
 	private const LICENSE_ERRORS = array( 'empty', 'invalid', 'expired', 'site', 'local', 'public', 'offline', 'site_url', 'hub_offline', 'hub_url', 'hub_status' );
 
 	/** Settings posted as cbc_{key}, by how they are read. */
-	private const CHOICES = array( 'role', 'product_status', 'on_request_status', 'out_of_stock', 'missing', 'excluded', 'paused', 'rounding', 'ean_rule', 'prior' );
+	private const CHOICES = array( 'role', 'product_status', 'stock_mode', 'on_request_status', 'out_of_stock', 'missing', 'excluded', 'paused', 'rounding', 'ean_rule', 'prior' );
 	private const TOGGLES = array( 'create_new', 'skip_no_stock', 'import_on_request', 'skip_no_image', 'notify', 'erase' );
 	private const TEXTS   = array( 'notify_email' );
 	private const AMOUNTS = array( 'margin', 'min_profit', 'vat' );
@@ -55,7 +55,7 @@ class Admin {
 	private const PULL_TIMEOUT = 5;
 
 	/** Rules that decide which products the shop shows; a change runs a full import. */
-	private const RULES = array( 'create_new', 'skip_no_stock', 'import_on_request', 'on_request_status', 'skip_no_image', 'out_of_stock', 'missing', 'excluded' );
+	private const RULES = array( 'create_new', 'skip_no_stock', 'stock_mode', 'import_on_request', 'on_request_status', 'skip_no_image', 'out_of_stock', 'missing', 'excluded' );
 
 	public function register(): void {
 		add_action( 'admin_menu', array( $this, 'route_license' ), 9 );

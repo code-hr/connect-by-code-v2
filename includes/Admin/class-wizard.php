@@ -70,8 +70,10 @@ class Wizard {
 			'margin'        => Settings::pricing()['margin'],
 			'brandMargin'   => License::allows_brand_margin(),
 			'articleMargin' => License::allows_article_margin(),
-			'articleTerm'   => Articles::MIN_TERM,
-			'texts'         => array(
+			'articleTerm'    => Articles::MIN_TERM,
+			'stockMode'      => Settings::get()['stock_mode'],
+			'importQuantity' => (bool) ( ( Sources::get( self::resume() ) ?? array() )['import_quantity'] ?? false ),
+			'texts'          => array(
 				'sending'        => __( 'Šaljem podatke na server…', 'connect-by-code' ),
 				'checking'       => __( 'Provjeravam vezu s dobavljačem…', 'connect-by-code' ),
 				'required'       => __( 'Ispuni označena polja.', 'connect-by-code' ),
@@ -371,7 +373,7 @@ class Wizard {
 	}
 
 	/**
-	 * POST cbc_supplier, settings as JSON: categories, woo, fields, and margins, which stay in the shop.
+	 * POST cbc_supplier, settings as JSON: categories, woo, fields, import_quantity, and margins, which stay in the shop.
 	 */
 	public function save(): void {
 		$supplier = $this->supplier();
@@ -412,18 +414,27 @@ class Wizard {
 			Schedule::save( $supplier['id'], Settings::get()['catalog_every'], Settings::get()['offers_every'] );
 		}
 
-		Sources::save(
-			$supplier['id'],
-			array(
-				'label'              => $supplier['label'],
-				'logo'               => $supplier['logo'],
-				'connection'         => $supplier['connection'],
-				'products'           => $saved['products'],
-				'categories'         => $saved['categories'],
-				'catalog_categories' => $saved['catalog_categories'],
-				'saved_at'           => time(),
-			)
+		$source = array(
+			'label'              => $supplier['label'],
+			'logo'               => $supplier['logo'],
+			'connection'         => $supplier['connection'],
+			'products'           => $saved['products'],
+			'categories'         => $saved['categories'],
+			'catalog_categories' => $saved['catalog_categories'],
+			'saved_at'           => time(),
 		);
+
+		if ( array_key_exists( 'import_quantity', $raw ) ) {
+			$source['import_quantity'] = ! empty( $raw['import_quantity'] );
+		} elseif ( ! $added ) {
+			$kept = Sources::get( $supplier['id'] );
+
+			if ( is_array( $kept ) && array_key_exists( 'import_quantity', $kept ) ) {
+				$source['import_quantity'] = (bool) $kept['import_quantity'];
+			}
+		}
+
+		Sources::save( $supplier['id'], $source );
 
 		$repriced = Margins::save( $supplier['id'], is_array( $raw['margins'] ?? null ) ? $raw['margins'] : array() );
 

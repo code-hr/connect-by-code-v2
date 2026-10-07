@@ -19,21 +19,21 @@ class Sources {
 	/**
 	 * Without the suppliers being removed.
 	 *
-	 * @return array<string, array{label: string, logo: string, connection: string, products: int, categories: int, catalog_categories: int, saved_at: int}>
+	 * @return array<string, array{label: string, logo: string, connection: string, products: int, categories: int, catalog_categories: int, saved_at: int, import_quantity?: bool}>
 	 */
 	public static function all(): array {
 		return array_filter( self::stored(), static fn ( array $source ): bool => empty( $source['removing'] ) );
 	}
 
 	/**
-	 * @return array{label: string, logo: string, connection: string, products: int, categories: int, catalog_categories: int, saved_at: int}|null
+	 * @return array{label: string, logo: string, connection: string, products: int, categories: int, catalog_categories: int, saved_at: int, import_quantity?: bool}|null
 	 */
 	public static function get( string $supplier ): ?array {
 		return self::all()[ $supplier ] ?? null;
 	}
 
 	/**
-	 * @param array{label: string, logo: string, connection: string, products: int, categories: int, catalog_categories: int, saved_at: int} $source
+	 * @param array{label: string, logo: string, connection: string, products: int, categories: int, catalog_categories: int, saved_at: int, import_quantity?: bool} $source
 	 */
 	public static function save( string $supplier, array $source ): void {
 		$all              = self::stored();

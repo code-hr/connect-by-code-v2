@@ -47,6 +47,7 @@ class Settings {
 		'create_new'     => true,
 		'product_status' => 'publish',
 		'skip_no_stock'     => true,
+		'stock_mode'        => 'status',
 		'import_on_request' => false,
 		'on_request_status' => 'instock',
 		'skip_no_image'     => true,
@@ -101,7 +102,7 @@ class Settings {
 	}
 
 	/**
-	 * @return array{role: string, create_new: bool, product_status: string, skip_no_stock: bool, import_on_request: bool, on_request_status: string, skip_no_image: bool, out_of_stock: string, missing: string, excluded: string, paused: string, margin: float, min_profit: float, vat: float, rounding: string, ean_rule: string, prior: string, catalog_every: int, offers_every: int, notify: bool, notify_email: string, erase: bool}
+	 * @return array{role: string, create_new: bool, product_status: string, skip_no_stock: bool, stock_mode: string, import_on_request: bool, on_request_status: string, skip_no_image: bool, out_of_stock: string, missing: string, excluded: string, paused: string, margin: float, min_profit: float, vat: float, rounding: string, ean_rule: string, prior: string, catalog_every: int, offers_every: int, notify: bool, notify_email: string, erase: bool}
 	 */
 	public static function get(): array {
 		if ( null === self::$cache ) {
@@ -167,6 +168,18 @@ class Settings {
 		return array(
 			'publish' => __( 'Objavljeno', 'connect-by-code' ),
 			'draft'   => __( 'Skica', 'connect-by-code' ),
+		);
+	}
+
+	/**
+	 * How Woo receives stock: status only, or quantity when the supplier sends pieces.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function stock_modes(): array {
+		return array(
+			'status'   => __( 'Samo status', 'connect-by-code' ),
+			'quantity' => __( 'Količinu zalihe', 'connect-by-code' ),
 		);
 	}
 
@@ -310,6 +323,7 @@ class Settings {
 
 		$out['role']           = self::pick( $raw['role'] ?? null, array_keys( self::roles() ), $out['role'] );
 		$out['product_status']     = self::pick( $raw['product_status'] ?? null, array_keys( self::statuses() ), $out['product_status'] );
+		$out['stock_mode']         = self::pick( $raw['stock_mode'] ?? null, array_keys( self::stock_modes() ), $out['stock_mode'] );
 		$out['on_request_status']  = self::pick( $raw['on_request_status'] ?? null, array_keys( self::on_request_statuses() ), $out['on_request_status'] );
 		$out['out_of_stock']   = self::pick( $raw['out_of_stock'] ?? null, array_keys( self::hide_actions() ), $out['out_of_stock'] );
 		$out['missing']        = self::pick( $raw['missing'] ?? null, array_keys( self::hide_actions() ), $out['missing'] );

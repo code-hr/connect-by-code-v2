@@ -23,6 +23,7 @@ use ConnectByCode\Pricing\Margins;
 use ConnectByCode\Settings\Settings;
 use ConnectByCode\Suppliers\Catalog;
 use ConnectByCode\Suppliers\Slots;
+use ConnectByCode\Suppliers\Sources;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -1230,7 +1231,7 @@ class Product_Writer {
 			return;
 		}
 
-		if ( is_numeric( $stock['quantity'] ?? null ) ) {
+		if ( $this->wants_quantity() && is_numeric( $stock['quantity'] ?? null ) ) {
 			$product->set_manage_stock( true );
 			$product->set_stock_quantity( max( 0, (int) $stock['quantity'] ) );
 			return;
@@ -1238,6 +1239,19 @@ class Product_Writer {
 
 		$product->set_manage_stock( false );
 		$product->set_stock_status( empty( $stock['in_stock'] ) ? 'outofstock' : 'instock' );
+	}
+
+	/**
+	 * Per-supplier checkbox wins when it has been saved; otherwise the shop-wide stock_mode.
+	 */
+	private function wants_quantity(): bool {
+		$source = Sources::get( $this->supplier );
+
+		if ( is_array( $source ) && array_key_exists( 'import_quantity', $source ) ) {
+			return (bool) $source['import_quantity'];
+		}
+
+		return 'quantity' === ( $this->settings['stock_mode'] ?? 'status' );
 	}
 
 	/**

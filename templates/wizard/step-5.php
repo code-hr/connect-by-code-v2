@@ -12,6 +12,8 @@
  */
 
 defined( 'ABSPATH' ) || exit;
+
+$cbc_help = static fn ( string $text ): string => '<button type="button" class="help dashicons dashicons-editor-help" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
 ?>
 <div class="cdc-wizard-panel step-fields<?php echo 'fields' === $cbc_supplier_tab ? ' is-active' : ''; ?>" data-step="5" data-tab="fields">
     <div class="cdc-wizard-main">
@@ -34,6 +36,17 @@ defined( 'ABSPATH' ) || exit;
                         <h2>Polja proizvoda</h2>
                         <p>Za svako polje dobavljača odaberi WooCommerce polje koje puni. SKU, naziv i cijena uvijek se preuzimaju.</p>
                     </div>
+                </div>
+
+                <div class="cdc-fields-quantity" id="cbc-import-quantity" hidden>
+                    <span class="cdc-wizard-card__body-item-label">
+                        <?php echo esc_html__( 'Uvozi zalihe', 'connect-by-code' ); ?>
+                        <?php echo $cbc_help( __( 'Dobavljač šalje broj komada. Uključeno: Woo prati količinu, mimo pravila u Postavkama.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
+                    </span>
+                    <label class="cdc-toggle">
+                        <input type="checkbox" id="cbc-import-quantity-toggle">
+                        <span></span>
+                    </label>
                 </div>
 
                 <div class="cdc-table has-foot">
