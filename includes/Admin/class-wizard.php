@@ -7,6 +7,7 @@
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Import;
 use ConnectByCode\License\License;
 use ConnectByCode\Logs\Log;
@@ -267,10 +268,15 @@ class Wizard {
 
 		$margins = Margins::get( $supplier['id'] );
 
+		if ( isset( $catalog['settings'] ) && is_array( $catalog['settings'] ) ) {
+			$catalog['settings']['woo'] = ( $catalog['settings']['woo'] ?? array() ) + Categories::remembered( $supplier['id'] );
+		}
+
 		wp_send_json_success(
 			$catalog + array(
-				'margins'  => $margins,
-				'articles' => License::allows_article_margin() ? Articles::find( $supplier['id'], array_map( 'strval', array_keys( $margins['articles'] ) ) ) : array(),
+				'margins'       => $margins,
+				'articles'      => License::allows_article_margin() ? Articles::find( $supplier['id'], array_map( 'strval', array_keys( $margins['articles'] ) ) ) : array(),
+				'wooCategories' => self::woo_categories(),
 			)
 		);
 	}

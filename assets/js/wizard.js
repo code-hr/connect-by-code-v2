@@ -964,6 +964,10 @@
 	function applyCatalog( data ) {
 		const saved = data.settings || null;
 
+		if ( data.wooCategories ) {
+			replaceWooCategories( data.wooCategories );
+		}
+
 		buildTree( data.categories || [] );
 
 		catalog.selected  = new Set( saved ? saved.categories.filter( function ( id ) {
@@ -1578,15 +1582,121 @@
 	// Step 3: one WooCommerce category menu, moved into the row that opens it
 	// ---------------------------------------------------------------------------
 
+	function replaceWooCategories( rows ) {
+		wooCategories.splice( 0, wooCategories.length );
+
+		Object.keys( wooNames ).forEach( function ( id ) {
+			delete wooNames[ id ];
+		} );
+
+		rows.forEach( function ( row ) {
+			wooCategories.push( row );
+			wooNames[ row[ 0 ] ] = row[ 2 ];
+		} );
+
+		wooMenu = null;
+	}
+
+	function wooOptionChildren( parentId ) {
+		return Array.prototype.slice.call( wooMenu.querySelectorAll( '.cdc-dropdown__option[data-parent="' + parentId + '"]' ) );
+	}
+
+	function setWooBranch( option, open ) {
+		const toggle = option.querySelector( 'button.cdc-tree-toggle' );
+		const id     = option.dataset.value;
+
+		if ( ! toggle || ! id ) {
+			return;
+		}
+
+		toggle.setAttribute( 'aria-expanded', open ? 'true' : 'false' );
+		toggle.setAttribute( 'aria-label', open ? texts.close : texts.open );
+
+		wooOptionChildren( id ).forEach( function ( child ) {
+			child.hidden = ! open;
+
+			if ( ! open && child.classList.contains( 'is-tree-branch' ) ) {
+				setWooBranch( child, false );
+			}
+		} );
+	}
+
+	function collapseWooTree() {
+		if ( ! wooMenu ) {
+			return;
+		}
+
+		wooMenu.querySelectorAll( '.cdc-dropdown__option[data-depth]' ).forEach( function ( option ) {
+			option.hidden = parseInt( option.dataset.depth, 10 ) > 0;
+
+			if ( option.classList.contains( 'is-tree-branch' ) ) {
+				const toggle = option.querySelector( 'button.cdc-tree-toggle' );
+
+				if ( toggle ) {
+					toggle.setAttribute( 'aria-expanded', 'false' );
+					toggle.setAttribute( 'aria-label', texts.open );
+				}
+			}
+		} );
+	}
+
+	function expandWooPath( value ) {
+		const selected = wooMenu.querySelector( '.cdc-dropdown__option[data-value="' + value + '"]' );
+
+		if ( ! selected ) {
+			return;
+		}
+
+		const path = [];
+		let parent = selected.dataset.parent;
+
+		while ( parent ) {
+			const option = wooMenu.querySelector( '.cdc-dropdown__option[data-value="' + parent + '"]' );
+
+			if ( ! option ) {
+				break;
+			}
+
+			path.unshift( option );
+			parent = option.dataset.parent;
+		}
+
+		path.forEach( function ( option ) {
+			setWooBranch( option, true );
+		} );
+	}
+
+	function placeWooMenu() {
+		if ( wooNode && window.cbcDropdown ) {
+			window.cbcDropdown.place( wooNode.picker );
+		}
+	}
+
 	function buildWooMenu() {
-		const menu = document.createElement( 'ul' );
-		let html   = '<li class="cdc-dropdown__option is-parent" role="option" data-value="0" title="' + esc( texts.autoHint ) + '">' + esc( texts.auto ) + '</li>';
+		const menu  = document.createElement( 'ul' );
+		const stack = [];
+		let html    = '<li class="cdc-dropdown__option is-parent" role="option" data-value="0" title="' + esc( texts.autoHint ) + '">' + esc( texts.auto ) + '</li>';
 
-		wooCategories.forEach( function ( row ) {
-			const depth = row[ 1 ];
+		wooCategories.forEach( function ( row, i ) {
+			const id       = row[ 0 ];
+			const depth    = row[ 1 ];
+			const next     = wooCategories[ i + 1 ];
+			const branch   = ! ! ( next && next[ 1 ] > depth );
+			const kind     = branch ? 'is-tree-branch' : 'is-tree-leaf';
 
-			html += '<li class="cdc-dropdown__option' + ( depth > 0 ? ' is-child' : '' ) + '" role="option" data-value="' + row[ 0 ] + '"' +
-				( depth > 1 ? ' style="padding-left: ' + ( 8 + depth * 12 ) + 'px"' : '' ) + '>' + esc( row[ 2 ] ) + '</li>';
+			while ( stack.length > depth ) {
+				stack.pop();
+			}
+
+			const parent = depth > 0 && stack.length ? stack[ stack.length - 1 ] : '';
+
+			stack[ depth ] = id;
+
+			html += '<li class="cdc-dropdown__option ' + kind + ( depth > 0 ? ' is-child' : '' ) + '" role="option" data-value="' + id + '" data-depth="' + depth + '"' +
+				( parent ? ' data-parent="' + parent + '"' : '' ) +
+				' style="--cdc-depth: ' + depth + '"' + ( depth > 0 ? ' hidden' : '' ) + '>' +
+				treeToggle( branch, false, [ texts.open, texts.close ] ) +
+				'<span class="cdc-dropdown__option-label">' + esc( row[ 2 ] ) + '</span></li>';
 		} );
 
 		menu.className = 'cdc-dropdown__menu';
@@ -1594,6 +1704,7 @@
 		menu.innerHTML = html;
 
 		menu.addEventListener( 'click', function ( e ) {
+			const toggle = e.target.closest( 'button.cdc-tree-toggle' );
 			const option = e.target.closest( '.cdc-dropdown__option' );
 
 			if ( ! option || ! wooNode ) {
@@ -1602,6 +1713,12 @@
 
 			e.preventDefault();
 			e.stopPropagation();
+
+			if ( toggle && ! toggle.classList.contains( 'is-leaf' ) ) {
+				setWooBranch( option, toggle.getAttribute( 'aria-expanded' ) !== 'true' );
+				placeWooMenu();
+				return;
+			}
 
 			const node  = wooNode;
 			const value = parseInt( option.dataset.value, 10 ) || 0;
@@ -1631,6 +1748,7 @@
 		const value = String( catalog.woo[ node.id ] || 0 );
 
 		wooMenu = wooMenu || buildWooMenu();
+		collapseWooTree();
 		wooMenu.querySelectorAll( '.cdc-dropdown__option' ).forEach( function ( option ) {
 			const on = option.dataset.value === value;
 
@@ -1638,13 +1756,21 @@
 			option.setAttribute( 'aria-selected', on ? 'true' : 'false' );
 		} );
 
+		if ( '0' !== value ) {
+			expandWooPath( value );
+		}
+
 		node.picker.appendChild( wooMenu );
 		node.picker.classList.add( 'is-open' );
 		node.trigger.setAttribute( 'aria-expanded', 'true' );
 		wooNode = node;
 
-		if ( window.cbcDropdown ) {
-			window.cbcDropdown.place( node.picker );
+		placeWooMenu();
+
+		const selected = wooMenu.querySelector( '.cdc-dropdown__option.is-selected' );
+
+		if ( selected ) {
+			selected.scrollIntoView( { block: 'nearest' } );
 		}
 	}
 

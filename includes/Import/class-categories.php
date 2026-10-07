@@ -37,6 +37,24 @@ class Categories {
 	}
 
 	/**
+	 * Categories created or reused for this supplier during import, when they still exist in WooCommerce.
+	 *
+	 * @return array<string, int> Supplier category id => term id.
+	 */
+	public static function remembered( string $supplier ): array {
+		$self = new self( $supplier );
+		$out  = array();
+
+		foreach ( $self->known as $id => $term ) {
+			if ( $term > 0 && $self->exists( $term ) ) {
+				$out[ $id ] = $term;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
 	 * The deepest category the path reaches; 0 when not even the root works out.
 	 *
 	 * @param array<mixed> $path [[supplier id, name, mapped term id], ...] from the root.

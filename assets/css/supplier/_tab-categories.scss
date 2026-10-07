@@ -269,28 +269,95 @@
     .cdc-dropdown__menu {
       max-height: 400px;
       overflow-y: auto;
-    }
 
-    .cdc-dropdown__option {
-      font-weight: 600;
+      .cdc-dropdown__option {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding-left: calc(12px + var(--cdc-depth, 0) * 16px);
+        font-weight: 600;
 
-      &.is-child {
-        font-weight: 300;
-        padding-left: 20px;
+        &[hidden] {
+          display: none !important;
+        }
+
+        &.is-child {
+          font-weight: 300;
+          padding-left: calc(12px + var(--cdc-depth, 0) * 16px);
+        }
+
+        &.is-parent {
+          background: #f6f7f7;
+
+          &:hover {
+            background: #fff5f3;
+            color: #f84525;
+          }
+
+          &.is-selected {
+            background: #f84525;
+            color: #fff;
+          }
+        }
+
+        &.is-tree-branch .cdc-dropdown__option-label {
+          font-weight: 600;
+        }
       }
 
-      &.is-parent {
-        background: #f6f7f7;
+      .cdc-tree-toggle {
+        appearance: none;
+        -webkit-appearance: none;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        line-height: 1;
+        box-shadow: none;
 
-        &:hover {
-          background: #fff5f3;
-          color: #f84525;
+        svg {
+          width: 14px;
+          height: 14px;
+          display: block;
+          transform: rotate(-90deg);
+          transition: transform 0.15s ease;
         }
 
-        &.is-selected {
-          background: #f84525;
-          color: #fff;
+        &[aria-expanded="true"] svg {
+          transform: rotate(0deg);
         }
+
+        &.is-leaf {
+          pointer-events: none;
+          cursor: default;
+        }
+
+        &:hover:not(.is-leaf) {
+          background: #f0f0f1;
+        }
+
+        &:focus-visible:not(.is-leaf) {
+          outline: 2px solid #f84525;
+          outline-offset: 1px;
+        }
+      }
+
+      .cdc-dropdown__option.is-selected .cdc-tree-toggle:hover:not(.is-leaf) {
+        background: rgba(255, 255, 255, 0.2);
+      }
+
+      .cdc-dropdown__option-label {
+        min-width: 0;
       }
     }
   }
