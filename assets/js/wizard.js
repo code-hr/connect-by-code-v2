@@ -733,10 +733,7 @@
 	const wooCategories = settings.wooCategories || [];
 	const wooTargets    = settings.wooTargets || [];
 	const wooNames      = Object.create( null );
-
-	wooCategories.forEach( function ( row ) {
-		wooNames[ row[ 0 ] ] = row[ 2 ];
-	} );
+	const wooByName     = Object.create( null );
 
 	const catalog = {
 		supplier: '',
@@ -801,6 +798,86 @@
 	function normalize( text ) {
 		return String( text ).toLowerCase().normalize( 'NFD' ).replace( /[\u0300-\u036f]/g, '' ).replace( /đ/g, 'd' );
 	}
+
+	function indexWooCategories() {
+		Object.keys( wooNames ).forEach( function ( id ) {
+			delete wooNames[ id ];
+		} );
+		Object.keys( wooByName ).forEach( function ( key ) {
+			delete wooByName[ key ];
+		} );
+
+		const stack = [];
+
+		wooCategories.forEach( function ( row ) {
+			const id    = row[ 0 ];
+			const depth = row[ 1 ];
+			const name  = row[ 2 ];
+
+			while ( stack.length > depth ) {
+				stack.pop();
+			}
+
+			const parentId = depth > 0 && stack.length ? Number( stack[ stack.length - 1 ] ) : 0;
+			const key      = normalize( name );
+
+			stack[ depth ] = id;
+			wooNames[ id ] = name;
+
+			if ( ! wooByName[ key ] ) {
+				wooByName[ key ] = [];
+			}
+
+			wooByName[ key ].push( {
+				id: Number( id ),
+				parentId: parentId,
+				depth: depth,
+			} );
+		} );
+	}
+
+	function wooMatch( node ) {
+		const hits = wooByName[ normalize( node.name ) ] || [];
+
+		if ( ! hits.length ) {
+			return 0;
+		}
+
+		if ( 1 === hits.length ) {
+			return hits[ 0 ].id;
+		}
+
+		const parentName = node.parent ? normalize( node.parent.name ) : '';
+		let i;
+
+		for ( i = 0; i < hits.length; i++ ) {
+			const parentWoo = hits[ i ].parentId ? normalize( wooNames[ hits[ i ].parentId ] || '' ) : '';
+
+			if ( parentName && parentWoo === parentName ) {
+				return hits[ i ].id;
+			}
+
+			if ( ! parentName && 0 === hits[ i ].depth ) {
+				return hits[ i ].id;
+			}
+		}
+
+		return hits[ 0 ].id;
+	}
+
+	function assignWooMatch( node ) {
+		if ( catalog.woo[ node.id ] ) {
+			return;
+		}
+
+		const match = wooMatch( node );
+
+		if ( match ) {
+			catalog.woo[ node.id ] = match;
+		}
+	}
+
+	indexWooCategories();
 
 	function emptyRow( cols, text ) {
 		return '<tr class="cdc-categories__empty-row"><td colspan="' + cols + '">' + esc( text ) + '</td></tr>';
@@ -986,6 +1063,14 @@
 				}
 			} );
 		}
+
+		catalog.selected.forEach( function ( id ) {
+			const node = catalog.nodes.get( id );
+
+			if ( node ) {
+				assignWooMatch( node );
+			}
+		} );
 
 		applyFieldTargets( saved ? saved.fields : null );
 		applyMargins( data.margins || {} );
@@ -1405,6 +1490,7 @@
 
 			if ( on ) {
 				catalog.selected.add( at.id );
+				assignWooMatch( at );
 			} else {
 				catalog.selected.delete( at.id );
 			}
@@ -1585,15 +1671,11 @@
 	function replaceWooCategories( rows ) {
 		wooCategories.splice( 0, wooCategories.length );
 
-		Object.keys( wooNames ).forEach( function ( id ) {
-			delete wooNames[ id ];
-		} );
-
 		rows.forEach( function ( row ) {
 			wooCategories.push( row );
-			wooNames[ row[ 0 ] ] = row[ 2 ];
 		} );
 
+		indexWooCategories();
 		wooMenu = null;
 	}
 
@@ -1740,6 +1822,7 @@
 		const again = wooNode === node;
 
 		closeWooMenu();
+		closeFieldMenus();
 
 		if ( again ) {
 			return;
@@ -1749,6 +1832,13 @@
 
 		wooMenu = wooMenu || buildWooMenu();
 		collapseWooTree();
+
+		const auto = wooMenu.querySelector( '.cdc-dropdown__option[data-value="0"]' );
+
+		if ( auto ) {
+			auto.hidden = !! wooMatch( node );
+		}
+
 		wooMenu.querySelectorAll( '.cdc-dropdown__option' ).forEach( function ( option ) {
 			const on = option.dataset.value === value;
 
@@ -1809,15 +1899,26 @@
 		if ( wooNode && ! e.target.closest( '[data-woo-picker]' ) ) {
 			closeWooMenu();
 		}
+
+		if ( ! e.target.closest( '[data-field-picker]' ) ) {
+			closeFieldMenus();
+		}
 	} );
 
 	document.addEventListener( 'keydown', function ( e ) {
-		if ( 'Escape' === e.key && wooNode ) {
+		if ( 'Escape' !== e.key ) {
+			return;
+		}
+
+		if ( wooNode ) {
 			const trigger = wooNode.trigger;
 
 			closeWooMenu();
 			trigger.focus();
+			return;
 		}
+
+		closeFieldMenus();
 	} );
 
 	// Only chosen branches keep their WooCommerce category.
@@ -2495,7 +2596,23 @@
 		} );
 	}
 
-	function targetOptions( key ) {
+	function targetLabel( value ) {
+		if ( ! value ) {
+			return texts.skip;
+		}
+
+		let i;
+
+		for ( i = 0; i < wooTargets.length; i++ ) {
+			if ( wooTargets[ i ][ 0 ] === value ) {
+				return wooTargets[ i ][ 1 ];
+			}
+		}
+
+		return value;
+	}
+
+	function fieldMenuHtml( key ) {
 		const chosen = catalog.targets[ key ] || '';
 		const held   = Object.create( null );
 
@@ -2506,7 +2623,10 @@
 		} );
 
 		function option( target ) {
-			return '<option value="' + esc( target[ 0 ] ) + '"' + ( target[ 0 ] === chosen ? ' selected' : '' ) + ( held[ target[ 0 ] ] ? ' disabled' : '' ) + '>' + esc( target[ 1 ] ) + '</option>';
+			const taken = !! held[ target[ 0 ] ];
+			const on    = target[ 0 ] === chosen;
+
+			return '<li class="cdc-dropdown__option' + ( on ? ' is-selected' : '' ) + ( taken ? ' is-taken' : '' ) + '" role="option" data-value="' + esc( target[ 0 ] ) + '" aria-selected="' + ( on ? 'true' : 'false' ) + '">' + esc( target[ 1 ] ) + '</li>';
 		}
 
 		const product   = wooTargets.filter( function ( target ) {
@@ -2516,12 +2636,86 @@
 			return 'attribute' === target[ 2 ];
 		} );
 
-		return '<option value=""' + ( chosen ? '' : ' selected' ) + '>' + esc( texts.skip ) + '</option>' +
-			'<optgroup label="' + esc( texts.productFields ) + '">' + product.map( option ).join( '' ) + '</optgroup>' +
-			( attribute.length ? '<optgroup label="' + esc( texts.attributes ) + '">' + attribute.map( option ).join( '' ) + '</optgroup>' : '' );
+		let html = '<li class="cdc-dropdown__option' + ( chosen ? '' : ' is-selected' ) + '" role="option" data-value="" aria-selected="' + ( chosen ? 'false' : 'true' ) + '">' + esc( texts.skip ) + '</li>';
+
+		html += '<li class="cdc-dropdown__option is-header" role="presentation">' + esc( texts.productFields ) + '</li>';
+		html += product.map( option ).join( '' );
+
+		if ( attribute.length ) {
+			html += '<li class="cdc-dropdown__option is-header" role="presentation">' + esc( texts.attributes ) + '</li>';
+			html += attribute.map( option ).join( '' );
+		}
+
+		return html;
+	}
+
+	function closeFieldMenus() {
+		if ( ! fieldRows ) {
+			return;
+		}
+
+		fieldRows.querySelectorAll( '[data-field-picker].is-open' ).forEach( function ( dropdown ) {
+			if ( window.cbcDropdown ) {
+				window.cbcDropdown.close( dropdown );
+			} else {
+				dropdown.classList.remove( 'is-open' );
+				const trigger = dropdown.querySelector( '.cdc-dropdown__trigger' );
+
+				if ( trigger ) {
+					trigger.setAttribute( 'aria-expanded', 'false' );
+				}
+			}
+		} );
+	}
+
+	function syncFieldTrigger( row, value ) {
+		const dropdown = row.querySelector( '[data-field-picker]' );
+		const trigger  = dropdown && dropdown.querySelector( '.cdc-dropdown__trigger' );
+		const text     = dropdown && dropdown.querySelector( '.cdc-dropdown__trigger-text' );
+
+		if ( ! dropdown || ! trigger || ! text ) {
+			return;
+		}
+
+		text.textContent = targetLabel( value );
+		trigger.classList.toggle( 'is-empty', ! value );
+		dropdown.querySelectorAll( '.cdc-dropdown__option[data-value]' ).forEach( function ( option ) {
+			const on = ( option.dataset.value || '' ) === value;
+
+			option.classList.toggle( 'is-selected', on );
+			option.setAttribute( 'aria-selected', on ? 'true' : 'false' );
+		} );
+	}
+
+	function setFieldTarget( key, target ) {
+		if ( target ) {
+			Object.keys( catalog.targets ).forEach( function ( other ) {
+				if ( other !== key && catalog.targets[ other ] === target && ! catalog.locked.has( other ) ) {
+					catalog.targets[ other ] = '';
+
+					const otherRow = fieldRows.querySelector( 'tr[data-field-key="' + other + '"]' );
+
+					if ( otherRow ) {
+						syncFieldTrigger( otherRow, '' );
+					}
+				}
+			} );
+		}
+
+		catalog.targets[ key ] = target;
+
+		const row = fieldRows.querySelector( 'tr[data-field-key="' + key + '"]' );
+
+		if ( row ) {
+			syncFieldTrigger( row, target );
+		}
+
+		updateFieldCount();
 	}
 
 	function renderFields() {
+		closeFieldMenus();
+
 		if ( ! catalog.fields.length ) {
 			fieldRows.innerHTML = emptyRow( 3, '' );
 			updateFieldCount();
@@ -2530,14 +2724,17 @@
 
 		fieldRows.innerHTML = catalog.fields.map( function ( field ) {
 			const locked = catalog.locked.has( field.key );
+			const chosen = catalog.targets[ field.key ] || '';
 
 			return '<tr data-field-key="' + esc( field.key ) + '"' + ( locked ? ' class="is-locked"' : '' ) + '>' +
 				'<td class="cdc-field-table__source"><span class="cdc-field-table__source-name">' + esc( field.label ) +
 					( locked ? '<span class="dashicons dashicons-lock" aria-hidden="true"></span>' : '' ) + '</span>' +
 					'<span class="cdc-field-table__source-path">' + esc( field.key ) + '</span></td>' +
 				'<td class="cdc-field-table__values"><span class="cdc-field-table__sample" title="' + esc( field.sample ) + '">' + esc( field.sample || '—' ) + '</span></td>' +
-				'<td class="cdc-field-table__woo"><select class="cdc-form-select" data-field-target aria-label="' + esc( field.label ) + '"' + ( locked ? ' disabled' : '' ) + '>' +
-					targetOptions( field.key ) + '</select></td>' +
+				'<td class="cdc-field-table__woo"><div class="cdc-dropdown' + ( locked ? ' is-disabled' : '' ) + '" data-field-picker>' +
+					'<button type="button" class="cdc-dropdown__trigger' + ( chosen ? '' : ' is-empty' ) + '" aria-haspopup="listbox" aria-expanded="false" aria-label="' + esc( field.label ) + '"' + ( locked ? ' disabled' : '' ) + '>' +
+					'<span class="cdc-dropdown__trigger-text">' + esc( targetLabel( chosen ) ) + '</span>' + CHEVRON + '</button>' +
+					'<ul class="cdc-dropdown__menu" role="listbox">' + fieldMenuHtml( field.key ) + '</ul></div></td>' +
 			'</tr>';
 		} ).join( '' );
 
@@ -2554,31 +2751,50 @@
 	}
 
 	// One WooCommerce field takes one supplier field; picking it again moves it here.
-	fieldRows.addEventListener( 'change', function ( e ) {
-		if ( ! e.target.matches( '[data-field-target]' ) ) {
+	fieldRows.addEventListener( 'click', function ( e ) {
+		const trigger  = e.target.closest( '.cdc-dropdown__trigger' );
+		const option   = e.target.closest( '.cdc-dropdown__option' );
+		const dropdown = e.target.closest( '[data-field-picker]' );
+
+		if ( trigger && dropdown ) {
+			e.preventDefault();
+			e.stopPropagation();
+
+			if ( dropdown.classList.contains( 'is-disabled' ) ) {
+				return;
+			}
+
+			const wasOpen = dropdown.classList.contains( 'is-open' );
+
+			closeFieldMenus();
+			closeWooMenu();
+
+			if ( ! wasOpen ) {
+				dropdown.classList.add( 'is-open' );
+				trigger.setAttribute( 'aria-expanded', 'true' );
+
+				if ( window.cbcDropdown ) {
+					window.cbcDropdown.place( dropdown );
+				}
+			}
+
 			return;
 		}
 
-		const row    = e.target.closest( 'tr[data-field-key]' );
-		const key    = row.dataset.fieldKey;
-		const target = e.target.value;
-
-		if ( target ) {
-			Object.keys( catalog.targets ).forEach( function ( other ) {
-				if ( other !== key && catalog.targets[ other ] === target && ! catalog.locked.has( other ) ) {
-					const select = fieldRows.querySelector( 'tr[data-field-key="' + other + '"] [data-field-target]' );
-
-					catalog.targets[ other ] = '';
-
-					if ( select ) {
-						select.value = '';
-					}
-				}
-			} );
+		if ( ! option || ! dropdown || option.classList.contains( 'is-header' ) || option.classList.contains( 'is-taken' ) ) {
+			return;
 		}
 
-		catalog.targets[ key ] = target;
-		updateFieldCount();
+		e.preventDefault();
+		e.stopPropagation();
+
+		const row = option.closest( 'tr[data-field-key]' );
+
+		if ( row ) {
+			setFieldTarget( row.dataset.fieldKey, option.dataset.value || '' );
+		}
+
+		closeFieldMenus();
 	} );
 
 	// ---------------------------------------------------------------------------

@@ -155,6 +155,18 @@
       }
     }
 
+    &.is-taken {
+      color: #a7aaad;
+      cursor: default;
+      pointer-events: none;
+
+      &:hover,
+      &:focus {
+        background: transparent;
+        color: #a7aaad;
+      }
+    }
+
     &.is-child {
       font-weight: 300;
       padding-left: 20px;

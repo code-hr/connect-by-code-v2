@@ -3377,6 +3377,15 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   background: #f6f7f7;
   color: #646970;
 }
+.cdc-dropdown__option.is-taken {
+  color: #a7aaad;
+  cursor: default;
+  pointer-events: none;
+}
+.cdc-dropdown__option.is-taken:hover, .cdc-dropdown__option.is-taken:focus {
+  background: transparent;
+  color: #a7aaad;
+}
 .cdc-dropdown__option.is-child {
   font-weight: 300;
   padding-left: 20px;
