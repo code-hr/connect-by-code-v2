@@ -104,6 +104,8 @@ class Wizard {
 				'fromSettings'   => __( 'Postavke', 'connect-by-code' ),
 				/* translators: %s: number of products */
 				'saved'          => __( 'Promjene su spremljene i uvoz je pokrenut. Artikala u odabiru: %s.', 'connect-by-code' ),
+				/* translators: %s: number of products */
+				'savedSettings'  => __( 'Promjene su spremljene. Artikala u odabiru: %s.', 'connect-by-code' ),
 				'notLoaded'      => __( 'Katalog dobavljača se još učitava. Spremi kad se pojave kategorije.', 'connect-by-code' ),
 				'noArticles'     => __( 'Pretraži šifru ili naziv artikla i dodaj mu vlastitu maržu.', 'connect-by-code' ),
 				'noHits'         => __( 'Nijedan artikl ovog dobavljača u trgovini ne odgovara pretrazi.', 'connect-by-code' ),
@@ -419,25 +421,38 @@ class Wizard {
 
 		$skip = isset( $_POST['skip_import'] ) && '1' === (string) wp_unslash( $_POST['skip_import'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
 
-		Log::add(
-			$added ? 'supplier.added' : 'supplier.saved',
-			$supplier['id'],
-			sprintf(
-				/* translators: 1: chosen categories, 2: products in them */
-				$skip
-					? __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz čeka raspored.', 'connect-by-code' )
-					: __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz je pokrenut.', 'connect-by-code' ),
-				number_format_i18n( (int) $saved['categories'] ),
-				number_format_i18n( (int) $saved['products'] )
-			)
-		);
+		if ( $added ) {
+			Log::add(
+				'supplier.added',
+				$supplier['id'],
+				sprintf(
+					/* translators: 1: chosen categories, 2: products in them */
+					$skip
+						? __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz čeka raspored.', 'connect-by-code' )
+						: __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz je pokrenut.', 'connect-by-code' ),
+					number_format_i18n( (int) $saved['categories'] ),
+					number_format_i18n( (int) $saved['products'] )
+				)
+			);
 
-		if ( $skip ) {
-			$rhythm = Settings::get();
+			if ( $skip ) {
+				$rhythm = Settings::get();
 
-			Import::wait( $supplier['id'], time() + min( (int) $rhythm['offers_every'], (int) $rhythm['catalog_every'] ) );
+				Import::wait( $supplier['id'], time() + min( (int) $rhythm['offers_every'], (int) $rhythm['catalog_every'] ) );
+			} else {
+				Import::start( $supplier['id'] );
+			}
 		} else {
-			Import::start( $supplier['id'] );
+			Log::add(
+				'supplier.saved',
+				$supplier['id'],
+				sprintf(
+					/* translators: 1: chosen categories, 2: products in them */
+					__( 'Kategorija u odabiru: %1$s, artikala: %2$s.', 'connect-by-code' ),
+					number_format_i18n( (int) $saved['categories'] ),
+					number_format_i18n( (int) $saved['products'] )
+				)
+			);
 		}
 
 		if ( $repriced ) {

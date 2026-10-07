@@ -245,7 +245,6 @@
 			} );
 	} );
 
-	// Saving a supplier's tab starts an import without these buttons.
 	document.addEventListener( 'cbc:import', function () {
 		schedule( 0 );
 	} );

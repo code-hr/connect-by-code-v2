@@ -2922,8 +2922,7 @@
 				}
 
 				setSaving( false );
-				showNotice( saveSuccess, texts.saved.replace( '%s', count( result.data.products ) ) );
-				document.dispatchEvent( new CustomEvent( 'cbc:import' ) );
+				showNotice( saveSuccess, texts.savedSettings.replace( '%s', count( result.data.products ) ) );
 			} )
 			.catch( function () {
 				setSaving( false );

@@ -204,6 +204,22 @@ class Catalog {
 			);
 		}
 
+		foreach ( $out as $field ) {
+			if ( 'sku' === $field['key'] ) {
+				return $out;
+			}
+		}
+
+		array_unshift(
+			$out,
+			array(
+				'key'    => 'sku',
+				'label'  => 'SKU',
+				'target' => 'sku',
+				'sample' => '',
+			)
+		);
+
 		return $out;
 	}
 
