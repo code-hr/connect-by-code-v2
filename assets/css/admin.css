@@ -4850,6 +4850,14 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   gap: 8px;
   margin-left: auto;
 }
+.cdc-wizard-footer .cdc-wizard-footer__step .cdc-wizard-footer__note {
+  margin: 0;
+  max-width: 280px;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: right;
+  color: #646970;
+}
 
 .cdc-wizard__head {
   display: flex;

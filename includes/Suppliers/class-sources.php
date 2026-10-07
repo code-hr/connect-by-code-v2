@@ -7,6 +7,7 @@
 
 namespace ConnectByCode\Suppliers;
 
+use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Schema;
 
 defined( 'ABSPATH' ) || exit;
@@ -64,6 +65,7 @@ class Sources {
 		unset( $all[ $supplier ] );
 
 		update_option( self::OPTION, $all, false );
+		Import::release( $supplier );
 	}
 
 	/**

@@ -11,6 +11,8 @@
  * @var string $cbc_head_brand_alt   Alt tekst za brand logo (opcionalno)
  */
 
+use ConnectByCode\License\License;
+use ConnectByCode\Settings\Settings;
 use ConnectByCode\Suppliers\Slots;
 use ConnectByCode\Support\Links;
 
@@ -63,4 +65,16 @@ $cbc_head_brand_alt  = isset( $cbc_head_brand_alt )  ? (string) $cbc_head_brand_
         <?php endif; ?>
     </div>
 </header>
+<?php
+if ( License::has_license() && ! Settings::confirmed() ) {
+	$cbc_on_settings        = isset( $_GET['page'] ) && 'connect-by-code-settings' === sanitize_key( wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- chooses the notice link.
+	$cbc_notice_type        = 'warning';
+	$cbc_notice_message     = $cbc_on_settings
+		? __( 'Spremi ove postavke prije nego dodaš dobavljača. Od njih ovise cijene, zalihe i što se događa s proizvodima.', 'connect-by-code' )
+		: __( 'Prvo postavi generalne postavke, pa tek onda dodaj dobavljača.', 'connect-by-code' );
+	$cbc_notice_url         = $cbc_on_settings ? '' : admin_url( 'admin.php?page=connect-by-code-settings' );
+	$cbc_notice_url_label   = $cbc_on_settings ? '' : __( 'Otvori postavke', 'connect-by-code' );
+	include CBC_PATH . 'templates/partial-notice.php';
+}
+?>
 <?php include CBC_PATH . 'templates/partial-slots.php'; ?>

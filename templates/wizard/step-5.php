@@ -71,10 +71,16 @@ defined( 'ABSPATH' ) || exit;
                     <span class="dashicons dashicons-arrow-left-alt"></span>
                     Nazad
                 </button>
-                <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="save">
-                    <span class="dashicons dashicons-saved"></span>
-                    Spremi dobavljača
-                </button>
+                <div class="cdc-wizard-footer__actions">
+                    <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="save">
+                        <span class="dashicons dashicons-saved"></span>
+                        Spremi dobavljača
+                    </button>
+                    <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="save" data-skip-import="1">
+                        Spremi i preskoči uvoz
+                    </button>
+                    <p class="cdc-wizard-footer__note">Uvoz tada krene sam po rasporedu cijena i zaliha, ili ga pokreneš ručno na Sinkronizaciji.</p>
+                </div>
             </div>
         </div>
         <?php endif; ?>

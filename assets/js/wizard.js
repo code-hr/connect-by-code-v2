@@ -223,8 +223,10 @@
 			loadCatalog( catalog.redownload );
 		}
 
-		if ( e.target.closest( '[data-wizard="save"]' ) ) {
-			save();
+		const saveButton = e.target.closest( '[data-wizard="save"]' );
+
+		if ( saveButton ) {
+			save( '1' === saveButton.getAttribute( 'data-skip-import' ) );
 		}
 
 		const stepEl = e.target.closest( '.cdc-wizard-step.is-done' );
@@ -2527,7 +2529,7 @@
 		return true;
 	}
 
-	function save() {
+	function save( skip ) {
 		const body = new FormData();
 
 		hideNotice( saveError );
@@ -2539,6 +2541,10 @@
 
 		body.set( 'action', 'cbc_save_supplier' );
 		body.set( 'cbc_supplier', catalog.supplier );
+
+		if ( skip ) {
+			body.set( 'skip_import', '1' );
+		}
 		body.set( 'settings', JSON.stringify( {
 			categories: Array.from( catalog.selected ),
 			woo: wooForSelection(),

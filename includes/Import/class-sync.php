@@ -72,6 +72,20 @@ class Sync {
 				continue;
 			}
 
+			$waiting = Import::waiting_until( $supplier );
+
+			if ( $waiting > 0 && Import::since( $supplier ) < 1 ) {
+				if ( time() >= $waiting ) {
+					Import::start( $supplier );
+				}
+
+				continue;
+			}
+
+			if ( $waiting > 0 ) {
+				Import::release( $supplier );
+			}
+
 			Image_Copies::resume( $supplier );
 			Import::changes( $supplier );
 		}

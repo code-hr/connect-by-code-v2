@@ -73,6 +73,9 @@ class Import {
 	/** Option that asks for a full import of every supplier, e.g. after the table gained columns. */
 	public const RESCAN = 'cbc_rescan';
 
+	/** Supplier ids whose first import waits for the price schedule. Values are unix times. */
+	private const WAITING = 'cbc_import_waiting';
+
 	public static function boot(): void {
 		add_action( self::HOOK, array( self::class, 'run' ), 10, 2 );
 		add_action( 'action_scheduler_init', array( self::class, 'rescan' ) );
@@ -105,6 +108,8 @@ class Import {
 		if ( ! Slots::active( $supplier ) ) {
 			return;
 		}
+
+		self::release( $supplier );
 
 		if ( ! in_array( $kind, array( self::CHANGES, self::OFFERS ), true ) ) {
 			$kind = self::FULL;
@@ -209,6 +214,42 @@ class Import {
 	 */
 	public static function since( string $supplier ): int {
 		return (int) get_option( 'cbc_since_' . $supplier, 0 );
+	}
+
+	/**
+	 * The first import waits until this time. The wizard uses it when the merchant saves without importing.
+	 */
+	public static function wait( string $supplier, int $until ): void {
+		$all               = self::waiting_all();
+		$all[ $supplier ]  = max( time(), $until );
+		update_option( self::WAITING, $all, false );
+	}
+
+	/**
+	 * Unix time the held first import may start, or 0 when this supplier is not waiting.
+	 */
+	public static function waiting_until( string $supplier ): int {
+		return (int) ( self::waiting_all()[ $supplier ] ?? 0 );
+	}
+
+	public static function release( string $supplier ): void {
+		$all = self::waiting_all();
+
+		if ( ! isset( $all[ $supplier ] ) ) {
+			return;
+		}
+
+		unset( $all[ $supplier ] );
+		update_option( self::WAITING, $all, false );
+	}
+
+	/**
+	 * @return array<string, int>
+	 */
+	private static function waiting_all(): array {
+		$all = get_option( self::WAITING, array() );
+
+		return is_array( $all ) ? $all : array();
 	}
 
 	/**

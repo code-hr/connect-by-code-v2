@@ -361,17 +361,28 @@ class Wizard {
 
 		$repriced = Margins::save( $supplier['id'], is_array( $raw['margins'] ?? null ) ? $raw['margins'] : array() );
 
+		$skip = isset( $_POST['skip_import'] ) && '1' === (string) wp_unslash( $_POST['skip_import'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+
 		Log::add(
 			$added ? 'supplier.added' : 'supplier.saved',
 			$supplier['id'],
 			sprintf(
 				/* translators: 1: chosen categories, 2: products in them */
-				__( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz je pokrenut.', 'connect-by-code' ),
+				$skip
+					? __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz čeka raspored.', 'connect-by-code' )
+					: __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz je pokrenut.', 'connect-by-code' ),
 				number_format_i18n( (int) $saved['categories'] ),
 				number_format_i18n( (int) $saved['products'] )
 			)
 		);
-		Import::start( $supplier['id'] );
+
+		if ( $skip ) {
+			$rhythm = Settings::get();
+
+			Import::wait( $supplier['id'], time() + min( (int) $rhythm['offers_every'], (int) $rhythm['catalog_every'] ) );
+		} else {
+			Import::start( $supplier['id'] );
+		}
 
 		if ( $repriced ) {
 			Repricer::start();
@@ -384,6 +395,7 @@ class Wizard {
 					array(
 						'cbc_saved'    => $supplier['id'],
 						'cbc_products' => $saved['products'],
+						'cbc_held'     => $skip ? '1' : '0',
 					),
 					admin_url( 'admin.php?page=connect-by-code-suppliers' )
 				),

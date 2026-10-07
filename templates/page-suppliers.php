@@ -22,6 +22,7 @@ $cbc_rows          = Imports::rows();
 // phpcs:disable WordPress.Security.NonceVerification.Recommended -- display only, after the wizard saved.
 $cbc_saved          = isset( $_GET['cbc_saved'] ) ? sanitize_key( wp_unslash( $_GET['cbc_saved'] ) ) : '';
 $cbc_saved_products = isset( $_GET['cbc_products'] ) ? absint( $_GET['cbc_products'] ) : 0;
+$cbc_held           = isset( $_GET['cbc_held'] ) && '1' === sanitize_key( wp_unslash( $_GET['cbc_held'] ) );
 // phpcs:enable
 $cbc_saved_supplier = '' !== $cbc_saved ? Suppliers::ready( $cbc_saved ) : null;
 ?>
@@ -31,12 +32,19 @@ $cbc_saved_supplier = '' !== $cbc_saved ? Suppliers::ready( $cbc_saved ) : null;
     <?php
 	if ( null !== $cbc_saved_supplier ) {
 		$cbc_notice_type      = 'success';
-		$cbc_notice_message   = sprintf(
-			/* translators: 1: supplier name, 2: number of products */
-			__( 'Dobavljač %1$s je spremljen i uvoz je pokrenut. Artikala u odabiru: %2$s.', 'connect-by-code' ),
-			$cbc_saved_supplier['label'],
-			number_format_i18n( $cbc_saved_products )
-		);
+		$cbc_notice_message   = $cbc_held
+			? sprintf(
+				/* translators: 1: supplier name, 2: number of products */
+				__( 'Dobavljač %1$s je spremljen. Uvoz nije pokrenut i krene sam po rasporedu cijena i zaliha. Artikala u odabiru: %2$s.', 'connect-by-code' ),
+				$cbc_saved_supplier['label'],
+				number_format_i18n( $cbc_saved_products )
+			)
+			: sprintf(
+				/* translators: 1: supplier name, 2: number of products */
+				__( 'Dobavljač %1$s je spremljen i uvoz je pokrenut. Artikala u odabiru: %2$s.', 'connect-by-code' ),
+				$cbc_saved_supplier['label'],
+				number_format_i18n( $cbc_saved_products )
+			);
 		$cbc_notice_url       = Supplier_Page::url( $cbc_saved );
 		$cbc_notice_url_label = __( 'Otvori dobavljača', 'connect-by-code' );
 		include CBC_PATH . 'templates/partial-notice.php';

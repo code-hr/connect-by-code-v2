@@ -33,6 +33,9 @@ class Settings {
 
 	public const OPTION = 'cbc_settings';
 
+	/** Set once the merchant saves the settings page, so the first-run notice can leave. */
+	private const CONFIRMED = 'cbc_settings_confirmed';
+
 	private const DEFAULTS = array(
 		'role'           => 'administrator',
 		'create_new'     => true,
@@ -112,6 +115,7 @@ class Settings {
 
 		update_option( self::OPTION, $after );
 		self::$cache = $after;
+		update_option( self::CONFIRMED, 1, false );
 
 		return self::pricing_of( $before ) !== self::pricing_of( $after ) || $before['ean_rule'] !== $after['ean_rule'];
 	}
@@ -121,6 +125,13 @@ class Settings {
 	 */
 	public static function pricing(): array {
 		return self::pricing_of( self::get() );
+	}
+
+	/**
+	 * The settings page was saved at least once.
+	 */
+	public static function confirmed(): bool {
+		return '1' === (string) get_option( self::CONFIRMED, '' );
 	}
 
 	/**
