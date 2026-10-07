@@ -105,6 +105,57 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 			<input type="hidden" name="action" value="cbc_save_settings">
 			<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
 
+			<div class="cdc-stats">
+				<section class="cdc-stats__card">
+					<div class="cdc-stats__top">
+						<span class="cdc-stats__icon dashicons dashicons-products"></span>
+						<div class="cdc-stats__copy">
+							<span><?php echo esc_html__( 'Proizvodi dobavljača', 'connect-by-code' ); ?></span>
+							<strong><?php echo esc_html( $cbc_linked > 0 ? number_format_i18n( $cbc_linked ) : '—' ); ?></strong>
+						</div>
+					</div>
+					<p class="cdc-stats__foot is-muted">
+						<span class="dashicons dashicons-info"></span>
+						<span><?php echo esc_html__( 'Povezani s dobavljačima u trgovini', 'connect-by-code' ); ?></span>
+					</p>
+				</section>
+
+				<section class="cdc-stats__card">
+					<div class="cdc-stats__top">
+						<span class="cdc-stats__icon dashicons dashicons-update"></span>
+						<div class="cdc-stats__copy">
+							<span><?php echo esc_html__( 'Zadnji upis u trgovinu', 'connect-by-code' ); ?></span>
+							<strong><?php echo esc_html( Format::when( $cbc_last_update ) ); ?></strong>
+						</div>
+					</div>
+					<p class="cdc-stats__foot is-muted">
+						<span class="dashicons dashicons-info"></span>
+						<span><?php echo esc_html__( 'Novi proizvodi, cijene i zalihe', 'connect-by-code' ); ?></span>
+					</p>
+				</section>
+
+				<section class="cdc-stats__card">
+					<div class="cdc-stats__top">
+						<span class="cdc-stats__icon dashicons dashicons-admin-plugins"></span>
+						<div class="cdc-stats__copy">
+							<span><?php echo esc_html__( 'Plugin', 'connect-by-code' ); ?></span>
+							<strong><?php echo esc_html( CBC_VERSION ); ?></strong>
+						</div>
+					</div>
+					<?php if ( class_exists( 'WooCommerce' ) ) : ?>
+					<p class="cdc-stats__foot is-ok">
+						<span class="cdc-stats__mark is-ok dashicons dashicons-yes"></span>
+						<span><?php echo esc_html__( 'WooCommerce aktivan', 'connect-by-code' ); ?></span>
+					</p>
+					<?php else : ?>
+					<p class="cdc-stats__foot">
+						<span class="cdc-stats__mark is-error dashicons dashicons-warning"></span>
+						<span><?php echo esc_html__( 'WooCommerce nije aktivan', 'connect-by-code' ); ?></span>
+					</p>
+					<?php endif; ?>
+				</section>
+			</div>
+
 			<div class="cdc-plugin-settings__layout">
 				<div class="cdc-plugin-settings__split cdc-plugin-settings__split--top">
 					<div class="cdc-wizard-card">
@@ -243,56 +294,43 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 					</div>
 				</div>
 
-				<aside class="cdc-stats">
-					<section class="cdc-stats__card">
-						<div class="cdc-stats__top">
-							<span class="cdc-stats__icon dashicons dashicons-products"></span>
-							<div class="cdc-stats__copy">
-								<span><?php echo esc_html__( 'Proizvodi dobavljača', 'connect-by-code' ); ?></span>
-								<strong><?php echo esc_html( $cbc_linked > 0 ? number_format_i18n( $cbc_linked ) : '—' ); ?></strong>
-							</div>
+				<div class="cdc-wizard-card">
+					<div class="cdc-wizard-card__head">
+						<span class="dashicons dashicons-update"></span>
+						<div class="cdc-wizard-card__title">
+							<strong><?php echo esc_html__( 'Početni raspored za nove', 'connect-by-code' ); ?></strong>
+							<p><?php echo esc_html__( 'Novi dobavljač dobije ove intervale; svaki se mijenja na stranici Sinkronizacija.', 'connect-by-code' ); ?></p>
 						</div>
-						<p class="cdc-stats__foot is-muted">
-							<span class="dashicons dashicons-info"></span>
-							<span><?php echo esc_html__( 'Povezani s dobavljačima u trgovini', 'connect-by-code' ); ?></span>
-						</p>
-					</section>
-
-					<section class="cdc-stats__card">
-						<div class="cdc-stats__top">
-							<span class="cdc-stats__icon dashicons dashicons-update"></span>
-							<div class="cdc-stats__copy">
-								<span><?php echo esc_html__( 'Zadnji upis u trgovinu', 'connect-by-code' ); ?></span>
-								<strong><?php echo esc_html( Format::when( $cbc_last_update ) ); ?></strong>
-							</div>
+					</div>
+					<div class="cdc-wizard-card__body">
+						<div class="cdc-wizard-card__body-item">
+							<label class="cdc-wizard-card__body-item-label" for="cbc_catalog_every">
+								<?php echo esc_html__( 'Katalog', 'connect-by-code' ); ?>
+								<?php echo $cbc_help( __( 'Server preuzima cijeli katalog: nazive, opise, slike i kategorije.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
+							</label>
+							<?php
+							$cbc_dd_name    = 'cbc_catalog_every';
+							$cbc_dd_id      = 'cbc_catalog_every';
+							$cbc_dd_value   = $cbc_settings['catalog_every'];
+							$cbc_dd_choices = Settings::catalog_intervals();
+							include CBC_PATH . 'templates/partial-dropdown.php';
+							?>
 						</div>
-						<p class="cdc-stats__foot is-muted">
-							<span class="dashicons dashicons-info"></span>
-							<span><?php echo esc_html__( 'Novi proizvodi, cijene i zalihe', 'connect-by-code' ); ?></span>
-						</p>
-					</section>
-
-					<section class="cdc-stats__card">
-						<div class="cdc-stats__top">
-							<span class="cdc-stats__icon dashicons dashicons-admin-plugins"></span>
-							<div class="cdc-stats__copy">
-								<span><?php echo esc_html__( 'Plugin', 'connect-by-code' ); ?></span>
-								<strong><?php echo esc_html( CBC_VERSION ); ?></strong>
-							</div>
+						<div class="cdc-wizard-card__body-item">
+							<label class="cdc-wizard-card__body-item-label" for="cbc_offers_every">
+								<?php echo esc_html__( 'Cijene i zalihe', 'connect-by-code' ); ?>
+								<?php echo $cbc_help( __( 'Server preuzima samo cjenik i stanje zaliha, a trgovina ih upisuje pri sljedećoj provjeri.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
+							</label>
+							<?php
+							$cbc_dd_name    = 'cbc_offers_every';
+							$cbc_dd_id      = 'cbc_offers_every';
+							$cbc_dd_value   = $cbc_settings['offers_every'];
+							$cbc_dd_choices = Settings::offer_intervals();
+							include CBC_PATH . 'templates/partial-dropdown.php';
+							?>
 						</div>
-						<?php if ( class_exists( 'WooCommerce' ) ) : ?>
-						<p class="cdc-stats__foot is-ok">
-							<span class="cdc-stats__mark is-ok dashicons dashicons-yes"></span>
-							<span><?php echo esc_html__( 'WooCommerce aktivan', 'connect-by-code' ); ?></span>
-						</p>
-						<?php else : ?>
-						<p class="cdc-stats__foot">
-							<span class="cdc-stats__mark is-error dashicons dashicons-warning"></span>
-							<span><?php echo esc_html__( 'WooCommerce nije aktivan', 'connect-by-code' ); ?></span>
-						</p>
-						<?php endif; ?>
-					</section>
-				</aside>
+					</div>
+				</div>
 			</div>
 
 			<?php
@@ -404,44 +442,6 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 									<?php echo esc_html__( 'Pošalji probni e-mail', 'connect-by-code' ); ?>
 								</a>
 							</div>
-						</div>
-					</div>
-				</div>
-
-				<div class="cdc-wizard-card">
-					<div class="cdc-wizard-card__head">
-						<span class="dashicons dashicons-update"></span>
-						<div class="cdc-wizard-card__title">
-							<strong><?php echo esc_html__( 'Početni raspored za nove', 'connect-by-code' ); ?></strong>
-							<p><?php echo esc_html__( 'Novi dobavljač dobije ove intervale; svaki se mijenja na stranici Sinkronizacija.', 'connect-by-code' ); ?></p>
-						</div>
-					</div>
-					<div class="cdc-wizard-card__body">
-						<div class="cdc-wizard-card__body-item">
-							<label class="cdc-wizard-card__body-item-label" for="cbc_catalog_every">
-								<?php echo esc_html__( 'Katalog', 'connect-by-code' ); ?>
-								<?php echo $cbc_help( __( 'Server preuzima cijeli katalog: nazive, opise, slike i kategorije.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
-							</label>
-							<?php
-							$cbc_dd_name    = 'cbc_catalog_every';
-							$cbc_dd_id      = 'cbc_catalog_every';
-							$cbc_dd_value   = $cbc_settings['catalog_every'];
-							$cbc_dd_choices = Settings::catalog_intervals();
-							include CBC_PATH . 'templates/partial-dropdown.php';
-							?>
-						</div>
-						<div class="cdc-wizard-card__body-item">
-							<label class="cdc-wizard-card__body-item-label" for="cbc_offers_every">
-								<?php echo esc_html__( 'Cijene i zalihe', 'connect-by-code' ); ?>
-								<?php echo $cbc_help( __( 'Server preuzima samo cjenik i stanje zaliha, a trgovina ih upisuje pri sljedećoj provjeri.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
-							</label>
-							<?php
-							$cbc_dd_name    = 'cbc_offers_every';
-							$cbc_dd_id      = 'cbc_offers_every';
-							$cbc_dd_value   = $cbc_settings['offers_every'];
-							$cbc_dd_choices = Settings::offer_intervals();
-							include CBC_PATH . 'templates/partial-dropdown.php';
-							?>
 						</div>
 					</div>
 				</div>

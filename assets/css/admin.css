@@ -2817,10 +2817,15 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   }
 }
 .cdc-plugin-settings .cdc-stats {
-  grid-template-columns: 1fr;
-  gap: 16px;
-  margin-bottom: 0;
-  height: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin-bottom: 16px;
+  height: auto;
+}
+@media (max-width: 782px) {
+  .cdc-plugin-settings .cdc-stats {
+    grid-template-columns: 1fr;
+  }
 }
 .cdc-plugin-settings .cdc-stats .cdc-stats__foot a {
   color: inherit;
@@ -2840,7 +2845,12 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   grid-template-columns: 1.5fr 1fr;
 }
 .cdc-plugin-settings .cdc-plugin-settings__split--third {
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: 1fr 1fr;
+}
+.cdc-plugin-settings .cdc-plugin-settings__layout > .cdc-wizard-card .cdc-wizard-card__body-item {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
 }
 .cdc-plugin-settings .cdc-plugin-settings__split .cdc-wizard-card {
   margin-top: 0;
