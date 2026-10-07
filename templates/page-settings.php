@@ -295,6 +295,68 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 				</aside>
 			</div>
 
+			<?php
+			$cbc_prior_count   = Prior::count();
+			$cbc_prior_running = Prior::running();
+			$cbc_prior_choices = Settings::prior_choices();
+			?>
+			<div class="cdc-wizard-card cdc-prior-card">
+				<div class="cdc-wizard-card__head">
+					<span class="dashicons dashicons-archive"></span>
+					<div class="cdc-wizard-card__title">
+						<strong><?php echo esc_html__( 'Proizvodi prije plugina', 'connect-by-code' ); ?></strong>
+						<p><?php echo esc_html__( 'Prvo se traži isti SKU. Ako ga nema, traži se isti EAN, Woo barkod. Vrijedi samo dok proizvod još nije povezan s pluginom.', 'connect-by-code' ); ?></p>
+					</div>
+				</div>
+				<div class="cdc-wizard-card__body">
+					<div class="cdc-prior">
+						<?php foreach ( $cbc_prior_choices as $cbc_prior_value => $cbc_prior_choice ) : ?>
+						<label class="cdc-prior__choice">
+							<input type="radio" name="cbc_prior" value="<?php echo esc_attr( $cbc_prior_value ); ?>"<?php checked( $cbc_settings['prior'], $cbc_prior_value ); ?>>
+							<span>
+								<strong><?php echo esc_html( $cbc_prior_choice['label'] ); ?></strong>
+								<ul>
+									<?php foreach ( $cbc_prior_choice['lines'] as $cbc_prior_line ) : ?>
+									<li><?php echo esc_html( $cbc_prior_line ); ?></li>
+									<?php endforeach; ?>
+								</ul>
+							</span>
+						</label>
+						<?php endforeach; ?>
+					</div>
+					<div class="cdc-prior__purge">
+						<p>
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: %s: number of products */
+									_n( '%s proizvod nije uvezen pluginom. Trajno brisanje ga uklanja zajedno sa slikama. Narudžbe ostaju. Povezani proizvodi ostaju, pa i oni koje je plugin stavio u smeće. Povratka nema.', '%s proizvoda nije uvezeno pluginom. Trajno brisanje ih uklanja zajedno sa slikama. Narudžbe ostaju. Povezani proizvodi ostaju, pa i oni koje je plugin stavio u smeće. Povratka nema.', $cbc_prior_count, 'connect-by-code' ),
+									number_format_i18n( $cbc_prior_count )
+								)
+							);
+							?>
+						</p>
+						<label class="cdc-prior__sure">
+							<input type="checkbox" name="cbc_prior_sure" value="1" form="cbc-prior-purge"<?php disabled( $cbc_prior_count < 1 || $cbc_prior_running ); ?>>
+							<?php echo esc_html__( 'Razumijem da se ovi proizvodi brišu trajno.', 'connect-by-code' ); ?>
+						</label>
+						<button type="submit" class="cdc-btn cdc-btn--danger" form="cbc-prior-purge"<?php disabled( $cbc_prior_count < 1 || $cbc_prior_running ); ?>>
+							<?php
+							echo esc_html(
+								$cbc_prior_running
+									? __( 'Brisanje je u tijeku', 'connect-by-code' )
+									: sprintf(
+										/* translators: %s: number of products */
+										__( 'Trajno obriši %s', 'connect-by-code' ),
+										number_format_i18n( $cbc_prior_count )
+									)
+							);
+							?>
+						</button>
+					</div>
+				</div>
+			</div>
+
 			<div class="cdc-plugin-settings__split cdc-plugin-settings__split--third">
 				<div class="cdc-wizard-card">
 					<div class="cdc-wizard-card__head">
@@ -380,68 +442,6 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 							$cbc_dd_choices = Settings::offer_intervals();
 							include CBC_PATH . 'templates/partial-dropdown.php';
 							?>
-						</div>
-					</div>
-				</div>
-
-				<?php
-				$cbc_prior_count   = Prior::count();
-				$cbc_prior_running = Prior::running();
-				$cbc_prior_choices = Settings::prior_choices();
-				?>
-				<div class="cdc-wizard-card">
-					<div class="cdc-wizard-card__head">
-						<span class="dashicons dashicons-archive"></span>
-						<div class="cdc-wizard-card__title">
-							<strong><?php echo esc_html__( 'Proizvodi prije plugina', 'connect-by-code' ); ?></strong>
-							<p><?php echo esc_html__( 'Prvo se traži isti SKU. Ako ga nema, traži se isti EAN, Woo barkod. Vrijedi samo dok proizvod još nije povezan s pluginom.', 'connect-by-code' ); ?></p>
-						</div>
-					</div>
-					<div class="cdc-wizard-card__body">
-						<div class="cdc-prior">
-							<?php foreach ( $cbc_prior_choices as $cbc_prior_value => $cbc_prior_choice ) : ?>
-							<label class="cdc-prior__choice">
-								<input type="radio" name="cbc_prior" value="<?php echo esc_attr( $cbc_prior_value ); ?>"<?php checked( $cbc_settings['prior'], $cbc_prior_value ); ?>>
-								<span>
-									<strong><?php echo esc_html( $cbc_prior_choice['label'] ); ?></strong>
-									<ul>
-										<?php foreach ( $cbc_prior_choice['lines'] as $cbc_prior_line ) : ?>
-										<li><?php echo esc_html( $cbc_prior_line ); ?></li>
-										<?php endforeach; ?>
-									</ul>
-								</span>
-							</label>
-							<?php endforeach; ?>
-						</div>
-						<div class="cdc-prior__purge">
-							<p>
-								<?php
-								echo esc_html(
-									sprintf(
-										/* translators: %s: number of products */
-										_n( '%s proizvod nije uvezen pluginom. Trajno brisanje ga uklanja zajedno sa slikama. Narudžbe ostaju. Povezani proizvodi ostaju, pa i oni koje je plugin stavio u smeće. Povratka nema.', '%s proizvoda nije uvezeno pluginom. Trajno brisanje ih uklanja zajedno sa slikama. Narudžbe ostaju. Povezani proizvodi ostaju, pa i oni koje je plugin stavio u smeće. Povratka nema.', $cbc_prior_count, 'connect-by-code' ),
-										number_format_i18n( $cbc_prior_count )
-									)
-								);
-								?>
-							</p>
-							<label class="cdc-prior__sure">
-								<input type="checkbox" name="cbc_prior_sure" value="1" form="cbc-prior-purge"<?php disabled( $cbc_prior_count < 1 || $cbc_prior_running ); ?>>
-								<?php echo esc_html__( 'Razumijem da se ovi proizvodi brišu trajno.', 'connect-by-code' ); ?>
-							</label>
-							<button type="submit" class="cdc-btn cdc-btn--danger" form="cbc-prior-purge"<?php disabled( $cbc_prior_count < 1 || $cbc_prior_running ); ?>>
-								<?php
-								echo esc_html(
-									$cbc_prior_running
-										? __( 'Brisanje je u tijeku', 'connect-by-code' )
-										: sprintf(
-											/* translators: %s: number of products */
-											__( 'Trajno obriši %s', 'connect-by-code' ),
-											number_format_i18n( $cbc_prior_count )
-										)
-								);
-								?>
-							</button>
 						</div>
 					</div>
 				</div>
