@@ -2592,7 +2592,7 @@
 		catalog.fields.forEach( function ( field ) {
 			let target = field.target;
 
-			if ( ! catalog.locked.has( field.key ) && saved && Object.prototype.hasOwnProperty.call( saved, field.key ) ) {
+			if ( saved && Object.prototype.hasOwnProperty.call( saved, field.key ) ) {
 				target = saved[ field.key ];
 			}
 
@@ -2699,10 +2699,115 @@
 		} );
 	}
 
-	function setFieldTarget( key, target ) {
+	function sourceLabel( key ) {
+		let i;
+
+		for ( i = 0; i < catalog.fields.length; i++ ) {
+			if ( catalog.fields[ i ].key === key ) {
+				return catalog.fields[ i ].label || key;
+			}
+		}
+
+		return key;
+	}
+
+	function lockedHolder( target ) {
+		let holder = '';
+
+		catalog.locked.forEach( function ( locked ) {
+			if ( catalog.targets[ locked ] === target ) {
+				holder = locked;
+			}
+		} );
+
+		return holder;
+	}
+
+	function lockedDefault( target ) {
+		let i;
+
+		for ( i = 0; i < catalog.fields.length; i++ ) {
+			const field = catalog.fields[ i ];
+
+			if ( catalog.locked.has( field.key ) && field.target === target ) {
+				return field.key;
+			}
+		}
+
+		return '';
+	}
+
+	function fillText( template ) {
+		const args = Array.prototype.slice.call( arguments, 1 );
+
+		return String( template || '' ).replace( /%(\d+)\$s/g, function ( _, n ) {
+			return args[ parseInt( n, 10 ) - 1 ] || '';
+		} );
+	}
+
+	function stealNote( target ) {
+		if ( 'regular_price' === target ) {
+			return texts.stealPrice || '';
+		}
+
+		if ( 'name' === target ) {
+			return texts.stealName || '';
+		}
+
+		if ( 'stock' === target ) {
+			return texts.stealStock || '';
+		}
+
+		return '';
+	}
+
+	function askSteal( key, target, done ) {
+		const holder = lockedHolder( target );
+		const woo    = targetLabel( target );
+		const from   = sourceLabel( holder );
+		const to     = sourceLabel( key );
+		const extra  = stealNote( target );
+		const title  = fillText( texts.stealTitle, woo, to );
+		const body   = fillText( texts.stealBody, woo, from, to ) + ( extra ? ' ' + extra : '' );
+		const open   = window.cdcConfirm && window.cdcConfirm.open;
+
+		if ( typeof open !== 'function' ) {
+			if ( window.confirm( title + '\n\n' + body ) ) {
+				done();
+			}
+
+			return;
+		}
+
+		open( {
+			title: title,
+			message: body,
+			confirm: texts.stealOk || 'Spoji',
+			danger: true,
+			onConfirm: done,
+		} );
+	}
+
+	function refreshTaken() {
+		if ( ! fieldRows ) {
+			return;
+		}
+
+		fieldRows.querySelectorAll( 'tr[data-field-key]' ).forEach( function ( row ) {
+			const menu = row.querySelector( '.cdc-dropdown__menu' );
+
+			if ( menu ) {
+				menu.innerHTML = fieldMenuHtml( row.dataset.fieldKey );
+			}
+		} );
+	}
+
+	function setFieldTarget( key, target, force ) {
+		const was = catalog.targets[ key ] || '';
+
 		if ( target ) {
 			Object.keys( catalog.targets ).forEach( function ( other ) {
-				if ( other !== key && catalog.targets[ other ] === target && ! catalog.locked.has( other ) ) {
+				if ( other !== key && catalog.targets[ other ] === target && ( force || ! catalog.locked.has( other ) ) ) {
 					catalog.targets[ other ] = '';
 
 					const otherRow = fieldRows.querySelector( 'tr[data-field-key="' + other + '"]' );
@@ -2716,12 +2821,27 @@
 
 		catalog.targets[ key ] = target;
 
+		if ( ! target && was ) {
+			const owner = lockedDefault( was );
+
+			if ( owner && owner !== key && ! catalog.targets[ owner ] ) {
+				catalog.targets[ owner ] = was;
+
+				const ownerRow = fieldRows.querySelector( 'tr[data-field-key="' + owner + '"]' );
+
+				if ( ownerRow ) {
+					syncFieldTrigger( ownerRow, was );
+				}
+			}
+		}
+
 		const row = fieldRows.querySelector( 'tr[data-field-key="' + key + '"]' );
 
 		if ( row ) {
 			syncFieldTrigger( row, target );
 		}
 
+		refreshTaken();
 		updateFieldCount();
 	}
 
@@ -2793,19 +2913,30 @@
 			return;
 		}
 
-		if ( ! option || ! dropdown || option.classList.contains( 'is-header' ) || option.classList.contains( 'is-taken' ) ) {
+		if ( ! option || ! dropdown || option.classList.contains( 'is-header' ) ) {
 			return;
 		}
 
 		e.preventDefault();
 		e.stopPropagation();
 
-		const row = option.closest( 'tr[data-field-key]' );
+		const row    = option.closest( 'tr[data-field-key]' );
+		const key    = row ? row.dataset.fieldKey : '';
+		const target = option.dataset.value || '';
 
-		if ( row ) {
-			setFieldTarget( row.dataset.fieldKey, option.dataset.value || '' );
+		if ( ! key ) {
+			return;
 		}
 
+		if ( option.classList.contains( 'is-taken' ) ) {
+			askSteal( key, target, function () {
+				setFieldTarget( key, target, true );
+			} );
+			closeFieldMenus();
+			return;
+		}
+
+		setFieldTarget( key, target );
 		closeFieldMenus();
 	} );
 

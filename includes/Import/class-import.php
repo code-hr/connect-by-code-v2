@@ -110,6 +110,7 @@ class Import {
 		}
 
 		self::release( $supplier );
+		self::reset_last( $supplier );
 
 		if ( ! in_array( $kind, array( self::CHANGES, self::OFFERS ), true ) ) {
 			$kind = self::FULL;
@@ -684,6 +685,17 @@ class Import {
 		}
 
 		return $items;
+	}
+
+	/**
+	 * Clears last-sync badges so only this run's created / updated / deleted stay.
+	 */
+	private static function reset_last( string $supplier ): void {
+		global $wpdb;
+
+		$table = Schema::products();
+
+		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET last = '' WHERE supplier = %s", $supplier ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 	}
 
 	/**

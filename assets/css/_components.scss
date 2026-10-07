@@ -156,14 +156,13 @@
     }
 
     &.is-taken {
-      color: #a7aaad;
-      cursor: default;
-      pointer-events: none;
+      color: #8c8f94;
+      cursor: pointer;
 
       &:hover,
       &:focus {
-        background: transparent;
-        color: #a7aaad;
+        background: #fcf0f1;
+        color: #b32d2e;
       }
     }
 

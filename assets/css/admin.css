@@ -1882,6 +1882,12 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   stroke: #646970;
 }
 
+.cdc-table.has-foot .cdc-data-table {
+  margin-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 .cdc-data-table {
   width: 100%;
   border-spacing: 0;
@@ -2617,11 +2623,6 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   to {
     transform: rotate(360deg);
   }
-}
-.cdc-logs .cdc-table.has-foot .cdc-data-table {
-  margin-bottom: 0;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
 }
 .cdc-logs .cdc-logs-clear {
   margin: 0;
@@ -3378,13 +3379,12 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   color: #646970;
 }
 .cdc-dropdown__option.is-taken {
-  color: #a7aaad;
-  cursor: default;
-  pointer-events: none;
+  color: #8c8f94;
+  cursor: pointer;
 }
 .cdc-dropdown__option.is-taken:hover, .cdc-dropdown__option.is-taken:focus {
-  background: transparent;
-  color: #a7aaad;
+  background: #fcf0f1;
+  color: #b32d2e;
 }
 .cdc-dropdown__option.is-child {
   font-weight: 300;
@@ -6279,15 +6279,14 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-fields .cdc-field-table__woo .cdc-dropdown__option.is-taken,
 .cdc-fields .cdc-field-table__maptype .cdc-dropdown__option.is-taken {
-  color: #a7aaad;
-  cursor: default;
-  pointer-events: none;
+  color: #8c8f94;
+  cursor: pointer;
 }
 .cdc-fields .cdc-field-table__woo .cdc-dropdown__option.is-taken:hover, .cdc-fields .cdc-field-table__woo .cdc-dropdown__option.is-taken:focus,
 .cdc-fields .cdc-field-table__maptype .cdc-dropdown__option.is-taken:hover,
 .cdc-fields .cdc-field-table__maptype .cdc-dropdown__option.is-taken:focus {
-  background: transparent;
-  color: #a7aaad;
+  background: #fcf0f1;
+  color: #b32d2e;
 }
 .cdc-fields .cdc-xml-viewer {
   position: sticky;
@@ -7202,9 +7201,11 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   border: 0;
   border-radius: 0;
 }
-.cdc-supplier-overview .cdc-product-table .cdc-data-table thead th:first-child,
+.cdc-supplier-overview .cdc-product-table .cdc-data-table thead th:first-child {
+  border-radius: 8px 0 0 0;
+}
 .cdc-supplier-overview .cdc-product-table .cdc-data-table thead th:last-child {
-  border-radius: 0;
+  border-radius: 0 8px 0 0;
 }
 .cdc-supplier-overview .cdc-product-table .cdc-data-table .cdc-data-table__empty img {
   max-width: 400px;

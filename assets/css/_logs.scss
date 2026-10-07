@@ -1,12 +1,6 @@
 @use "variables" as *;
 
 .cdc-logs {
-  .cdc-table.has-foot .cdc-data-table {
-    margin-bottom: 0;
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
-  }
-
   .cdc-logs-clear {
     margin: 0;
   }

@@ -38,7 +38,7 @@ defined( 'ABSPATH' ) || exit;
 					</div>
 				</div>
 
-				<div class="cdc-table">
+				<div class="cdc-table has-foot">
 					<table class="cdc-data-table cdc-category-table cdc-article-table">
 						<thead>
 							<tr>

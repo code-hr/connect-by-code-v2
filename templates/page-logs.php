@@ -5,6 +5,7 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Admin\Admin;
 use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
@@ -73,13 +74,28 @@ $cbc_url = static function ( array $changes ) use ( $cbc_args ): string {
 };
 
 $cbc_head_title    = 'Logovi';
-$cbc_head_subtitle = 'Uvozi, ažuriranja proizvoda, dobavljači i licenca.';
+$cbc_head_subtitle = 'Uvozi, ažuriranja, dobavljači i licenca. Čuvaju se 30 dana.';
 $cbc_head_new_url  = '';
-$cbc_head_extra    = '';
+$cbc_head_extra    = '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+	. '<input type="hidden" name="action" value="cbc_clear_logs">'
+	. wp_nonce_field( Admin::NONCE, 'cbc_nonce', true, false )
+	. '<button type="submit" class="cdc-btn cdc-btn--ghost" data-cdc-confirm="' . esc_attr__( 'Brišu se svi zapisi. To se ne može poništiti.', 'connect-by-code' ) . '" data-cdc-confirm-title="' . esc_attr__( 'Očistiti logove?', 'connect-by-code' ) . '" data-cdc-confirm-ok="' . esc_attr__( 'Očisti', 'connect-by-code' ) . '" data-cdc-confirm-danger>'
+	. '<span class="dashicons dashicons-trash"></span> '
+	. esc_html__( 'Očisti logove', 'connect-by-code' )
+	. '</button></form>';
 $cbc_chevron       = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+$cbc_cleared       = isset( $_GET['cbc_cleared'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- flash after POST.
 ?>
 <div class="wrap cdc-logs">
 	<?php include CBC_PATH . 'templates/partial-header.php'; ?>
+
+	<?php
+	if ( $cbc_cleared ) {
+		$cbc_notice_type    = 'success';
+		$cbc_notice_message = __( 'Logovi su očišćeni.', 'connect-by-code' );
+		include CBC_PATH . 'templates/partial-notice.php';
+	}
+	?>
 
 	<hr class="wp-header-end">
 

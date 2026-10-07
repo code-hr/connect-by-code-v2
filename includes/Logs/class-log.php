@@ -20,7 +20,7 @@ class Log {
 
 	public const PER_PAGE = 50;
 
-	private const KEEP_DAYS = 90;
+	private const KEEP_DAYS = 30;
 
 	private const MAX_ROWS = 5000;
 
@@ -282,7 +282,16 @@ class Log {
 	}
 
 	/**
-	 * Keeps 90 days and at most 5000 rows.
+	 * Deletes every row. The server cursor stays so old events do not come back.
+	 */
+	public static function clear(): void {
+		global $wpdb;
+
+		$wpdb->query( 'DELETE FROM ' . Schema::logs() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+	}
+
+	/**
+	 * Keeps 30 days and at most 5000 rows.
 	 */
 	public static function purge(): void {
 		global $wpdb;

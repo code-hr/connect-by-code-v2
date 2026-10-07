@@ -112,6 +112,14 @@ class Wizard {
 				'articleAdded'   => __( 'već ima maržu', 'connect-by-code' ),
 				'articleAway'    => __( 'Artikl je trenutno izvan trgovine. Marža vrijedi čim se vrati.', 'connect-by-code' ),
 				'removeArticle'  => __( 'Makni maržu artikla', 'connect-by-code' ),
+				/* translators: 1: Woo field, 2: supplier field */
+				'stealTitle'     => __( 'Spojiti „%1$s” s „%2$s”?', 'connect-by-code' ),
+				/* translators: 1: Woo field, 2: current supplier field, 3: new supplier field */
+				'stealBody'      => __( '„%1$s” je sada na „%2$s”. To je osjetljivo polje. Ako nastaviš, preuzimat će se „%3$s”, a „%2$s” više ne.', 'connect-by-code' ),
+				'stealPrice'     => __( 'Od nje plugin računa prodajnu cijenu s tvojom maržom. Ako spojiš npr. preporučenu MPC, marža ide na tu vrijednost, ne na nabavnu.', 'connect-by-code' ),
+				'stealName'      => __( 'Kupci vide ovo kao ime proizvoda.', 'connect-by-code' ),
+				'stealStock'     => __( 'Po ovome plugin zna je li artikl na stanju i skriva ga kad zalihe nestanu. Krivi izvor daje krivu dostupnost.', 'connect-by-code' ),
+				'stealOk'        => __( 'Spoji', 'connect-by-code' ),
 			),
 		);
 	}

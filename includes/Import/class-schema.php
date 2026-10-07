@@ -18,7 +18,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	private const VERSION = 6;
+	private const VERSION = 7;
 
 	private const OPTION = 'cbc_db_version';
 
@@ -71,6 +71,7 @@ class Schema {
   brand varchar(191) NOT NULL DEFAULT '',
   hidden varchar(16) NOT NULL DEFAULT '',
   hidden_status varchar(20) NOT NULL DEFAULT '',
+  last varchar(16) NOT NULL DEFAULT '',
   run char(36) NOT NULL DEFAULT '',
   synced_at datetime NOT NULL,
   images text NULL,

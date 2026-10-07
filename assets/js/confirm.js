@@ -141,4 +141,7 @@
 		},
 		true
 	);
+
+	window.cdcConfirm = strings;
+	window.cdcConfirm.open = open;
 })();

@@ -78,7 +78,7 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                     </label>
                 </div>
 
-                <div class="cdc-table">
+                <div class="cdc-table has-foot">
                     <table class="cdc-data-table cdc-category-table">
                         <thead>
                             <tr>

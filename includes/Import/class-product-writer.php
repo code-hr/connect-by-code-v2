@@ -64,6 +64,9 @@ class Product_Writer {
 	/** @var array<string, mixed> */
 	private array $settings;
 
+	/** This write hid or trashed the product. */
+	private bool $hid = false;
+
 	public function __construct( string $supplier ) {
 		$this->supplier   = $supplier;
 		$this->categories = new Categories( $supplier );
@@ -86,7 +89,9 @@ class Product_Writer {
 		$ean   = Offers::ean( $item['ean'] ?? '' );
 		$merge = '' !== $ean && Offers::merging();
 
-		return $this->guarded( $merge ? $ean : '', fn (): string => $this->put( $sku, $ean, $merge, $item ) );
+		$this->hid = false;
+
+		return $this->remember( $sku, $this->guarded( $merge ? $ean : '', fn (): string => $this->put( $sku, $ean, $merge, $item ) ) );
 	}
 
 	/**
@@ -233,6 +238,7 @@ class Product_Writer {
 			}
 
 			$shown = $this->visibility( $product, $created ? null : $link, null === $winner ? $in_stock : Offers::in_stock( $winner ), true );
+			$this->saw_hide( $shown, null !== $link ? (string) $link->hidden : '' );
 			$id    = (int) $product->save();
 
 			if ( $id > 0 && $shown[2] ) {
@@ -455,7 +461,8 @@ class Product_Writer {
 	 * @param array<string, mixed> $item {sku, part: offer, fields, stock}; fields hold only what price and stock map to.
 	 */
 	public function offer( array $item ): string {
-		$sku = self::sku( $item );
+		$this->hid = false;
+		$sku       = self::sku( $item );
 
 		if ( '' === $sku ) {
 			return self::FAILED;
@@ -491,7 +498,7 @@ class Product_Writer {
 				function () use ( $sku, $terms, $product ): string {
 					$this->save_link( $sku, true, $terms );
 
-					return $this->settle( $product->get_id() ) ? self::UPDATED : self::UNCHANGED;
+					return $this->remember( $sku, $this->settle( $product->get_id() ) ? self::UPDATED : self::UNCHANGED );
 				}
 			);
 		}
@@ -509,6 +516,7 @@ class Product_Writer {
 			}
 
 			$shown   = $this->visibility( $product, $link, $in_stock, false );
+			$this->saw_hide( $shown, (string) $link->hidden );
 			$changed = array() !== $product->get_changes();
 
 			if ( $changed ) {
@@ -531,7 +539,7 @@ class Product_Writer {
 			)
 		);
 
-		return $changed || $shown[2] ? self::UPDATED : self::UNCHANGED;
+		return $this->remember( $sku, $changed || $shown[2] ? self::UPDATED : self::UNCHANGED );
 	}
 
 	/**
@@ -541,7 +549,8 @@ class Product_Writer {
 	 * @param string $reason self::MISSING, self::EXCLUDED or self::PAUSED.
 	 */
 	public function remove( string $sku, string $reason ): string {
-		$link = $this->link( $sku );
+		$this->hid = false;
+		$link      = $this->link( $sku );
 
 		if ( null === $link ) {
 			return self::UNCHANGED;
@@ -556,13 +565,16 @@ class Product_Writer {
 		$action = (string) $this->settings[ self::MISSING === $reason || self::PAUSED === $reason ? $reason : 'excluded' ];
 
 		if ( null !== $product && (int) $link->offers > 1 ) {
-			return $this->guarded(
-				(string) $link->ean,
-				function () use ( $sku, $product ): string {
-					$this->forget( $sku );
+			return $this->remember(
+				$sku,
+				$this->guarded(
+					(string) $link->ean,
+					function () use ( $sku, $product ): string {
+						$this->forget( $sku );
 
-					return $this->settle( $product->get_id() ) ? self::UPDATED : self::UNCHANGED;
-				}
+						return $this->settle( $product->get_id() ) ? self::UPDATED : self::UNCHANGED;
+					}
+				)
 			);
 		}
 
@@ -572,7 +584,7 @@ class Product_Writer {
 		}
 
 		if ( self::PAUSED === $reason && self::PAUSED === $link->hidden ) {
-			return $this->repause( $product, $link, $action );
+			return $this->remember( $sku, $this->repause( $product, $link, $action ) );
 		}
 
 		if ( Settings::LEAVE === $action || $reason === $link->hidden || self::user_trashed( $product, $link ) ) {
@@ -587,7 +599,7 @@ class Product_Writer {
 				Image_Copies::prune( $this->supplier, $before, array() );
 				$this->forget( $sku );
 
-				return self::REMOVED;
+				return $this->remember( $sku, self::REMOVED );
 			}
 
 			$back = '' !== $link->hidden ? (string) $link->hidden_status : $product->get_status();
@@ -621,7 +633,7 @@ class Product_Writer {
 			)
 		);
 
-		return self::REMOVED;
+		return $this->remember( $sku, self::REMOVED );
 	}
 
 	/**
@@ -1062,6 +1074,38 @@ class Product_Writer {
 	 *
 	 * @param array<string, mixed> $columns
 	 */
+	/**
+	 * Last-sync badge for Pregled. Unchanged and missing rows stay empty.
+	 */
+	private function remember( string $sku, string $result ): string {
+		$last = '';
+
+		if ( self::CREATED === $result ) {
+			$last = 'created';
+		} elseif ( self::REMOVED === $result || ( self::UPDATED === $result && $this->hid ) ) {
+			$last = 'deleted';
+		} elseif ( self::UPDATED === $result ) {
+			$last = 'updated';
+		}
+
+		if ( '' === $last || '' === $sku ) {
+			return $result;
+		}
+
+		$this->save_link( $sku, true, array( 'last' => $last ) );
+
+		return $result;
+	}
+
+	/**
+	 * @param array{0: string, 1: string, 2: bool} $shown
+	 */
+	private function saw_hide( array $shown, string $was ): void {
+		if ( $shown[2] || ( '' !== $shown[0] && $shown[0] !== $was ) ) {
+			$this->hid = true;
+		}
+	}
+
 	private function save_link( string $sku, bool $exists, array $columns ): void {
 		global $wpdb;
 

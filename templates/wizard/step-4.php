@@ -52,7 +52,7 @@ $cbc_brand_cols   = $cbc_brand_margin ? 4 : 3;
                     </div>
                 </div>
 
-                <div class="cdc-table">
+                <div class="cdc-table has-foot">
                     <table class="cdc-data-table cdc-category-table cdc-brand-table">
                         <thead>
                             <tr>

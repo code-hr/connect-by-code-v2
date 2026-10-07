@@ -76,6 +76,7 @@ class Admin {
 		add_action( 'admin_post_cbc_suppliers_pause', array( $this, 'pause_suppliers' ) );
 		add_action( 'admin_post_cbc_suppliers_delete', array( $this, 'delete_suppliers' ) );
 		add_action( 'admin_post_cbc_keep_suppliers', array( $this, 'keep_suppliers' ) );
+		add_action( 'admin_post_cbc_clear_logs', array( $this, 'clear_logs' ) );
 		add_action( 'wp_ajax_cbc_slots_seen', array( $this, 'slots_seen' ) );
 		add_filter( 'plugin_row_meta', array( $this, 'row_meta' ), 10, 2 );
 
@@ -199,7 +200,7 @@ class Admin {
 				);
 			}
 
-			wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array(), CBC_VERSION, true );
+			wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array( 'cbc-confirm' ), CBC_VERSION, true );
 			wp_localize_script( 'cbc-wizard', 'cbcWizard', $data );
 		}
 
@@ -399,6 +400,18 @@ class Admin {
 			. esc_html__( 'Brisanje plugina briše i sve njegove podatke', 'connect-by-code' ) . '</a>';
 
 		return $meta;
+	}
+
+	/**
+	 * POST from Logovi: empties the log table.
+	 */
+	public function clear_logs(): void {
+		$this->guard();
+
+		Log::clear();
+
+		wp_safe_redirect( add_query_arg( 'cbc_cleared', '1', admin_url( 'admin.php?page=connect-by-code-logs' ) ) );
+		exit;
 	}
 
 	/**

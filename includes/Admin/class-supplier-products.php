@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Supplier_Products {
 
-	public const PER_PAGE = 10;
+	public const PER_PAGE = 6;
 
 	/**
 	 * @return array{rows: list<array<string, mixed>>, total: int, page: int, pages: int, q: string}
@@ -53,7 +53,7 @@ class Supplier_Products {
 			? array()
 			: $wpdb->get_results(
 				$wpdb->prepare(
-					'SELECT c.sku, c.ean, c.cost, c.in_stock, c.winner, c.category_path, c.brand, c.hidden, c.product_id, p.post_title, p.post_status FROM ' . $table . " c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where} ORDER BY p.post_title ASC, c.sku ASC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
+					'SELECT c.sku, c.ean, c.cost, c.in_stock, c.winner, c.category_path, c.brand, c.hidden, c.last, c.product_id, p.post_title, p.post_status FROM ' . $table . " c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where} ORDER BY CASE c.last WHEN 'created' THEN 0 WHEN 'updated' THEN 1 WHEN 'deleted' THEN 2 ELSE 3 END, p.post_title ASC, c.sku ASC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
 					...$select
 				)
 			);
@@ -100,7 +100,7 @@ class Supplier_Products {
 					'rounding'   => (string) ( $explain['rounding'] ?? Calculator::NONE ),
 				)
 			);
-			$state   = self::state( (string) ( $row->hidden ?? '' ), $row->in_stock ?? null, (string) ( $row->post_status ?? '' ), $winner );
+			$state   = self::state( (string) ( $row->last ?? '' ) );
 			$leaf    = $item['leaf'];
 
 			$rows[] = array(
@@ -215,36 +215,19 @@ class Supplier_Products {
 	}
 
 	/**
-	 * @param mixed $stock
 	 * @return array{label: string, class: string}
 	 */
-	private static function state( string $hidden, $stock, string $status, bool $winner ): array {
-		if ( 'missing' === $hidden ) {
-			return array( 'label' => __( 'Maknut iz kataloga', 'connect-by-code' ), 'class' => 'is-skipped' );
+	private static function state( string $last ): array {
+		if ( 'created' === $last ) {
+			return array( 'label' => __( 'Dodan', 'connect-by-code' ), 'class' => 'is-created' );
 		}
 
-		if ( 'paused' === $hidden ) {
-			return array( 'label' => __( 'Pauziran', 'connect-by-code' ), 'class' => 'is-skipped' );
+		if ( 'updated' === $last ) {
+			return array( 'label' => __( 'Ažuriran', 'connect-by-code' ), 'class' => 'is-updated' );
 		}
 
-		if ( 'excluded' === $hidden ) {
-			return array( 'label' => __( 'Maknut iz odabira', 'connect-by-code' ), 'class' => 'is-skipped' );
-		}
-
-		if ( 'stock' === $hidden || ( null !== $stock && '' !== $stock && ! (int) $stock ) ) {
-			return array( 'label' => __( 'Nije na stanju', 'connect-by-code' ), 'class' => 'is-skipped' );
-		}
-
-		if ( 'trash' === $status ) {
-			return array( 'label' => __( 'U smeću', 'connect-by-code' ), 'class' => 'is-skipped' );
-		}
-
-		if ( 'draft' === $status ) {
-			return array( 'label' => __( 'Skica', 'connect-by-code' ), 'class' => 'is-updated' );
-		}
-
-		if ( ! $winner ) {
-			return array( 'label' => __( 'Ponuda', 'connect-by-code' ), 'class' => 'is-updated' );
+		if ( 'deleted' === $last ) {
+			return array( 'label' => __( 'Obrisan', 'connect-by-code' ), 'class' => 'is-skipped' );
 		}
 
 		return array( 'label' => __( 'U trgovini', 'connect-by-code' ), 'class' => 'is-created' );
