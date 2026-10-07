@@ -10,6 +10,7 @@ namespace ConnectByCode\Admin;
 use ConnectByCode\Hub\Hub_Client;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Prior;
+use ConnectByCode\Import\Restock;
 use ConnectByCode\License\License;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
@@ -54,8 +55,11 @@ class Admin {
 	/** Seconds a page waits for the server's latest events. */
 	private const PULL_TIMEOUT = 5;
 
-	/** Rules that decide which products the shop shows; a change runs a full import. */
-	private const RULES = array( 'create_new', 'skip_no_stock', 'stock_mode', 'import_on_request', 'on_request_status', 'skip_no_image', 'out_of_stock', 'missing', 'excluded' );
+	/** Rules that decide which products the shop shows; a change syncs the current choice. */
+	private const RULES = array( 'create_new', 'skip_no_stock', 'import_on_request', 'skip_no_image', 'out_of_stock', 'missing', 'excluded' );
+
+	/** Rules that only rewrite stock on products already in the shop. */
+	private const STOCK_RULES = array( 'stock_mode', 'on_request_status' );
 
 	public function register(): void {
 		add_action( 'admin_menu', array( $this, 'route_license' ), 9 );
@@ -314,13 +318,15 @@ class Admin {
 		}
 		// phpcs:enable
 
-		$before = array_intersect_key( Settings::get(), array_flip( self::RULES ) );
-		$erase  = Settings::get()['erase'];
-		$prior  = (string) Settings::get()['prior'];
-		$prices = Settings::save( $changes );
-		$rules  = array_intersect_key( Settings::get(), array_flip( self::RULES ) ) !== $before;
-		$link   = $prior !== (string) Settings::get()['prior'] && in_array( Settings::get()['prior'], array( Settings::PRIOR_PRICES, Settings::PRIOR_ADOPT ), true );
-		$args   = array( 'cbc_saved' => '1' );
+		$before       = array_intersect_key( Settings::get(), array_flip( self::RULES ) );
+		$stock_before = array_intersect_key( Settings::get(), array_flip( self::STOCK_RULES ) );
+		$erase        = Settings::get()['erase'];
+		$prior        = (string) Settings::get()['prior'];
+		$prices       = Settings::save( $changes );
+		$rules        = array_intersect_key( Settings::get(), array_flip( self::RULES ) ) !== $before;
+		$stock        = array_intersect_key( Settings::get(), array_flip( self::STOCK_RULES ) ) !== $stock_before;
+		$link         = $prior !== (string) Settings::get()['prior'] && in_array( Settings::get()['prior'], array( Settings::PRIOR_PRICES, Settings::PRIOR_ADOPT ), true );
+		$args         = array( 'cbc_saved' => '1' );
 
 		if ( Settings::get()['erase'] !== $erase ) {
 			$args['cbc_erase'] = $erase ? 'off' : 'on';
@@ -329,6 +335,11 @@ class Admin {
 		if ( $prices ) {
 			Repricer::start();
 			$args['cbc_prices'] = '1';
+		}
+
+		if ( $stock && License::is_active() ) {
+			Restock::start();
+			$args['cbc_stock'] = '1';
 		}
 
 		if ( ( $rules || $link ) && License::is_active() ) {

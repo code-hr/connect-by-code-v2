@@ -75,7 +75,7 @@ class Imports {
 			Import::FULL   => array(
 				'icon'  => 'update',
 				'label' => __( 'Sinkroniziraj sve', 'connect-by-code' ),
-				'tip'   => __( 'Prolazi sve proizvode iz odabranih kategorija. Nove dodaje, postojećima upisuje cijene, zalihe i ostale podatke, a one koji više nisu u odabiru vadi iz ponude.', 'connect-by-code' ),
+				'tip'   => __( 'Dodaje nove artikle, ažurira izmijenjene i vadi one koji više nisu u odabiru. Artikle koji se nisu mijenjali ne dira.', 'connect-by-code' ),
 			),
 		);
 

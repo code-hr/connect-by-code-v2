@@ -13,6 +13,7 @@ use ConnectByCode\Images\Product_Images;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Prior;
+use ConnectByCode\Import\Restock;
 use ConnectByCode\Import\Schema;
 use ConnectByCode\Import\Sync;
 use ConnectByCode\Import\Withdrawal;
@@ -33,6 +34,7 @@ class Plugin {
 		Sync::boot();
 		Offers::boot();
 		Repricer::boot();
+		Restock::boot();
 		Image_Copies::boot();
 		Withdrawal::boot();
 		Prior::boot();

@@ -39,6 +39,7 @@ foreach ( array_keys( Sources::all() ) as $cbc_source ) {
 // phpcs:disable WordPress.Security.NonceVerification.Recommended -- display only, after saving.
 $cbc_saved  = isset( $_GET['cbc_saved'] );
 $cbc_prices = isset( $_GET['cbc_prices'] );
+$cbc_stock  = isset( $_GET['cbc_stock'] );
 $cbc_rules  = isset( $_GET['cbc_rules'] );
 $cbc_mail   = isset( $_GET['cbc_mail'] ) ? sanitize_key( wp_unslash( $_GET['cbc_mail'] ) ) : '';
 $cbc_erase  = isset( $_GET['cbc_erase'] ) ? sanitize_key( wp_unslash( $_GET['cbc_erase'] ) ) : '';
@@ -59,6 +60,10 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 
 		if ( $cbc_prices ) {
 			$cbc_notice_message .= ' ' . __( 'Cijene se preračunavaju u pozadini.', 'connect-by-code' );
+		}
+
+		if ( $cbc_stock ) {
+			$cbc_notice_message .= ' ' . __( 'Zalihe se ponovno upisuju na postojeće proizvode.', 'connect-by-code' );
 		}
 
 		if ( $cbc_rules ) {

@@ -3,8 +3,9 @@
  * Imports a supplier's chosen products from the server feed in short background steps.
  *
  * A full import writes the whole choice, marks every product it saw and then asks the server about the
- * linked products it did not see, which the supplier dropped or the choice left out. A change run reads
- * only what the server changed since the last finished import.
+ * linked products it did not see, which the supplier dropped or the choice left out. After the first
+ * finished import, start() is a change run plus a SKU list of the current choice: new SKUs are fetched,
+ * SKUs that left the choice are swept, and the rest stay unless the change feed named them.
  *
  * Every step holds a database lock, writes products for about ten seconds, keeps the cursor after each
  * product and queues the next step through Action Scheduler. An open admin page runs a step itself when
@@ -51,6 +52,7 @@ class Import {
 	public const STALLED = 30;
 
 	private const FEED  = 'feed';
+	private const SKUS  = 'skus';
 	private const SWEEP = 'sweep';
 
 	private const PAGE = 100;
@@ -101,6 +103,7 @@ class Import {
 
 	/**
 	 * Starts an import of the supplier's current choice; an import already under way starts over.
+	 * After the first finished import a requested full run is a change run plus a SKU reconcile.
 	 *
 	 * @param string $kind self::FULL, self::CHANGES or self::OFFERS.
 	 */
@@ -116,14 +119,23 @@ class Import {
 			$kind = self::FULL;
 		}
 
+		$since     = self::since( $supplier );
+		$reconcile = false;
+
+		if ( self::FULL === $kind && $since > 0 ) {
+			$kind      = self::CHANGES;
+			$reconcile = true;
+		}
+
 		$state = array(
 			'run'         => wp_generate_uuid4(),
 			'kind'        => $kind,
 			'status'      => self::QUEUED,
 			'phase'       => self::FEED,
 			'after'       => '',
-			'since'       => self::FULL === $kind ? 0 : self::since( $supplier ),
+			'since'       => self::FULL === $kind ? 0 : $since,
 			'fetch'       => array(),
+			'reconcile'   => $reconcile,
 			'total'       => 0,
 			'done'        => 0,
 			'as_of'       => 0,
@@ -362,11 +374,12 @@ class Import {
 		}
 
 		return $state + array(
-			'kind'    => self::FULL,
-			'phase'   => self::FEED,
-			'since'   => 0,
-			'fetch'   => array(),
-			'removed' => 0,
+			'kind'      => self::FULL,
+			'phase'     => self::FEED,
+			'since'     => 0,
+			'fetch'     => array(),
+			'reconcile' => false,
+			'removed'   => 0,
 		);
 	}
 
@@ -444,6 +457,8 @@ class Import {
 				$state = self::fetch( $supplier, $state, $writer );
 			} elseif ( self::SWEEP === $state['phase'] ) {
 				$state = self::sweep( $supplier, $state, $writer, $deadline );
+			} elseif ( self::SKUS === $state['phase'] ) {
+				$state = self::skus( $supplier, $state );
 			} else {
 				$state = self::page( $supplier, $state, $writer, $deadline );
 			}
@@ -560,6 +575,13 @@ class Import {
 			return self::finish( $state );
 		}
 
+		if ( ! empty( $state['reconcile'] ) ) {
+			$state['phase'] = self::SKUS;
+			$state['after'] = '';
+
+			return $state;
+		}
+
 		$state['phase'] = self::SWEEP;
 		$state['after'] = '';
 
@@ -567,8 +589,89 @@ class Import {
 	}
 
 	/**
-	 * After a full feed: linked products the feed did not list, as the server sees them now. A change run
-	 * has nothing to sweep and ends here.
+	 * SKUs now in the shop's choice: mark those the shop already has, fetch the ones it does not.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function skus( string $supplier, array $state ): array {
+		$page = Hub_Client::request(
+			'GET',
+			self::path( $supplier, 'skus' ) . '?' . http_build_query(
+				array(
+					'after' => $state['after'],
+					'limit' => self::PAGE,
+				)
+			),
+			null,
+			20
+		);
+
+		if ( is_wp_error( $page ) ) {
+			return self::trouble( $state, $page );
+		}
+
+		$state['errors']  = 0;
+		$state['message'] = '';
+
+		if ( isset( $page['total'] ) ) {
+			$state['total'] = (int) $state['total'] + max( 0, (int) $page['total'] );
+		}
+
+		$skus = array();
+
+		foreach ( is_array( $page['skus'] ?? null ) ? $page['skus'] : array() as $sku ) {
+			if ( is_string( $sku ) && '' !== $sku ) {
+				$skus[] = $sku;
+			}
+		}
+
+		$have    = self::have( $supplier, $skus );
+		$known   = array();
+		$missing = array();
+
+		foreach ( $have as $sku ) {
+			$known[ strtolower( (string) $sku ) ] = (string) $sku;
+		}
+
+		$seen = array();
+
+		foreach ( $skus as $sku ) {
+			$key = strtolower( $sku );
+
+			if ( isset( $known[ $key ] ) ) {
+				$seen[] = $known[ $key ];
+			} else {
+				$missing[] = $sku;
+			}
+		}
+
+		self::mark( $supplier, $state['run'], $seen );
+
+		$state['fetch'] = $missing;
+		$state['done'] += count( $skus );
+
+		if ( array() !== $skus ) {
+			$state['after'] = (string) end( $skus );
+		}
+
+		$next = is_string( $page['next'] ?? null ) ? $page['next'] : '';
+
+		if ( '' !== $next ) {
+			$state['after'] = $next;
+
+			return $state;
+		}
+
+		$state['phase'] = self::SWEEP;
+		$state['after'] = '';
+
+		return $state;
+	}
+
+	/**
+	 * After a full feed or a SKU reconcile: linked products the choice did not list, as the server sees
+	 * them now. A plain change run has nothing to sweep and ends here.
 	 *
 	 * @param array<string, mixed> $state
 	 * @return array<string, mixed>
@@ -576,7 +679,7 @@ class Import {
 	private static function sweep( string $supplier, array $state, Product_Writer $writer, float $deadline ): array {
 		global $wpdb;
 
-		if ( self::FULL !== $state['kind'] ) {
+		if ( self::FULL !== $state['kind'] && empty( $state['reconcile'] ) ) {
 			return self::finish( $state );
 		}
 
@@ -623,7 +726,8 @@ class Import {
 	 * @return array<string, mixed>
 	 */
 	private static function fetch( string $supplier, array $state, Product_Writer $writer ): array {
-		$items = self::items( $supplier, $state['fetch'] );
+		$asked = $state['fetch'];
+		$items = self::items( $supplier, $asked );
 
 		if ( is_wp_error( $items ) ) {
 			return self::trouble( $state, $items );
@@ -638,6 +742,10 @@ class Import {
 			if ( Product_Writer::UNKNOWN !== $result ) {
 				++$state[ $result ];
 			}
+		}
+
+		if ( ! empty( $state['reconcile'] ) ) {
+			self::mark( $supplier, $state['run'], $asked );
 		}
 
 		$state['fetch'] = array();
@@ -699,7 +807,27 @@ class Import {
 	}
 
 	/**
-	 * Marks the linked products a full import saw, so the sweep leaves them alone.
+	 * Linked SKUs the shop already has, from a page of choice SKUs.
+	 *
+	 * @param list<string> $skus
+	 * @return list<string>
+	 */
+	private static function have( string $supplier, array $skus ): array {
+		global $wpdb;
+
+		if ( array() === $skus ) {
+			return array();
+		}
+
+		$table = Schema::products();
+		$in    = implode( ', ', array_fill( 0, count( $skus ), '%s' ) );
+		$found = $wpdb->get_col( $wpdb->prepare( "SELECT sku FROM {$table} WHERE supplier = %s AND sku IN ({$in})", array_merge( array( $supplier ), $skus ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, placeholders built above.
+
+		return is_array( $found ) ? $found : array();
+	}
+
+	/**
+	 * Marks the linked products a full import or SKU reconcile saw, so the sweep leaves them alone.
 	 *
 	 * @param list<string> $skus
 	 */
@@ -915,6 +1043,10 @@ class Import {
 		if ( (int) $state['errors'] > 0 ) {
 			/* translators: %s: reason */
 			return sprintf( __( '%s Nastavljam za minutu.', 'connect-by-code' ), (string) $state['message'] );
+		}
+
+		if ( self::SKUS === $state['phase'] ) {
+			return __( 'Usklađujem odabir: tražim nove artikle i one koji su ispali.', 'connect-by-code' );
 		}
 
 		if ( self::SWEEP === $state['phase'] ) {

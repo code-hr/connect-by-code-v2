@@ -110,8 +110,33 @@ class Product_Writer {
 
 		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'] );
 
-		$hash    = self::hash( $content );
-		$link    = $this->link( $sku );
+		$hash  = self::hash( $content );
+		$link  = $this->link( $sku );
+		$terms = array(
+			'cost'          => $cost,
+			'stock'         => self::quantity( $stock ),
+			'in_stock'      => null === $stock ? null : (int) $in_stock,
+			'on_request'    => null === $stock ? null : (int) self::on_request( $stock ),
+			'ean'           => $ean,
+			'category_path' => Margins::encode_path( $path ),
+			'brand'         => $brand,
+		);
+
+		if (
+			null !== $link
+			&& $link->hash === $hash
+			&& $link->offer_hash === $offer
+			&& '' !== (string) $link->category_path
+			&& (int) $link->offers <= 1
+			&& $this->settled( $link, $in_stock )
+		) {
+			if ( (string) $link->ean !== $ean || ( null === $link->in_stock && null !== $stock ) ) {
+				$this->save_link( $sku, true, $terms );
+			}
+
+			return self::UNCHANGED;
+		}
+
 		$product = $this->product( $link );
 		$own     = null === $product ? 0 : $product->get_id();
 
@@ -126,16 +151,6 @@ class Product_Writer {
 		$prices_only = null !== $product && self::prices_only( $product );
 
 		// What this SKU offers stays on its row, whichever product the row stands on.
-		$terms = array(
-			'cost'          => $cost,
-			'stock'         => self::quantity( $stock ),
-			'in_stock'      => null === $stock ? null : (int) $in_stock,
-			'on_request'    => null === $stock ? null : (int) self::on_request( $stock ),
-			'ean'           => $ean,
-			'category_path' => Margins::encode_path( $path ),
-			'brand'         => $brand,
-		);
-
 		$home = $merge && ! $prices_only ? Offers::home( $ean, $own ) : 0;
 
 		if ( $home > 0 && $home !== $own ) {
@@ -755,6 +770,63 @@ class Product_Writer {
 		$product->save();
 
 		return true;
+	}
+
+	/**
+	 * Writes stock again from the numbers already on the link, after stock_mode or on_request_status changed.
+	 */
+	public function restock( object $row ): bool {
+		if ( (int) $row->offers > 1 ) {
+			return $this->settle( (int) $row->product_id );
+		}
+
+		$product = wc_get_product( (int) $row->product_id );
+
+		if ( ! $product instanceof \WC_Product || self::user_trashed( $product, $row ) || self::is_locked( $product ) ) {
+			return false;
+		}
+
+		if ( null === $row->in_stock ) {
+			return false;
+		}
+
+		$stock   = array(
+			'quantity'   => null === $row->stock ? null : (int) $row->stock,
+			'in_stock'   => (bool) (int) $row->in_stock,
+			'on_request' => ! empty( $row->on_request ),
+		);
+		$shown   = array( '', '', false );
+		$changed = false;
+
+		try {
+			$this->stock( $product, $stock );
+
+			$shown   = $this->visibility( $product, $row, (bool) (int) $row->in_stock, ! empty( $row->on_request ), false );
+			$changed = array() !== $product->get_changes();
+
+			if ( $changed ) {
+				$product->save();
+			}
+
+			if ( $shown[2] ) {
+				$product->delete( false );
+			}
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+
+		if ( $shown[0] !== (string) $row->hidden || $shown[1] !== (string) ( $row->hidden_status ?? '' ) ) {
+			$this->save_link(
+				(string) $row->sku,
+				true,
+				array(
+					'hidden'        => $shown[0],
+					'hidden_status' => $shown[1],
+				)
+			);
+		}
+
+		return $changed || $shown[2];
 	}
 
 	/**
