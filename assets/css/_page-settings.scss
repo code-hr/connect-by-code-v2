@@ -177,6 +177,14 @@
     &[hidden] {
       display: none !important;
     }
+
+    &.is-disabled {
+      opacity: 0.45;
+
+      .cdc-dropdown {
+        pointer-events: none;
+      }
+    }
   }
 
   .cdc-wizard-card__body-item-input-field {
