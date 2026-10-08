@@ -281,6 +281,7 @@ body[class*=admin_page_connect-by-code] #wpbody-content {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 20px;
 }
 
 input[type=color],
@@ -1934,6 +1935,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-data-table thead th.cdc-data-table__checkbox input {
   margin: 0;
+  flex-shrink: 0;
   border-color: #c8cace;
   box-shadow: none;
 }
@@ -1964,6 +1966,24 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   font-weight: 600;
   color: #fff;
   margin: 0;
+}
+.cdc-data-table thead th.cdc-data-table__checkbox input:indeterminate:not(:checked) {
+  border-color: #f84525;
+}
+.cdc-data-table thead th.cdc-data-table__checkbox input:indeterminate:not(:checked)::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 2px;
+  margin: 6px auto 0;
+  background: #f84525;
+}
+.cdc-data-table thead th.cdc-data-table__checkbox input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.cdc-data-table thead th.cdc-data-table__checkbox input:disabled:hover {
+  border-color: #c8cace;
 }
 .cdc-data-table thead th.cdc-data-table__mapping {
   overflow: visible;
@@ -2014,6 +2034,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-data-table tbody tr td.cdc-data-table__checkbox input {
   margin: 0;
+  flex-shrink: 0;
   border-color: #c8cace;
   box-shadow: none;
 }
@@ -2044,6 +2065,24 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   font-weight: 600;
   color: #fff;
   margin: 0;
+}
+.cdc-data-table tbody tr td.cdc-data-table__checkbox input:indeterminate:not(:checked) {
+  border-color: #f84525;
+}
+.cdc-data-table tbody tr td.cdc-data-table__checkbox input:indeterminate:not(:checked)::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 2px;
+  margin: 6px auto 0;
+  background: #f84525;
+}
+.cdc-data-table tbody tr td.cdc-data-table__checkbox input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.cdc-data-table tbody tr td.cdc-data-table__checkbox input:disabled:hover {
+  border-color: #c8cace;
 }
 .cdc-data-table tbody tr td.cdc-data-table__name {
   font-weight: 600;
@@ -3004,6 +3043,58 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   gap: 8px;
   margin: 0;
 }
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox] {
+  margin: 0;
+  flex-shrink: 0;
+  border-color: #c8cace;
+  box-shadow: none;
+}
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:hover {
+  border-color: #f84525;
+}
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:focus, .cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:focus-visible {
+  border-color: #c8cace;
+}
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:focus:hover, .cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:focus-visible:hover {
+  border-color: #f84525;
+}
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:checked {
+  color: #f84525;
+  border-color: #f84525;
+  background-color: #f84525;
+}
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:checked:before {
+  content: "✓";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  text-align: center;
+  line-height: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  margin: 0;
+}
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:indeterminate:not(:checked) {
+  border-color: #f84525;
+}
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:indeterminate:not(:checked)::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 2px;
+  margin: 6px auto 0;
+  background: #f84525;
+}
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.cdc-plugin-settings .cdc-prior__sure input[type=checkbox]:disabled:hover {
+  border-color: #c8cace;
+}
 .cdc-plugin-settings .cdc-wizard-card + .cdc-wizard-card {
   margin-top: 16px;
 }
@@ -3018,6 +3109,9 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-plugin-settings .cdc-wizard-card__body-item.is-disabled .cdc-dropdown {
   pointer-events: none;
+}
+.cdc-plugin-settings .cdc-wizard-card__body-item.is-disabled:hover, .cdc-plugin-settings .cdc-wizard-card__body-item.is-disabled:focus-within {
+  z-index: 5;
 }
 .cdc-plugin-settings .cdc-wizard-card__body-item-input-field {
   min-width: 0;
@@ -5521,17 +5615,6 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   color: #646970;
   white-space: nowrap;
 }
-.cdc-wizard-panel .cdc-data-table .cdc-data-table__checkbox input:indeterminate:not(:checked) {
-  border-color: #f84525;
-}
-.cdc-wizard-panel .cdc-data-table .cdc-data-table__checkbox input:indeterminate:not(:checked)::before {
-  content: "";
-  display: block;
-  width: 8px;
-  height: 2px;
-  margin: 6px auto 0;
-  background: #f84525;
-}
 .cdc-wizard-panel .cdc-field-table .cdc-field-table__source-name .dashicons {
   width: 14px;
   height: 14px;
@@ -7671,6 +7754,54 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-pick__option input[type=checkbox] {
   margin: 0;
   flex-shrink: 0;
+  border-color: #c8cace;
+  box-shadow: none;
+}
+.cdc-pick__option input[type=checkbox]:hover {
+  border-color: #f84525;
+}
+.cdc-pick__option input[type=checkbox]:focus, .cdc-pick__option input[type=checkbox]:focus-visible {
+  border-color: #c8cace;
+}
+.cdc-pick__option input[type=checkbox]:focus:hover, .cdc-pick__option input[type=checkbox]:focus-visible:hover {
+  border-color: #f84525;
+}
+.cdc-pick__option input[type=checkbox]:checked {
+  color: #f84525;
+  border-color: #f84525;
+  background-color: #f84525;
+}
+.cdc-pick__option input[type=checkbox]:checked:before {
+  content: "✓";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  text-align: center;
+  line-height: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  margin: 0;
+}
+.cdc-pick__option input[type=checkbox]:indeterminate:not(:checked) {
+  border-color: #f84525;
+}
+.cdc-pick__option input[type=checkbox]:indeterminate:not(:checked)::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 2px;
+  margin: 6px auto 0;
+  background: #f84525;
+}
+.cdc-pick__option input[type=checkbox]:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.cdc-pick__option input[type=checkbox]:disabled:hover {
+  border-color: #c8cace;
 }
 .cdc-pick__option img {
   width: 28px;

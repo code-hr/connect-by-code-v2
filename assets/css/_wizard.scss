@@ -1868,19 +1868,6 @@
     white-space: nowrap;
   }
 
-  .cdc-data-table .cdc-data-table__checkbox input:indeterminate:not(:checked) {
-    border-color: #f84525;
-
-    &::before {
-      content: "";
-      display: block;
-      width: 8px;
-      height: 2px;
-      margin: 6px auto 0;
-      background: #f84525;
-    }
-  }
-
   .cdc-field-table {
     .cdc-field-table__source-name .dashicons {
       width: 14px;
