@@ -2910,8 +2910,8 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   margin-bottom: 16px;
 }
 .cdc-plugin-settings .cdc-prior {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
   gap: 16px;
 }
 .cdc-plugin-settings .cdc-prior__choice {
@@ -2975,10 +2975,10 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-plugin-settings .cdc-prior__choice ul {
   margin: 6px 0 0;
-  padding-left: 18px;
   color: #646970;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
+  font-weight: 300;
 }
 .cdc-plugin-settings .cdc-prior__choice li + li {
   margin-top: 4px;
