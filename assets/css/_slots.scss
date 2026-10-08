@@ -33,6 +33,7 @@
 }
 
 .cdc-pick__option {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -41,8 +42,21 @@
   border-radius: 8px;
   background: #fff;
   cursor: pointer;
+  transition: border-color 0.15s;
 
-  &:has(input:checked) {
+  &:has(input[type="radio"]) {
+    padding-right: 36px;
+  }
+
+  &:hover {
+    border-color: #f84525;
+  }
+
+  &:has(input[type="radio"]:checked) {
+    border-color: #f84525;
+  }
+
+  &:has(input[type="checkbox"]:checked) {
     border-color: #f84525;
     background: #fff5f3;
   }
@@ -50,9 +64,17 @@
   &.is-disabled {
     cursor: not-allowed;
     opacity: 0.55;
+
+    &:hover {
+      border-color: #e2e4e7;
+    }
   }
 
-  input {
+  input[type="radio"] {
+    @include cdc-choice-radio;
+  }
+
+  input[type="checkbox"] {
     margin: 0;
     flex-shrink: 0;
   }

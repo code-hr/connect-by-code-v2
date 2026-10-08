@@ -121,13 +121,26 @@
   }
 
   .cdc-prior__choice {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
+    position: relative;
+    display: block;
     margin: 0;
+    padding: 16px 36px 16px 16px;
+    border: 1px solid #e2e4e7;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    transition: border-color 0.15s;
 
-    input {
-      margin-top: 3px;
+    &:hover {
+      border-color: #f84525;
+    }
+
+    &:has(input:checked) {
+      border-color: #f84525;
+    }
+
+    input[type="radio"] {
+      @include cdc-choice-radio;
     }
 
     ul {

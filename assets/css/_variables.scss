@@ -3,3 +3,54 @@
 // Tekstualne boje
 $heading: #333;     // tamna boja — naslovi, primarni tekst
 $text:    #646970;  // srednja boja — body tekst, labele
+
+@mixin cdc-choice-radio {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid #c8cace;
+  border-radius: 50%;
+  background: #fff;
+  cursor: pointer;
+  box-shadow: none;
+  flex-shrink: 0;
+  z-index: 1;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+  background-size: 12px 12px;
+  background-repeat: no-repeat;
+  background-position: center;
+
+  &::before,
+  &:checked::before {
+    content: none;
+    display: none;
+  }
+
+  &:hover {
+    border-color: #f84525;
+  }
+
+  &:focus,
+  &:focus-visible {
+    outline: none;
+    box-shadow: none;
+    border-color: #c8cace;
+
+    &:hover {
+      border-color: #f84525;
+    }
+  }
+
+  &:checked {
+    border-color: #f84525;
+    background-color: #f84525;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpolyline points='3,8 6.5,12 13,4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}

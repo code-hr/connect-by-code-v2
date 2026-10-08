@@ -2684,6 +2684,11 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   white-space: nowrap;
   color: #646970;
 }
+.cdc-logs-table .cdc-logs-table__duration {
+  width: 90px;
+  white-space: nowrap;
+  color: #646970;
+}
 .cdc-logs-table .cdc-logs-table__supplier {
   width: 180px;
 }
@@ -2910,13 +2915,63 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   gap: 16px;
 }
 .cdc-plugin-settings .cdc-prior__choice {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  position: relative;
+  display: block;
   margin: 0;
+  padding: 16px 36px 16px 16px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.15s;
 }
-.cdc-plugin-settings .cdc-prior__choice input {
-  margin-top: 3px;
+.cdc-plugin-settings .cdc-prior__choice:hover {
+  border-color: #f84525;
+}
+.cdc-plugin-settings .cdc-prior__choice:has(input:checked) {
+  border-color: #f84525;
+}
+.cdc-plugin-settings .cdc-prior__choice input[type=radio] {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  margin: 0;
+  -moz-appearance: none;
+       appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid #c8cace;
+  border-radius: 50%;
+  background: #fff;
+  cursor: pointer;
+  box-shadow: none;
+  flex-shrink: 0;
+  z-index: 1;
+  transition: border-color 0.15s, background 0.15s;
+  background-size: 12px 12px;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+.cdc-plugin-settings .cdc-prior__choice input[type=radio]::before, .cdc-plugin-settings .cdc-prior__choice input[type=radio]:checked::before {
+  content: none;
+  display: none;
+}
+.cdc-plugin-settings .cdc-prior__choice input[type=radio]:hover {
+  border-color: #f84525;
+}
+.cdc-plugin-settings .cdc-prior__choice input[type=radio]:focus, .cdc-plugin-settings .cdc-prior__choice input[type=radio]:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-color: #c8cace;
+}
+.cdc-plugin-settings .cdc-prior__choice input[type=radio]:focus:hover, .cdc-plugin-settings .cdc-prior__choice input[type=radio]:focus-visible:hover {
+  border-color: #f84525;
+}
+.cdc-plugin-settings .cdc-prior__choice input[type=radio]:checked {
+  border-color: #f84525;
+  background-color: #f84525;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpolyline points='3,8 6.5,12 13,4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 .cdc-plugin-settings .cdc-prior__choice ul {
   margin: 6px 0 0;
@@ -4107,12 +4162,14 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   cursor: pointer;
   box-shadow: none;
   flex-shrink: 0;
+  z-index: 1;
   transition: border-color 0.15s, background 0.15s;
   background-size: 12px 12px;
   background-repeat: no-repeat;
   background-position: center;
 }
-.cdc-supplier-grid .cdc-supplier-card input[type=radio]::before {
+.cdc-supplier-grid .cdc-supplier-card input[type=radio]::before, .cdc-supplier-grid .cdc-supplier-card input[type=radio]:checked::before {
+  content: none;
   display: none;
 }
 .cdc-supplier-grid .cdc-supplier-card input[type=radio]:hover {
@@ -4243,13 +4300,14 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   cursor: pointer;
   box-shadow: none;
   flex-shrink: 0;
+  z-index: 1;
   transition: border-color 0.15s, background 0.15s;
   background-size: 12px 12px;
   background-repeat: no-repeat;
   background-position: center;
-  z-index: 1;
 }
-.cdc-custom-connect-label input[type=radio]::before {
+.cdc-custom-connect-label input[type=radio]::before, .cdc-custom-connect-label input[type=radio]:checked::before {
+  content: none;
   display: none;
 }
 .cdc-custom-connect-label input[type=radio]:hover {
@@ -7537,6 +7595,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 
 .cdc-pick__option {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -7545,8 +7604,18 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   border-radius: 8px;
   background: #fff;
   cursor: pointer;
+  transition: border-color 0.15s;
 }
-.cdc-pick__option:has(input:checked) {
+.cdc-pick__option:has(input[type=radio]) {
+  padding-right: 36px;
+}
+.cdc-pick__option:hover {
+  border-color: #f84525;
+}
+.cdc-pick__option:has(input[type=radio]:checked) {
+  border-color: #f84525;
+}
+.cdc-pick__option:has(input[type=checkbox]:checked) {
   border-color: #f84525;
   background: #fff5f3;
 }
@@ -7554,7 +7623,52 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   cursor: not-allowed;
   opacity: 0.55;
 }
-.cdc-pick__option input {
+.cdc-pick__option.is-disabled:hover {
+  border-color: #e2e4e7;
+}
+.cdc-pick__option input[type=radio] {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  margin: 0;
+  -moz-appearance: none;
+       appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid #c8cace;
+  border-radius: 50%;
+  background: #fff;
+  cursor: pointer;
+  box-shadow: none;
+  flex-shrink: 0;
+  z-index: 1;
+  transition: border-color 0.15s, background 0.15s;
+  background-size: 12px 12px;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+.cdc-pick__option input[type=radio]::before, .cdc-pick__option input[type=radio]:checked::before {
+  content: none;
+  display: none;
+}
+.cdc-pick__option input[type=radio]:hover {
+  border-color: #f84525;
+}
+.cdc-pick__option input[type=radio]:focus, .cdc-pick__option input[type=radio]:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-color: #c8cace;
+}
+.cdc-pick__option input[type=radio]:focus:hover, .cdc-pick__option input[type=radio]:focus-visible:hover {
+  border-color: #f84525;
+}
+.cdc-pick__option input[type=radio]:checked {
+  border-color: #f84525;
+  background-color: #f84525;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpolyline points='3,8 6.5,12 13,4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.cdc-pick__option input[type=checkbox] {
   margin: 0;
   flex-shrink: 0;
 }
