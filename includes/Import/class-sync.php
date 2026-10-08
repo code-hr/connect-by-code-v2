@@ -68,7 +68,7 @@ class Sync {
 			}
 
 			if ( Import::busy( $supplier ) ) {
-				Import::nudge( $supplier, Import::BUDGET );
+				Import::nudge( $supplier, 0 );
 				continue;
 			}
 

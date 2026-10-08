@@ -7,8 +7,9 @@
  * finished import, start() is a change run. When the category choice changed, the run then imports
  * only the added categories and drops only the removed ones. An empty change feed otherwise ends the run.
  *
- * Every step holds a database lock, writes products for about twenty seconds, keeps the cursor after each
- * product and queues the next step through Action Scheduler. Four steps may run at once, one per supplier.
+ * Every step holds a database lock, writes products until shortly before PHP's time limit, keeps the
+ * cursor after each product and queues the next step through Action Scheduler. Four steps may run at
+ * once, one per supplier.
  * An open admin page runs a step itself when the queue has not moved the import for a while, so an import
  * also finishes on sites with a lazy cron.
  *
@@ -46,8 +47,11 @@ class Import {
 	/** Price and stock of products already in the shop. Does not add or remove any. */
 	public const OFFERS = 'offers';
 
-	/** Seconds one background step writes products. Stays under Action Scheduler's 30s runner. */
-	public const BUDGET = 20;
+	/** Seconds asked of PHP when the host allows a longer step than its default. */
+	private const AIM = 120;
+
+	/** Seconds kept after the last product, to save the cursor and queue the next step. */
+	private const RESERVE = 10;
 
 	/** Seconds without progress after which an open admin page runs a step itself. */
 	public const STALLED = 30;
@@ -95,6 +99,26 @@ class Import {
 	 */
 	public static function runners(): int {
 		return 4;
+	}
+
+	/**
+	 * How long this step may write. Asks PHP for two minutes when the host allows it, then stops
+	 * ten seconds early so the cursor is saved. A host that refuses the longer limit keeps its own.
+	 */
+	public static function budget(): int {
+		$ini  = (int) ini_get( 'max_execution_time' );
+		$aim  = self::AIM;
+		$open = function_exists( 'set_time_limit' ) && false === strpos( (string) ini_get( 'disable_functions' ), 'set_time_limit' );
+
+		if ( 0 === $ini || $ini >= $aim ) {
+			$limit = $aim;
+		} elseif ( $open && false !== set_time_limit( $aim ) ) {
+			$limit = $aim;
+		} else {
+			$limit = $ini;
+		}
+
+		return max( 8, $limit - self::RESERVE );
 	}
 
 	/**
@@ -409,7 +433,7 @@ class Import {
 	 * @param mixed $supplier
 	 * @param mixed $run
 	 */
-	public static function run( $supplier, $run, int $budget = self::BUDGET ): void {
+	public static function run( $supplier, $run, int $budget = 0 ): void {
 		$supplier = sanitize_key( (string) $supplier );
 		$run      = (string) $run;
 
@@ -431,6 +455,7 @@ class Import {
 
 		$state['status'] = self::RUNNING;
 		$started         = microtime( true );
+		$budget          = $budget > 0 ? $budget : self::budget();
 
 		self::hush();
 
