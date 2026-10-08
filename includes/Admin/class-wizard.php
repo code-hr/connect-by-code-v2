@@ -435,7 +435,14 @@ class Wizard {
 		}
 
 		Sources::save( $supplier['id'], $source );
-		Import::note_choice( $supplier['id'] );
+
+		if ( ! $added && is_array( $saved['added'] ) && is_array( $saved['removed'] ) ) {
+			if ( array() !== $saved['added'] || array() !== $saved['removed'] ) {
+				Import::note_delta( $supplier['id'], $saved['added'], $saved['removed'] );
+			}
+		} elseif ( ! $added ) {
+			Import::note_choice( $supplier['id'] );
+		}
 
 		$repriced = Margins::save( $supplier['id'], is_array( $raw['margins'] ?? null ) ? $raw['margins'] : array() );
 

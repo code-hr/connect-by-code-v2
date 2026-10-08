@@ -67,7 +67,7 @@ class Catalog {
 
 	/**
 	 * @param array{categories: list<string>, woo: array<string, int>, fields: array<string, string>} $settings
-	 * @return array{products: int, categories: int, catalog_categories: int}|\WP_Error Products the choice covers, chosen and catalog categories holding products.
+	 * @return array{products: int, categories: int, catalog_categories: int, added: list<string>|null, removed: list<string>|null}|\WP_Error Products the choice covers. added and removed are null on a hub that does not send the difference.
 	 */
 	public static function save( string $supplier, array $settings ) {
 		$settings['woo'] = (object) $settings['woo'];
@@ -82,12 +82,26 @@ class Catalog {
 			'products'           => max( 0, (int) ( $body['products'] ?? 0 ) ),
 			'categories'         => max( 0, (int) ( $body['categories'] ?? count( $settings['categories'] ) ) ),
 			'catalog_categories' => max( 0, (int) ( $body['catalog_categories'] ?? 0 ) ),
+			'added'              => array_key_exists( 'added', $body ) ? self::id_list( $body['added'] ) : null,
+			'removed'            => array_key_exists( 'removed', $body ) ? self::id_list( $body['removed'] ) : null,
 		);
 	}
 
 	/**
 	 * A supplier category id as the server sends it.
 	 */
+	/**
+	 * @param mixed $raw
+	 * @return list<string>
+	 */
+	private static function id_list( $raw ): array {
+		if ( ! is_array( $raw ) ) {
+			return array();
+		}
+
+		return array_values( array_unique( array_filter( array_map( array( self::class, 'category_id' ), $raw ) ) ) );
+	}
+
 	public static function category_id( $value ): string {
 		$id = is_scalar( $value ) ? (string) $value : '';
 

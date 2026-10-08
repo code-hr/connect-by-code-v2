@@ -15,7 +15,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'CBC_VERSION', '0.2.68' );
+define( 'CBC_VERSION', '0.2.69' );
 define( 'CBC_FILE', __FILE__ );
 define( 'CBC_PATH', plugin_dir_path( __FILE__ ) );
 define( 'CBC_URL', plugin_dir_url( __FILE__ ) );

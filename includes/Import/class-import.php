@@ -4,8 +4,8 @@
  *
  * A full import writes the whole choice, marks every product it saw and then asks the server about the
  * linked products it did not see, which the supplier dropped or the choice left out. After the first
- * finished import, start() is a change run. A SKU reconcile runs only when the shop just changed its
- * category choice; otherwise an empty change feed ends the run.
+ * finished import, start() is a change run. When the category choice changed, the run then imports
+ * only the added categories and drops only the removed ones. An empty change feed otherwise ends the run.
  *
  * Every step holds a database lock, writes products for about ten seconds, keeps the cursor after each
  * product and queues the next step through Action Scheduler. An open admin page runs a step itself when
@@ -54,6 +54,8 @@ class Import {
 	private const FEED  = 'feed';
 	private const SKUS  = 'skus';
 	private const SWEEP = 'sweep';
+	private const ADD   = 'choice_add';
+	private const DROP  = 'choice_drop';
 
 	private const PAGE = 100;
 
@@ -78,7 +80,7 @@ class Import {
 	/** Supplier ids whose first import waits for the price schedule. Values are unix times. */
 	private const WAITING = 'cbc_import_waiting';
 
-	/** Category choice changed since the last finished catalog run; the next change run reconciles SKUs. */
+	/** Category difference still to apply, or 1 when an older hub could not name the difference. */
 	private const CHOICE = 'cbc_choice_dirty_';
 
 	public static function boot(): void {
@@ -106,8 +108,8 @@ class Import {
 
 	/**
 	 * Starts an import of the supplier's current choice; an import already under way starts over.
-	 * After the first finished import a requested full run is a change run. SKU reconcile only
-	 * follows when the category choice changed since the last finished catalog run.
+	 * After the first finished import a requested full run is a change run. Added and removed
+	 * categories are applied afterwards, and only those.
 	 *
 	 * @param string $kind self::FULL, self::CHANGES or self::OFFERS.
 	 */
@@ -129,7 +131,8 @@ class Import {
 			$kind = self::CHANGES;
 		}
 
-		$reconcile = self::CHANGES === $kind && $since > 0 && self::choice_pending( $supplier );
+		$delta     = self::delta( $supplier );
+		$reconcile = self::CHANGES === $kind && $since > 0 && self::legacy_choice( $supplier );
 
 		$state = array(
 			'run'         => wp_generate_uuid4(),
@@ -140,6 +143,8 @@ class Import {
 			'since'       => self::FULL === $kind ? 0 : $since,
 			'fetch'       => array(),
 			'reconcile'   => $reconcile,
+			'choice'      => self::CHANGES === $kind && $since > 0 ? $delta : array( 'added' => array(), 'removed' => array() ),
+			'choice_snap' => self::CHANGES === $kind && $since > 0 ? $delta : array( 'added' => array(), 'removed' => array() ),
 			'total'       => 0,
 			'done'        => 0,
 			'as_of'       => 0,
@@ -209,10 +214,35 @@ class Import {
 	}
 
 	/**
-	 * The shop changed this supplier's category choice. The next change run walks the SKU list.
+	 * The shop changed this supplier's category choice and the hub could not name the difference.
+	 * The next change run walks the whole SKU list once.
 	 */
 	public static function note_choice( string $supplier ): void {
 		update_option( self::CHOICE . $supplier, 1, false );
+	}
+
+	/**
+	 * Categories added to or removed from the choice since the last finished catalog run.
+	 * A later save merges into what is still waiting.
+	 *
+	 * @param list<string> $added
+	 * @param list<string> $removed
+	 */
+	public static function note_delta( string $supplier, array $added, array $removed ): void {
+		$current = self::delta( $supplier );
+		$added   = self::category_ids( $added );
+		$removed = self::category_ids( $removed );
+		$next    = array(
+			'added'   => array_values( array_diff( array_unique( array_merge( $current['added'], $added ) ), $removed ) ),
+			'removed' => array_values( array_diff( array_unique( array_merge( $current['removed'], $removed ) ), $added ) ),
+		);
+
+		if ( array() === $next['added'] && array() === $next['removed'] ) {
+			delete_option( self::CHOICE . $supplier );
+			return;
+		}
+
+		update_option( self::CHOICE . $supplier, $next, false );
 	}
 
 	/**
@@ -241,12 +271,83 @@ class Import {
 		return (int) get_option( 'cbc_since_' . $supplier, 0 );
 	}
 
-	private static function choice_pending( string $supplier ): bool {
-		return (bool) get_option( self::CHOICE . $supplier, false );
+	/**
+	 * @return array{added: list<string>, removed: list<string>}
+	 */
+	private static function delta( string $supplier ): array {
+		$stored = get_option( self::CHOICE . $supplier, null );
+
+		if ( ! is_array( $stored ) ) {
+			return array(
+				'added'   => array(),
+				'removed' => array(),
+			);
+		}
+
+		return array(
+			'added'   => self::category_ids( $stored['added'] ?? array() ),
+			'removed' => self::category_ids( $stored['removed'] ?? array() ),
+		);
 	}
 
-	private static function clear_choice( string $supplier ): void {
-		delete_option( self::CHOICE . $supplier );
+	private static function legacy_choice( string $supplier ): bool {
+		$stored = get_option( self::CHOICE . $supplier, null );
+
+		return true === $stored || 1 === $stored || '1' === $stored;
+	}
+
+	/**
+	 * @param mixed $raw
+	 * @return list<string>
+	 */
+	private static function category_ids( $raw ): array {
+		if ( ! is_array( $raw ) ) {
+			return array();
+		}
+
+		$ids = array();
+
+		foreach ( $raw as $id ) {
+			$id = is_scalar( $id ) ? (string) $id : '';
+
+			if ( preg_match( '/^[A-Za-z0-9_.-]{1,64}$/', $id ) ) {
+				$ids[ $id ] = true;
+			}
+		}
+
+		return array_keys( $ids );
+	}
+
+	/**
+	 * Drops the difference this run applied. A save during the run stays for the next one.
+	 *
+	 * @param array<string, mixed> $state
+	 */
+	private static function settle_choice( string $supplier, array $state ): void {
+		if ( ! empty( $state['reconcile'] ) ) {
+			if ( self::legacy_choice( $supplier ) ) {
+				delete_option( self::CHOICE . $supplier );
+			}
+
+			return;
+		}
+
+		$done = is_array( $state['choice_snap'] ?? null ) ? $state['choice_snap'] : array();
+		$now  = self::delta( $supplier );
+		$left = array(
+			'added'   => array_values( array_diff( $now['added'], self::category_ids( $done['added'] ?? array() ) ) ),
+			'removed' => array_values( array_diff( $now['removed'], self::category_ids( $done['removed'] ?? array() ) ) ),
+		);
+
+		if ( array() === $left['added'] && array() === $left['removed'] ) {
+			if ( ! self::legacy_choice( $supplier ) ) {
+				delete_option( self::CHOICE . $supplier );
+			}
+
+			return;
+		}
+
+		update_option( self::CHOICE . $supplier, $left, false );
 	}
 
 	/**
@@ -333,7 +434,7 @@ class Import {
 
 			if ( self::DONE === $state['status'] && $state['as_of'] > 0 && self::OFFERS !== $state['kind'] ) {
 				update_option( 'cbc_since_' . $supplier, (int) $state['as_of'], false );
-				self::clear_choice( $supplier );
+				self::settle_choice( $supplier, $state );
 			}
 
 			if ( in_array( $state['status'], array( self::DONE, self::FAILED ), true ) && empty( $state['paused'] ) ) {
@@ -399,8 +500,10 @@ class Import {
 			'phase'     => self::FEED,
 			'since'     => 0,
 			'fetch'     => array(),
-			'reconcile' => false,
-			'removed'   => 0,
+			'reconcile'   => false,
+			'choice'      => array( 'added' => array(), 'removed' => array() ),
+			'choice_snap' => array( 'added' => array(), 'removed' => array() ),
+			'removed'     => 0,
 		);
 	}
 
@@ -480,6 +583,10 @@ class Import {
 				$state = self::sweep( $supplier, $state, $writer, $deadline );
 			} elseif ( self::SKUS === $state['phase'] ) {
 				$state = self::skus( $supplier, $state );
+			} elseif ( self::ADD === $state['phase'] ) {
+				$state = self::choice_add( $supplier, $state, $writer, $deadline );
+			} elseif ( self::DROP === $state['phase'] ) {
+				$state = self::choice_drop( $supplier, $state, $writer );
 			} else {
 				$state = self::page( $supplier, $state, $writer, $deadline );
 			}
@@ -592,6 +699,17 @@ class Import {
 			return self::finish( $state );
 		}
 
+		return self::after_feed( $state, $full );
+	}
+
+	/**
+	 * Where a finished feed goes: the whole choice on a first import, the category difference
+	 * when the shop changed it, otherwise the end.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function after_feed( array $state, bool $full ): array {
 		if ( ! empty( $state['reconcile'] ) ) {
 			$state['phase'] = self::SKUS;
 			$state['after'] = '';
@@ -605,6 +723,169 @@ class Import {
 
 			return $state;
 		}
+
+		$choice = is_array( $state['choice'] ?? null ) ? $state['choice'] : array();
+
+		if ( array() !== self::category_ids( $choice['added'] ?? array() ) ) {
+			$state['phase'] = self::ADD;
+			$state['after'] = '';
+
+			return $state;
+		}
+
+		if ( array() !== self::category_ids( $choice['removed'] ?? array() ) ) {
+			$state['phase'] = self::DROP;
+			$state['after'] = '';
+
+			return $state;
+		}
+
+		return self::finish( $state );
+	}
+
+	/**
+	 * Full items of categories just added to the choice.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function choice_add( string $supplier, array $state, Product_Writer $writer, float $deadline ): array {
+		$ids = self::category_ids( ( $state['choice']['added'] ?? array() ) );
+
+		if ( array() === $ids ) {
+			$state['choice']['added'] = array();
+
+			return self::after_feed( $state, false );
+		}
+
+		$page = Hub_Client::request(
+			'GET',
+			self::path( $supplier, 'products' ) . '?' . http_build_query(
+				array(
+					'after' => $state['after'],
+					'limit' => self::PAGE,
+					'only'  => implode( ',', $ids ),
+				)
+			),
+			null,
+			20
+		);
+
+		if ( is_wp_error( $page ) ) {
+			return self::trouble( $state, $page );
+		}
+
+		$state['errors']  = 0;
+		$state['message'] = '';
+		$cut              = false;
+
+		foreach ( is_array( $page['items'] ?? null ) ? $page['items'] : array() as $item ) {
+			$result = is_array( $item ) ? self::apply( $writer, $item ) : Product_Writer::FAILED;
+
+			if ( Product_Writer::UNKNOWN !== $result ) {
+				++$state[ $result ];
+			}
+
+			if ( is_array( $item ) && is_string( $item['sku'] ?? null ) && '' !== $item['sku'] ) {
+				$state['after'] = $item['sku'];
+			}
+
+			if ( microtime( true ) >= $deadline ) {
+				$cut = true;
+				break;
+			}
+		}
+
+		if ( $cut ) {
+			return $state;
+		}
+
+		$next = is_string( $page['next'] ?? null ) ? $page['next'] : '';
+
+		if ( '' !== $next ) {
+			$state['after'] = $next;
+
+			return $state;
+		}
+
+		$state['choice']['added'] = array();
+		$state['after']           = '';
+
+		return self::after_feed( $state, false );
+	}
+
+	/**
+	 * Products of categories just removed from the choice, as the shop already has them.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function choice_drop( string $supplier, array $state, Product_Writer $writer ): array {
+		$ids = self::category_ids( $state['choice']['removed'] ?? array() );
+
+		if ( array() === $ids ) {
+			return self::finish( $state );
+		}
+
+		$page = Hub_Client::request(
+			'GET',
+			self::path( $supplier, 'skus' ) . '?' . http_build_query(
+				array(
+					'after'    => $state['after'],
+					'limit'    => self::PAGE,
+					'only'     => implode( ',', $ids ),
+					'anywhere' => 1,
+				)
+			),
+			null,
+			20
+		);
+
+		if ( is_wp_error( $page ) ) {
+			return self::trouble( $state, $page );
+		}
+
+		$state['errors']  = 0;
+		$state['message'] = '';
+		$skus             = array();
+
+		foreach ( is_array( $page['skus'] ?? null ) ? $page['skus'] : array() as $sku ) {
+			if ( is_string( $sku ) && '' !== $sku ) {
+				$skus[] = $sku;
+			}
+		}
+
+		$known = array();
+
+		foreach ( self::have( $supplier, $skus ) as $sku ) {
+			$known[ strtolower( (string) $sku ) ] = true;
+		}
+
+		foreach ( $skus as $sku ) {
+			if ( ! isset( $known[ strtolower( $sku ) ] ) ) {
+				continue;
+			}
+
+			$result = $writer->remove( $sku, Product_Writer::EXCLUDED );
+
+			if ( ! in_array( $result, array( Product_Writer::UNCHANGED, Product_Writer::UNKNOWN ), true ) ) {
+				++$state[ $result ];
+			}
+		}
+
+		if ( array() !== $skus ) {
+			$state['after'] = (string) end( $skus );
+		}
+
+		$next = is_string( $page['next'] ?? null ) ? $page['next'] : '';
+
+		if ( '' !== $next ) {
+			$state['after'] = $next;
+
+			return $state;
+		}
+
+		$state['choice']['removed'] = array();
 
 		return self::finish( $state );
 	}
@@ -1065,6 +1346,14 @@ class Import {
 
 		if ( self::SKUS === $state['phase'] ) {
 			return __( 'Usklađujem odabir: tražim nove artikle i one koji su ispali.', 'connect-by-code' );
+		}
+
+		if ( self::ADD === $state['phase'] ) {
+			return __( 'Uvozim artikle iz novih kategorija.', 'connect-by-code' );
+		}
+
+		if ( self::DROP === $state['phase'] ) {
+			return __( 'Mičem artikle iz kategorija koje više nisu u odabiru.', 'connect-by-code' );
 		}
 
 		if ( self::SWEEP === $state['phase'] ) {
