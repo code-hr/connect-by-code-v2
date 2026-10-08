@@ -101,6 +101,14 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 			: __( 'WordPress javlja grešku pri slanju. Provjeri kako stranica šalje poštu, npr. u SMTP dodatku.', 'connect-by-code' );
 		include CBC_PATH . 'templates/partial-notice.php';
 	}
+
+	$cbc_server_note = Import::server_note();
+
+	if ( '' !== $cbc_server_note ) {
+		$cbc_notice_type    = 'info';
+		$cbc_notice_message = $cbc_server_note;
+		include CBC_PATH . 'templates/partial-notice.php';
+	}
 	?>
 
 	<hr class="wp-header-end">

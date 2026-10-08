@@ -122,6 +122,47 @@ class Import {
 	}
 
 	/**
+	 * Empty when PHP can run a long import. Otherwise a settings notice with the cPanel values to raise.
+	 */
+	public static function server_note(): string {
+		$time = (int) ini_get( 'max_execution_time' );
+		$slow = $time > 0 && $time < self::AIM;
+
+		$memory = function_exists( 'wp_convert_hr_to_bytes' ) ? wp_convert_hr_to_bytes( (string) ini_get( 'memory_limit' ) ) : 0;
+		$want   = 256 * MB_IN_BYTES;
+		$tight  = $memory > 0 && $memory < $want;
+
+		if ( ! $slow && ! $tight ) {
+			return '';
+		}
+
+		if ( $slow && $tight ) {
+			return sprintf(
+				/* translators: 1: current max_execution_time, 2: current memory_limit */
+				__( 'Uvoz ide brže uz dulji PHP limit i više memorije. U cPanelu, PHP Selector, stavi max_execution_time na %3$d (sada %1$d) i memory_limit na 256M (sada %2$s).', 'connect-by-code' ),
+				$time,
+				size_format( $memory ),
+				self::AIM
+			);
+		}
+
+		if ( $slow ) {
+			return sprintf(
+				/* translators: 1: current max_execution_time, 2: recommended seconds */
+				__( 'Uvoz ide brže kad PHP smije dulje raditi. U cPanelu, PHP Selector, stavi max_execution_time na %2$d. Sada je %1$d.', 'connect-by-code' ),
+				$time,
+				self::AIM
+			);
+		}
+
+		return sprintf(
+			/* translators: %s: current memory_limit */
+			__( 'Uvoz ide brže s više memorije. U cPanelu, PHP Selector, stavi memory_limit na 256M. Sada je %s.', 'connect-by-code' ),
+			size_format( $memory )
+		);
+	}
+
+	/**
 	 * Starts the full imports a rescan asked for, once the license lets the shop read the server. A
 	 * supplier that never finished an import gets its first one from the wizard.
 	 */
