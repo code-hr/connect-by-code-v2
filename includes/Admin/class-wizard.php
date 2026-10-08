@@ -449,6 +449,8 @@ class Wizard {
 		$skip = isset( $_POST['skip_import'] ) && '1' === (string) wp_unslash( $_POST['skip_import'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
 
 		if ( $added ) {
+			Import::reset_story( $supplier['id'] );
+
 			Log::add(
 				'supplier.added',
 				$supplier['id'],

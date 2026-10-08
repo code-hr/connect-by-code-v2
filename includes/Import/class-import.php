@@ -214,6 +214,14 @@ class Import {
 	}
 
 	/**
+	 * A new connection has not imported or updated anything yet. A previous
+	 * connection of the same supplier leaves its log behind.
+	 */
+	public static function reset_story( string $supplier ): void {
+		update_option( self::STORY . $supplier, self::story_clean( array() ), false );
+	}
+
+	/**
 	 * The shop changed this supplier's category choice and the hub could not name the difference.
 	 * The next change run walks the whole SKU list once.
 	 */
@@ -1228,10 +1236,17 @@ class Import {
 		global $wpdb;
 
 		$table = Schema::logs();
+		$since = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT id FROM {$table} WHERE supplier = %s AND event = 'supplier.added' ORDER BY id DESC LIMIT 1",
+				$supplier
+			)
+		);
 		$rows  = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT created_at, message FROM {$table} WHERE supplier = %s AND event IN ('import.full', 'import.changes') ORDER BY id DESC LIMIT 40",
-				$supplier
+				"SELECT created_at, message FROM {$table} WHERE supplier = %s AND event IN ('import.full', 'import.changes') AND id > %d ORDER BY id DESC LIMIT 40",
+				$supplier,
+				$since
 			),
 			ARRAY_A
 		);
