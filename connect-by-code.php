@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Connect by CODE.
  * Description: WooCommerce connector za dobavljače — sinkronizacija, mapiranja i upravljanje katalogom.
- * Version:           0.2.68
+ * Version:           0.2.69
  * Author: CODE. d.o.o.
  * Text Domain: connect-by-code
  * Domain Path: /languages
