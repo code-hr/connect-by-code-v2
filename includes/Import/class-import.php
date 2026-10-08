@@ -7,9 +7,10 @@
  * finished import, start() is a change run. When the category choice changed, the run then imports
  * only the added categories and drops only the removed ones. An empty change feed otherwise ends the run.
  *
- * Every step holds a database lock, writes products for about ten seconds, keeps the cursor after each
- * product and queues the next step through Action Scheduler. An open admin page runs a step itself when
- * the queue has not moved the import for a while, so an import also finishes on sites with a lazy cron.
+ * Every step holds a database lock, writes products for about twenty seconds, keeps the cursor after each
+ * product and queues the next step through Action Scheduler. Four steps may run at once, one per supplier.
+ * An open admin page runs a step itself when the queue has not moved the import for a while, so an import
+ * also finishes on sites with a lazy cron.
  *
  * @package ConnectByCode
  */
@@ -45,8 +46,8 @@ class Import {
 	/** Price and stock of products already in the shop. Does not add or remove any. */
 	public const OFFERS = 'offers';
 
-	/** Seconds one background step writes products. */
-	public const BUDGET = 10;
+	/** Seconds one background step writes products. Stays under Action Scheduler's 30s runner. */
+	public const BUDGET = 20;
 
 	/** Seconds without progress after which an open admin page runs a step itself. */
 	public const STALLED = 30;
@@ -86,6 +87,14 @@ class Import {
 	public static function boot(): void {
 		add_action( self::HOOK, array( self::class, 'run' ), 10, 2 );
 		add_action( 'action_scheduler_init', array( self::class, 'rescan' ) );
+		add_filter( 'action_scheduler_queue_runner_concurrent_batches', array( self::class, 'runners' ) );
+	}
+
+	/**
+	 * One runner per supplier, so four imports write at the same time instead of taking turns.
+	 */
+	public static function runners(): int {
+		return 4;
 	}
 
 	/**
@@ -423,12 +432,12 @@ class Import {
 		$state['status'] = self::RUNNING;
 		$started         = microtime( true );
 
-		wp_defer_term_counting( true );
+		self::hush();
 
 		try {
 			$state = self::step( $supplier, $state, $started + max( 1, $budget ) );
 		} finally {
-			wp_defer_term_counting( false );
+			self::listen();
 		}
 
 		$state['updated_at'] = time();
@@ -1497,6 +1506,61 @@ class Import {
 	 */
 	private static function active( ?array $state, string $run ): bool {
 		return null !== $state && $state['run'] === $run && in_array( $state['status'], array( self::QUEUED, self::RUNNING ), true );
+	}
+
+	/**
+	 * Drops the bookkeeping Woo repeats on every product. The product itself is still saved in full.
+	 * Transients collected here are cleared once, when the step ends.
+	 */
+	private static function hush(): void {
+		wp_defer_term_counting( true );
+		wp_defer_comment_counting( true );
+		wp_suspend_cache_invalidation( true );
+
+		if ( ! defined( 'WP_IMPORTING' ) ) {
+			define( 'WP_IMPORTING', true );
+		}
+
+		$deferrer = self::transients();
+
+		if ( null !== $deferrer ) {
+			$deferrer->start_deferring();
+		}
+	}
+
+	/**
+	 * Writes the deferred term counts and product transients, then turns the caches back on.
+	 */
+	private static function listen(): void {
+		$deferrer = self::transients();
+
+		if ( null !== $deferrer ) {
+			$deferrer->stop_deferring();
+		}
+
+		wp_suspend_cache_invalidation( false );
+		wp_defer_comment_counting( false );
+		wp_defer_term_counting( false );
+	}
+
+	private static function transients(): ?object {
+		if ( ! function_exists( 'wc_get_container' ) ) {
+			return null;
+		}
+
+		$class = \Automattic\WooCommerce\Internal\Caches\ProductTransientsDeferrer::class;
+
+		if ( ! class_exists( $class ) ) {
+			return null;
+		}
+
+		try {
+			$deferrer = wc_get_container()->get( $class );
+		} catch ( \Throwable ) {
+			return null;
+		}
+
+		return is_object( $deferrer ) ? $deferrer : null;
 	}
 
 	/**
