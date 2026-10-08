@@ -435,6 +435,7 @@ class Wizard {
 		}
 
 		Sources::save( $supplier['id'], $source );
+		Import::note_choice( $supplier['id'] );
 
 		$repriced = Margins::save( $supplier['id'], is_array( $raw['margins'] ?? null ) ? $raw['margins'] : array() );
 

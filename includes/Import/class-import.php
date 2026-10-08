@@ -4,8 +4,8 @@
  *
  * A full import writes the whole choice, marks every product it saw and then asks the server about the
  * linked products it did not see, which the supplier dropped or the choice left out. After the first
- * finished import, start() is a change run plus a SKU list of the current choice: new SKUs are fetched,
- * SKUs that left the choice are swept, and the rest stay unless the change feed named them.
+ * finished import, start() is a change run. A SKU reconcile runs only when the shop just changed its
+ * category choice; otherwise an empty change feed ends the run.
  *
  * Every step holds a database lock, writes products for about ten seconds, keeps the cursor after each
  * product and queues the next step through Action Scheduler. An open admin page runs a step itself when
@@ -78,6 +78,9 @@ class Import {
 	/** Supplier ids whose first import waits for the price schedule. Values are unix times. */
 	private const WAITING = 'cbc_import_waiting';
 
+	/** Category choice changed since the last finished catalog run; the next change run reconciles SKUs. */
+	private const CHOICE = 'cbc_choice_dirty_';
+
 	public static function boot(): void {
 		add_action( self::HOOK, array( self::class, 'run' ), 10, 2 );
 		add_action( 'action_scheduler_init', array( self::class, 'rescan' ) );
@@ -103,7 +106,8 @@ class Import {
 
 	/**
 	 * Starts an import of the supplier's current choice; an import already under way starts over.
-	 * After the first finished import a requested full run is a change run plus a SKU reconcile.
+	 * After the first finished import a requested full run is a change run. SKU reconcile only
+	 * follows when the category choice changed since the last finished catalog run.
 	 *
 	 * @param string $kind self::FULL, self::CHANGES or self::OFFERS.
 	 */
@@ -125,7 +129,7 @@ class Import {
 			$kind = self::CHANGES;
 		}
 
-		$reconcile = self::CHANGES === $kind && $since > 0;
+		$reconcile = self::CHANGES === $kind && $since > 0 && self::choice_pending( $supplier );
 
 		$state = array(
 			'run'         => wp_generate_uuid4(),
@@ -201,6 +205,14 @@ class Import {
 		delete_option( self::option( $supplier ) );
 		delete_option( 'cbc_since_' . $supplier );
 		delete_option( self::STORY . $supplier );
+		delete_option( self::CHOICE . $supplier );
+	}
+
+	/**
+	 * The shop changed this supplier's category choice. The next change run walks the SKU list.
+	 */
+	public static function note_choice( string $supplier ): void {
+		update_option( self::CHOICE . $supplier, 1, false );
 	}
 
 	/**
@@ -227,6 +239,14 @@ class Import {
 	 */
 	public static function since( string $supplier ): int {
 		return (int) get_option( 'cbc_since_' . $supplier, 0 );
+	}
+
+	private static function choice_pending( string $supplier ): bool {
+		return (bool) get_option( self::CHOICE . $supplier, false );
+	}
+
+	private static function clear_choice( string $supplier ): void {
+		delete_option( self::CHOICE . $supplier );
 	}
 
 	/**
@@ -313,6 +333,7 @@ class Import {
 
 			if ( self::DONE === $state['status'] && $state['as_of'] > 0 && self::OFFERS !== $state['kind'] ) {
 				update_option( 'cbc_since_' . $supplier, (int) $state['as_of'], false );
+				self::clear_choice( $supplier );
 			}
 
 			if ( in_array( $state['status'], array( self::DONE, self::FAILED ), true ) && empty( $state['paused'] ) ) {
@@ -578,10 +599,14 @@ class Import {
 			return $state;
 		}
 
-		$state['phase'] = self::SWEEP;
-		$state['after'] = '';
+		if ( $full ) {
+			$state['phase'] = self::SWEEP;
+			$state['after'] = '';
 
-		return $state;
+			return $state;
+		}
+
+		return self::finish( $state );
 	}
 
 	/**
