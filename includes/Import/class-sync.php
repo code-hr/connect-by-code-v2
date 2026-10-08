@@ -2,7 +2,8 @@
 /**
  * Every quarter of an hour: reads the license and which suppliers work, the server's events into the log,
  * what the server changed for each working supplier since the last import, and wakes imports and image
- * copies that stopped on the way. The server
+ * copies that stopped on the way. A supplier that just finished waits out this same quarter of an hour
+ * before it is asked again. The server
  * refreshes catalogs, prices and stock on its own schedule, so the shop only has to ask.
  *
  * @package ConnectByCode
@@ -87,6 +88,13 @@ class Sync {
 			}
 
 			Image_Copies::resume( $supplier );
+
+			$finished = Import::get( $supplier );
+
+			if ( is_array( $finished ) && (int) $finished['finished_at'] > 0 && time() < (int) $finished['finished_at'] + self::EVERY ) {
+				continue;
+			}
+
 			Import::changes( $supplier );
 		}
 	}

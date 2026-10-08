@@ -6,6 +6,8 @@
  * linked products it did not see, which the supplier dropped or the choice left out. After the first
  * finished import, start() is a change run. When the category choice changed, the run then imports
  * only the added categories and drops only the removed ones. An empty change feed otherwise ends the run.
+ * Before the run is done it reads changes once more, from the moment of its first read, so a price list
+ * the hub wrote during a long walk is applied here and the next check starts from that later moment.
  *
  * Every step holds a database lock, writes products until shortly before PHP's time limit, keeps the
  * cursor after each product and queues the next step through Action Scheduler. Four steps may run at
@@ -222,6 +224,8 @@ class Import {
 			'total'       => 0,
 			'done'        => 0,
 			'as_of'       => 0,
+			'catchup'     => 0,
+			'phase_at'    => time(),
 			'errors'      => 0,
 			'message'     => '',
 			'started_at'  => time(),
@@ -579,14 +583,16 @@ class Import {
 		}
 
 		return $state + array(
-			'kind'      => self::FULL,
-			'phase'     => self::FEED,
-			'since'     => 0,
-			'fetch'     => array(),
+			'kind'        => self::FULL,
+			'phase'       => self::FEED,
+			'since'       => 0,
+			'fetch'       => array(),
 			'reconcile'   => false,
 			'choice'      => array( 'added' => array(), 'removed' => array() ),
 			'choice_snap' => array( 'added' => array(), 'removed' => array() ),
 			'removed'     => 0,
+			'catchup'     => 0,
+			'phase_at'    => 0,
 		);
 	}
 
@@ -619,7 +625,8 @@ class Import {
 		$busy    = in_array( $status, array( self::QUEUED, self::RUNNING ), true );
 		$end     = $busy ? time() : (int) $state['finished_at'];
 		$elapsed = max( 0, $end - (int) $state['started_at'] );
-		$left    = $busy && $done > 0 && $total > $done ? (int) round( $elapsed / $done * ( $total - $done ) ) : 0;
+		$paced   = (int) $state['phase_at'] > 0 ? (int) $state['phase_at'] : (int) $state['started_at'];
+		$left    = $busy && $done > 0 && $total > $done ? (int) round( max( 0, $end - $paced ) / $done * ( $total - $done ) ) : 0;
 
 		if ( $total > 0 ) {
 			$percent = min( 100, (int) floor( $done * 100 / $total ) );
@@ -689,7 +696,7 @@ class Import {
 	 * @return array<string, mixed>
 	 */
 	private static function page( string $supplier, array $state, Product_Writer $writer, float $deadline ): array {
-		$full  = self::FULL === $state['kind'];
+		$full  = self::FULL === $state['kind'] && empty( $state['catchup'] );
 		$query = array(
 			'after' => $state['after'],
 			'limit' => self::PAGE,
@@ -793,14 +800,14 @@ class Import {
 	 * @return array<string, mixed>
 	 */
 	private static function after_feed( array $state, bool $full ): array {
-		if ( ! empty( $state['reconcile'] ) ) {
+		if ( ! empty( $state['reconcile'] ) && empty( $state['catchup'] ) ) {
 			$state['phase'] = self::SKUS;
 			$state['after'] = '';
 
 			return $state;
 		}
 
-		if ( $full ) {
+		if ( $full && empty( $state['catchup'] ) ) {
 			$state['phase'] = self::SWEEP;
 			$state['after'] = '';
 
@@ -810,20 +817,55 @@ class Import {
 		$choice = is_array( $state['choice'] ?? null ) ? $state['choice'] : array();
 
 		if ( array() !== self::category_ids( $choice['added'] ?? array() ) ) {
-			$state['phase'] = self::ADD;
-			$state['after'] = '';
-
-			return $state;
+			return self::count_phase( $state, self::ADD );
 		}
 
 		if ( array() !== self::category_ids( $choice['removed'] ?? array() ) ) {
-			$state['phase'] = self::DROP;
-			$state['after'] = '';
-
-			return $state;
+			return self::count_phase( $state, self::DROP );
 		}
 
-		return self::finish( $state );
+		return self::finish_or_catchup( $state );
+	}
+
+	/**
+	 * Starts a phase the progress bar counts on its own.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function count_phase( array $state, string $phase ): array {
+		$state['phase']    = $phase;
+		$state['after']    = '';
+		$state['done']     = 0;
+		$state['total']    = 0;
+		$state['phase_at'] = time();
+
+		return $state;
+	}
+
+	/**
+	 * Ends the run, or first reads what the hub wrote after this run's first page.
+	 * The catch-up keeps the same run, so a long category walk does not leave a second import
+	 * to repeat that price list the moment this one finishes.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function finish_or_catchup( array $state ): array {
+		if ( ! empty( $state['catchup'] ) || (int) $state['as_of'] < 1 || self::OFFERS === $state['kind'] ) {
+			return self::finish( $state );
+		}
+
+		$state['catchup']  = 1;
+		$state['since']    = (int) $state['as_of'];
+		$state['as_of']    = 0;
+		$state['after']    = '';
+		$state['done']     = 0;
+		$state['total']    = 0;
+		$state['phase']    = self::FEED;
+		$state['phase_at'] = time();
+
+		return $state;
 	}
 
 	/**
@@ -862,6 +904,10 @@ class Import {
 		$state['message'] = '';
 		$cut              = false;
 
+		if ( isset( $page['total'] ) ) {
+			$state['total'] = max( 0, (int) $page['total'] );
+		}
+
 		foreach ( is_array( $page['items'] ?? null ) ? $page['items'] : array() as $item ) {
 			$result = is_array( $item ) ? self::apply( $writer, $item ) : Product_Writer::FAILED;
 
@@ -872,6 +918,8 @@ class Import {
 			if ( is_array( $item ) && is_string( $item['sku'] ?? null ) && '' !== $item['sku'] ) {
 				$state['after'] = $item['sku'];
 			}
+
+			++$state['done'];
 
 			if ( microtime( true ) >= $deadline ) {
 				$cut = true;
@@ -907,7 +955,7 @@ class Import {
 		$ids = self::category_ids( $state['choice']['removed'] ?? array() );
 
 		if ( array() === $ids ) {
-			return self::finish( $state );
+			return self::finish_or_catchup( $state );
 		}
 
 		$page = Hub_Client::request(
@@ -970,7 +1018,7 @@ class Import {
 
 		$state['choice']['removed'] = array();
 
-		return self::finish( $state );
+		return self::finish_or_catchup( $state );
 	}
 
 	/**
@@ -1060,13 +1108,13 @@ class Import {
 		global $wpdb;
 
 		if ( self::FULL !== $state['kind'] && empty( $state['reconcile'] ) ) {
-			return self::finish( $state );
+			return self::finish_or_catchup( $state );
 		}
 
 		$skus = $wpdb->get_col( $wpdb->prepare( 'SELECT sku FROM ' . Schema::products() . ' WHERE supplier = %s AND run <> %s AND sku > %s ORDER BY sku LIMIT %d', $supplier, $state['run'], $state['after'], self::SWEEP_PAGE ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
 
 		if ( array() === $skus ) {
-			return self::finish( $state );
+			return self::finish_or_catchup( $state );
 		}
 
 		$items = self::items( $supplier, $skus );
@@ -1274,7 +1322,7 @@ class Import {
 
 		if ( array() === $parts && $full ) {
 			/* translators: %s: products read */
-			$parts[] = sprintf( __( 'Prošlo %s proizvoda, bez novih i bez izmjena.', 'connect-by-code' ), number_format_i18n( (int) $state['done'] ) );
+			$parts[] = sprintf( __( 'Prošlo %s proizvoda, bez novih i bez izmjena.', 'connect-by-code' ), number_format_i18n( self::walked( $state ) ) );
 		}
 
 		if ( $removed > 0 ) {
@@ -1410,9 +1458,10 @@ class Import {
 	 * @param array<string, mixed> $state
 	 */
 	private static function phase( array $state ): string {
-		$total = (int) $state['total'];
-		$done  = (int) $state['done'];
-		$full  = self::FULL === $state['kind'];
+		$total   = (int) $state['total'];
+		$done    = (int) $state['done'];
+		$catchup = ! empty( $state['catchup'] );
+		$full    = self::FULL === $state['kind'] && ! $catchup;
 
 		switch ( $state['status'] ) {
 			case self::DONE:
@@ -1420,11 +1469,11 @@ class Import {
 					return self::summary_offers( $state );
 				}
 
-				return $full ? self::summary_full( $state ) : self::summary_changes( $state );
+				return self::FULL === $state['kind'] ? self::summary_full( $state ) : self::summary_changes( $state );
 			case self::FAILED:
 				return sprintf(
 					/* translators: %s: reason */
-					$full ? __( 'Uvoz je zaustavljen: %s', 'connect-by-code' ) : __( 'Sinkronizacija je zaustavljena: %s', 'connect-by-code' ),
+					self::FULL === $state['kind'] ? __( 'Uvoz je zaustavljen: %s', 'connect-by-code' ) : __( 'Sinkronizacija je zaustavljena: %s', 'connect-by-code' ),
 					(string) $state['message']
 				);
 		}
@@ -1439,6 +1488,15 @@ class Import {
 		}
 
 		if ( self::ADD === $state['phase'] ) {
+			if ( $total > 0 ) {
+				return sprintf(
+					/* translators: 1: rows walked, 2: rows in the new categories */
+					__( 'Uvozim artikle iz novih kategorija: %1$s od %2$s.', 'connect-by-code' ),
+					number_format_i18n( min( $done, $total ) ),
+					number_format_i18n( $total )
+				);
+			}
+
 			return __( 'Uvozim artikle iz novih kategorija.', 'connect-by-code' );
 		}
 
@@ -1509,7 +1567,7 @@ class Import {
 		$text = sprintf(
 			/* translators: 1: products, 2: new, 3: changed, 4: unchanged */
 			__( 'Uvoz je završen: %1$s artikala, novih %2$s, izmijenjenih %3$s, bez promjene %4$s.', 'connect-by-code' ),
-			number_format_i18n( (int) $state['done'] ),
+			number_format_i18n( self::walked( $state ) ),
 			number_format_i18n( (int) $state['created'] ),
 			number_format_i18n( (int) $state['updated'] ),
 			number_format_i18n( (int) $state['unchanged'] )
@@ -1521,6 +1579,19 @@ class Import {
 		}
 
 		return $text;
+	}
+
+	/**
+	 * Rows this run handled. After the closing change pass, done counts only that pass.
+	 *
+	 * @param array<string, mixed> $state
+	 */
+	private static function walked( array $state ): int {
+		if ( empty( $state['catchup'] ) ) {
+			return (int) $state['done'];
+		}
+
+		return (int) $state['created'] + (int) $state['updated'] + (int) $state['unchanged'] + (int) $state['skipped'] + (int) $state['failed'];
 	}
 
 	/**
