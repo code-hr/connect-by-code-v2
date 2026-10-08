@@ -75,7 +75,7 @@ class Log {
 			'connection' => __( 'Veza', 'connect-by-code' ),
 			'catalog'    => __( 'Katalog', 'connect-by-code' ),
 			'supplier'   => __( 'Dobavljač', 'connect-by-code' ),
-			'import'     => __( 'Uvoz', 'connect-by-code' ),
+			'import'     => __( 'Sinkronizacija', 'connect-by-code' ),
 			'license'    => __( 'Licenca', 'connect-by-code' ),
 		);
 	}
@@ -94,10 +94,11 @@ class Log {
 	}
 
 	/**
-	 * @param int $time   When it happened; now by default.
-	 * @param int $hub_id The server's event id. A row it already gave stays as it is.
+	 * @param int      $time    When it happened; now by default.
+	 * @param int      $hub_id  The server's event id. A row it already gave stays as it is.
+	 * @param int|null $seconds How long a shop sync ran; null when it does not apply.
 	 */
-	public static function add( string $event, string $supplier = '', string $message = '', int $time = 0, int $hub_id = 0 ): void {
+	public static function add( string $event, string $supplier = '', string $message = '', int $time = 0, int $hub_id = 0, ?int $seconds = null ): void {
 		global $wpdb;
 
 		if ( ! isset( self::titles()[ $event ] ) ) {
@@ -108,11 +109,16 @@ class Log {
 		$supplier = sanitize_key( $supplier );
 		$message  = mb_substr( trim( wp_strip_all_tags( $message ) ), 0, 500 );
 		$table    = Schema::logs();
+		$seconds  = null === $seconds ? null : max( 0, $seconds );
 
 		$added = (int) $wpdb->query(
 			$wpdb->prepare(
-				"INSERT IGNORE INTO {$table} (created_at, supplier, event, message, hub_id) VALUES (%s, %s, %s, %s, " . ( $hub_id > 0 ? '%d' : 'NULL' ) . ')', // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
-				array_merge( array( gmdate( 'Y-m-d H:i:s', $time ), $supplier, $event, $message ), $hub_id > 0 ? array( $hub_id ) : array() )
+				"INSERT IGNORE INTO {$table} (created_at, supplier, event, message, hub_id, seconds) VALUES (%s, %s, %s, %s, " . ( $hub_id > 0 ? '%d' : 'NULL' ) . ', ' . ( null !== $seconds ? '%d' : 'NULL' ) . ')', // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				array_merge(
+					array( gmdate( 'Y-m-d H:i:s', $time ), $supplier, $event, $message ),
+					$hub_id > 0 ? array( $hub_id ) : array(),
+					null !== $seconds ? array( $seconds ) : array()
+				)
 			)
 		);
 
@@ -335,14 +341,19 @@ class Log {
 		$supplier = (string) $row['supplier'];
 		$type     = self::type( $event );
 
+		$seconds = array_key_exists( 'seconds', $row ) && null !== $row['seconds'] && '' !== $row['seconds']
+			? max( 0, (int) $row['seconds'] )
+			: null;
+
 		return array(
 			'id'         => (int) $row['id'],
 			'time'       => (int) strtotime( $row['created_at'] . ' UTC' ),
+			'seconds'    => $seconds,
 			'supplier'   => $supplier,
 			'label'      => '' !== $supplier ? self::label( $supplier ) : '',
 			'event'      => $event,
 			'type'       => $type,
-			'type_label' => self::types()[ $type ] ?? '',
+			'type_label' => 'import.full' === $event ? __( 'Uvoz', 'connect-by-code' ) : ( self::types()[ $type ] ?? '' ),
 			'title'      => self::titles()[ $event ] ?? $event,
 			'message'    => (string) $row['message'],
 			'is_error'   => self::is_error( $event ),

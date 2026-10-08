@@ -18,7 +18,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	private const VERSION = 8;
+	private const VERSION = 9;
 
 	private const OPTION = 'cbc_db_version';
 
@@ -105,6 +105,7 @@ class Schema {
   event varchar(32) NOT NULL,
   message varchar(500) NOT NULL DEFAULT '',
   hub_id bigint(20) unsigned NULL,
+  seconds int(10) unsigned NULL,
   PRIMARY KEY  (id),
   UNIQUE KEY hub_id (hub_id),
   KEY created_at (created_at),

@@ -46,6 +46,12 @@
     color: $text;
   }
 
+  .cdc-logs-table__duration {
+    width: 90px;
+    white-space: nowrap;
+    color: $text;
+  }
+
   .cdc-logs-table__supplier {
     width: 180px;
 

@@ -126,6 +126,14 @@
         color: #c3c4c7;
       }
     }
+
+    a {
+      color: $heading;
+
+      &:hover {
+        text-decoration: none;
+      }
+    }
   }
 
   .cdc-stats__arrow {

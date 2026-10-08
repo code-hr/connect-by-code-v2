@@ -228,6 +228,7 @@ $cbc_cleared       = isset( $_GET['cbc_cleared'] ); // phpcs:ignore WordPress.Se
 			<thead>
 				<tr>
 					<th class="cdc-logs-table__time"><?php echo esc_html__( 'Vrijeme', 'connect-by-code' ); ?></th>
+					<th class="cdc-logs-table__duration"><?php echo esc_html__( 'Trajanje', 'connect-by-code' ); ?></th>
 					<th class="cdc-logs-table__supplier"><?php echo esc_html__( 'Dobavljač', 'connect-by-code' ); ?></th>
 					<th class="cdc-logs-table__type"><?php echo esc_html__( 'Vrsta', 'connect-by-code' ); ?></th>
 					<th class="cdc-logs-table__message"><?php echo esc_html__( 'Poruka', 'connect-by-code' ); ?></th>
@@ -236,7 +237,7 @@ $cbc_cleared       = isset( $_GET['cbc_cleared'] ); // phpcs:ignore WordPress.Se
 			<tbody>
 				<?php if ( array() === $cbc_logs['rows'] ) : ?>
 				<tr class="cdc-data-table__empty-row">
-					<td colspan="4">
+					<td colspan="5">
 						<div class="cdc-data-table__empty">
 							<img src="<?php echo esc_url( CBC_URL . 'assets/img/illustrations/empty-suppliers.webp' ); ?>"
 								alt="<?php echo esc_attr__( 'Još nema zapisa', 'connect-by-code' ); ?>">
@@ -286,6 +287,9 @@ $cbc_cleared       = isset( $_GET['cbc_cleared'] ); // phpcs:ignore WordPress.Se
 						<time datetime="<?php echo esc_attr( gmdate( 'c', (int) $cbc_row['time'] ) ); ?>" title="<?php echo esc_attr( Format::moment( (int) $cbc_row['time'] ) ); ?>">
 							<?php echo esc_html( Format::when( (int) $cbc_row['time'] ) ); ?>
 						</time>
+					</td>
+					<td class="cdc-logs-table__duration">
+						<?php echo esc_html( null !== $cbc_row['seconds'] ? Format::duration( (int) $cbc_row['seconds'] ) : '—' ); ?>
 					</td>
 					<td class="cdc-logs-table__supplier">
 						<?php if ( '' !== $cbc_row['supplier'] && null !== Sources::get( $cbc_row['supplier'] ) ) : ?>

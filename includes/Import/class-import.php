@@ -119,13 +119,13 @@ class Import {
 			$kind = self::FULL;
 		}
 
-		$since     = self::since( $supplier );
-		$reconcile = false;
+		$since = self::since( $supplier );
 
 		if ( self::FULL === $kind && $since > 0 ) {
-			$kind      = self::CHANGES;
-			$reconcile = true;
+			$kind = self::CHANGES;
 		}
+
+		$reconcile = self::CHANGES === $kind && $since > 0;
 
 		$state = array(
 			'run'         => wp_generate_uuid4(),
@@ -515,6 +515,8 @@ class Import {
 			$sku = is_array( $item ) && is_string( $item['sku'] ?? null ) ? $item['sku'] : '';
 
 			if ( $offers && ( ! is_array( $item ) || in_array( (string) ( $item['part'] ?? '' ), array( 'removed', 'excluded' ), true ) ) ) {
+				++$state['done'];
+
 				if ( '' !== $sku ) {
 					$state['after'] = $sku;
 				}
@@ -537,9 +539,7 @@ class Import {
 				++$state[ Product_Writer::SKIPPED ];
 			}
 
-			if ( $full ) {
-				++$state['done'];
-			}
+			++$state['done'];
 
 			if ( '' !== $sku ) {
 				$seen[]         = $sku;
@@ -558,10 +558,6 @@ class Import {
 
 		if ( $cut ) {
 			return $state;
-		}
-
-		if ( ! $full ) {
-			$state['done'] += max( 0, (int) ( $page['scanned'] ?? count( $items ) ) );
 		}
 
 		$next = is_string( $page['next'] ?? null ) ? $page['next'] : '';
@@ -614,10 +610,6 @@ class Import {
 		$state['errors']  = 0;
 		$state['message'] = '';
 
-		if ( isset( $page['total'] ) ) {
-			$state['total'] = (int) $state['total'] + max( 0, (int) $page['total'] );
-		}
-
 		$skus = array();
 
 		foreach ( is_array( $page['skus'] ?? null ) ? $page['skus'] : array() as $sku ) {
@@ -649,7 +641,6 @@ class Import {
 		self::mark( $supplier, $state['run'], $seen );
 
 		$state['fetch'] = $missing;
-		$state['done'] += count( $skus );
 
 		if ( array() !== $skus ) {
 			$state['after'] = (string) end( $skus );
@@ -861,8 +852,10 @@ class Import {
 	 * @param array<string, mixed> $state
 	 */
 	private static function report( string $supplier, array $state ): void {
+		$seconds = max( 0, (int) $state['finished_at'] - (int) $state['started_at'] );
+
 		if ( self::FAILED === $state['status'] ) {
-			Log::add( 'import.error', $supplier, (string) $state['message'] );
+			Log::add( 'import.error', $supplier, (string) $state['message'], 0, 0, $seconds );
 			return;
 		}
 
@@ -906,7 +899,7 @@ class Import {
 		}
 
 		self::remember_story( $supplier, $offers ? 0 : $created, $updated, time() );
-		Log::add( $full ? 'import.full' : 'import.changes', $supplier, implode( ' ', $parts ) );
+		Log::add( $full ? 'import.full' : 'import.changes', $supplier, implode( ' ', $parts ), 0, 0, $seconds );
 	}
 
 	/**

@@ -783,6 +783,12 @@ textarea:focus-visible {
 .cdc-stats .cdc-stats__foot.is-muted > .dashicons {
   color: #c3c4c7;
 }
+.cdc-stats .cdc-stats__foot a {
+  color: #333;
+}
+.cdc-stats .cdc-stats__foot a:hover {
+  text-decoration: none;
+}
 .cdc-stats .cdc-stats__arrow {
   display: block;
   width: 16px;
