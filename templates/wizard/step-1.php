@@ -58,7 +58,7 @@ $cbc_added = Sources::all();
                 <div class="cdc-supplier-card__inner">
                     <div class="cdc-supplier-card__logo">
                         <?php if ( '' !== $cbc_supplier['logo'] ) : ?>
-                        <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/' . $cbc_supplier['logo'] ); ?>" alt="<?php echo esc_attr( $cbc_supplier['label'] ); ?>">
+                        <img src="<?php echo esc_url( Sources::logo_url( (string) $cbc_supplier['logo'] ) ); ?>" alt="<?php echo esc_attr( $cbc_supplier['label'] ); ?>">
                         <?php endif; ?>
                     </div>
                     <strong class="cdc-supplier-card__name"><?php echo esc_html( $cbc_supplier['label'] ); ?></strong>

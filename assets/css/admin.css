@@ -3934,6 +3934,12 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-form-file__btn:hover .dashicons, .cdc-form-file__btn:focus .dashicons, .cdc-form-file__btn:focus-visible .dashicons {
   color: #f84525;
 }
+.cdc-form-file__preview {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
 .cdc-form-file__name {
   min-width: 0;
   flex: 1;
@@ -4490,6 +4496,9 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 
 .cdc-wizard-creds[data-supplier-fields=custom] .cdc-choice-group {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cdc-wizard-creds[data-supplier-fields=custom] .cdc-choice-group[data-toggle-group=auth] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .cdc-confirm--keys {
@@ -5875,6 +5884,9 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-connection__form .cdc-choice-group.cdc-supplier-grid {
   grid-template-columns: repeat(2, 1fr);
+}
+.cdc-connection__form .cdc-choice-group[data-toggle-group=auth] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .cdc-connection__actions {
   display: flex;

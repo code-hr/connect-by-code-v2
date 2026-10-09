@@ -14,6 +14,8 @@
  */
 
 use ConnectByCode\Admin\Credential_Renderer;
+use ConnectByCode\Suppliers\Custom;
+use ConnectByCode\Suppliers\Sources;
 
 defined( 'ABSPATH' ) || exit;
 ?>
@@ -62,7 +64,7 @@ defined( 'ABSPATH' ) || exit;
             </div>
             <?php foreach ( $cbc_suppliers as $cbc_supplier ) : ?>
                 <?php if ( $cbc_supplier['ready'] && '' !== $cbc_supplier['logo'] ) : ?>
-                <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/' . $cbc_supplier['logo'] ); ?>"
+                <img src="<?php echo esc_url( Sources::logo_url( (string) $cbc_supplier['logo'] ) ); ?>"
                     alt="<?php echo esc_attr( $cbc_supplier['label'] ); ?>" class="cdc-wizard-connect-logo"
                     data-supplier-logo="<?php echo esc_attr( $cbc_supplier['id'] ); ?>" hidden>
                 <?php endif; ?>
@@ -72,25 +74,27 @@ defined( 'ABSPATH' ) || exit;
         <?php foreach ( $cbc_suppliers as $cbc_supplier ) : ?>
             <?php if ( $cbc_supplier['ready'] ) : ?>
 				<?php
-				$cbc_is_custom  = \ConnectByCode\Suppliers\Custom::is( (string) $cbc_supplier['id'] );
+				$cbc_is_custom  = Custom::is( (string) $cbc_supplier['id'] );
 				$cbc_field_slug = $cbc_is_custom ? 'custom' : (string) $cbc_supplier['id'];
 				$cbc_render     = $cbc_supplier;
+				$cbc_values     = ! empty( $cbc_tabs ) && isset( $cbc_form ) && is_array( $cbc_form ) ? $cbc_form : array();
 
 				if ( $cbc_is_custom ) {
-					$cbc_render          = \ConnectByCode\Suppliers\Custom::describe( 'custom' );
+					$cbc_render          = Custom::describe( 'custom' );
 					$cbc_render['label'] = (string) $cbc_supplier['label'];
+					$cbc_values          = Custom::form_values( (string) $cbc_supplier['id'], $cbc_values );
 				}
 				?>
             <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="<?php echo esc_attr( $cbc_field_slug ); ?>"
                 data-supplier-label="<?php echo esc_attr( (string) $cbc_supplier['label'] ); ?>" hidden>
-                <?php Credential_Renderer::render( $cbc_render, ! empty( $cbc_tabs ) && isset( $cbc_form ) && is_array( $cbc_form ) ? $cbc_form : array() ); ?>
+                <?php Credential_Renderer::render( $cbc_render, $cbc_values ); ?>
             </div>
             <?php endif; ?>
         <?php endforeach; ?>
 
         <?php if ( empty( $cbc_tabs ) ) : ?>
         <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="custom" data-supplier-label="Prilagođeno povezivanje" hidden>
-            <?php Credential_Renderer::render( \ConnectByCode\Suppliers\Custom::describe( 'custom' ), array() ); ?>
+            <?php Credential_Renderer::render( Custom::describe( 'custom' ), array() ); ?>
         </div>
         <?php endif; ?>
         <?php
@@ -187,10 +191,9 @@ defined( 'ABSPATH' ) || exit;
             <?php endforeach; ?>
             <?php if ( empty( $cbc_tabs ) ) : ?>
                 <ol class="cdc-help-box__list" data-supplier-help="custom" hidden>
-                    <li>Upiši naziv i adresu kataloga. Adresa može biti HTTPS, FTP ili SFTP.</li>
-                    <li>Ako dobavljač traži prijavu, odaberi korisnika i lozinku ili ključ u zaglavlju.</li>
-                    <li>Klikni „Poveži”. Server otvori datoteku i pokaže ključeve.</li>
-                    <li>Odaberi kategoriju, brend i zalihu ako ih katalog ima. Zatim slijede kategorije.</li>
+                    <?php foreach ( Custom::describe( 'custom' )['steps'] as $cbc_step ) : ?>
+                    <li><?php echo esc_html( $cbc_step ); ?></li>
+                    <?php endforeach; ?>
                 </ol>
             <?php endif; ?>
         </div>

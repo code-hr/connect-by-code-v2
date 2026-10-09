@@ -341,6 +341,14 @@ class Wizard {
 			$this->fail( $connection );
 		}
 
+		if ( Custom::is( $supplier['id'] ) ) {
+			$logo = Custom::store_logo( $supplier['id'] );
+
+			if ( is_wp_error( $logo ) ) {
+				$this->fail( $logo );
+			}
+		}
+
 		if ( null !== Sources::get( $supplier['id'] ) ) {
 			Log::add( 'supplier.login', $supplier['id'], __( 'Server provjerava nove pristupne podatke.', 'connect-by-code' ) );
 		}
@@ -468,9 +476,20 @@ class Wizard {
 			Schedule::save( $supplier['id'], Settings::get()['catalog_every'], Settings::get()['offers_every'] );
 		}
 
+		$logo = (string) $supplier['logo'];
+
+		if ( Custom::is( $supplier['id'] ) ) {
+			$logo = Custom::remembered( $supplier['id'] );
+
+			if ( '' === $logo && ! $added ) {
+				$kept_logo = Sources::get( $supplier['id'] );
+				$logo      = is_array( $kept_logo ) ? (string) ( $kept_logo['logo'] ?? '' ) : '';
+			}
+		}
+
 		$source = array(
 			'label'              => $supplier['label'],
-			'logo'               => $supplier['logo'],
+			'logo'               => $logo,
 			'connection'         => $supplier['connection'],
 			'products'           => $saved['products'],
 			'categories'         => $saved['categories'],
@@ -609,6 +628,60 @@ class Wizard {
 	}
 
 	/**
+	 * Choice values that are actually on screen. A hidden choice, such as prijava while FTP is selected, does not count.
+	 *
+	 * @param list<array<string, mixed>> $fields
+	 * @param array<string, mixed>       $posted
+	 * @return array<string, string>
+	 */
+	private function chosen( array $fields, array $posted ): array {
+		$chosen = array();
+
+		for ( $pass = 0; $pass < 5; $pass++ ) {
+			$next = array();
+
+			foreach ( $fields as $field ) {
+				if ( 'choice' !== $field['type'] || ! $this->shown( (string) $field['show_when'], $chosen ) ) {
+					continue;
+				}
+
+				$value = (string) ( $posted[ $field['name'] ] ?? '' );
+
+				if ( isset( $field['options'][ $value ] ) ) {
+					$next[ $field['name'] ] = $value;
+				}
+			}
+
+			if ( $next === $chosen && $pass > 0 ) {
+				break;
+			}
+
+			$chosen = $next;
+		}
+
+		return $chosen;
+	}
+
+	/**
+	 * @param array<string, string> $chosen
+	 */
+	private function shown( string $when, array $chosen ): bool {
+		if ( '' === $when ) {
+			return true;
+		}
+
+		$values = array_values( $chosen );
+
+		foreach ( explode( ',', $when ) as $part ) {
+			if ( in_array( trim( $part ), $values, true ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * Only the fields the server declared, and only those shown for the chosen option.
 	 * Files travel as base64. Passwords stay exactly as typed.
 	 *
@@ -623,32 +696,23 @@ class Wizard {
 		$files  = isset( $_FILES['credentials'] ) && is_array( $_FILES['credentials'] ) ? $_FILES['credentials'] : array();
 		// phpcs:enable
 
-		$chosen = array();
-
-		foreach ( $supplier['fields'] as $field ) {
-			if ( 'choice' === $field['type'] ) {
-				$value = (string) ( $posted[ $field['name'] ] ?? '' );
-
-				$chosen[ $field['name'] ] = isset( $field['options'][ $value ] ) ? $value : '';
-			}
-		}
-
+		$chosen      = $this->chosen( $supplier['fields'], $posted );
 		$credentials = $chosen;
 		$filenames   = array();
 
 		foreach ( $supplier['fields'] as $field ) {
 			$name = $field['name'];
 
-			if ( 'choice' === $field['type'] || 'note' === $field['type'] ) {
+			if ( 'choice' === $field['type'] || 'note' === $field['type'] || 'logo' === $name ) {
 				continue;
 			}
 
-			if ( '' !== $field['show_when'] && ! in_array( $field['show_when'], $chosen, true ) ) {
+			if ( ! $this->shown( (string) $field['show_when'], $chosen ) ) {
 				continue;
 			}
 
 			if ( 'file' === $field['type'] ) {
-				$file = $this->upload( $files, $id, $field );
+				$file = $this->upload( $files, $bucket, $field );
 
 				if ( is_wp_error( $file ) ) {
 					return $file;
@@ -657,7 +721,7 @@ class Wizard {
 				$credentials[ $name ] = $file;
 
 				if ( '' !== $file ) {
-					$original = sanitize_file_name( (string) ( $files['name'][ $id ][ $name ] ?? '' ) );
+					$original = sanitize_file_name( (string) ( $files['name'][ $bucket ][ $name ] ?? '' ) );
 
 					if ( '' !== $original ) {
 						$filenames[ $name ] = $original;
@@ -741,6 +805,7 @@ class Wizard {
 			'status'   => $connection['status'],
 			'error'    => $connection['error'],
 			'message'  => $message,
+			'progress' => max( 0, min( 100, (int) ( $connection['progress'] ?? 0 ) ) ),
 			'retry_at' => (int) ( $connection['retry_at'] ?? 0 ),
 			'mapped'   => ! empty( $connection['mapped'] ),
 			'probe'    => is_array( $connection['probe'] ?? null ) ? $connection['probe'] : null,

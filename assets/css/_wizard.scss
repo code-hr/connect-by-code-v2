@@ -484,6 +484,10 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.cdc-wizard-creds[data-supplier-fields="custom"] .cdc-choice-group[data-toggle-group="auth"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .cdc-confirm--keys {
   overflow: visible;
 

@@ -11,6 +11,7 @@ use ConnectByCode\Admin\Imports;
 use ConnectByCode\Admin\Wizard;
 use ConnectByCode\Import\Import;
 use ConnectByCode\License\License;
+use ConnectByCode\Suppliers\Sources;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -47,7 +48,7 @@ $cbc_full       = Imports::buttons()[ Import::FULL ];
                 <td class="cdc-data-table__name">
                     <a href="<?php echo esc_url( $cbc_row['edit_url'] ); ?>" class="cdc-data-table__name-link">
                         <?php if ( '' !== $cbc_row['logo'] ) : ?>
-                        <img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/' . $cbc_row['logo'] ); ?>"
+                        <img src="<?php echo esc_url( Sources::logo_url( (string) $cbc_row['logo'] ) ); ?>"
                             alt="<?php echo esc_attr( $cbc_row['label'] ); ?>">
                         <?php endif; ?>
                         <?php echo esc_html( $cbc_row['label'] ); ?>

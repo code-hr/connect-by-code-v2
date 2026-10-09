@@ -19,13 +19,14 @@ use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\License\License;
 use ConnectByCode\Suppliers\Connections;
 use ConnectByCode\Suppliers\Slots;
+use ConnectByCode\Suppliers\Sources;
 
 defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title      = (string) $cbc_source['label'];
 $cbc_head_subtitle   = 'Veza, odabir, polja, cijene i sinkronizacija ovog dobavljača.';
 $cbc_head_new_url    = '';
-$cbc_head_brand_logo = '' !== (string) ( $cbc_source['logo'] ?? '' ) ? CBC_URL . 'assets/img/suppliers/' . $cbc_source['logo'] : '';
+$cbc_head_brand_logo = Sources::logo_url( (string) ( $cbc_source['logo'] ?? '' ) );
 $cbc_tabs            = true;
 $cbc_editable        = License::is_active() && null !== $cbc_hub_supplier;
 $cbc_form            = $cbc_editable ? Connections::form( $cbc_supplier_id ) : array();

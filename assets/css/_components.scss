@@ -597,6 +597,13 @@
     }
   }
 
+  &__preview {
+    width: 42px;
+    height: 42px;
+    object-fit: contain;
+    flex-shrink: 0;
+  }
+
   &__name {
     min-width: 0;
     flex: 1;

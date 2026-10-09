@@ -49,6 +49,8 @@
   let busyStart = 0;
   let displayPct = 0;
   let finishing = false;
+  let serverPct = 0;
+  let tracked = false;
   let pollTimer = 0;
   let waitUntil = 0;
   let waitTimer = 0;
@@ -417,24 +419,66 @@
     syncToggleGroups();
   }
 
-  function syncToggleGroups() {
-    form.querySelectorAll("[data-toggle-group]").forEach(function (group) {
-      const chosen = group.querySelector('input[type="radio"]:checked');
-      const value = chosen ? chosen.dataset.toggleValue : "";
-      const block = group.closest("[data-supplier-fields]");
+  function showWhenMatches(when, values) {
+    if (!when) {
+      return true;
+    }
 
-      group.querySelectorAll("label").forEach(function (label) {
-        label.classList.toggle(
-          "is-selected",
-          !!chosen && label.contains(chosen),
-        );
+    return when.split(",").some(function (part) {
+      return -1 !== values.indexOf(part.trim());
+    });
+  }
+
+  function syncToggleGroups() {
+    form.querySelectorAll("[data-supplier-fields]").forEach(function (block) {
+      const groups = Array.from(block.querySelectorAll("[data-toggle-group]"));
+      let values = [];
+
+      for (let pass = 0; pass < 5; pass++) {
+        const next = [];
+
+        groups.forEach(function (group) {
+          const row = group.closest(".cdc-form-row");
+          const when = row && row.dataset.showWhen ? row.dataset.showWhen : "";
+
+          if (!showWhenMatches(when, values)) {
+            return;
+          }
+
+          const chosen = group.querySelector('input[type="radio"]:checked');
+
+          if (chosen && chosen.dataset.toggleValue) {
+            next.push(chosen.dataset.toggleValue);
+          }
+        });
+
+        const same =
+          next.length === values.length &&
+          next.every(function (value, index) {
+            return value === values[index];
+          });
+
+        values = next;
+
+        if (same && pass > 0) {
+          break;
+        }
+      }
+
+      groups.forEach(function (group) {
+        const chosen = group.querySelector('input[type="radio"]:checked');
+
+        group.querySelectorAll("label").forEach(function (label) {
+          label.classList.toggle(
+            "is-selected",
+            !!chosen && label.contains(chosen),
+          );
+        });
       });
 
-      if (block) {
-        block.querySelectorAll("[data-show-when]").forEach(function (row) {
-          row.hidden = row.dataset.showWhen !== value;
-        });
-      }
+      block.querySelectorAll("[data-show-when]").forEach(function (row) {
+        row.hidden = !showWhenMatches(row.dataset.showWhen, values);
+      });
     });
   }
 
@@ -565,7 +609,9 @@
     }
   }
 
-  // Eases towards 90 % while the server works, then runs to 100 % on success.
+  // Named suppliers ease towards 90 % while the short check runs. A custom
+  // connection follows the percent the hub reports, and only creeps to the
+  // first step until that number arrives. Success always runs to 100 %.
   function tickBusy(now) {
     if (finishing) {
       displayPct += (100 - displayPct) * 0.22;
@@ -573,7 +619,17 @@
       if (displayPct > 99.2) {
         displayPct = 100;
       }
-    } else {
+    } else if (serverPct > displayPct) {
+      displayPct += (serverPct - displayPct) * 0.2;
+
+      if (serverPct - displayPct < 0.4) {
+        displayPct = serverPct;
+      }
+    } else if (tracked && serverPct <= 0) {
+      const elapsed = (now - busyStart) / 1000;
+
+      displayPct += (8 * (1 - Math.exp(-elapsed / 6)) - displayPct) * 0.12;
+    } else if (!tracked) {
       const elapsed = (now - busyStart) / 1000;
 
       displayPct += (90 * (1 - Math.exp(-elapsed / 6)) - displayPct) * 0.12;
@@ -584,10 +640,12 @@
     busyRaf = displayPct >= 100 ? 0 : requestAnimationFrame(tickBusy);
   }
 
-  function startBusy() {
+  function startBusy(supplier) {
     busy = true;
     finishing = false;
     displayPct = 1;
+    serverPct = 0;
+    tracked = isCustom(supplier || "");
     busyStart = performance.now();
 
     if (busyEl) {
@@ -732,6 +790,10 @@
 
     setBusyText(connection.message || texts.checking);
 
+    if (connection.progress > 0) {
+      serverPct = connection.progress;
+    }
+
     pollTimer = window.setTimeout(
       function () {
         const body = new FormData();
@@ -865,7 +927,7 @@
     body.set("action", "cbc_connect_supplier");
     body.set("cbc_supplier", supplier);
 
-    startBusy();
+    startBusy(supplier);
 
     post(body)
       .then(function (result) {
@@ -1313,7 +1375,7 @@
       dialog.close();
     }
 
-    startBusy();
+    startBusy(selectedSupplier());
 
     post(body)
       .then(function (result) {

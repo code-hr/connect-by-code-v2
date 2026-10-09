@@ -66,6 +66,22 @@ class Sources {
 
 		update_option( self::OPTION, $all, false );
 		Import::release( $supplier );
+		Custom::forget_logo( $supplier );
+	}
+
+	/**
+	 * Built-in logos are files in the plugin. A custom logo is its own address.
+	 */
+	public static function logo_url( string $logo ): string {
+		if ( '' === $logo ) {
+			return '';
+		}
+
+		if ( str_contains( $logo, '://' ) ) {
+			return $logo;
+		}
+
+		return CBC_URL . 'assets/img/suppliers/' . $logo;
 	}
 
 	/**

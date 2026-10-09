@@ -57,9 +57,9 @@ class Credential_Renderer {
 			$visible = array();
 
 			foreach ( $inputs as $field ) {
-				$when = (string) $field['show_when'];
+				$when = array_map( 'trim', explode( ',', (string) $field['show_when'] ) );
 
-				if ( '' === $when || $when === $mode ) {
+				if ( '' === (string) $field['show_when'] || in_array( $mode, $when, true ) ) {
 					$visible[] = (string) $field['name'];
 				}
 			}
@@ -122,7 +122,7 @@ class Credential_Renderer {
 				break;
 
 			case 'file':
-				self::file( $input_id, $input_nm, $field['accept'], $required, $stored );
+				self::file( $input_id, $input_nm, $field['accept'], $required, $stored, 'logo' === $name ? (string) ( $values['logo_preview'] ?? '' ) : '' );
 				break;
 
 			case 'choice':
@@ -139,7 +139,11 @@ class Credential_Renderer {
 		}
 
 		if ( 'file' === $type && '' !== $stored ) {
-			echo '<p class="cdc-form-hint is-stored">' . esc_html__( 'Ako ne odabereš novu datoteku, ostaje spremljeni certifikat.', 'connect-by-code' ) . '</p>';
+			$kept = 'logo' === $name
+				? __( 'Ako ne odabereš novu sliku, ostaje spremljeni logo.', 'connect-by-code' )
+				: __( 'Ako ne odabereš novu datoteku, ostaje spremljeni certifikat.', 'connect-by-code' );
+
+			echo '<p class="cdc-form-hint is-stored">' . esc_html( $kept ) . '</p>';
 		}
 
 		echo '</div>';
@@ -179,11 +183,14 @@ class Credential_Renderer {
 		<?php
 	}
 
-	private static function file( string $id, string $name, string $accept, bool $required, string $stored ): void {
+	private static function file( string $id, string $name, string $accept, bool $required, string $stored, string $preview = '' ): void {
 		$empty = __( 'Nije odabrana datoteka', 'connect-by-code' );
 		$label = '' !== $stored ? $stored : $empty;
 		?>
 		<div class="cdc-form-file<?php echo '' !== $stored ? ' has-file' : ''; ?>">
+			<?php if ( '' !== $preview ) : ?>
+			<img class="cdc-form-file__preview" src="<?php echo esc_url( $preview ); ?>" alt="">
+			<?php endif; ?>
 			<input type="file" id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( $name ); ?>"
 				class="cdc-form-file-input"<?php echo '' !== $accept ? ' accept="' . esc_attr( $accept ) . '"' : ''; ?><?php echo $required ? ' data-cbc-required="1"' : ''; ?>>
 			<label class="cdc-form-file__btn" for="<?php echo esc_attr( $id ); ?>">

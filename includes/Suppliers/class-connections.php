@@ -122,6 +122,7 @@ class Connections {
 			'status'          => in_array( $status, self::STATUSES, true ) ? $status : 'failed',
 			'error'           => sanitize_key( (string) ( $raw['error'] ?? '' ) ),
 			'message'         => sanitize_text_field( (string) ( $raw['message'] ?? '' ) ),
+			'progress'        => max( 0, min( 100, (int) ( $raw['progress'] ?? 0 ) ) ),
 			'cert_expires_at' => max( 0, (int) ( $raw['cert_expires_at'] ?? 0 ) ),
 			'retry_at'        => max( 0, (int) ( $raw['retry_at'] ?? 0 ) ),
 			'mapped'          => ! empty( $raw['mapped'] ),

@@ -137,6 +137,10 @@
     .cdc-choice-group.cdc-supplier-grid {
       grid-template-columns: repeat(2, 1fr);
     }
+
+    .cdc-choice-group[data-toggle-group="auth"] {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
   }
 
   &__actions {

@@ -113,7 +113,7 @@ $cbc_slots_rule  = Settings::paused_actions()[ Settings::get()['paused'] ] ?? ''
 				<label class="cdc-pick__option">
 					<input type="checkbox" name="cbc_keep[]" value="<?php echo esc_attr( $cbc_slots_id ); ?>">
 					<?php if ( '' !== (string) ( $cbc_slots_source['logo'] ?? '' ) ) : ?>
-					<img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/' . $cbc_slots_source['logo'] ); ?>" alt="" width="28" height="28">
+					<img src="<?php echo esc_url( Sources::logo_url( (string) $cbc_slots_source['logo'] ) ); ?>" alt="" width="28" height="28">
 					<?php endif; ?>
 					<span>
 						<strong><?php echo esc_html( (string) $cbc_slots_source['label'] ); ?></strong>

@@ -14,6 +14,7 @@ use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Admin\Wizard;
 use ConnectByCode\License\License;
 use ConnectByCode\Settings\Settings;
+use ConnectByCode\Suppliers\Sources;
 use ConnectByCode\Support\Format;
 
 defined( 'ABSPATH' ) || exit;
@@ -97,7 +98,7 @@ $cbc_schedule_return = isset( $cbc_schedule_return ) ? (string) $cbc_schedule_re
 					<td class="cdc-data-table__name">
 						<div class="cdc-sync-table__who">
 							<?php if ( '' !== $cbc_row['logo'] ) : ?>
-							<img src="<?php echo esc_url( CBC_URL . 'assets/img/suppliers/' . $cbc_row['logo'] ); ?>" alt="" width="28" height="28">
+							<img src="<?php echo esc_url( Sources::logo_url( (string) $cbc_row['logo'] ) ); ?>" alt="" width="28" height="28">
 							<?php endif; ?>
 							<div>
 								<a href="<?php echo esc_url( $cbc_row['edit_url'] ); ?>"><?php echo esc_html( $cbc_row['label'] ); ?></a>
