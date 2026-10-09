@@ -1220,13 +1220,17 @@ class Product_Writer {
 			return;
 		}
 
-		$wpdb->insert(
+		$inserted = $wpdb->insert(
 			Schema::products(),
 			array(
 				'supplier' => $this->supplier,
 				'sku'      => $sku,
 			) + $columns
 		);
+
+		if ( false !== $inserted ) {
+			Held::keep( $this->supplier, $sku );
+		}
 	}
 
 	private function forget( string $sku ): void {
@@ -1239,6 +1243,8 @@ class Product_Writer {
 				'sku'      => $sku,
 			)
 		);
+
+		Held::drop( $this->supplier, $sku );
 	}
 
 	/**

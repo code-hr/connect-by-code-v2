@@ -114,6 +114,21 @@ class Settings {
 	}
 
 	/**
+	 * Rules the hub uses to decide which new products a shop has not linked yet are worth sending.
+	 *
+	 * @return array{create_new: bool, skip_no_stock: bool, import_on_request: bool}
+	 */
+	public static function intake(): array {
+		$settings = self::get();
+
+		return array(
+			'create_new'        => ! empty( $settings['create_new'] ),
+			'skip_no_stock'     => ! empty( $settings['skip_no_stock'] ),
+			'import_on_request' => ! empty( $settings['import_on_request'] ),
+		);
+	}
+
+	/**
 	 * Keeps the keys that were not sent as they are.
 	 *
 	 * @param array<string, mixed> $changes

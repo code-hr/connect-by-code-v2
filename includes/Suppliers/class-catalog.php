@@ -9,6 +9,7 @@
 namespace ConnectByCode\Suppliers;
 
 use ConnectByCode\Hub\Hub_Client;
+use ConnectByCode\Settings\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -70,7 +71,8 @@ class Catalog {
 	 * @return array{products: int, categories: int, catalog_categories: int, added: list<string>|null, removed: list<string>|null}|\WP_Error Products the choice covers. added and removed are null on a hub that does not send the difference.
 	 */
 	public static function save( string $supplier, array $settings ) {
-		$settings['woo'] = (object) $settings['woo'];
+		$settings['woo']    = (object) $settings['woo'];
+		$settings['intake'] = Settings::intake();
 
 		$body = Hub_Client::request( 'POST', self::path( $supplier, 'settings' ), $settings, 20 );
 

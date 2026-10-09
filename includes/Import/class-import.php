@@ -59,6 +59,7 @@ class Import {
 	public const STALLED = 30;
 
 	private const FEED  = 'feed';
+	private const HELD  = 'held';
 	private const SKUS  = 'skus';
 	private const SWEEP = 'sweep';
 	private const ADD   = 'choice_add';
@@ -185,7 +186,8 @@ class Import {
 	/**
 	 * Starts an import of the supplier's current choice; an import already under way starts over.
 	 * After the first finished import a requested full run is a change run. Added and removed
-	 * categories are applied afterwards, and only those.
+	 * categories are applied afterwards, and only those. A hub that stores the shop's SKUs is
+	 * asked for the narrow feed; an older hub keeps the wide one.
 	 *
 	 * @param string $kind self::FULL, self::CHANGES or self::OFFERS.
 	 */
@@ -209,12 +211,19 @@ class Import {
 
 		$delta     = self::delta( $supplier );
 		$reconcile = self::CHANGES === $kind && $since > 0 && self::legacy_choice( $supplier );
+		$fit       = Held::enabled( $supplier );
+		$run       = wp_generate_uuid4();
+
+		if ( $fit && self::FULL === $kind && Held::seeded( $supplier ) ) {
+			Held::cover( $supplier, $run );
+		}
 
 		$state = array(
-			'run'         => wp_generate_uuid4(),
+			'run'         => $run,
 			'kind'        => $kind,
 			'status'      => self::QUEUED,
-			'phase'       => self::FEED,
+			'phase'       => $fit && ! Held::seeded( $supplier ) ? self::HELD : self::FEED,
+			'fit'         => $fit ? 1 : 0,
 			'after'       => '',
 			'since'       => self::FULL === $kind ? 0 : $since,
 			'fetch'       => array(),
@@ -289,6 +298,7 @@ class Import {
 		delete_option( 'cbc_since_' . $supplier );
 		delete_option( self::STORY . $supplier );
 		delete_option( self::CHOICE . $supplier );
+		Held::forget( $supplier );
 	}
 
 	/**
@@ -593,6 +603,7 @@ class Import {
 			'removed'     => 0,
 			'catchup'     => 0,
 			'phase_at'    => 0,
+			'fit'         => 0,
 		);
 	}
 
@@ -673,6 +684,12 @@ class Import {
 				$state = self::sweep( $supplier, $state, $writer, $deadline );
 			} elseif ( self::SKUS === $state['phase'] ) {
 				$state = self::skus( $supplier, $state );
+			} elseif ( self::HELD === $state['phase'] ) {
+				$state = self::seed_held( $supplier, $state, $deadline );
+
+				if ( self::HELD === $state['phase'] || $state['errors'] > 0 ) {
+					break;
+				}
 			} elseif ( self::ADD === $state['phase'] ) {
 				$state = self::choice_add( $supplier, $state, $writer, $deadline );
 			} elseif ( self::DROP === $state['phase'] ) {
@@ -690,12 +707,63 @@ class Import {
 	}
 
 	/**
+	 * Sends the shop's SKUs before the first narrow feed, so the hub does not treat them as new.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function seed_held( string $supplier, array $state, float $deadline ): array {
+		$result = Held::seed( $supplier, $deadline );
+
+		if ( is_wp_error( $result ) ) {
+			return self::trouble( $state, $result );
+		}
+
+		if ( 1 !== $result ) {
+			return $state;
+		}
+
+		if ( self::FULL === $state['kind'] && empty( $state['catchup'] ) ) {
+			Held::cover( $supplier, (string) $state['run'] );
+		}
+
+		$state['phase'] = self::FEED;
+		$state['after'] = '';
+
+		return $state;
+	}
+
+	/**
+	 * fit=1 asks a current hub for the narrow feed. Offers never add products.
+	 * An import started against an older hub leaves the query as it was.
+	 *
+	 * @param array<string, mixed> $state
+	 * @param array<string, mixed> $query
+	 * @return array<string, mixed>
+	 */
+	private static function feed_query( array $state, array $query, bool $products ): array {
+		if ( empty( $state['fit'] ) ) {
+			return $query;
+		}
+
+		$query['fit'] = 1;
+
+		if ( ! $products && self::OFFERS === $state['kind'] ) {
+			$query['new'] = 0;
+		}
+
+		return $query;
+	}
+
+	/**
 	 * One page of the feed: the whole choice, or the changes since the last import.
 	 *
 	 * @param array<string, mixed> $state
 	 * @return array<string, mixed>
 	 */
 	private static function page( string $supplier, array $state, Product_Writer $writer, float $deadline ): array {
+		Held::flush();
+
 		$full  = self::FULL === $state['kind'] && empty( $state['catchup'] );
 		$query = array(
 			'after' => $state['after'],
@@ -705,6 +773,8 @@ class Import {
 		if ( ! $full ) {
 			$query['since'] = $state['since'];
 		}
+
+		$query = self::feed_query( $state, $query, $full );
 
 		$page = Hub_Client::request( 'GET', self::path( $supplier, $full ? 'products' : 'changes' ) . '?' . http_build_query( $query ), null, 20 );
 
@@ -875,6 +945,8 @@ class Import {
 	 * @return array<string, mixed>
 	 */
 	private static function choice_add( string $supplier, array $state, Product_Writer $writer, float $deadline ): array {
+		Held::flush();
+
 		$ids = self::category_ids( ( $state['choice']['added'] ?? array() ) );
 
 		if ( array() === $ids ) {
@@ -886,10 +958,14 @@ class Import {
 		$page = Hub_Client::request(
 			'GET',
 			self::path( $supplier, 'products' ) . '?' . http_build_query(
-				array(
-					'after' => $state['after'],
-					'limit' => self::PAGE,
-					'only'  => implode( ',', $ids ),
+				self::feed_query(
+					$state,
+					array(
+						'after' => $state['after'],
+						'limit' => self::PAGE,
+						'only'  => implode( ',', $ids ),
+					),
+					true
 				)
 			),
 			null,
@@ -1481,6 +1557,10 @@ class Import {
 		if ( (int) $state['errors'] > 0 ) {
 			/* translators: %s: reason */
 			return sprintf( __( '%s Nastavljam za minutu.', 'connect-by-code' ), (string) $state['message'] );
+		}
+
+		if ( self::HELD === $state['phase'] ) {
+			return __( 'Šaljem šifre koje trgovina vodi.', 'connect-by-code' );
 		}
 
 		if ( self::SKUS === $state['phase'] ) {

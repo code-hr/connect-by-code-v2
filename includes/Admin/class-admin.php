@@ -8,6 +8,7 @@
 namespace ConnectByCode\Admin;
 
 use ConnectByCode\Hub\Hub_Client;
+use ConnectByCode\Import\Held;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Prior;
 use ConnectByCode\Import\Restock;
@@ -323,6 +324,7 @@ class Admin {
 		$erase        = Settings::get()['erase'];
 		$prior        = (string) Settings::get()['prior'];
 		$prices       = Settings::save( $changes );
+		Held::announce();
 		$rules        = array_intersect_key( Settings::get(), array_flip( self::RULES ) ) !== $before;
 		$stock        = array_intersect_key( Settings::get(), array_flip( self::STOCK_RULES ) ) !== $stock_before;
 		$link         = $prior !== (string) Settings::get()['prior'] && in_array( Settings::get()['prior'], array( Settings::PRIOR_PRICES, Settings::PRIOR_ADOPT ), true );
