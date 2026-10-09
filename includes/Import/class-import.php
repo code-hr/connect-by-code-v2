@@ -248,6 +248,95 @@ class Import {
 	}
 
 	/**
+	 * Runs a step that was just queued, in this request, until $until.
+	 * The async runner on a quiet shop only finishes the first supplier; the rest waited
+	 * for the next cron and the log counted that wait as the update.
+	 */
+	public static function drive( string $supplier, float $until ): void {
+		$state = self::stored( $supplier );
+
+		if ( null === $state || self::QUEUED !== $state['status'] ) {
+			return;
+		}
+
+		$left = (int) floor( $until - microtime( true ) );
+
+		if ( $left < 8 ) {
+			return;
+		}
+
+		$run = (string) $state['run'];
+
+		as_unschedule_all_actions(
+			self::HOOK,
+			array(
+				'supplier' => $supplier,
+				'run'      => $run,
+			),
+			self::GROUP
+		);
+
+		if ( function_exists( 'set_time_limit' ) ) {
+			set_time_limit( $left + self::RESERVE );
+		}
+
+		// #region agent log
+		self::agent_log(
+			'drive',
+			array(
+				'hypothesisId' => 'A',
+				'supplier'     => $supplier,
+				'left'         => $left,
+			)
+		);
+		// #endregion
+
+		$began = microtime( true );
+		self::run( $supplier, $run, min( self::AIM - self::RESERVE, $left ) );
+
+		// #region agent log
+		$after = self::stored( $supplier );
+		self::agent_log(
+			'drive-done',
+			array(
+				'hypothesisId' => 'A',
+				'supplier'     => $supplier,
+				'status'       => is_array( $after ) ? (string) $after['status'] : '',
+				'ms'           => (int) round( ( microtime( true ) - $began ) * 1000 ),
+			)
+		);
+		// #endregion
+	}
+
+	/**
+	 * @param array<string, mixed> $data
+	 */
+	private static function agent_log( string $message, array $data ): void {
+		// #region agent log
+		$path = '/Users/Robert/Local Sites/connect-by-code/app/public/.cursor/debug-fcfce3.log';
+
+		if ( ! is_dir( dirname( $path ) ) ) {
+			return;
+		}
+
+		file_put_contents(
+			$path,
+			wp_json_encode(
+				array(
+					'sessionId'    => 'fcfce3',
+					'timestamp'    => (int) round( microtime( true ) * 1000 ),
+					'location'     => 'class-import.php',
+					'message'      => $message,
+					'data'         => $data,
+					'hypothesisId' => (string) ( $data['hypothesisId'] ?? '' ),
+				)
+			) . "\n",
+			FILE_APPEND
+		);
+		// #endregion
+	}
+
+	/**
 	 * Picks up what the server changed since the last finished import. Before one finished there is
 	 * nothing to compare with, so this waits for the first full import.
 	 *

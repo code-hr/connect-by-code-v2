@@ -35,6 +35,10 @@ $cbc_slots_done_texts = array(
 		? __( 'Odabir je spremljen. Svi dobavljači su pauzirani.', 'connect-by-code' )
 		/* translators: %s: supplier names */
 		: sprintf( __( 'Odabir je spremljen. Rade: %s.', 'connect-by-code' ), implode( ', ', $cbc_slots_working ) ),
+	/* translators: %s: connection name */
+	'released' => '' !== $cbc_slots_label
+		? sprintf( __( 'Veza %s je odvezana. Mjesto na planu je slobodno.', 'connect-by-code' ), $cbc_slots_label )
+		: __( 'Veza je odvezana. Mjesto na planu je slobodno.', 'connect-by-code' ),
 	/* translators: %s: supplier name */
 	'deleted' => $cbc_slots_count > 1
 		/* translators: %s: number of suppliers */

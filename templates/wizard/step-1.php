@@ -87,27 +87,25 @@ $cbc_added = Sources::all();
     <div class="cdc-custom-connect">
         <h3 class="cdc-wizard-section-title">Prilagođeno povezivanje</h3>
 
-        <label class="cdc-custom-connect-label is-disabled">
-            <input type="radio" name="cbc_supplier" value="custom" disabled>
+        <label class="cdc-custom-connect-label">
+            <input type="radio" name="cbc_supplier" value="custom">
             <div class="cdc-custom-connect-label__inner">
                 <div class="cdc-custom-connect__icon dashicons dashicons-admin-settings"></div>
                 <div class="cdc-custom-connect-label__content">
-                    <strong>Prilagođeno povezivanje <span class="cdc-soon-badge">Uskoro</span></strong>
+                    <strong>Prilagođeno povezivanje</strong>
                     <p>Koristite vlastiti izvor podataka</p>
-                    <p class="cdc-custom-connect-label__sub">Povežite se s bilo kojim dobavljačem putem standardnih
-                        formata i protokola.</p>
+                    <p class="cdc-custom-connect-label__sub">Adresa kataloga u JSON, XML ili CSV obliku, preko HTTPS, FTP ili SFTP.</p>
                 </div>
                 <div class="cdc-custom-connect-label__formats">
                     <span class="cdc-format-tag">XML</span>
-                    <span class="cdc-format-tag">CSV</span>
                     <span class="cdc-format-tag">JSON</span>
-                    <span class="cdc-format-tag">REST API</span>
-                    <span class="cdc-format-tag">SOAP</span>
+                    <span class="cdc-format-tag">CSV</span>
+                    <span class="cdc-format-tag">HTTPS</span>
                     <span class="cdc-format-tag">FTP / SFTP</span>
-                    <span class="cdc-format-tag">Custom</span>
                 </div>
             </div>
         </label>
+        <input type="hidden" id="cbc-custom-id" value="">
     </div>
 
     <div class="cdc-wizard-footer">

@@ -93,7 +93,7 @@ class Credential_Renderer {
 		$value    = (string) ( $values[ $name ] ?? '' );
 		$classes  = array( 'cdc-form-row' );
 
-		if ( isset( $sole[ $name ] ) || in_array( $type, array( 'url', 'choice' ), true ) || ( in_array( $slug, array( 'also', 'asbis' ), true ) && 'link' === $name ) ) {
+		if ( ! empty( $field['wide'] ) || isset( $sole[ $name ] ) || in_array( $type, array( 'url', 'choice' ), true ) || ( in_array( $slug, array( 'also', 'asbis' ), true ) && 'link' === $name ) ) {
 			$classes[] = 'full-width';
 		}
 

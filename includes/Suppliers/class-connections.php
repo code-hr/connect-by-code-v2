@@ -85,6 +85,38 @@ class Connections {
 		$raw    = is_array( $raw ) ? $raw : array();
 		$status = (string) ( $raw['status'] ?? '' );
 
+		$probe = is_array( $raw['probe'] ?? null ) ? $raw['probe'] : null;
+
+		if ( is_array( $probe ) ) {
+			$keys = array();
+
+			foreach ( is_array( $probe['keys'] ?? null ) ? $probe['keys'] : array() as $key ) {
+				$key = sanitize_key( (string) $key );
+
+				if ( '' !== $key ) {
+					$keys[] = $key;
+				}
+			}
+
+			$guess = array();
+
+			foreach ( array( 'sku', 'name', 'price', 'category', 'brand', 'stock' ) as $role ) {
+				$guess[ $role ] = sanitize_key( (string) ( is_array( $probe['guess'] ?? null ) ? ( $probe['guess'][ $role ] ?? '' ) : '' ) );
+			}
+
+			$probe = array(
+				'keys'  => $keys,
+				'guess' => $guess,
+				'count' => max( 0, (int) ( $probe['count'] ?? 0 ) ),
+			);
+		}
+
+		$map = array();
+
+		foreach ( array( 'sku', 'name', 'price', 'category', 'brand', 'stock' ) as $role ) {
+			$map[ $role ] = sanitize_key( (string) ( is_array( $raw['map'] ?? null ) ? ( $raw['map'][ $role ] ?? '' ) : '' ) );
+		}
+
 		return array(
 			'supplier'        => sanitize_key( (string) ( $raw['supplier'] ?? '' ) ),
 			'status'          => in_array( $status, self::STATUSES, true ) ? $status : 'failed',
@@ -92,6 +124,11 @@ class Connections {
 			'message'         => sanitize_text_field( (string) ( $raw['message'] ?? '' ) ),
 			'cert_expires_at' => max( 0, (int) ( $raw['cert_expires_at'] ?? 0 ) ),
 			'retry_at'        => max( 0, (int) ( $raw['retry_at'] ?? 0 ) ),
+			'mapped'          => ! empty( $raw['mapped'] ),
+			'confirmed'       => is_array( $raw['map'] ?? null ),
+			'label'           => sanitize_text_field( (string) ( $raw['label'] ?? '' ) ),
+			'probe'           => $probe,
+			'map'             => $map,
 		);
 	}
 }

@@ -17,6 +17,7 @@ use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
 use ConnectByCode\Pricing\Repricer;
 use ConnectByCode\Settings\Settings;
+use ConnectByCode\Suppliers\Custom;
 use ConnectByCode\Suppliers\Schedule;
 use ConnectByCode\Suppliers\Slots;
 use ConnectByCode\Suppliers\Sources;
@@ -78,6 +79,7 @@ class Admin {
 		add_action( 'admin_post_cbc_test_mail', array( $this, 'test_mail' ) );
 		add_action( 'admin_post_cbc_supplier_pause', array( $this, 'pause_supplier' ) );
 		add_action( 'admin_post_cbc_supplier_delete', array( $this, 'delete_supplier' ) );
+		add_action( 'admin_post_cbc_connection_release', array( $this, 'release_connection' ) );
 		add_action( 'admin_post_cbc_suppliers_pause', array( $this, 'pause_suppliers' ) );
 		add_action( 'admin_post_cbc_suppliers_delete', array( $this, 'delete_suppliers' ) );
 		add_action( 'admin_post_cbc_keep_suppliers', array( $this, 'keep_suppliers' ) );
@@ -230,6 +232,11 @@ class Admin {
 			$cbc_supplier_tab = Supplier_Page::tab();
 			$cbc_source       = (array) Sources::get( $cbc_supplier_id );
 			$cbc_hub_supplier = License::is_active() ? Suppliers::ready( $cbc_supplier_id ) : null;
+
+			if ( null === $cbc_hub_supplier && License::is_active() && Custom::is( $cbc_supplier_id ) && null !== Sources::get( $cbc_supplier_id ) ) {
+				$cbc_hub_supplier = Custom::describe( $cbc_supplier_id );
+				$cbc_hub_supplier['label'] = (string) $cbc_source['label'];
+			}
 			$cbc_suppliers    = null !== $cbc_hub_supplier ? array( $cbc_hub_supplier ) : array();
 			$cbc_rows         = array_values(
 				array_filter(
@@ -612,6 +619,35 @@ class Admin {
 		Slots::seen();
 
 		wp_send_json_success();
+	}
+
+	/**
+	 * POST cbc_supplier: drops a connection that takes a slot but was never saved as a supplier.
+	 */
+	public function release_connection(): void {
+		$this->guard();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked in guard().
+		$supplier = isset( $_POST['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_POST['cbc_supplier'] ) ) : '';
+		$label    = isset( $_POST['cbc_label'] ) ? sanitize_text_field( wp_unslash( $_POST['cbc_label'] ) ) : '';
+		// phpcs:enable
+
+		if ( '' === $supplier ) {
+			$this->back( array() );
+		}
+
+		$result = Slots::release( $supplier );
+
+		if ( is_wp_error( $result ) ) {
+			$this->back( self::slots_result( $result, '' ) );
+		}
+
+		$this->back(
+			array(
+				'cbc_slots' => 'released',
+				'cbc_label' => rawurlencode( $label ),
+			)
+		);
 	}
 
 	/**

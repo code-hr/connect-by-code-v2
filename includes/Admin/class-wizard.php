@@ -17,6 +17,7 @@ use ConnectByCode\Pricing\Repricer;
 use ConnectByCode\Settings\Settings;
 use ConnectByCode\Suppliers\Catalog;
 use ConnectByCode\Suppliers\Connections;
+use ConnectByCode\Suppliers\Custom;
 use ConnectByCode\Suppliers\Schedule;
 use ConnectByCode\Suppliers\Sources;
 use ConnectByCode\Suppliers\Suppliers;
@@ -43,6 +44,7 @@ class Wizard {
 		add_action( 'wp_ajax_cbc_catalog_brands', array( $this, 'brands' ) );
 		add_action( 'wp_ajax_cbc_article_search', array( $this, 'articles' ) );
 		add_action( 'wp_ajax_cbc_save_supplier', array( $this, 'save' ) );
+		add_action( 'wp_ajax_cbc_custom_keys', array( $this, 'custom_keys' ) );
 	}
 
 	/**
@@ -73,6 +75,7 @@ class Wizard {
 			'articleTerm'    => Articles::MIN_TERM,
 			'stockMode'      => Settings::get()['stock_mode'],
 			'importQuantity' => (bool) ( ( Sources::get( self::resume() ) ?? array() )['import_quantity'] ?? false ),
+			'customKeys'     => self::saved_custom_keys(),
 			'texts'          => array(
 				'sending'        => __( 'Šaljem podatke na server…', 'connect-by-code' ),
 				'checking'       => __( 'Provjeravam vezu s dobavljačem…', 'connect-by-code' ),
@@ -94,6 +97,8 @@ class Wizard {
 				'noBrandMatches' => __( 'Nijedan brend ne odgovara pretrazi.', 'connect-by-code' ),
 				'loadingBrands'  => __( 'Učitavam brendove iz odabranih kategorija…', 'connect-by-code' ),
 				'skip'           => __( '— Ne preuzimaj —', 'connect-by-code' ),
+				'fieldsRequired' => __( 'Mapiraj SKU, naziv i cijenu.', 'connect-by-code' ),
+				'stockRequired'  => __( 'Zaliha iz koraka povezivanja mora ići na Zalihu.', 'connect-by-code' ),
 				'productFields'  => __( 'Polja proizvoda', 'connect-by-code' ),
 				'attributes'     => __( 'Atributi', 'connect-by-code' ),
 				'acf'            => __( 'ACF', 'connect-by-code' ),
@@ -131,9 +136,58 @@ class Wizard {
 	 * Supplier from ?supplier=, when it can be connected.
 	 */
 	private static function resume(): string {
-		$id = isset( $_GET['supplier'] ) ? sanitize_key( wp_unslash( $_GET['supplier'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only preselects a step.
+		static $resolved = false;
+		static $found    = '';
 
-		return '' !== $id && null !== Suppliers::ready( $id ) ? $id : '';
+		if ( $resolved ) {
+			return $found;
+		}
+
+		$resolved = true;
+		$id       = isset( $_GET['supplier'] ) ? sanitize_key( wp_unslash( $_GET['supplier'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only preselects a step.
+
+		if ( Custom::is( $id ) ) {
+			if ( null !== Sources::get( $id ) ) {
+				$found = $id;
+
+				return $found;
+			}
+
+			$status = Connections::status( $id );
+			$found  = is_wp_error( $status ) ? '' : $id;
+
+			return $found;
+		}
+
+		$found = '' !== $id && null !== Suppliers::ready( $id ) ? $id : '';
+
+		return $found;
+	}
+
+	/**
+	 * Catalog keys already confirmed for the open custom supplier.
+	 *
+	 * @return array{probe: array<string, mixed>, map: array<string, string>, confirmed: bool, label: string}|null
+	 */
+	private static function saved_custom_keys(): ?array {
+		$id = self::resume();
+
+		if ( ! Custom::is( $id ) ) {
+			return null;
+		}
+
+		$status = Connections::status( $id );
+
+		if ( is_wp_error( $status ) || ! is_array( $status['probe'] ?? null ) ) {
+			return null;
+		}
+
+		return array(
+			'probe'     => $status['probe'],
+			'map'       => is_array( $status['map'] ?? null ) ? $status['map'] : array(),
+			'confirmed' => ! empty( $status['confirmed'] ),
+			'label'     => (string) ( $status['label'] ?? '' ),
+		);
 	}
 
 	/**
@@ -539,7 +593,12 @@ class Wizard {
 			wp_send_json_error( array( 'message' => __( 'Licenca nije aktivna.', 'connect-by-code' ) ) );
 		}
 
-		$id       = isset( $_POST['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_POST['cbc_supplier'] ) ) : '';
+		$id = isset( $_POST['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_POST['cbc_supplier'] ) ) : '';
+
+		if ( Custom::is( $id ) ) {
+			return Custom::describe( $id );
+		}
+
 		$supplier = Suppliers::ready( $id );
 
 		if ( null === $supplier ) {
@@ -557,9 +616,10 @@ class Wizard {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	private function collect( array $supplier ) {
-		$id = $supplier['id'];
+		$id     = $supplier['id'];
+		$bucket = Custom::is( $id ) ? 'custom' : $id;
 		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput -- nonce checked in supplier(); values are validated per field below.
-		$posted = isset( $_POST['credentials'][ $id ] ) && is_array( $_POST['credentials'][ $id ] ) ? wp_unslash( $_POST['credentials'][ $id ] ) : array();
+		$posted = isset( $_POST['credentials'][ $bucket ] ) && is_array( $_POST['credentials'][ $bucket ] ) ? wp_unslash( $_POST['credentials'][ $bucket ] ) : array();
 		$files  = isset( $_FILES['credentials'] ) && is_array( $_FILES['credentials'] ) ? $_FILES['credentials'] : array();
 		// phpcs:enable
 
@@ -655,7 +715,7 @@ class Wizard {
 	/**
 	 * @param array<string, mixed>                                                                    $supplier
 	 * @param array{supplier: string, status: string, error: string, message: string, cert_expires_at: int, retry_at: int} $connection
-	 * @return array<string, string|int>
+	 * @return array<string, mixed>
 	 */
 	private function view( array $supplier, array $connection ): array {
 		$message = $connection['message'];
@@ -677,11 +737,39 @@ class Wizard {
 		}
 
 		return array(
+			'supplier' => (string) ( $connection['supplier'] ?? $supplier['id'] ),
 			'status'   => $connection['status'],
 			'error'    => $connection['error'],
 			'message'  => $message,
 			'retry_at' => (int) ( $connection['retry_at'] ?? 0 ),
+			'mapped'   => ! empty( $connection['mapped'] ),
+			'probe'    => is_array( $connection['probe'] ?? null ) ? $connection['probe'] : null,
 		);
+	}
+
+	/**
+	 * POST cbc_supplier and the six column keys. Starts the catalog download.
+	 */
+	public function custom_keys(): void {
+		$supplier = $this->supplier();
+
+		if ( ! Custom::is( $supplier['id'] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Ovaj dobavljač nema odabir ključeva.', 'connect-by-code' ) ) );
+		}
+
+		$map = array();
+
+		foreach ( array( 'sku', 'name', 'price', 'category', 'brand', 'stock' ) as $role ) {
+			$map[ $role ] = isset( $_POST[ $role ] ) ? sanitize_key( wp_unslash( (string) $_POST[ $role ] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+		}
+
+		$body = \ConnectByCode\Hub\Hub_Client::request( 'POST', '/v1/connections/' . rawurlencode( $supplier['id'] ) . '/keys', $map, 20 );
+
+		if ( is_wp_error( $body ) ) {
+			$this->fail( $body );
+		}
+
+		wp_send_json_success( array( 'ok' => true ) );
 	}
 
 	/**

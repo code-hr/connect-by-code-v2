@@ -71,12 +71,63 @@ defined( 'ABSPATH' ) || exit;
 
         <?php foreach ( $cbc_suppliers as $cbc_supplier ) : ?>
             <?php if ( $cbc_supplier['ready'] ) : ?>
-            <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="<?php echo esc_attr( $cbc_supplier['id'] ); ?>"
-                data-supplier-label="<?php echo esc_attr( $cbc_supplier['label'] ); ?>" hidden>
-                <?php Credential_Renderer::render( $cbc_supplier, ! empty( $cbc_tabs ) && isset( $cbc_form ) && is_array( $cbc_form ) ? $cbc_form : array() ); ?>
+				<?php
+				$cbc_is_custom  = \ConnectByCode\Suppliers\Custom::is( (string) $cbc_supplier['id'] );
+				$cbc_field_slug = $cbc_is_custom ? 'custom' : (string) $cbc_supplier['id'];
+				$cbc_render     = $cbc_supplier;
+
+				if ( $cbc_is_custom ) {
+					$cbc_render          = \ConnectByCode\Suppliers\Custom::describe( 'custom' );
+					$cbc_render['label'] = (string) $cbc_supplier['label'];
+				}
+				?>
+            <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="<?php echo esc_attr( $cbc_field_slug ); ?>"
+                data-supplier-label="<?php echo esc_attr( (string) $cbc_supplier['label'] ); ?>" hidden>
+                <?php Credential_Renderer::render( $cbc_render, ! empty( $cbc_tabs ) && isset( $cbc_form ) && is_array( $cbc_form ) ? $cbc_form : array() ); ?>
             </div>
             <?php endif; ?>
         <?php endforeach; ?>
+
+        <?php if ( empty( $cbc_tabs ) ) : ?>
+        <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="custom" data-supplier-label="Prilagođeno povezivanje" hidden>
+            <?php Credential_Renderer::render( \ConnectByCode\Suppliers\Custom::describe( 'custom' ), array() ); ?>
+        </div>
+        <?php endif; ?>
+        <?php
+		$cbc_show_keys = empty( $cbc_tabs );
+
+		if ( ! $cbc_show_keys ) {
+			foreach ( $cbc_suppliers as $cbc_keys_supplier ) {
+				if ( \ConnectByCode\Suppliers\Custom::is( (string) $cbc_keys_supplier['id'] ) ) {
+					$cbc_show_keys = true;
+				}
+			}
+		}
+		?>
+        <?php if ( ! empty( $cbc_tabs ) && $cbc_show_keys ) : ?>
+        <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-custom-keys-open" hidden>
+            <?php echo esc_html__( 'Ključevi kataloga', 'connect-by-code' ); ?>
+        </button>
+        <?php endif; ?>
+        <?php if ( $cbc_show_keys ) : ?>
+        <dialog class="cdc-confirm cdc-confirm--keys" id="cbc-custom-keys" aria-labelledby="cbc-custom-keys-title">
+            <div class="cdc-confirm-box">
+                <button type="button" class="cdc-confirm-close" data-custom-keys-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+                    <span class="dashicons dashicons-no-alt"></span>
+                </button>
+                <div class="cdc-confirm-head">
+                    <span class="cdc-confirm-icon dashicons dashicons-tag" aria-hidden="true"></span>
+                    <h1 id="cbc-custom-keys-title" class="cdc-confirm-title"><?php echo esc_html__( 'Ključevi kataloga', 'connect-by-code' ); ?></h1>
+                </div>
+                <p class="cdc-confirm-text" id="cbc-custom-keys-count"></p>
+                <div class="cdc-custom-keys__fields" id="cbc-custom-keys-fields"></div>
+                <div class="cdc-confirm-actions">
+                    <button type="button" class="cdc-btn cdc-btn--ghost" data-custom-keys-close><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
+                    <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="custom-keys" disabled><?php echo esc_html__( 'Nastavi', 'connect-by-code' ); ?></button>
+                </div>
+            </div>
+        </dialog>
+        <?php endif; ?>
 
         <?php
         if ( $cbc_tabs ) :
@@ -134,6 +185,14 @@ defined( 'ABSPATH' ) || exit;
                 </ol>
                 <?php endif; ?>
             <?php endforeach; ?>
+            <?php if ( empty( $cbc_tabs ) ) : ?>
+                <ol class="cdc-help-box__list" data-supplier-help="custom" hidden>
+                    <li>Upiši naziv i adresu kataloga. Adresa može biti HTTPS, FTP ili SFTP.</li>
+                    <li>Ako dobavljač traži prijavu, odaberi korisnika i lozinku ili ključ u zaglavlju.</li>
+                    <li>Klikni „Poveži”. Server otvori datoteku i pokaže ključeve.</li>
+                    <li>Odaberi kategoriju, brend i zalihu ako ih katalog ima. Zatim slijede kategorije.</li>
+                </ol>
+            <?php endif; ?>
         </div>
     </aside>
 </div>

@@ -24,6 +24,7 @@ $cbc_head_new_url    = isset( $cbc_head_new_url )    ? (string) $cbc_head_new_ur
 $cbc_head_extra      = isset( $cbc_head_extra )      ? (string) $cbc_head_extra      : '';
 $cbc_head_brand_logo = isset( $cbc_head_brand_logo ) ? (string) $cbc_head_brand_logo : '';
 $cbc_head_brand_alt  = isset( $cbc_head_brand_alt )  ? (string) $cbc_head_brand_alt  : $cbc_head_title;
+$cbc_loose           = License::has_license() ? Slots::loose() : array();
 ?>
 <header class="cdc-head">
     <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code' ) ); ?>" class="cdc-head__logo">
@@ -47,6 +48,13 @@ $cbc_head_brand_alt  = isset( $cbc_head_brand_alt )  ? (string) $cbc_head_brand_
             Pomoć
         </a>
         <?php endif; ?>
+        <?php if ( array() !== $cbc_loose ) : ?>
+        <button type="button" class="cdc-btn cdc-btn--ghost" data-cbc-loose-toggle aria-expanded="false" aria-controls="cbc-loose"
+            data-cbc-loose-show="<?php echo esc_attr__( 'Nedovršene veze', 'connect-by-code' ); ?>"
+            data-cbc-loose-hide="<?php echo esc_attr__( 'Sakrij veze', 'connect-by-code' ); ?>">
+            <span data-cbc-loose-label><?php echo esc_html__( 'Nedovršene veze', 'connect-by-code' ); ?></span>
+        </button>
+        <?php endif; ?>
         <?php if ( '' !== $cbc_head_extra ) : ?>
         <?php echo $cbc_head_extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
         <?php endif; ?>
@@ -65,6 +73,11 @@ $cbc_head_brand_alt  = isset( $cbc_head_brand_alt )  ? (string) $cbc_head_brand_
         <?php endif; ?>
     </div>
 </header>
+<?php
+if ( array() !== $cbc_loose ) {
+	include CBC_PATH . 'templates/partial-loose.php';
+}
+?>
 <?php
 if ( License::has_license() && ! Settings::confirmed() ) {
 	$cbc_on_settings        = isset( $_GET['page'] ) && 'connect-by-code-settings' === sanitize_key( wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- chooses the notice link.

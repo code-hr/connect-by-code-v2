@@ -7,3128 +7,4220 @@
  * Cijene and, on Business, the margin per article: each one saves on its own
  * and the page stays open.
  */
-( function () {
-	'use strict';
-
-	const form     = document.getElementById( 'cbc-wizard-form' );
-	const settings = window.cbcWizard || {};
-	const texts    = settings.texts || {};
-	const tabs     = settings.tabs || null;
-
-	if ( ! form ) {
-		return;
-	}
-
-	const POLL_EVERY = 2000;
-	const POLL_SLOW  = 15000;
-	const POLL_LIMIT = 70 * 60 * 1000;
-
-	const panels         = form.querySelectorAll( '.cdc-wizard-panel' );
-	const stepEls        = document.querySelectorAll( '.cdc-wizard-step' );
-	const supplierNotice = document.getElementById( 'cbc-supplier-notice' );
-	const errorNotice    = document.getElementById( 'cbc-connection-error' );
-	const successNotice  = document.getElementById( 'cbc-connection-success' );
-	const busyEl         = document.getElementById( 'cbc-wizard-busy' );
-	const busyStatus     = document.getElementById( 'cbc-wizard-busy-status' );
-	const busyFill       = document.getElementById( 'cbc-wizard-busy-fill' );
-	const busyPct        = document.getElementById( 'cbc-wizard-busy-pct' );
-	const step2Main      = form.querySelector( '.cdc-wizard-panel.step-2 .cdc-wizard-main' );
-	const catalogError   = document.getElementById( 'cbc-catalog-error' );
-	const catalogSuccess = document.getElementById( 'cbc-catalog-success' );
-	const brandsError    = document.getElementById( 'cbc-brands-error' );
-	const saveError      = document.getElementById( 'cbc-save-error' );
-	const saveSuccess    = document.getElementById( 'cbc-save-success' );
-
-	let currentTab = tabs ? tabs.tab : '';
-	let busy       = false;
-	let saving     = false;
-	let busyRaf    = 0;
-	let busyStart  = 0;
-	let displayPct = 0;
-	let finishing  = false;
-	let pollTimer  = 0;
-	let waitUntil  = 0;
-	let waitTimer  = 0;
-
-	form.addEventListener( 'submit', function ( e ) {
-		e.preventDefault();
-	} );
-
-	// ---------------------------------------------------------------------------
-	// Steps
-	// ---------------------------------------------------------------------------
-
-	function currentStep() {
-		const active = form.querySelector( '.cdc-wizard-panel.is-active' );
-
-		return active ? parseInt( active.dataset.step, 10 ) : 1;
-	}
-
-	function goToStep( step ) {
-		panels.forEach( function ( panel ) {
-			panel.classList.toggle( 'is-active', parseInt( panel.dataset.step, 10 ) === step );
-		} );
-
-		stepEls.forEach( function ( el ) {
-			const num = parseInt( el.dataset.step, 10 );
-
-			el.classList.toggle( 'is-done', num < step );
-			el.classList.toggle( 'is-active', num === step );
-		} );
-
-		form.querySelectorAll( '[data-footer-step]' ).forEach( function ( el ) {
-			el.classList.toggle( 'is-active', parseInt( el.dataset.footerStep, 10 ) === step );
-		} );
-
-		closeWooMenu();
-
-		if ( 4 === step ) {
-			loadBrands();
-		}
-
-		if ( step >= 3 ) {
-			syncSummary();
-		}
-
-		if ( 2 === step ) {
-			loadWait();
-		}
-
-		window.scrollTo( { top: 0, behavior: 'smooth' } );
-	}
-
-	function selectedSupplier() {
-		if ( tabs ) {
-			return settings.resume || '';
-		}
-
-		const checked = form.querySelector( 'input[name="cbc_supplier"]:checked' );
-
-		return checked ? checked.value : '';
-	}
-
-	function activeBlock() {
-		const slug = selectedSupplier();
-
-		return slug ? form.querySelector( '[data-supplier-fields="' + slug + '"]' ) : null;
-	}
-
-	function next( step ) {
-		if ( 1 === step ) {
-			if ( ! activeBlock() ) {
-				if ( supplierNotice ) {
-					supplierNotice.style.display = 'flex';
-					supplierNotice.scrollIntoView( { behavior: 'smooth', block: 'center' } );
-				}
-
-				return;
-			}
-
-			if ( supplierNotice ) {
-				supplierNotice.style.display = 'none';
-			}
-
-			goToStep( 2 );
-		}
-
-		if ( 3 === step ) {
-			if ( ! catalog.loaded || 0 === selection().products ) {
-				showError( catalogError, texts.noCategories, false );
-				return;
-			}
-
-			hideNotice( catalogError );
-			goToStep( settings.brandMargin ? 4 : 5 );
-		}
-
-		if ( 4 === step ) {
-			goToStep( 5 );
-		}
-	}
-
-	// Starter has no brand margins, so its wizard goes from categories straight to fields.
-	function previous( step ) {
-		return 4 === step - 1 && ! settings.brandMargin ? 3 : step - 1;
-	}
-
-	// ---------------------------------------------------------------------------
-	// Tabs on the supplier page
-	// ---------------------------------------------------------------------------
-
-	function showTab( tab ) {
-		currentTab = tab;
-
-		document.querySelectorAll( '#cbc-supplier-page [data-tab]' ).forEach( function ( panel ) {
-			if ( panel.classList.contains( 'cdc-wizard-panel' ) ) {
-				panel.classList.toggle( 'is-active', panel.dataset.tab === tab );
-			} else {
-				panel.hidden = panel.dataset.tab !== tab;
-			}
-		} );
-
-		document.querySelectorAll( '.navigation [data-cbc-tab]' ).forEach( function ( link ) {
-			link.closest( '.navigation__item' ).classList.toggle( 'active', link.dataset.cbcTab === tab );
-		} );
-
-		closeWooMenu();
-
-		if ( 'brands' === tab ) {
-			loadBrands();
-		}
-
-		if ( 'articles' === tab ) {
-			syncArticleHints();
-		}
-
-		syncSummary();
-
-		if ( window.history && window.history.replaceState ) {
-			const url = new URL( window.location.href );
-
-			if ( 'overview' === tab ) {
-				url.searchParams.delete( 'tab' );
-			} else {
-				url.searchParams.set( 'tab', tab );
-			}
-
-			window.history.replaceState( null, '', url.toString() );
-		}
-	}
-
-	document.addEventListener( 'click', function ( e ) {
-		const link = tabs && e.target.closest( '[data-cbc-tab]' );
-
-		if ( ! link || e.metaKey || e.ctrlKey || e.shiftKey || 0 !== e.button ) {
-			return;
-		}
-
-		e.preventDefault();
-		showTab( link.dataset.cbcTab );
-	} );
-
-	document.addEventListener( 'click', function ( e ) {
-		if ( busy || saving ) {
-			return;
-		}
-
-		if ( e.target.closest( '[data-wizard="next"]' ) ) {
-			next( currentStep() );
-		}
-
-		if ( e.target.closest( '[data-wizard="prev"]' ) && currentStep() > 1 ) {
-			goToStep( previous( currentStep() ) );
-		}
-
-		if ( e.target.closest( '[data-wizard="catalog-retry"]' ) ) {
-			loadCatalog( catalog.redownload );
-		}
-
-		const saveButton = e.target.closest( '[data-wizard="save"]' );
-
-		if ( saveButton ) {
-			save( '1' === saveButton.getAttribute( 'data-skip-import' ) );
-		}
-
-		const stepEl = e.target.closest( '.cdc-wizard-step.is-done' );
-
-		if ( stepEl ) {
-			goToStep( parseInt( stepEl.dataset.step, 10 ) );
-		}
-
-		const close = e.target.closest( '.cdc-notice__close' );
-
-		if ( close ) {
-			close.closest( '.cdc-notice' ).style.display = 'none';
-		}
-
-		if ( e.target.closest( '[data-wizard="connect"]' ) ) {
-			if ( waitUntil > Date.now() ) {
-				showWait();
-				return;
-			}
-
-			connect();
-		}
-	} );
-
-	// ---------------------------------------------------------------------------
-	// Supplier cards, search and credential fields
-	// ---------------------------------------------------------------------------
-
-	function syncSupplierFields() {
-		const slug = selectedSupplier();
-
-		form.querySelectorAll( '[data-supplier-fields]' ).forEach( function ( block ) {
-			block.hidden = block.dataset.supplierFields !== slug;
-		} );
-
-		form.querySelectorAll( '[data-supplier-logo]' ).forEach( function ( logo ) {
-			logo.hidden = logo.dataset.supplierLogo !== slug;
-		} );
-
-		form.querySelectorAll( '[data-supplier-help]' ).forEach( function ( help ) {
-			help.hidden = help.dataset.supplierHelp !== slug;
-		} );
-
-		syncToggleGroups();
-	}
-
-	function syncToggleGroups() {
-		form.querySelectorAll( '[data-toggle-group]' ).forEach( function ( group ) {
-			const chosen = group.querySelector( 'input[type="radio"]:checked' );
-			const value  = chosen ? chosen.dataset.toggleValue : '';
-			const block  = group.closest( '[data-supplier-fields]' );
-
-			group.querySelectorAll( 'label' ).forEach( function ( label ) {
-				label.classList.toggle( 'is-selected', !! chosen && label.contains( chosen ) );
-			} );
-
-			if ( block ) {
-				block.querySelectorAll( '[data-show-when]' ).forEach( function ( row ) {
-					row.hidden = row.dataset.showWhen !== value;
-				} );
-			}
-		} );
-	}
-
-	form.addEventListener( 'change', function ( e ) {
-		if ( 'cbc_supplier' === e.target.name ) {
-			syncSupplierFields();
-			hideNotices();
-		}
-
-		if ( undefined !== e.target.dataset.toggleValue ) {
-			syncToggleGroups();
-		}
-
-		const row = e.target.closest( '.cdc-form-row.has-error' );
-
-		if ( row ) {
-			row.classList.remove( 'has-error' );
-		}
-	} );
-
-	form.addEventListener( 'input', function ( e ) {
-		if ( undefined !== e.target.dataset.supplierSearch ) {
-			const term = e.target.value.trim().toLowerCase();
-
-			form.querySelectorAll( '[data-supplier-card]' ).forEach( function ( card ) {
-				card.hidden = '' !== term && -1 === card.dataset.supplierCard.indexOf( term );
-			} );
-		}
-	} );
-
-	form.addEventListener( 'click', function ( e ) {
-		const toggle = e.target.closest( '.cdc-form-input-toggle' );
-		const input  = toggle && toggle.parentElement.querySelector( 'input' );
-
-		if ( ! input ) {
-			return;
-		}
-
-		const reveal = 'password' === input.type;
-		const icon   = toggle.querySelector( '.dashicons' );
-
-		input.type = reveal ? 'text' : 'password';
-
-		if ( icon ) {
-			icon.classList.toggle( 'dashicons-visibility', ! reveal );
-			icon.classList.toggle( 'dashicons-hidden', reveal );
-		}
-	} );
-
-	function validate( block ) {
-		let valid = true;
-
-		block.querySelectorAll( '[data-cbc-required]' ).forEach( function ( input ) {
-			const row   = input.closest( '.cdc-form-row' );
-			const empty = ! ( row && row.hidden ) && '' === input.value.trim();
-
-			if ( row ) {
-				row.classList.toggle( 'has-error', empty );
-			}
-
-			if ( empty ) {
-				valid = false;
-			}
-		} );
-
-		return valid;
-	}
-
-	// ---------------------------------------------------------------------------
-	// Notices and the busy overlay
-	// ---------------------------------------------------------------------------
-
-	function showNotice( notice, message ) {
-		if ( ! notice ) {
-			return;
-		}
-
-		const text = notice.querySelector( '[data-cbc-error-text], [data-cbc-success-text]' );
-
-		if ( text ) {
-			text.textContent = message;
-		}
-
-		notice.style.display = 'flex';
-		notice.scrollIntoView( { behavior: 'smooth', block: 'center' } );
-	}
-
-	function hideNotices() {
-		[ errorNotice, successNotice ].forEach( hideNotice );
-	}
-
-	function hideNotice( notice ) {
-		if ( notice ) {
-			notice.style.display = 'none';
-		}
-	}
-
-	// A retry button, when the notice has one, shows only for errors a new download can fix.
-	function showError( notice, message, retry ) {
-		const button = notice && notice.querySelector( '[data-wizard="catalog-retry"]' );
-
-		if ( button ) {
-			button.style.display = retry ? '' : 'none';
-		}
-
-		showNotice( notice, message || texts.network );
-	}
-
-	function setBusyPct( pct ) {
-		const shown = Math.max( 0, Math.min( 100, Math.round( pct ) ) );
-
-		if ( busyFill ) {
-			busyFill.style.width = shown + '%';
-		}
-
-		if ( busyPct ) {
-			busyPct.textContent = shown + '%';
-		}
-	}
-
-	function setBusyText( text ) {
-		if ( busyStatus && text ) {
-			busyStatus.textContent = text;
-		}
-	}
-
-	// Eases towards 90 % while the server works, then runs to 100 % on success.
-	function tickBusy( now ) {
-		if ( finishing ) {
-			displayPct += ( 100 - displayPct ) * 0.22;
-
-			if ( displayPct > 99.2 ) {
-				displayPct = 100;
-			}
-		} else {
-			const elapsed = ( now - busyStart ) / 1000;
-
-			displayPct += ( 90 * ( 1 - Math.exp( -elapsed / 6 ) ) - displayPct ) * 0.12;
-		}
-
-		setBusyPct( displayPct );
-
-		busyRaf = displayPct >= 100 ? 0 : requestAnimationFrame( tickBusy );
-	}
-
-	function startBusy() {
-		busy       = true;
-		finishing  = false;
-		displayPct = 1;
-		busyStart  = performance.now();
-
-		if ( busyEl ) {
-			busyEl.hidden = false;
-		}
-
-		if ( step2Main ) {
-			step2Main.classList.add( 'is-busy' );
-			step2Main.setAttribute( 'aria-busy', 'true' );
-		}
-
-		setBusyText( texts.sending );
-		setBusyPct( 1 );
-		toggleButtons( true );
-
-		if ( busyRaf ) {
-			cancelAnimationFrame( busyRaf );
-		}
-
-		busyRaf = requestAnimationFrame( tickBusy );
-	}
-
-	function stopBusy( success ) {
-		const unlock = function () {
-			if ( busyRaf ) {
-				cancelAnimationFrame( busyRaf );
-				busyRaf = 0;
-			}
-
-			if ( busyEl ) {
-				busyEl.hidden = true;
-			}
-
-			if ( step2Main ) {
-				step2Main.classList.remove( 'is-busy' );
-				step2Main.removeAttribute( 'aria-busy' );
-			}
-
-			toggleButtons( false );
-			busy = false;
-		};
-
-		if ( pollTimer ) {
-			clearTimeout( pollTimer );
-			pollTimer = 0;
-		}
-
-		if ( success ) {
-			finishing = true;
-
-			if ( ! busyRaf ) {
-				busyRaf = requestAnimationFrame( tickBusy );
-			}
-
-			window.setTimeout( unlock, 420 );
-		} else {
-			unlock();
-		}
-	}
-
-	function toggleButtons( disabled ) {
-		form.querySelectorAll( '.cdc-wizard-panel.step-2 .cdc-wizard-footer button' ).forEach( function ( btn ) {
-			btn.disabled = disabled;
-		} );
-	}
-
-	// ---------------------------------------------------------------------------
-	// Connect and follow the check
-	// ---------------------------------------------------------------------------
-
-	function post( body ) {
-		body.set( 'nonce', settings.nonce );
-
-		return fetch( settings.ajaxUrl, { method: 'POST', body: body, credentials: 'same-origin' } )
-			.then( function ( response ) {
-				return response.json();
-			} );
-	}
-
-	function fail( message ) {
-		stopBusy( false );
-		showNotice( errorNotice, message || texts.network );
-	}
-
-	function handle( result, supplier, started ) {
-		if ( ! result || ! result.success ) {
-			fail( result && result.data && result.data.message );
-			return;
-		}
-
-		const connection = result.data;
-
-		if ( 'connected' === connection.status ) {
-			stopBusy( true );
-
-			if ( ! tabs ) {
-				enterCatalog( supplier, connection.message );
-				return;
-			}
-
-			showNotice( successNotice, connection.message );
-
-			if ( ! catalog.loaded ) {
-				loadCatalog( false );
-			}
-
-			return;
-		}
-
-		if ( 'failed' === connection.status ) {
-			if ( connection.retry_at > Math.floor( Date.now() / 1000 ) ) {
-				stopBusy( false );
-				applyWait( connection.retry_at );
-				return;
-			}
-
-			fail( connection.message );
-			return;
-		}
-
-		if ( Date.now() - started > POLL_LIMIT ) {
-			fail( connection.message || texts.timeout );
-			return;
-		}
-
-		setBusyText( connection.message || texts.checking );
-
-		pollTimer = window.setTimeout( function () {
-			const body = new FormData();
-
-			body.set( 'action', 'cbc_connection_status' );
-			body.set( 'cbc_supplier', supplier );
-
-			post( body )
-				.then( function ( next ) {
-					handle( next, supplier, started );
-				} )
-				.catch( function () {
-					fail( texts.network );
-				} );
-		}, Date.now() - started > 5 * 60 * 1000 ? POLL_SLOW : POLL_EVERY );
-	}
-
-	function waitMinutes() {
-		return Math.max( 1, Math.ceil( ( waitUntil - Date.now() ) / 60000 ) );
-	}
-
-	function showWait() {
-		const text = ( texts.alsoWait || 'Pokušajte ponovo za %d min.' ).replace( '%d', String( waitMinutes() ) );
-
-		showNotice( errorNotice, text );
-	}
-
-	function connectButtons() {
-		return form.querySelectorAll( '[data-wizard="connect"]' );
-	}
-
-	function applyWait( until ) {
-		waitUntil = until > Math.floor( Date.now() / 1000 ) ? until * 1000 : 0;
-
-		if ( waitTimer ) {
-			clearInterval( waitTimer );
-			waitTimer = 0;
-		}
-
-		connectButtons().forEach( function ( button ) {
-			button.disabled = waitUntil > Date.now();
-		} );
-
-		if ( ! waitUntil || 'also' !== selectedSupplier() ) {
-			waitUntil = 0;
-			connectButtons().forEach( function ( button ) {
-				button.disabled = false;
-			} );
-
-			return;
-		}
-
-		showWait();
-
-		waitTimer = window.setInterval( function () {
-			if ( Date.now() >= waitUntil ) {
-				clearInterval( waitTimer );
-				waitTimer = 0;
-				waitUntil = 0;
-				connectButtons().forEach( function ( button ) {
-					button.disabled = false;
-				} );
-				hideNotices();
-
-				return;
-			}
-
-			if ( errorNotice && 'none' !== errorNotice.style.display ) {
-				showWait();
-			}
-		}, 15000 );
-	}
-
-	function loadWait() {
-		if ( 'also' !== selectedSupplier() ) {
-			applyWait( 0 );
-			return;
-		}
-
-		const body = new FormData();
-
-		body.set( 'action', 'cbc_connection_status' );
-		body.set( 'cbc_supplier', 'also' );
-
-		post( body )
-			.then( function ( result ) {
-				applyWait( result && result.success && result.data ? result.data.retry_at || 0 : 0 );
-			} )
-			.catch( function () {} );
-	}
-
-	function connect() {
-		if ( waitUntil > Date.now() ) {
-			showWait();
-			return;
-		}
-
-		const block    = activeBlock();
-		const supplier = selectedSupplier();
-
-		hideNotices();
-
-		if ( ! block ) {
-			goToStep( 1 );
-			return;
-		}
-
-		if ( ! validate( block ) ) {
-			showNotice( errorNotice, texts.required );
-			return;
-		}
-
-		const body = new FormData( form );
-
-		body.set( 'action', 'cbc_connect_supplier' );
-
-		startBusy();
-
-		post( body )
-			.then( function ( result ) {
-				handle( result, supplier, Date.now() );
-			} )
-			.catch( function () {
-				fail( texts.network );
-			} );
-	}
-
-	// ---------------------------------------------------------------------------
-	// Catalog: follow the download on the server
-	// ---------------------------------------------------------------------------
-
-	const CATALOG_POLL      = 2000;
-	const CATALOG_WAIT_POLL = 10000;
-	const CATALOG_SLOW      = 3 * 60 * 1000;
-	const CATALOG_LIMIT     = 45 * 60 * 1000;
-	const NONE_REFRESH      = 15000;
-
-	const CHEVRON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
-
-	const numbers  = new Intl.NumberFormat( 'hr-HR' );
-	const dates    = new Intl.DateTimeFormat( 'hr-HR', { dateStyle: 'medium', timeStyle: 'short' } );
-	const collator = new Intl.Collator( 'hr', { sensitivity: 'base', numeric: true } );
-
-	const catalogMain   = document.getElementById( 'cbc-categories-main' );
-	const catalogBusy   = document.getElementById( 'cbc-catalog-busy' );
-	const catalogStatus = document.getElementById( 'cbc-catalog-status' );
-	const catalogFill   = document.getElementById( 'cbc-catalog-fill' );
-	const catalogPct    = document.getElementById( 'cbc-catalog-pct' );
-	const catalogNote   = document.getElementById( 'cbc-catalog-note' );
-	const catRows       = document.getElementById( 'cbc-category-rows' );
-	const catSearch     = document.getElementById( 'cbc-cat-search' );
-	const catEmpty      = document.getElementById( 'cbc-cat-empty' );
-	const catCheckAll   = document.getElementById( 'cbc-cat-check-all' );
-	const catCount      = document.getElementById( 'cbc-cat-count' );
-	const brandRows     = document.getElementById( 'cbc-brand-rows' );
-	const brandSearch   = document.getElementById( 'cbc-brand-search' );
-	const brandCount    = document.getElementById( 'cbc-brand-count' );
-	const articleWrap   = document.getElementById( 'cbc-article-search-wrap' );
-	const articleSearch = document.getElementById( 'cbc-article-search' );
-	const articleMenu   = document.getElementById( 'cbc-article-results' );
-	const articleRows   = document.getElementById( 'cbc-article-rows' );
-	const articleCount  = document.getElementById( 'cbc-article-count' );
-	const fieldRows      = document.getElementById( 'cbc-field-rows' );
-	const fieldCount     = document.getElementById( 'cbc-field-count' );
-	const quantityBox    = document.getElementById( 'cbc-import-quantity' );
-	const quantityToggle = document.getElementById( 'cbc-import-quantity-toggle' );
-	const pricingCard   = document.getElementById( 'cbc-supplier-pricing' );
-	const brandCols     = settings.brandMargin ? 4 : 3;
-
-	const wooCategories = settings.wooCategories || [];
-	const wooTargets    = settings.wooTargets || [];
-	const wooNames      = Object.create( null );
-	const wooByName     = Object.create( null );
-
-	const catalog = {
-		supplier: '',
-		label: '',
-		state: null,
-		loaded: false,
-		nodes: new Map(),
-		order: [],
-		roots: [],
-		expanded: new Set(),
-		opened: new Set(),
-		collapsed: new Set(),
-		selected: new Set(),
-		woo: {},
-		catMargins: {},
-		brandMargins: {},
-		brandCatMargins: {},
-		brandOpen: new Set(),
-		brandCatOpen: new Map(),
-		articleMargins: {},
-		articles: new Map(),
-		articleList: [],
-		brands: [],
-		brandsKey: '',
-		brandsReady: false,
-		fields: [],
-		targets: {},
-		importQuantity: !! settings.importQuantity,
-		locked: new Set(),
-		timer: 0,
-		started: 0,
-		refreshed: false,
-		redownload: false,
-		request: 0,
-		brandRequest: 0,
-	};
-
-	let wooMenu = null;
-	let wooNode = null;
-
-	function esc( value ) {
-		return String( null === value || undefined === value ? '' : value ).replace( /[&<>"']/g, function ( c ) {
-			return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ c ];
-		} );
-	}
-
-	function count( n ) {
-		return numbers.format( n || 0 );
-	}
-
-	// Croatian plural: 1 kategorija, 2 kategorije, 5 kategorija.
-	function plural( n, one, few, many ) {
-		const ten     = n % 10;
-		const hundred = n % 100;
-
-		if ( 1 === ten && 11 !== hundred ) {
-			return one;
-		}
-
-		return ten >= 2 && ten <= 4 && ( hundred < 12 || hundred > 14 ) ? few : many;
-	}
-
-	function stockHint( available, requested ) {
-		return count( available ) + ' ' + texts.available + ' · ' + count( requested ) + ' ' + texts.on_request;
-	}
-
-	function withStock( n, available, requested ) {
-		return count( n ) + ' (' + stockHint( available, requested ) + ')';
-	}
-
-	function normalize( text ) {
-		return String( text ).toLowerCase().normalize( 'NFD' ).replace( /[\u0300-\u036f]/g, '' ).replace( /đ/g, 'd' );
-	}
-
-	function indexWooCategories() {
-		Object.keys( wooNames ).forEach( function ( id ) {
-			delete wooNames[ id ];
-		} );
-		Object.keys( wooByName ).forEach( function ( key ) {
-			delete wooByName[ key ];
-		} );
-
-		const stack = [];
-
-		wooCategories.forEach( function ( row ) {
-			const id    = row[ 0 ];
-			const depth = row[ 1 ];
-			const name  = row[ 2 ];
-
-			while ( stack.length > depth ) {
-				stack.pop();
-			}
-
-			const parentId = depth > 0 && stack.length ? Number( stack[ stack.length - 1 ] ) : 0;
-			const key      = normalize( name );
-
-			stack[ depth ] = id;
-			wooNames[ id ] = name;
-
-			if ( ! wooByName[ key ] ) {
-				wooByName[ key ] = [];
-			}
-
-			wooByName[ key ].push( {
-				id: Number( id ),
-				parentId: parentId,
-				depth: depth,
-			} );
-		} );
-	}
-
-	function wooMatch( node ) {
-		const hits = wooByName[ normalize( node.name ) ] || [];
-
-		if ( ! hits.length ) {
-			return 0;
-		}
-
-		if ( 1 === hits.length ) {
-			return hits[ 0 ].id;
-		}
-
-		const parentName = node.parent ? normalize( node.parent.name ) : '';
-		let i;
-
-		for ( i = 0; i < hits.length; i++ ) {
-			const parentWoo = hits[ i ].parentId ? normalize( wooNames[ hits[ i ].parentId ] || '' ) : '';
-
-			if ( parentName && parentWoo === parentName ) {
-				return hits[ i ].id;
-			}
-
-			if ( ! parentName && 0 === hits[ i ].depth ) {
-				return hits[ i ].id;
-			}
-		}
-
-		return hits[ 0 ].id;
-	}
-
-	function assignWooMatch( node ) {
-		if ( catalog.woo[ node.id ] ) {
-			return;
-		}
-
-		const match = wooMatch( node );
-
-		if ( match ) {
-			catalog.woo[ node.id ] = match;
-		}
-	}
-
-	indexWooCategories();
-
-	function emptyRow( cols, text ) {
-		return '<tr class="cdc-categories__empty-row"><td colspan="' + cols + '">' + esc( text ) + '</td></tr>';
-	}
-
-	function enterCatalog( supplier, message ) {
-		const block = form.querySelector( '[data-supplier-fields="' + supplier + '"]' );
-
-		if ( catalog.supplier !== supplier ) {
-			catalog.loaded         = false;
-			catalog.brandsReady    = false;
-			catalog.brandsKey      = '';
-			catalog.importQuantity = supplier === settings.resume && !! settings.importQuantity;
-		}
-
-		catalog.supplier = supplier;
-		catalog.label    = block ? block.dataset.supplierLabel || supplier : supplier;
-
-		rememberSupplier( supplier );
-		goToStep( 3 );
-
-		if ( message ) {
-			showNotice( catalogSuccess, message );
-		}
-
-		loadCatalog( false );
-	}
-
-	// A reload opens the wizard at the categories again.
-	function rememberSupplier( supplier ) {
-		if ( ! window.history || ! window.history.replaceState ) {
-			return;
-		}
-
-		const url = new URL( window.location.href );
-
-		url.searchParams.set( 'supplier', supplier );
-		window.history.replaceState( null, '', url.toString() );
-	}
-
-	function loadCatalog( refresh ) {
-		if ( catalog.timer ) {
-			window.clearTimeout( catalog.timer );
-			catalog.timer = 0;
-		}
-
-		hideNotice( catalogError );
-
-		catalog.started   = Date.now();
-		catalog.refreshed = refresh;
-
-		if ( ! catalog.loaded ) {
-			showCatalogBusy( { progress: 0, message: '' }, false );
-		}
-
-		requestCatalog( refresh );
-	}
-
-	function requestCatalog( refresh ) {
-		const body   = new FormData();
-		const ticket = ++catalog.request;
-
-		body.set( 'action', 'cbc_catalog' );
-		body.set( 'cbc_supplier', catalog.supplier );
-
-		if ( refresh ) {
-			body.set( 'refresh', '1' );
-		}
-
-		post( body )
-			.then( function ( result ) {
-				if ( ticket === catalog.request ) {
-					handleCatalog( result );
-				}
-			} )
-			.catch( function () {
-				if ( ticket === catalog.request ) {
-					catalogFailed( texts.network );
-				}
-			} );
-	}
-
-	function handleCatalog( result ) {
-		if ( ! result || ! result.success ) {
-			catalogFailed( result && result.data && result.data.message );
-			return;
-		}
-
-		const data  = result.data;
-		const state = data.catalog || {};
-
-		catalog.state = state;
-
-		if ( state.refreshed_at > 0 && data.categories ) {
-			if ( ! catalog.loaded ) {
-				applyCatalog( data );
-			}
-
-			hideCatalogBusy();
-			syncSummary();
-			return;
-		}
-
-		if ( 'failed' === state.status ) {
-			catalogFailed( state.message, true );
-			return;
-		}
-
-		const waited = Date.now() - catalog.started;
-
-		if ( waited > CATALOG_LIMIT ) {
-			catalogFailed( texts.catalogSlow );
-			return;
-		}
-
-		showCatalogBusy( state, waited > CATALOG_SLOW );
-
-		// The first download is queued right after the check; ask once more if it never shows up.
-		const refreshNow = 'none' === state.status && ! catalog.refreshed && waited > NONE_REFRESH;
-
-		if ( refreshNow ) {
-			catalog.refreshed = true;
-		}
-
-		catalog.timer = window.setTimeout( function () {
-			catalog.timer = 0;
-			requestCatalog( refreshNow );
-		}, 'waiting' === state.status ? CATALOG_WAIT_POLL : CATALOG_POLL );
-	}
-
-	// Only a failed download is fetched again from the supplier; other errors just ask the server again.
-	function catalogFailed( message, redownload ) {
-		const label = catalogError.querySelector( '[data-cbc-retry-text]' );
-
-		catalog.redownload = !! redownload;
-
-		if ( label ) {
-			label.textContent = redownload ? texts.redownload : texts.retry;
-		}
-
-		hideCatalogBusy();
-		showError( catalogError, message, true );
-	}
-
-	function showCatalogBusy( state, slow ) {
-		const pct = Math.max( 2, Math.min( 100, Math.round( state.progress || 0 ) ) );
-
-		catalogMain.classList.add( 'is-loading' );
-		catalogBusy.hidden        = false;
-		catalogStatus.textContent = state.message || texts.catalogQueued;
-		catalogFill.style.width   = pct + '%';
-		catalogPct.textContent    = pct + '%';
-		catalogNote.hidden        = ! slow;
-		catalogNote.textContent   = slow ? texts.catalogSlow : '';
-	}
-
-	function hideCatalogBusy() {
-		catalogMain.classList.remove( 'is-loading' );
-		catalogBusy.hidden = true;
-	}
-
-	function applyCatalog( data ) {
-		const saved = data.settings || null;
-
-		if ( data.wooCategories ) {
-			replaceWooCategories( data.wooCategories );
-		}
-
-		buildTree( data.categories || [] );
-
-		catalog.selected  = new Set( saved ? saved.categories.filter( function ( id ) {
-			return catalog.nodes.has( id );
-		} ) : [] );
-		catalog.woo       = {};
-		catalog.fields    = data.fields || [];
-		catalog.expanded  = new Set();
-		catalog.opened    = new Set();
-		catalog.collapsed = new Set();
-
-		if ( saved && saved.woo ) {
-			Object.keys( saved.woo ).forEach( function ( id ) {
-				if ( catalog.nodes.has( id ) && wooNames[ saved.woo[ id ] ] ) {
-					catalog.woo[ id ] = Number( saved.woo[ id ] );
-				}
-			} );
-		}
-
-		catalog.selected.forEach( function ( id ) {
-			const node = catalog.nodes.get( id );
-
-			if ( node ) {
-				assignWooMatch( node );
-			}
-		} );
-
-		applyFieldTargets( saved ? saved.fields : null );
-		applyMargins( data.margins || {} );
-		applyArticles( data.articles || [] );
-
-		catalog.loaded = true;
-
-		renderCategories();
-		renderFields();
-		syncQuantityToggle();
-
-		if ( 'brands' === currentTab ) {
-			loadBrands();
-		}
-	}
-
-	// Margins stay in the shop; the server knows only the choice.
-	function applyMargins( margins ) {
-		const pricing = margins.pricing || {};
-
-		const split = margins.brand_categories && 'object' === typeof margins.brand_categories ? margins.brand_categories : {};
-
-		catalog.catMargins      = textMap( margins.categories );
-		catalog.brandMargins    = textMap( margins.brands );
-		catalog.articleMargins  = textMap( margins.articles );
-		catalog.brandCatMargins = {};
-
-		Object.keys( split ).forEach( function ( brand ) {
-			catalog.brandCatMargins[ brand ] = textMap( split[ brand ] );
-		} );
-
-		// A brand with margins in its categories starts open down to them, so they show.
-		catalog.brandOpen    = new Set( Object.keys( catalog.brandCatMargins ) );
-		catalog.brandCatOpen = new Map();
-
-		catalog.brandOpen.forEach( function ( brand ) {
-			const open = new Set();
-
-			Object.keys( catalog.brandCatMargins[ brand ] ).forEach( function ( id ) {
-				for ( let at = catalog.nodes.get( id ); at && at.parent; at = at.parent ) {
-					open.add( at.parent.id );
-				}
-			} );
-
-			catalog.brandCatOpen.set( brand, open );
-		} );
-
-		pricingCard.querySelectorAll( '[data-cbc-pricing]' ).forEach( function ( input ) {
-			const value = pricing[ input.dataset.cbcPricing ];
-
-			input.value = null === value || undefined === value ? '' : String( value );
-		} );
-
-		setRounding( pricing.rounding || '' );
-	}
-
-	function textMap( values ) {
-		const out = {};
-
-		Object.keys( values && 'object' === typeof values ? values : {} ).forEach( function ( key ) {
-			out[ key ] = String( values[ key ] );
-		} );
-
-		return out;
-	}
-
-	function setRounding( value ) {
-		const dropdown = pricingCard.querySelector( '.cdc-dropdown' );
-		const input    = dropdown.querySelector( 'input[type="hidden"]' );
-		const text     = dropdown.querySelector( '.cdc-dropdown__trigger-text' );
-		let chosen     = null;
-
-		dropdown.querySelectorAll( '.cdc-dropdown__option' ).forEach( function ( option ) {
-			const on = option.dataset.value === value;
-
-			option.classList.toggle( 'is-selected', on );
-			option.setAttribute( 'aria-selected', on ? 'true' : 'false' );
-			chosen = on ? option : chosen;
-		} );
-
-		input.value      = chosen ? value : '';
-		text.textContent = ( chosen || dropdown.querySelector( '.cdc-dropdown__option' ) ).textContent.trim();
-	}
-
-	function pricingValue( key ) {
-		const input = pricingCard.querySelector( '[data-cbc-pricing="' + key + '"]' );
-
-		return input ? input.value.trim() : '';
-	}
-
-	// The margin a category without its own takes: its parent's, or the supplier's, or the one from Postavke.
-	function defaultMargin() {
-		const own = pricingValue( 'margin' );
-
-		return '' !== own
-			? { value: own, from: texts.fromSupplier }
-			: { value: String( settings.margin || 0 ), from: texts.fromSettings };
-	}
-
-	function syncMarginHints() {
-		const base = defaultMargin().value;
-
-		catalog.order.forEach( function ( node ) {
-			const parent = node.parent ? node.parent.margin : base;
-			const own    = catalog.catMargins[ node.id ];
-
-			node.margin = undefined !== own ? own : parent;
-
-			if ( node.marginInput ) {
-				node.marginInput.placeholder = parent;
-			}
-		} );
-	}
-
-	function knownCategories( map ) {
-		const out = {};
-
-		Object.keys( map ).forEach( function ( id ) {
-			if ( catalog.nodes.has( id ) ) {
-				out[ id ] = map[ id ];
-			}
-		} );
-
-		return out;
-	}
-
-	function marginsForSave() {
-		const brands          = {};
-		const brandCategories = {};
-
-		Object.keys( catalog.brandMargins ).forEach( function ( brand ) {
-			brands[ brand ] = catalog.brandMargins[ brand ];
-		} );
-
-		Object.keys( catalog.brandCatMargins ).forEach( function ( brand ) {
-			const kept = knownCategories( catalog.brandCatMargins[ brand ] );
-
-			if ( Object.keys( kept ).length ) {
-				brandCategories[ brand ] = kept;
-			}
-		} );
-
-		return {
-			pricing: {
-				margin: pricingValue( 'margin' ),
-				min_profit: pricingValue( 'min_profit' ),
-				vat: pricingValue( 'vat' ),
-				rounding: pricingCard.querySelector( '#cbc_supplier_rounding' ).value,
-			},
-			categories: knownCategories( catalog.catMargins ),
-			brands: brands,
-			brand_categories: brandCategories,
-			articles: Object.assign( {}, catalog.articleMargins ),
-		};
-	}
-
-	function setMargin( map, key, value ) {
-		const text = String( value ).trim();
-
-		if ( '' === text ) {
-			delete map[ key ];
-		} else {
-			map[ key ] = text;
-		}
-	}
-
-	pricingCard.addEventListener( 'input', function ( e ) {
-		if ( e.target.matches( '[data-cbc-pricing="margin"]' ) && catalog.loaded ) {
-			syncMarginHints();
-			syncSummary();
-		}
-	} );
-
-	// ---------------------------------------------------------------------------
-	// Step 3: category tree
-	// ---------------------------------------------------------------------------
-
-	function buildTree( rows ) {
-		const nodes = new Map();
-		const roots = [];
-		const order = [];
-		const seen  = new Set();
-
-		rows.forEach( function ( row ) {
-			nodes.set( row[ 0 ], {
-				id: row[ 0 ],
-				parentId: row[ 1 ],
-				name: row[ 2 ],
-				key: normalize( row[ 2 ] ),
-				own: row[ 3 ],
-				ownAvail: row[ 4 ],
-				ownRequested: row[ 5 ] || 0,
-				total: row[ 3 ],
-				avail: row[ 4 ],
-				requested: row[ 5 ] || 0,
-				children: [],
-				parent: null,
-				depth: 0,
-			} );
-		} );
-
-		nodes.forEach( function ( node ) {
-			const parent = node.parentId ? nodes.get( node.parentId ) : null;
-
-			if ( parent && parent !== node ) {
-				parent.children.push( node );
-			} else {
-				roots.push( node );
-			}
-		} );
-
-		function walk( list, depth, parent ) {
-			list.sort( function ( a, b ) {
-				return collator.compare( a.name, b.name );
-			} );
-
-			list.forEach( function ( node ) {
-				if ( seen.has( node ) ) {
-					return;
-				}
-
-				seen.add( node );
-				node.depth  = depth;
-				node.parent = parent;
-				order.push( node );
-				walk( node.children, depth + 1, node );
-			} );
-		}
-
-		walk( roots, 0, null );
-
-		// Categories caught in a parent loop never hang under a root; they become roots.
-		nodes.forEach( function ( node ) {
-			if ( ! seen.has( node ) ) {
-				node.children = node.children.filter( function ( child ) {
-					return ! seen.has( child );
-				} );
-				roots.push( node );
-				walk( [ node ], 0, null );
-			}
-		} );
-
-		for ( let i = order.length - 1; i >= 0; i-- ) {
-			const node = order[ i ];
-
-			if ( node.parent ) {
-				node.parent.total += node.total;
-				node.parent.avail += node.avail;
-				node.parent.requested += node.requested;
-			}
-		}
-
-		catalog.nodes = nodes;
-		catalog.order = order;
-		catalog.roots = roots.filter( function ( node ) {
-			return null === node.parent;
-		} );
-	}
-
-	function treeToggle( branch, open, labels ) {
-		return branch
-			? '<button type="button" class="cdc-tree-toggle" aria-expanded="' + ( open ? 'true' : 'false' ) + '" aria-label="' + esc( open ? labels[ 1 ] : labels[ 0 ] ) + '">' + CHEVRON + '</button>'
-			: '<span class="cdc-tree-toggle is-leaf" aria-hidden="true"></span>';
-	}
-
-	function categoryRow( node ) {
-		const branch = node.children.length > 0;
-		const toggle = treeToggle( branch, false, [ texts.open, texts.close ] );
-
-		return '<tr data-cat-id="' + esc( node.id ) + '" data-depth="' + node.depth + '" class="' + ( branch ? 'is-tree-branch' : 'is-tree-leaf' ) + '" hidden>' +
-			'<td class="cdc-data-table__checkbox"><input type="checkbox" data-cat-check aria-label="' + esc( node.name ) + '"></td>' +
-			'<td class="cdc-data-table__name"><div class="cdc-tree-cell" style="--cdc-depth: ' + node.depth + '">' + toggle +
-				'<span class="cdc-tree-label">' + esc( node.name ) + '</span></div></td>' +
-			'<td class="cdc-data-table__products">' + count( node.total ) +
-				( node.total > 0 ? '<span class="cdc-category-table__avail">' + count( node.avail ) + ' ' + esc( texts.available ) + '</span>' : '' ) + '</td>' +
-			'<td class="cdc-data-table__type"><div class="cdc-dropdown" data-woo-picker hidden>' +
-				'<button type="button" class="cdc-dropdown__trigger is-empty" aria-haspopup="listbox" aria-expanded="false">' +
-				'<span class="cdc-dropdown__trigger-text">' + esc( texts.auto ) + '</span>' + CHEVRON + '</button></div></td>' +
-			'<td class="cdc-data-table__mapping">' + marginInput( 'data-cat-margin', catalog.catMargins[ node.id ], node.name, true ) + '</td>' +
-		'</tr>';
-	}
-
-	function marginInput( attribute, value, name, hidden ) {
-		return '<div class="cdc-form-input-group"' + ( hidden ? ' hidden' : '' ) + '>' +
-			'<input type="number" class="cdc-form-input" min="0" step="any" ' + attribute + ' value="' + esc( undefined === value ? '' : value ) + '" aria-label="' + esc( texts.margin + ': ' + name ) + '">' +
-			'<span class="cdc-form-input-suffix">%</span></div>';
-	}
-
-	function renderCategories() {
-		closeWooMenu();
-
-		if ( ! catalog.order.length ) {
-			catRows.innerHTML = emptyRow( 5, texts.noMatches );
-			updateCatCount();
-			return;
-		}
-
-		catRows.innerHTML = catalog.order.map( categoryRow ).join( '' ) +
-			'<tr class="cdc-categories__empty-row" data-cat-empty hidden><td colspan="5">' + esc( texts.noMatches ) + '</td></tr>';
-
-		const rows = catRows.querySelectorAll( 'tr[data-cat-id]' );
-
-		catalog.order.forEach( function ( node, i ) {
-			node.row         = rows[ i ];
-			node.check       = rows[ i ].querySelector( '[data-cat-check]' );
-			node.toggle      = rows[ i ].querySelector( 'button.cdc-tree-toggle' );
-			node.picker      = rows[ i ].querySelector( '[data-woo-picker]' );
-			node.trigger     = node.picker.querySelector( '.cdc-dropdown__trigger' );
-			node.triggerText = node.picker.querySelector( '.cdc-dropdown__trigger-text' );
-			node.marginInput = rows[ i ].querySelector( '[data-cat-margin]' );
-			node.marginBox   = node.marginInput.parentNode;
-			node.visible     = false;
-		} );
-
-		syncMarginHints();
-		applyVisibility();
-		syncChecks();
-	}
-
-	function nodeOf( el ) {
-		const row = el.closest( 'tr[data-cat-id]' );
-
-		return row ? catalog.nodes.get( row.dataset.catId ) : null;
-	}
-
-	function searchTerm() {
-		return normalize( catSearch.value.trim() );
-	}
-
-	// Matches and their ancestors, so every hit shows with its full path.
-	function matchPath( term, showEmpty ) {
-		const path = new Set();
-
-		catalog.order.forEach( function ( node ) {
-			if ( ( showEmpty || node.total > 0 ) && -1 !== node.key.indexOf( term ) ) {
-				for ( let at = node; at && ! path.has( at ); at = at.parent ) {
-					path.add( at );
-				}
-			}
-		} );
-
-		return path;
-	}
-
-	function applyVisibility() {
-		const showEmpty = catEmpty.checked;
-		const term      = searchTerm();
-		const path      = term ? matchPath( term, showEmpty ) : null;
-		const open      = term ? catalog.opened : catalog.expanded;
-		let shown       = 0;
-
-		catalog.order.forEach( function ( node ) {
-			const parent     = node.parent;
-			const parentOpen = !! parent && parent.visible && open.has( parent.id );
-			let visible      = showEmpty || node.total > 0;
-
-			if ( visible && path ) {
-				visible = ( path.has( node ) && ! ( parent && catalog.collapsed.has( parent.id ) ) ) || parentOpen;
-			} else if ( visible ) {
-				visible = ! parent || parentOpen;
-			}
-
-			node.visible = visible;
-
-			if ( node.row.hidden === visible ) {
-				node.row.hidden = ! visible;
-			}
-
-			if ( visible ) {
-				shown++;
-			}
-		} );
-
-		catalog.order.forEach( function ( node ) {
-			if ( ! node.toggle ) {
-				return;
-			}
-
-			const hasKids = node.children.some( function ( child ) {
-				return showEmpty || child.total > 0;
-			} );
-			const open    = node.children.some( function ( child ) {
-				return child.visible;
-			} );
-
-			node.toggle.classList.toggle( 'is-leaf', ! hasKids );
-			node.toggle.setAttribute( 'aria-expanded', open ? 'true' : 'false' );
-			node.toggle.setAttribute( 'aria-label', open ? texts.close : texts.open );
-		} );
-
-		const empty = catRows.querySelector( '[data-cat-empty]' );
-
-		if ( empty ) {
-			empty.hidden = shown > 0;
-		}
-	}
-
-	function toggleNode( node ) {
-		const open = node.children.some( function ( child ) {
-			return child.visible;
-		} );
-
-		if ( ! searchTerm() ) {
-			catalog.expanded[ open ? 'delete' : 'add' ]( node.id );
-		} else if ( open ) {
-			catalog.opened.delete( node.id );
-			catalog.collapsed.add( node.id );
-		} else {
-			catalog.opened.add( node.id );
-			catalog.collapsed.delete( node.id );
-		}
-
-		applyVisibility();
-	}
-
-	function setSubtree( node, on ) {
-		const stack = [ node ];
-
-		while ( stack.length ) {
-			const at = stack.pop();
-
-			if ( on ) {
-				catalog.selected.add( at.id );
-				assignWooMatch( at );
-			} else {
-				catalog.selected.delete( at.id );
-			}
-
-			Array.prototype.push.apply( stack, at.children );
-		}
-	}
-
-	// A category counts as fully chosen when every category with products under it is chosen.
-	function fullySelected( node ) {
-		return node.cnt > 0 ? node.sel === node.cnt : node.allSel === node.allN;
-	}
-
-	function syncChecks() {
-		const order = catalog.order;
-		let total   = 0;
-		let chosen  = 0;
-
-		for ( let i = order.length - 1; i >= 0; i-- ) {
-			const node = order[ i ];
-			const mine = catalog.selected.has( node.id );
-
-			node.cnt    = node.own > 0 ? 1 : 0;
-			node.sel    = node.own > 0 && mine ? 1 : 0;
-			node.allN   = 1;
-			node.allSel = mine ? 1 : 0;
-
-			node.children.forEach( function ( child ) {
-				node.cnt    += child.cnt;
-				node.sel    += child.sel;
-				node.allN   += child.allN;
-				node.allSel += child.allSel;
-			} );
-
-			// A branch without own products is chosen exactly when all of its products are.
-			if ( 0 === node.own && node.cnt > 0 && ( node.sel === node.cnt ) !== mine ) {
-				if ( mine ) {
-					catalog.selected.delete( node.id );
-					node.allSel--;
-				} else {
-					catalog.selected.add( node.id );
-					node.allSel++;
-				}
-			}
-		}
-
-		order.forEach( function ( node ) {
-			const full = fullySelected( node );
-			const some = node.cnt > 0 ? node.sel > 0 : node.allSel > 0;
-
-			node.check.checked       = full;
-			node.check.indeterminate = ! full && some;
-			node.row.classList.toggle( 'is-selected', some );
-			node.picker.hidden    = ! some;
-			node.marginBox.hidden = ! some;
-
-			if ( some ) {
-				syncWooTrigger( node );
-			} else if ( wooNode === node ) {
-				closeWooMenu();
-			}
-		} );
-
-		catalog.roots.forEach( function ( node ) {
-			total  += node.cnt;
-			chosen += node.sel;
-		} );
-
-		catCheckAll.checked       = total > 0 && chosen === total;
-		catCheckAll.indeterminate = chosen > 0 && chosen < total;
-
-		updateCatCount();
-		syncSummary();
-	}
-
-	function selection() {
-		const out = { categories: 0, products: 0, available: 0, requested: 0 };
-
-		catalog.selected.forEach( function ( id ) {
-			const node = catalog.nodes.get( id );
-
-			if ( node && node.own > 0 ) {
-				out.categories++;
-				out.products   += node.own;
-				out.available  += node.ownAvail;
-				out.requested  += node.ownRequested;
-			}
-		} );
-
-		return out;
-	}
-
-	function updateCatCount() {
-		const chosen = selection();
-
-		catCount.textContent = 'Odabrano: ' + count( chosen.categories ) + ' ' + plural( chosen.categories, 'kategorija', 'kategorije', 'kategorija' ) +
-			' · ' + count( chosen.products ) + ' ' + plural( chosen.products, 'artikl', 'artikla', 'artikala' ) +
-			' (' + stockHint( chosen.available, chosen.requested ) + ')';
-	}
-
-	catRows.addEventListener( 'click', function ( e ) {
-		const toggle = e.target.closest( 'button.cdc-tree-toggle' );
-		const node   = nodeOf( e.target );
-
-		if ( ! node ) {
-			return;
-		}
-
-		if ( toggle && ! toggle.classList.contains( 'is-leaf' ) ) {
-			e.preventDefault();
-			toggleNode( node );
-			return;
-		}
-
-		if ( e.target.closest( '[data-woo-picker] .cdc-dropdown__trigger' ) ) {
-			e.preventDefault();
-			openWooMenu( node );
-		}
-	} );
-
-	catRows.addEventListener( 'input', function ( e ) {
-		const node = e.target.matches( '[data-cat-margin]' ) ? nodeOf( e.target ) : null;
-
-		if ( node ) {
-			setMargin( catalog.catMargins, node.id, e.target.value );
-			syncMarginHints();
-			syncSummary();
-		}
-	} );
-
-	catRows.addEventListener( 'change', function ( e ) {
-		if ( ! e.target.matches( '[data-cat-check]' ) ) {
-			return;
-		}
-
-		const node = nodeOf( e.target );
-
-		if ( node ) {
-			setSubtree( node, ! fullySelected( node ) );
-			syncChecks();
-		}
-	} );
-
-	catCheckAll.addEventListener( 'change', function () {
-		const term    = searchTerm();
-		const targets = term
-			? catalog.order.filter( function ( node ) {
-				return node.visible && -1 !== node.key.indexOf( term );
-			} )
-			: catalog.roots;
-		const on      = ! targets.every( fullySelected );
-
-		targets.forEach( function ( node ) {
-			setSubtree( node, on );
-		} );
-
-		syncChecks();
-	} );
-
-	catSearch.addEventListener( 'input', function () {
-		catalog.opened.clear();
-		catalog.collapsed.clear();
-
-		if ( catalog.loaded ) {
-			applyVisibility();
-		}
-	} );
-
-	catEmpty.addEventListener( 'change', function () {
-		if ( catalog.loaded ) {
-			applyVisibility();
-		}
-	} );
-
-	// ---------------------------------------------------------------------------
-	// Step 3: one WooCommerce category menu, moved into the row that opens it
-	// ---------------------------------------------------------------------------
-
-	function replaceWooCategories( rows ) {
-		wooCategories.splice( 0, wooCategories.length );
-
-		rows.forEach( function ( row ) {
-			wooCategories.push( row );
-		} );
-
-		indexWooCategories();
-		wooMenu = null;
-	}
-
-	function wooOptionChildren( parentId ) {
-		return Array.prototype.slice.call( wooMenu.querySelectorAll( '.cdc-dropdown__option[data-parent="' + parentId + '"]' ) );
-	}
-
-	function setWooBranch( option, open ) {
-		const toggle = option.querySelector( 'button.cdc-tree-toggle' );
-		const id     = option.dataset.value;
-
-		if ( ! toggle || ! id ) {
-			return;
-		}
-
-		toggle.setAttribute( 'aria-expanded', open ? 'true' : 'false' );
-		toggle.setAttribute( 'aria-label', open ? texts.close : texts.open );
-
-		wooOptionChildren( id ).forEach( function ( child ) {
-			child.hidden = ! open;
-
-			if ( ! open && child.classList.contains( 'is-tree-branch' ) ) {
-				setWooBranch( child, false );
-			}
-		} );
-	}
-
-	function collapseWooTree() {
-		if ( ! wooMenu ) {
-			return;
-		}
-
-		wooMenu.querySelectorAll( '.cdc-dropdown__option[data-depth]' ).forEach( function ( option ) {
-			option.hidden = parseInt( option.dataset.depth, 10 ) > 0;
-
-			if ( option.classList.contains( 'is-tree-branch' ) ) {
-				const toggle = option.querySelector( 'button.cdc-tree-toggle' );
-
-				if ( toggle ) {
-					toggle.setAttribute( 'aria-expanded', 'false' );
-					toggle.setAttribute( 'aria-label', texts.open );
-				}
-			}
-		} );
-	}
-
-	function expandWooPath( value ) {
-		const selected = wooMenu.querySelector( '.cdc-dropdown__option[data-value="' + value + '"]' );
-
-		if ( ! selected ) {
-			return;
-		}
-
-		const path = [];
-		let parent = selected.dataset.parent;
-
-		while ( parent ) {
-			const option = wooMenu.querySelector( '.cdc-dropdown__option[data-value="' + parent + '"]' );
-
-			if ( ! option ) {
-				break;
-			}
-
-			path.unshift( option );
-			parent = option.dataset.parent;
-		}
-
-		path.forEach( function ( option ) {
-			setWooBranch( option, true );
-		} );
-	}
-
-	function placeWooMenu() {
-		if ( wooNode && window.cbcDropdown ) {
-			window.cbcDropdown.place( wooNode.picker );
-		}
-	}
-
-	function buildWooMenu() {
-		const menu  = document.createElement( 'ul' );
-		const stack = [];
-		let html    = '<li class="cdc-dropdown__option is-parent" role="option" data-value="0" title="' + esc( texts.autoHint ) + '">' + esc( texts.auto ) + '</li>';
-
-		wooCategories.forEach( function ( row, i ) {
-			const id       = row[ 0 ];
-			const depth    = row[ 1 ];
-			const next     = wooCategories[ i + 1 ];
-			const branch   = ! ! ( next && next[ 1 ] > depth );
-			const kind     = branch ? 'is-tree-branch' : 'is-tree-leaf';
-
-			while ( stack.length > depth ) {
-				stack.pop();
-			}
-
-			const parent = depth > 0 && stack.length ? stack[ stack.length - 1 ] : '';
-
-			stack[ depth ] = id;
-
-			html += '<li class="cdc-dropdown__option ' + kind + ( depth > 0 ? ' is-child' : '' ) + '" role="option" data-value="' + id + '" data-depth="' + depth + '"' +
-				( parent ? ' data-parent="' + parent + '"' : '' ) +
-				' style="--cdc-depth: ' + depth + '"' + ( depth > 0 ? ' hidden' : '' ) + '>' +
-				treeToggle( branch, false, [ texts.open, texts.close ] ) +
-				'<span class="cdc-dropdown__option-label">' + esc( row[ 2 ] ) + '</span></li>';
-		} );
-
-		menu.className = 'cdc-dropdown__menu';
-		menu.setAttribute( 'role', 'listbox' );
-		menu.innerHTML = html;
-
-		menu.addEventListener( 'click', function ( e ) {
-			const toggle = e.target.closest( 'button.cdc-tree-toggle' );
-			const option = e.target.closest( '.cdc-dropdown__option' );
-
-			if ( ! option || ! wooNode ) {
-				return;
-			}
-
-			e.preventDefault();
-			e.stopPropagation();
-
-			if ( toggle && ! toggle.classList.contains( 'is-leaf' ) ) {
-				setWooBranch( option, toggle.getAttribute( 'aria-expanded' ) !== 'true' );
-				placeWooMenu();
-				return;
-			}
-
-			const node  = wooNode;
-			const value = parseInt( option.dataset.value, 10 ) || 0;
-
-			if ( value ) {
-				catalog.woo[ node.id ] = value;
-			} else {
-				delete catalog.woo[ node.id ];
-			}
-
-			closeWooMenu();
-			syncWooTrigger( node );
-		} );
-
-		return menu;
-	}
-
-	function openWooMenu( node ) {
-		const again = wooNode === node;
-
-		closeWooMenu();
-		closeFieldMenus();
-
-		if ( again ) {
-			return;
-		}
-
-		const value = String( catalog.woo[ node.id ] || 0 );
-
-		wooMenu = wooMenu || buildWooMenu();
-		collapseWooTree();
-
-		const auto = wooMenu.querySelector( '.cdc-dropdown__option[data-value="0"]' );
-
-		if ( auto ) {
-			auto.hidden = !! wooMatch( node );
-		}
-
-		wooMenu.querySelectorAll( '.cdc-dropdown__option' ).forEach( function ( option ) {
-			const on = option.dataset.value === value;
-
-			option.classList.toggle( 'is-selected', on );
-			option.setAttribute( 'aria-selected', on ? 'true' : 'false' );
-		} );
-
-		if ( '0' !== value ) {
-			expandWooPath( value );
-		}
-
-		node.picker.appendChild( wooMenu );
-		node.picker.classList.add( 'is-open' );
-		node.trigger.setAttribute( 'aria-expanded', 'true' );
-		wooNode = node;
-
-		placeWooMenu();
-
-		const selected = wooMenu.querySelector( '.cdc-dropdown__option.is-selected' );
-
-		if ( selected ) {
-			selected.scrollIntoView( { block: 'nearest' } );
-		}
-	}
-
-	function closeWooMenu() {
-		if ( ! wooNode ) {
-			return;
-		}
-
-		if ( window.cbcDropdown ) {
-			window.cbcDropdown.close( wooNode.picker );
-		} else {
-			wooNode.picker.classList.remove( 'is-open' );
-			wooNode.trigger.setAttribute( 'aria-expanded', 'false' );
-		}
-
-		if ( wooMenu && wooMenu.parentNode ) {
-			wooMenu.parentNode.removeChild( wooMenu );
-		}
-
-		wooNode = null;
-	}
-
-	function syncWooTrigger( node ) {
-		const term = catalog.woo[ node.id ] || 0;
-		const text = term ? wooNames[ term ] : texts.auto;
-
-		node.trigger.classList.toggle( 'is-empty', ! term );
-		node.trigger.title = term ? text : texts.autoHint;
-
-		if ( node.triggerText.textContent !== text ) {
-			node.triggerText.textContent = text;
-		}
-	}
-
-	document.addEventListener( 'click', function ( e ) {
-		if ( wooNode && ! e.target.closest( '[data-woo-picker]' ) ) {
-			closeWooMenu();
-		}
-
-		if ( ! e.target.closest( '[data-field-picker]' ) ) {
-			closeFieldMenus();
-		}
-	} );
-
-	document.addEventListener( 'keydown', function ( e ) {
-		if ( 'Escape' !== e.key ) {
-			return;
-		}
-
-		if ( wooNode ) {
-			const trigger = wooNode.trigger;
-
-			closeWooMenu();
-			trigger.focus();
-			return;
-		}
-
-		closeFieldMenus();
-	} );
-
-	// Only chosen branches keep their WooCommerce category.
-	function wooForSelection() {
-		const out = {};
-
-		Object.keys( catalog.woo ).forEach( function ( id ) {
-			const node = catalog.nodes.get( id );
-
-			if ( node && ( node.sel > 0 || node.allSel > 0 ) ) {
-				out[ id ] = catalog.woo[ id ];
-			}
-		} );
-
-		return out;
-	}
-
-	// ---------------------------------------------------------------------------
-	// Step 4: brands in the chosen categories
-	// ---------------------------------------------------------------------------
-
-	function loadBrands() {
-		if ( ! catalog.loaded ) {
-			return;
-		}
-
-		const ids = [];
-
-		catalog.selected.forEach( function ( id ) {
-			const node = catalog.nodes.get( id );
-
-			if ( node && node.own > 0 ) {
-				ids.push( id );
-			}
-		} );
-
-		const key = ids.slice().sort().join( ',' );
-
-		if ( catalog.brandsReady && key === catalog.brandsKey ) {
-			renderBrands();
-			return;
-		}
-
-		const body   = new FormData();
-		const ticket = ++catalog.brandRequest;
-
-		catalog.brandsReady = false;
-		brandRows.innerHTML = emptyRow( brandCols, texts.loadingBrands );
-		hideNotice( brandsError );
-		updateBrandCount();
-
-		body.set( 'action', 'cbc_catalog_brands' );
-		body.set( 'cbc_supplier', catalog.supplier );
-		body.set( 'categories', JSON.stringify( ids ) );
-
-		post( body )
-			.then( function ( result ) {
-				if ( ticket !== catalog.brandRequest ) {
-					return;
-				}
-
-				if ( ! result || ! result.success ) {
-					brandRows.innerHTML = emptyRow( brandCols, '' );
-					showError( brandsError, result && result.data && result.data.message, false );
-					return;
-				}
-
-				catalog.brands      = result.data.brands || [];
-				catalog.brandsKey   = key;
-				catalog.brandsReady = true;
-				renderBrands();
-			} )
-			.catch( function () {
-				if ( ticket === catalog.brandRequest ) {
-					brandRows.innerHTML = emptyRow( brandCols, '' );
-					showError( brandsError, texts.network, false );
-				}
-			} );
-	}
-
-	function renderBrands() {
-		if ( ! catalog.brands.length ) {
-			brandRows.innerHTML = emptyRow( brandCols, texts.noCategories );
-			updateBrandCount();
-			return;
-		}
-
-		brandRows.innerHTML = catalog.brands.map( function ( brand, i ) {
-			const name   = brand[ 0 ] || texts.noBrand;
-			const branch = splitsByCategory( brand );
-			const open   = branch && catalog.brandOpen.has( brand[ 0 ] );
-
-			return '<tr data-brand-index="' + i + '" data-depth="0" class="' + ( branch ? 'is-tree-branch' : 'is-tree-leaf' ) + '">' +
-				'<td class="cdc-data-table__name"><div class="cdc-tree-cell">' + treeToggle( branch, open, [ texts.openBrand, texts.closeBrand ] ) +
-					'<span class="cdc-tree-label">' + esc( name ) + '</span></div></td>' +
-				'<td class="cdc-data-table__products">' + count( brand[ 1 ] ) + '</td>' +
-				'<td class="cdc-data-table__products">' + count( brand[ 2 ] ) + '</td>' +
-				( settings.brandMargin ? '<td class="cdc-data-table__mapping">' + marginInput( 'data-brand-margin', catalog.brandMargins[ brand[ 0 ] ], name, false ) + '</td>' : '' ) +
-			'</tr>' + ( open ? brandCategoryRows( brand, i ) : '' );
-		} ).join( '' ) + '<tr class="cdc-categories__empty-row" data-brand-empty hidden><td colspan="' + brandCols + '">' + esc( texts.noBrandMatches ) + '</td></tr>';
-
-		syncBrandHints();
-		filterBrands();
-		updateBrandCount();
-	}
-
-	function brandSplits( brand ) {
-		return Array.isArray( brand[ 4 ] ) ? brand[ 4 ] : ( Array.isArray( brand[ 3 ] ) ? brand[ 3 ] : [] );
-	}
-
-	function brandRequested( brand ) {
-		return Array.isArray( brand[ 3 ] ) ? 0 : ( brand[ 3 ] || 0 );
-	}
-
-	function splitsByCategory( brand ) {
-		return !! settings.brandMargin && brandSplits( brand ).length > 0;
-	}
-
-	// The brand's categories with their parents, in tree order, each with the brand's products under it.
-	function brandTree( brand ) {
-		const counts = new Map();
-
-		brandSplits( brand ).forEach( function ( part ) {
-			for ( let node = catalog.nodes.get( part[ 0 ] ); node; node = node.parent ) {
-				const at = counts.get( node.id ) || [ 0, 0 ];
-
-				at[ 0 ] += part[ 1 ];
-				at[ 1 ] += part[ 2 ];
-				counts.set( node.id, at );
-			}
-		} );
-
-		return catalog.order.filter( function ( node ) {
-			return counts.has( node.id );
-		} ).map( function ( node ) {
-			return { node: node, products: counts.get( node.id )[ 0 ], available: counts.get( node.id )[ 1 ] };
-		} );
-	}
-
-	// Like the categories tab: a brand opens on its top categories, each parent opens on its own.
-	function brandCategoryRows( brand, index ) {
-		const own     = catalog.brandCatMargins[ brand[ 0 ] ] || {};
-		const name    = brand[ 0 ] || texts.noBrand;
-		const open    = brandCatOpen( brand[ 0 ] );
-		const items   = brandTree( brand );
-		const parents = new Set();
-
-		items.forEach( function ( item ) {
-			if ( item.node.parent ) {
-				parents.add( item.node.parent.id );
-			}
-		} );
-
-		return items.map( function ( item ) {
-			const branch = parents.has( item.node.id );
-
-			return '<tr data-brand-of="' + index + '" data-brand-cat="' + esc( item.node.id ) + '" class="cdc-brand-table__category ' + ( branch ? 'is-tree-branch' : 'is-tree-leaf' ) + '"' + ( brandCatShown( item.node, open ) ? '' : ' hidden' ) + '>' +
-				'<td class="cdc-data-table__name"><div class="cdc-tree-cell" style="--cdc-depth: ' + ( item.node.depth + 1 ) + '">' +
-					treeToggle( branch, open.has( item.node.id ), [ texts.open, texts.close ] ) + '<span class="cdc-tree-label">' + esc( item.node.name ) + '</span></div></td>' +
-				'<td class="cdc-data-table__products">' + count( item.products ) + '</td>' +
-				'<td class="cdc-data-table__products">' + count( item.available ) + '</td>' +
-				'<td class="cdc-data-table__mapping">' + marginInput( 'data-brand-cat-margin', own[ item.node.id ], name + ' · ' + item.node.name, false ) + '</td>' +
-			'</tr>';
-		} ).join( '' );
-	}
-
-	function brandCatOpen( brand ) {
-		if ( ! catalog.brandCatOpen.has( brand ) ) {
-			catalog.brandCatOpen.set( brand, new Set() );
-		}
-
-		return catalog.brandCatOpen.get( brand );
-	}
-
-	function brandCatShown( node, open ) {
-		for ( let at = node.parent; at; at = at.parent ) {
-			if ( ! open.has( at.id ) ) {
-				return false;
-			}
-		}
-
-		return true;
-	}
-
-	function syncBrandCategories( index ) {
-		const brandRow = brandRows.querySelector( 'tr[data-brand-index="' + index + '"]' );
-		const open     = brandCatOpen( catalog.brands[ index ][ 0 ] );
-
-		brandRows.querySelectorAll( 'tr[data-brand-of="' + index + '"]' ).forEach( function ( row ) {
-			const node   = catalog.nodes.get( row.dataset.brandCat );
-			const toggle = row.querySelector( 'button.cdc-tree-toggle' );
-
-			row.hidden = brandRow.hidden || ! node || ! brandCatShown( node, open );
-
-			if ( toggle ) {
-				const on = open.has( row.dataset.brandCat );
-
-				toggle.setAttribute( 'aria-expanded', on ? 'true' : 'false' );
-				toggle.setAttribute( 'aria-label', on ? texts.close : texts.open );
-			}
-		} );
-	}
-
-	function toggleBrandCategory( row ) {
-		const open = brandCatOpen( catalog.brands[ row.dataset.brandOf ][ 0 ] );
-		const id   = row.dataset.brandCat;
-
-		open[ open.has( id ) ? 'delete' : 'add' ]( id );
-		syncBrandCategories( row.dataset.brandOf );
-	}
-
-	// What the brand gets in a category while its field is empty: the brand's margin in a parent
-	// category, the brand's own margin, or the margin of the category itself.
-	function brandHint( brand, node ) {
-		const own = catalog.brandCatMargins[ brand ] || {};
-
-		for ( let at = node.parent; at; at = at.parent ) {
-			if ( undefined !== own[ at.id ] ) {
-				return own[ at.id ];
-			}
-		}
-
-		if ( undefined !== catalog.brandMargins[ brand ] ) {
-			return catalog.brandMargins[ brand ];
-		}
-
-		return undefined !== node.margin ? node.margin : defaultMargin().value;
-	}
-
-	function syncBrandHints() {
-		brandRows.querySelectorAll( '[data-brand-cat-margin]' ).forEach( function ( input ) {
-			const row  = input.closest( 'tr' );
-			const node = catalog.nodes.get( row.dataset.brandCat );
-
-			if ( node ) {
-				input.placeholder = brandHint( catalog.brands[ row.dataset.brandOf ][ 0 ], node );
-			}
-		} );
-	}
-
-	function toggleBrand( row ) {
-		const index  = row.dataset.brandIndex;
-		const brand  = catalog.brands[ index ];
-		const open   = ! catalog.brandOpen.has( brand[ 0 ] );
-		const toggle = row.querySelector( 'button.cdc-tree-toggle' );
-
-		catalog.brandOpen[ open ? 'add' : 'delete' ]( brand[ 0 ] );
-
-		brandRows.querySelectorAll( 'tr[data-brand-of="' + index + '"]' ).forEach( function ( child ) {
-			child.remove();
-		} );
-
-		if ( open ) {
-			row.insertAdjacentHTML( 'afterend', brandCategoryRows( brand, index ) );
-			syncBrandHints();
-		}
-
-		toggle.setAttribute( 'aria-expanded', open ? 'true' : 'false' );
-		toggle.setAttribute( 'aria-label', open ? texts.closeBrand : texts.openBrand );
-	}
-
-	function brandRowsList() {
-		return Array.prototype.slice.call( brandRows.querySelectorAll( 'tr[data-brand-index]' ) );
-	}
-
-	function filterBrands() {
-		const term = normalize( brandSearch.value.trim() );
-		let shown  = 0;
-
-		brandRowsList().forEach( function ( row ) {
-			const brand   = catalog.brands[ row.dataset.brandIndex ];
-			const visible = ! term || -1 !== normalize( brand[ 0 ] || texts.noBrand ).indexOf( term );
-
-			row.hidden = ! visible;
-
-			if ( visible ) {
-				shown++;
-			}
-		} );
-
-		catalog.brands.forEach( function ( brand, index ) {
-			if ( catalog.brandOpen.has( brand[ 0 ] ) ) {
-				syncBrandCategories( index );
-			}
-		} );
-
-		const empty = brandRows.querySelector( '[data-brand-empty]' );
-
-		if ( empty ) {
-			empty.hidden = shown > 0;
-		}
-	}
-
-	function brandSelection() {
-		const out = { brands: 0, products: 0, available: 0, requested: 0 };
-
-		catalog.brands.forEach( function ( brand ) {
-			if ( brand[ 1 ] > 0 ) {
-				out.brands++;
-				out.products   += brand[ 1 ];
-				out.available  += brand[ 2 ];
-				out.requested  += brandRequested( brand );
-			}
-		} );
-
-		return out;
-	}
-
-	function updateBrandCount() {
-		const all = brandSelection();
-
-		brandCount.textContent = catalog.brandsReady
-			? count( all.brands ) + ' ' + plural( all.brands, 'brend', 'brenda', 'brendova' ) +
-				' · ' + count( all.products ) + ' ' + plural( all.products, 'artikl', 'artikla', 'artikala' ) +
-				' (' + stockHint( all.available, all.requested ) + ')'
-			: '';
-
-		syncSummary();
-	}
-
-	brandRows.addEventListener( 'input', function ( e ) {
-		const row = e.target.closest( 'tr' );
-
-		if ( e.target.matches( '[data-brand-margin]' ) ) {
-			setMargin( catalog.brandMargins, catalog.brands[ row.dataset.brandIndex ][ 0 ], e.target.value );
-		} else if ( e.target.matches( '[data-brand-cat-margin]' ) ) {
-			const brand = catalog.brands[ row.dataset.brandOf ][ 0 ];
-			const own   = catalog.brandCatMargins[ brand ] || {};
-
-			setMargin( own, row.dataset.brandCat, e.target.value );
-
-			if ( Object.keys( own ).length ) {
-				catalog.brandCatMargins[ brand ] = own;
-			} else {
-				delete catalog.brandCatMargins[ brand ];
-			}
-		} else {
-			return;
-		}
-
-		syncBrandHints();
-		syncSummary();
-	} );
-
-	brandRows.addEventListener( 'click', function ( e ) {
-		const toggle = e.target.closest( 'button.cdc-tree-toggle' );
-		const row    = toggle && toggle.closest( 'tr' );
-
-		if ( ! row ) {
-			return;
-		}
-
-		e.preventDefault();
-
-		if ( undefined !== row.dataset.brandIndex ) {
-			toggleBrand( row );
-		} else if ( undefined !== row.dataset.brandCat ) {
-			toggleBrandCategory( row );
-		}
-	} );
-
-	brandSearch.addEventListener( 'input', filterBrands );
-
-	// ---------------------------------------------------------------------------
-	// Tab Marža po artiklu (Business)
-	// ---------------------------------------------------------------------------
-
-	const articleHits = new Map();
-	let articleTimer  = 0;
-	let articleTicket = 0;
-
-	// Saved margins in name order; an article added now goes on top.
-	function applyArticles( rows ) {
-		catalog.articles = new Map();
-
-		rows.forEach( function ( row ) {
-			catalog.articles.set( row.sku, row );
-		} );
-
-		catalog.articleList = Object.keys( catalog.articleMargins ).sort( function ( a, b ) {
-			return collator.compare( articleName( a ), articleName( b ) );
-		} );
-
-		renderArticles();
-	}
-
-	function articleName( sku ) {
-		const info = catalog.articles.get( sku );
-
-		return info ? info.name : sku;
-	}
-
-	function renderArticles() {
-		if ( ! articleRows ) {
-			return;
-		}
-
-		articleRows.innerHTML = catalog.articleList.length ? catalog.articleList.map( articleRow ).join( '' ) : emptyRow( 3, texts.noArticles );
-
-		syncArticleHints();
-		updateArticleCount();
-	}
-
-	function articleRow( sku ) {
-		const name = articleName( sku );
-
-		return '<tr data-article="' + esc( sku ) + '">' +
-			'<td class="cbc-article-product"><span class="cbc-article-hit">' + articleHit( catalog.articles.get( sku ), sku, true, '' ) + '</span></td>' +
-			'<td class="cdc-data-table__mapping">' + marginInput( 'data-article-margin', catalog.articleMargins[ sku ], name, false ) + '</td>' +
-			'<td class="cbc-article-actions"><button type="button" class="cbc-article-remove" data-article-remove data-tooltip="' + esc( texts.removeArticle ) + '" aria-label="' + esc( texts.removeArticle + ': ' + name ) + '">' +
-				'<span class="dashicons dashicons-trash" aria-hidden="true"></span></button></td>' +
-		'</tr>';
-	}
-
-	// Photo, name and a line with the SKU, brand and category; in the table the name opens the product.
-	function articleHit( info, sku, linked, note ) {
-		if ( ! info ) {
-			return '<span class="cbc-article-hit__photo"></span><span class="cbc-article-hit__text"><strong>' + esc( sku ) + '</strong><span>' + esc( texts.articleAway ) + '</span></span>';
-		}
-
-		const node = deepestNode( info.path );
-		const line = [ info.sku ];
-
-		if ( info.brand ) {
-			line.push( info.brand );
-		}
-
-		if ( node ) {
-			line.push( node.name );
-		}
-
-		if ( note ) {
-			line.push( note );
-		}
-
-		const photo = info.image ? '<img src="' + esc( info.image ) + '" alt="" loading="lazy">' : '<span class="cbc-article-hit__photo"></span>';
-		const name  = linked && info.url ? '<a href="' + esc( info.url ) + '" target="_blank" rel="noopener">' + esc( info.name ) + '</a>' : esc( info.name );
-
-		return photo + '<span class="cbc-article-hit__text"><strong>' + name + '</strong><span>' + esc( line.join( ' · ' ) ) + '</span></span>';
-	}
-
-	function deepestNode( path ) {
-		for ( let i = path.length - 1; i >= 0; i-- ) {
-			if ( catalog.nodes.has( path[ i ] ) ) {
-				return catalog.nodes.get( path[ i ] );
-			}
-		}
-
-		return null;
-	}
-
-	// What the article gets while its field is empty, in the order the shop works prices out.
-	function articleHint( info ) {
-		let margin = defaultMargin().value;
-
-		if ( ! info ) {
-			return margin;
-		}
-
-		info.path.forEach( function ( id ) {
-			if ( undefined !== catalog.catMargins[ id ] ) {
-				margin = catalog.catMargins[ id ];
-			}
-		} );
-
-		if ( settings.brandMargin ) {
-			const own = catalog.brandCatMargins[ info.brand ] || {};
-
-			if ( undefined !== catalog.brandMargins[ info.brand ] ) {
-				margin = catalog.brandMargins[ info.brand ];
-			}
-
-			info.path.forEach( function ( id ) {
-				if ( undefined !== own[ id ] ) {
-					margin = own[ id ];
-				}
-			} );
-		}
-
-		return margin;
-	}
-
-	function syncArticleHints() {
-		if ( ! articleRows ) {
-			return;
-		}
-
-		articleRows.querySelectorAll( '[data-article-margin]' ).forEach( function ( input ) {
-			input.placeholder = articleHint( catalog.articles.get( input.closest( 'tr' ).dataset.article ) );
-		} );
-	}
-
-	function updateArticleCount() {
-		const n = Object.keys( catalog.articleMargins ).length;
-
-		articleCount.textContent = count( n ) + ' ' + plural( n, 'artikl', 'artikla', 'artikala' ) + ' s maržom';
-		syncSummary();
-	}
-
-	function articleNote( text ) {
-		return '<li class="cdc-dropdown__option is-note">' + esc( text ) + '</li>';
-	}
-
-	function openArticleMenu( html ) {
-		articleMenu.innerHTML = html;
-		articleWrap.classList.add( 'is-open' );
-	}
-
-	function closeArticleMenu() {
-		articleWrap.classList.remove( 'is-open' );
-		articleMenu.innerHTML = '';
-	}
-
-	function searchArticles( query ) {
-		const ticket = ++articleTicket;
-		const body   = new FormData();
-
-		body.set( 'action', 'cbc_article_search' );
-		body.set( 'cbc_supplier', catalog.supplier );
-		body.set( 'query', query );
-
-		openArticleMenu( articleNote( texts.searching ) );
-
-		post( body )
-			.then( function ( result ) {
-				if ( ticket !== articleTicket ) {
-					return;
-				}
-
-				if ( ! result || ! result.success ) {
-					openArticleMenu( articleNote( ( result && result.data && result.data.message ) || texts.network ) );
-					return;
-				}
-
-				const hits = result.data.articles || [];
-
-				articleHits.clear();
-				hits.forEach( function ( hit ) {
-					articleHits.set( hit.sku, hit );
-				} );
-
-				openArticleMenu( hits.length ? hits.map( function ( hit ) {
-					const added = -1 !== catalog.articleList.indexOf( hit.sku );
-
-					return '<li><button type="button" class="cdc-dropdown__option cbc-article-hit" data-article-pick="' + esc( hit.sku ) + '">' +
-						articleHit( hit, hit.sku, false, added ? texts.articleAdded : '' ) + '</button></li>';
-				} ).join( '' ) : articleNote( texts.noHits ) );
-			} )
-			.catch( function () {
-				if ( ticket === articleTicket ) {
-					openArticleMenu( articleNote( texts.network ) );
-				}
-			} );
-	}
-
-	function articleRowOf( sku ) {
-		return Array.prototype.find.call( articleRows.querySelectorAll( 'tr[data-article]' ), function ( row ) {
-			return row.dataset.article === sku;
-		} );
-	}
-
-	function addArticle( sku ) {
-		const hit = articleHits.get( sku );
-
-		if ( ! hit ) {
-			return;
-		}
-
-		catalog.articles.set( sku, hit );
-
-		if ( -1 === catalog.articleList.indexOf( sku ) ) {
-			catalog.articleList.unshift( sku );
-			renderArticles();
-		}
-
-		articleSearch.value = '';
-		closeArticleMenu();
-
-		const row = articleRowOf( sku );
-
-		if ( row ) {
-			row.querySelector( '[data-article-margin]' ).focus();
-		}
-	}
-
-	function removeArticle( row ) {
-		const sku = row.dataset.article;
-
-		delete catalog.articleMargins[ sku ];
-		catalog.articleList = catalog.articleList.filter( function ( item ) {
-			return item !== sku;
-		} );
-
-		renderArticles();
-	}
-
-	if ( articleRows ) {
-		articleSearch.addEventListener( 'input', function () {
-			const query = articleSearch.value.trim();
-
-			window.clearTimeout( articleTimer );
-			articleTicket++;
-
-			if ( query.length < ( settings.articleTerm || 2 ) ) {
-				closeArticleMenu();
-				return;
-			}
-
-			articleTimer = window.setTimeout( function () {
-				searchArticles( query );
-			}, 250 );
-		} );
-
-		articleSearch.addEventListener( 'keydown', function ( e ) {
-			if ( 'Escape' === e.key ) {
-				closeArticleMenu();
-			} else if ( 'Enter' === e.key ) {
-				const first = articleMenu.querySelector( '[data-article-pick]' );
-
-				e.preventDefault();
-
-				if ( first ) {
-					addArticle( first.dataset.articlePick );
-				}
-			}
-		} );
-
-		articleMenu.addEventListener( 'click', function ( e ) {
-			const pick = e.target.closest( '[data-article-pick]' );
-
-			if ( pick ) {
-				e.preventDefault();
-				addArticle( pick.dataset.articlePick );
-			}
-		} );
-
-		document.addEventListener( 'click', function ( e ) {
-			if ( ! articleWrap.contains( e.target ) ) {
-				closeArticleMenu();
-			}
-		} );
-
-		articleRows.addEventListener( 'input', function ( e ) {
-			if ( e.target.matches( '[data-article-margin]' ) ) {
-				setMargin( catalog.articleMargins, e.target.closest( 'tr' ).dataset.article, e.target.value );
-				updateArticleCount();
-			}
-		} );
-
-		articleRows.addEventListener( 'click', function ( e ) {
-			const button = e.target.closest( '[data-article-remove]' );
-
-			if ( button ) {
-				e.preventDefault();
-				removeArticle( button.closest( 'tr' ) );
-			}
-		} );
-	}
-
-	// ---------------------------------------------------------------------------
-	// Step 5: fields
-	// ---------------------------------------------------------------------------
-
-	function applyFieldTargets( saved ) {
-		const valid    = new Set( wooTargets.map( function ( target ) {
-			return target[ 0 ];
-		} ) );
-		const keys     = catalog.fields.map( function ( field ) {
-			return field.key;
-		} );
-		const stockKey = -1 !== keys.indexOf( 'stock' ) ? 'stock' : ( -1 !== keys.indexOf( 'availability' ) ? 'availability' : '' );
-
-		catalog.targets = {};
-		catalog.locked  = new Set( ( settings.required || [] ).concat( stockKey ? [ stockKey ] : [] ) );
-
-		if ( -1 !== keys.indexOf( 'sku' ) ) {
-			catalog.locked.add( 'sku' );
-		}
-
-		catalog.fields.forEach( function ( field ) {
-			let target = field.target;
-
-			if ( saved && Object.prototype.hasOwnProperty.call( saved, field.key ) ) {
-				target = saved[ field.key ];
-			}
-
-			catalog.targets[ field.key ] = valid.has( target ) ? target : '';
-		} );
-	}
-
-	function targetLabel( value ) {
-		if ( ! value ) {
-			return texts.skip;
-		}
-
-		let i;
-
-		for ( i = 0; i < wooTargets.length; i++ ) {
-			if ( wooTargets[ i ][ 0 ] === value ) {
-				return wooTargets[ i ][ 1 ];
-			}
-		}
-
-		return value;
-	}
-
-	function fieldMenuHtml( key ) {
-		const chosen = catalog.targets[ key ] || '';
-		const held   = Object.create( null );
-
-		catalog.locked.forEach( function ( locked ) {
-			if ( locked !== key && catalog.targets[ locked ] ) {
-				held[ catalog.targets[ locked ] ] = true;
-			}
-		} );
-
-		function option( target ) {
-			const taken = !! held[ target[ 0 ] ];
-			const on    = target[ 0 ] === chosen;
-
-			return '<li class="cdc-dropdown__option' + ( on ? ' is-selected' : '' ) + ( taken ? ' is-taken' : '' ) + '" role="option" data-value="' + esc( target[ 0 ] ) + '" aria-selected="' + ( on ? 'true' : 'false' ) + '">' + esc( target[ 1 ] ) + '</li>';
-		}
-
-		const product   = wooTargets.filter( function ( target ) {
-			return 'product' === target[ 2 ] && 'sku' !== target[ 0 ];
-		} );
-		const attribute = wooTargets.filter( function ( target ) {
-			return 'attribute' === target[ 2 ];
-		} );
-		const acf = wooTargets.filter( function ( target ) {
-			return 'acf' === target[ 2 ];
-		} );
-
-		let html = '<li class="cdc-dropdown__option' + ( chosen ? '' : ' is-selected' ) + '" role="option" data-value="" aria-selected="' + ( chosen ? 'false' : 'true' ) + '">' + esc( texts.skip ) + '</li>';
-
-		html += '<li class="cdc-dropdown__option is-header" role="presentation">' + esc( texts.productFields ) + '</li>';
-		html += product.map( option ).join( '' );
-
-		if ( attribute.length ) {
-			html += '<li class="cdc-dropdown__option is-header" role="presentation">' + esc( texts.attributes ) + '</li>';
-			html += attribute.map( option ).join( '' );
-		}
-
-		if ( acf.length ) {
-			html += '<li class="cdc-dropdown__option is-header" role="presentation">' + esc( texts.acf ) + '</li>';
-			html += acf.map( option ).join( '' );
-		}
-
-		return html;
-	}
-
-	function closeFieldMenus() {
-		if ( ! fieldRows ) {
-			return;
-		}
-
-		fieldRows.querySelectorAll( '[data-field-picker].is-open' ).forEach( function ( dropdown ) {
-			if ( window.cbcDropdown ) {
-				window.cbcDropdown.close( dropdown );
-			} else {
-				dropdown.classList.remove( 'is-open' );
-				const trigger = dropdown.querySelector( '.cdc-dropdown__trigger' );
-
-				if ( trigger ) {
-					trigger.setAttribute( 'aria-expanded', 'false' );
-				}
-			}
-		} );
-	}
-
-	function syncFieldTrigger( row, value ) {
-		const dropdown = row.querySelector( '[data-field-picker]' );
-		const trigger  = dropdown && dropdown.querySelector( '.cdc-dropdown__trigger' );
-		const text     = dropdown && dropdown.querySelector( '.cdc-dropdown__trigger-text' );
-
-		if ( ! dropdown || ! trigger || ! text ) {
-			return;
-		}
-
-		text.textContent = targetLabel( value );
-		trigger.classList.toggle( 'is-empty', ! value );
-		dropdown.querySelectorAll( '.cdc-dropdown__option[data-value]' ).forEach( function ( option ) {
-			const on = ( option.dataset.value || '' ) === value;
-
-			option.classList.toggle( 'is-selected', on );
-			option.setAttribute( 'aria-selected', on ? 'true' : 'false' );
-		} );
-	}
-
-	function sourceLabel( key ) {
-		let i;
-
-		for ( i = 0; i < catalog.fields.length; i++ ) {
-			if ( catalog.fields[ i ].key === key ) {
-				return catalog.fields[ i ].label || key;
-			}
-		}
-
-		return key;
-	}
-
-	function lockedHolder( target ) {
-		let holder = '';
-
-		catalog.locked.forEach( function ( locked ) {
-			if ( catalog.targets[ locked ] === target ) {
-				holder = locked;
-			}
-		} );
-
-		return holder;
-	}
-
-	function lockedDefault( target ) {
-		let i;
-
-		for ( i = 0; i < catalog.fields.length; i++ ) {
-			const field = catalog.fields[ i ];
-
-			if ( catalog.locked.has( field.key ) && field.target === target ) {
-				return field.key;
-			}
-		}
-
-		return '';
-	}
-
-	function fillText( template ) {
-		const args = Array.prototype.slice.call( arguments, 1 );
-
-		return String( template || '' ).replace( /%(\d+)\$s/g, function ( _, n ) {
-			return args[ parseInt( n, 10 ) - 1 ] || '';
-		} );
-	}
-
-	function stealNote( target ) {
-		if ( 'regular_price' === target ) {
-			return texts.stealPrice || '';
-		}
-
-		if ( 'name' === target ) {
-			return texts.stealName || '';
-		}
-
-		if ( 'stock' === target ) {
-			return texts.stealStock || '';
-		}
-
-		return '';
-	}
-
-	function askSteal( key, target, done ) {
-		const holder = lockedHolder( target );
-		const woo    = targetLabel( target );
-		const from   = sourceLabel( holder );
-		const to     = sourceLabel( key );
-		const extra  = stealNote( target );
-		const title  = fillText( texts.stealTitle, woo, to );
-		const body   = fillText( texts.stealBody, woo, from, to ) + ( extra ? ' ' + extra : '' );
-		const open   = window.cdcConfirm && window.cdcConfirm.open;
-
-		if ( typeof open !== 'function' ) {
-			if ( window.confirm( title + '\n\n' + body ) ) {
-				done();
-			}
-
-			return;
-		}
-
-		open( {
-			title: title,
-			message: body,
-			confirm: texts.stealOk || 'Spoji',
-			danger: true,
-			onConfirm: done,
-		} );
-	}
-
-	function refreshTaken() {
-		if ( ! fieldRows ) {
-			return;
-		}
-
-		fieldRows.querySelectorAll( 'tr[data-field-key]' ).forEach( function ( row ) {
-			const menu = row.querySelector( '.cdc-dropdown__menu' );
-
-			if ( menu ) {
-				menu.innerHTML = fieldMenuHtml( row.dataset.fieldKey );
-			}
-		} );
-	}
-
-	function setFieldTarget( key, target, force ) {
-		const was = catalog.targets[ key ] || '';
-
-		if ( target ) {
-			Object.keys( catalog.targets ).forEach( function ( other ) {
-				if ( other !== key && catalog.targets[ other ] === target && ( force || ! catalog.locked.has( other ) ) ) {
-					catalog.targets[ other ] = '';
-
-					const otherRow = fieldRows.querySelector( 'tr[data-field-key="' + other + '"]' );
-
-					if ( otherRow ) {
-						syncFieldTrigger( otherRow, '' );
-					}
-				}
-			} );
-		}
-
-		catalog.targets[ key ] = target;
-
-		if ( ! target && was ) {
-			const owner = lockedDefault( was );
-
-			if ( owner && owner !== key && ! catalog.targets[ owner ] ) {
-				catalog.targets[ owner ] = was;
-
-				const ownerRow = fieldRows.querySelector( 'tr[data-field-key="' + owner + '"]' );
-
-				if ( ownerRow ) {
-					syncFieldTrigger( ownerRow, was );
-				}
-			}
-		}
-
-		const row = fieldRows.querySelector( 'tr[data-field-key="' + key + '"]' );
-
-		if ( row ) {
-			syncFieldTrigger( row, target );
-		}
-
-		refreshTaken();
-		updateFieldCount();
-	}
-
-	function hasStockField() {
-		return catalog.fields.some( function ( field ) {
-			return 'stock' === field.key;
-		} );
-	}
-
-	function syncQuantityToggle() {
-		if ( ! quantityBox || ! quantityToggle ) {
-			return;
-		}
-
-		quantityBox.hidden     = ! hasStockField();
-		quantityToggle.checked = !! catalog.importQuantity;
-	}
-
-	function renderFields() {
-		closeFieldMenus();
-		syncQuantityToggle();
-
-		if ( ! catalog.fields.length ) {
-			fieldRows.innerHTML = emptyRow( 3, '' );
-			updateFieldCount();
-			return;
-		}
-
-		fieldRows.innerHTML = catalog.fields.map( function ( field ) {
-			const locked = catalog.locked.has( field.key );
-			const chosen = catalog.targets[ field.key ] || '';
-
-			return '<tr data-field-key="' + esc( field.key ) + '"' + ( locked ? ' class="is-locked"' : '' ) + '>' +
-				'<td class="cdc-field-table__source"><span class="cdc-field-table__source-name">' + esc( field.label ) +
-					( locked ? '<span class="dashicons dashicons-lock" aria-hidden="true"></span>' : '' ) + '</span>' +
-					'<span class="cdc-field-table__source-path">' + esc( field.key ) + '</span></td>' +
-				'<td class="cdc-field-table__values"><span class="cdc-field-table__sample" title="' + esc( field.sample ) + '">' + esc( field.sample || '—' ) + '</span></td>' +
-				'<td class="cdc-field-table__woo"><div class="cdc-dropdown' + ( locked ? ' is-disabled' : '' ) + '" data-field-picker>' +
-					'<button type="button" class="cdc-dropdown__trigger' + ( chosen ? '' : ' is-empty' ) + '" aria-haspopup="listbox" aria-expanded="false" aria-label="' + esc( field.label ) + '"' + ( locked ? ' disabled' : '' ) + '>' +
-					'<span class="cdc-dropdown__trigger-text">' + esc( targetLabel( chosen ) ) + '</span>' + CHEVRON + '</button>' +
-					'<ul class="cdc-dropdown__menu" role="listbox">' + fieldMenuHtml( field.key ) + '</ul></div></td>' +
-			'</tr>';
-		} ).join( '' );
-
-		updateFieldCount();
-	}
-
-	function updateFieldCount() {
-		const used = catalog.fields.filter( function ( field ) {
-			return !! catalog.targets[ field.key ];
-		} ).length;
-
-		fieldCount.textContent = 'Preuzima se ' + count( used ) + ' od ' + count( catalog.fields.length ) + ' ' + plural( catalog.fields.length, 'polja', 'polja', 'polja' );
-		syncSummary();
-	}
-
-	// One WooCommerce field takes one supplier field; picking it again moves it here.
-	fieldRows.addEventListener( 'click', function ( e ) {
-		const trigger  = e.target.closest( '.cdc-dropdown__trigger' );
-		const option   = e.target.closest( '.cdc-dropdown__option' );
-		const dropdown = e.target.closest( '[data-field-picker]' );
-
-		if ( trigger && dropdown ) {
-			e.preventDefault();
-			e.stopPropagation();
-
-			if ( dropdown.classList.contains( 'is-disabled' ) ) {
-				return;
-			}
-
-			const wasOpen = dropdown.classList.contains( 'is-open' );
-
-			closeFieldMenus();
-			closeWooMenu();
-
-			if ( ! wasOpen ) {
-				dropdown.classList.add( 'is-open' );
-				trigger.setAttribute( 'aria-expanded', 'true' );
-
-				if ( window.cbcDropdown ) {
-					window.cbcDropdown.place( dropdown );
-				}
-			}
-
-			return;
-		}
-
-		if ( ! option || ! dropdown || option.classList.contains( 'is-header' ) ) {
-			return;
-		}
-
-		e.preventDefault();
-		e.stopPropagation();
-
-		const row    = option.closest( 'tr[data-field-key]' );
-		const key    = row ? row.dataset.fieldKey : '';
-		const target = option.dataset.value || '';
-
-		if ( ! key ) {
-			return;
-		}
-
-		if ( option.classList.contains( 'is-taken' ) ) {
-			askSteal( key, target, function () {
-				setFieldTarget( key, target, true );
-			} );
-			closeFieldMenus();
-			return;
-		}
-
-		setFieldTarget( key, target );
-		closeFieldMenus();
-	} );
-
-	if ( quantityToggle ) {
-		quantityToggle.addEventListener( 'change', function () {
-			catalog.importQuantity = !! quantityToggle.checked;
-		} );
-	}
-
-	// ---------------------------------------------------------------------------
-	// Summary cards and save
-	// ---------------------------------------------------------------------------
-
-	function setSummary( name, text ) {
-		form.querySelectorAll( '[data-cbc-summary="' + name + '"]' ).forEach( function ( el ) {
-			el.textContent = text;
-		} );
-	}
-
-	function syncSummary() {
-		const state  = catalog.state || {};
-		const chosen = catalog.loaded ? selection() : { categories: 0, products: 0, available: 0, requested: 0 };
-		const brands = brandSelection();
-		const used   = catalog.fields.filter( function ( field ) {
-			return !! catalog.targets[ field.key ];
-		} ).length;
-
-		setSummary( 'label', catalog.label || '—' );
-		setSummary( 'catalog', state.products ? count( state.products ) + ' ' + plural( state.products, 'artikl', 'artikla', 'artikala' ) + ' (' + stockHint( state.available, state.requested || 0 ) + ')' : '—' );
-		setSummary( 'refreshed', state.refreshed_at ? dates.format( new Date( state.refreshed_at * 1000 ) ) : '—' );
-		setSummary( 'cats', count( chosen.categories ) );
-		setSummary( 'products', withStock( chosen.products, chosen.available, chosen.requested ) );
-		setSummary( 'brands', catalog.brandsReady ? count( brands.brands ) : '—' );
-		setSummary( 'selection', catalog.brandsReady ? withStock( brands.products, brands.available, brands.requested ) : '—' );
-		setSummary( 'fields', count( used ) + ' od ' + count( catalog.fields.length ) );
-
-		const margin = defaultMargin();
-
-		setSummary( 'margin', margin.value + ' % (' + margin.from + ')' );
-		setSummary( 'catMargins', count( Object.keys( catalog.catMargins ).filter( function ( id ) {
-			const node = catalog.nodes.get( id );
-
-			return node && ( node.sel > 0 || node.allSel > 0 );
-		} ).length ) );
-		setSummary( 'brandMargins', count( new Set( Object.keys( catalog.brandMargins ).concat( Object.keys( catalog.brandCatMargins ) ) ).size ) );
-		setSummary( 'articleMargins', count( Object.keys( catalog.articleMargins ).length ) );
-	}
-
-	function setSaving( on ) {
-		saving = on;
-
-		form.querySelectorAll( '[data-wizard="save"]' ).forEach( function ( button ) {
-			button.disabled = on;
-
-			if ( on ) {
-				button.dataset.label = button.innerHTML;
-				button.textContent   = texts.saving;
-			} else if ( button.dataset.label ) {
-				button.innerHTML = button.dataset.label;
-			}
-		} );
-
-		form.querySelectorAll( '[data-footer-step="5"] [data-wizard="prev"]' ).forEach( function ( button ) {
-			button.disabled = on;
-		} );
-	}
-
-	// A tab saves the whole choice, so it needs the catalog and at least one category.
-	function readyToSave() {
-		if ( ! catalog.loaded ) {
-			showError( saveError, texts.notLoaded, false );
-			return false;
-		}
-
-		if ( 0 === selection().products ) {
-			showTab( 'categories' );
-			showError( catalogError, texts.noCategories, false );
-			return false;
-		}
-
-		return true;
-	}
-
-	function save( skip ) {
-		const body = new FormData();
-
-		hideNotice( saveError );
-		hideNotice( saveSuccess );
-
-		if ( tabs && ! readyToSave() ) {
-			return;
-		}
-
-		body.set( 'action', 'cbc_save_supplier' );
-		body.set( 'cbc_supplier', catalog.supplier );
-
-		if ( skip ) {
-			body.set( 'skip_import', '1' );
-		}
-		const payload = {
-			categories: Array.from( catalog.selected ),
-			woo: wooForSelection(),
-			fields: catalog.targets,
-			margins: marginsForSave(),
-		};
-
-		if ( hasStockField() ) {
-			payload.import_quantity = !! catalog.importQuantity;
-		}
-
-		body.set( 'settings', JSON.stringify( payload ) );
-
-		setSaving( true );
-
-		post( body )
-			.then( function ( result ) {
-				if ( ! result || ! result.success ) {
-					setSaving( false );
-					showError( saveError, result && result.data && result.data.message, false );
-					return;
-				}
-
-				if ( ! tabs ) {
-					window.location.assign( result.data.redirect );
-					return;
-				}
-
-				setSaving( false );
-				showNotice( saveSuccess, texts.savedSettings );
-			} )
-			.catch( function () {
-				setSaving( false );
-				showError( saveError, texts.network, false );
-			} );
-	}
-
-	syncSupplierFields();
-
-	if ( tabs && settings.resume ) {
-		catalog.supplier = settings.resume;
-		catalog.label    = tabs.label;
-		loadCatalog( false );
-		syncSummary();
-	} else if ( settings.resume ) {
-		const radio = form.querySelector( 'input[name="cbc_supplier"][value="' + settings.resume + '"]' );
-
-		if ( radio ) {
-			radio.checked = true;
-			syncSupplierFields();
-			enterCatalog( settings.resume, '' );
-		}
-	}
-}() );
+(function () {
+  "use strict";
+
+  const form = document.getElementById("cbc-wizard-form");
+  const settings = window.cbcWizard || {};
+  const texts = settings.texts || {};
+  const tabs = settings.tabs || null;
+
+  if (!form) {
+    return;
+  }
+
+  const POLL_EVERY = 2000;
+  const POLL_SLOW = 15000;
+  const POLL_LIMIT = 70 * 60 * 1000;
+
+  const panels = form.querySelectorAll(".cdc-wizard-panel");
+  const stepEls = document.querySelectorAll(".cdc-wizard-step");
+  const supplierNotice = document.getElementById("cbc-supplier-notice");
+  const errorNotice = document.getElementById("cbc-connection-error");
+  const successNotice = document.getElementById("cbc-connection-success");
+  const busyEl = document.getElementById("cbc-wizard-busy");
+  const busyStatus = document.getElementById("cbc-wizard-busy-status");
+  const busyFill = document.getElementById("cbc-wizard-busy-fill");
+  const busyPct = document.getElementById("cbc-wizard-busy-pct");
+  const step2Main = form.querySelector(
+    ".cdc-wizard-panel.step-2 .cdc-wizard-main",
+  );
+  const catalogError = document.getElementById("cbc-catalog-error");
+  const catalogSuccess = document.getElementById("cbc-catalog-success");
+  const brandsError = document.getElementById("cbc-brands-error");
+  const saveError = document.getElementById("cbc-save-error");
+  const saveSuccess = document.getElementById("cbc-save-success");
+
+  let currentTab = tabs ? tabs.tab : "";
+  let customBrand = null;
+  let busy = false;
+  let saving = false;
+  let busyRaf = 0;
+  let busyStart = 0;
+  let displayPct = 0;
+  let finishing = false;
+  let pollTimer = 0;
+  let waitUntil = 0;
+  let waitTimer = 0;
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Steps
+  // ---------------------------------------------------------------------------
+
+  function currentStep() {
+    const active = form.querySelector(".cdc-wizard-panel.is-active");
+
+    return active ? parseInt(active.dataset.step, 10) : 1;
+  }
+
+  function goToStep(step) {
+    panels.forEach(function (panel) {
+      panel.classList.toggle(
+        "is-active",
+        parseInt(panel.dataset.step, 10) === step,
+      );
+    });
+
+    stepEls.forEach(function (el) {
+      const num = parseInt(el.dataset.step, 10);
+
+      el.classList.toggle("is-done", num < step);
+      el.classList.toggle("is-active", num === step);
+    });
+
+    form.querySelectorAll("[data-footer-step]").forEach(function (el) {
+      el.classList.toggle(
+        "is-active",
+        parseInt(el.dataset.footerStep, 10) === step,
+      );
+    });
+
+    closeWooMenu();
+
+    if (4 === step) {
+      loadBrands();
+    }
+
+    if (step >= 3) {
+      syncSummary();
+    }
+
+    if (2 === step) {
+      loadWait();
+    }
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function adoptSupplier(connection, supplier) {
+    const id =
+      connection && connection.supplier ? String(connection.supplier) : "";
+
+    if (!isCustom(id) || id === supplier) {
+      return supplier;
+    }
+
+    const input = document.getElementById("cbc-custom-id");
+
+    if (input) {
+      input.value = id;
+    }
+
+    return id;
+  }
+
+	function customId() {
+    const input = document.getElementById("cbc-custom-id");
+
+    if (!input) {
+      return "";
+    }
+
+    if (!input.value) {
+      const bytes = new Uint8Array(4);
+
+      crypto.getRandomValues(bytes);
+      input.value =
+        "c" +
+        Array.from(bytes, function (byte) {
+          return byte.toString(16).padStart(2, "0");
+        }).join("");
+    }
+
+    return input.value;
+  }
+
+  function isCustom(slug) {
+    return /^c[a-f0-9]{8}$/.test(slug);
+  }
+
+  function fieldSlug(slug) {
+    return isCustom(slug) ? "custom" : slug;
+  }
+
+  function selectedSupplier() {
+    if (tabs) {
+      return settings.resume || "";
+    }
+
+    const checked = form.querySelector('input[name="cbc_supplier"]:checked');
+
+    if (checked && "custom" === checked.value) {
+      return customId();
+    }
+
+    return checked ? checked.value : "";
+  }
+
+  function fieldsBlock(slug) {
+    return slug
+      ? form.querySelector('[data-supplier-fields="' + fieldSlug(slug) + '"]')
+      : null;
+  }
+
+  function activeBlock() {
+    return fieldsBlock(selectedSupplier());
+  }
+
+  function next(step) {
+    if (1 === step) {
+      if (!activeBlock()) {
+        if (supplierNotice) {
+          supplierNotice.style.display = "flex";
+          supplierNotice.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }
+
+        return;
+      }
+
+      if (supplierNotice) {
+        supplierNotice.style.display = "none";
+      }
+
+      goToStep(2);
+    }
+
+    if (3 === step) {
+      if (!catalog.loaded || 0 === selection().products) {
+        showError(catalogError, texts.noCategories, false);
+        return;
+      }
+
+      hideNotice(catalogError);
+      goToStep(brandStep() ? 4 : 5);
+    }
+
+    if (4 === step) {
+      goToStep(5);
+    }
+  }
+
+  // A custom catalog with no brand column skips the brand step, the same way Starter does.
+  function brandStep() {
+    if (!settings.brandMargin) {
+      return false;
+    }
+
+    return null === customBrand || "" !== customBrand;
+  }
+
+  function syncBrandStep() {
+    const step = document.querySelector('.cdc-wizard-step[data-step="4"]');
+    const hide = settings.brandMargin && null !== customBrand && "" === customBrand;
+
+    if (step) {
+      step.classList.toggle("is-skipped", hide);
+
+      const connector = step.nextElementSibling;
+
+      if (
+        connector &&
+        connector.classList.contains("cdc-wizard-step__connector")
+      ) {
+        connector.hidden = hide;
+      }
+
+      let shown = 0;
+
+      document.querySelectorAll(".cdc-wizard-step").forEach(function (el) {
+        if (el.classList.contains("is-skipped")) {
+          return;
+        }
+
+        shown += 1;
+        const num = el.querySelector(".cdc-wizard-step__num");
+
+        if (num) {
+          num.textContent = String(shown);
+        }
+      });
+    }
+
+    document
+      .querySelectorAll('.navigation [data-cbc-tab="brands"]')
+      .forEach(function (link) {
+        const item = link.closest(".navigation__item");
+
+        if (item) {
+          item.hidden = hide;
+        }
+      });
+  }
+
+  function rememberBrand(value) {
+    customBrand = value || "";
+    syncBrandStep();
+  }
+
+  function previous(step) {
+    return 4 === step - 1 && !brandStep() ? 3 : step - 1;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tabs on the supplier page
+  // ---------------------------------------------------------------------------
+
+  function showTab(tab) {
+    currentTab = tab;
+
+    document
+      .querySelectorAll("#cbc-supplier-page [data-tab]")
+      .forEach(function (panel) {
+        if (panel.classList.contains("cdc-wizard-panel")) {
+          panel.classList.toggle("is-active", panel.dataset.tab === tab);
+        } else {
+          panel.hidden = panel.dataset.tab !== tab;
+        }
+      });
+
+    document
+      .querySelectorAll(".navigation [data-cbc-tab]")
+      .forEach(function (link) {
+        link
+          .closest(".navigation__item")
+          .classList.toggle("active", link.dataset.cbcTab === tab);
+      });
+
+    closeWooMenu();
+
+    if ("brands" === tab) {
+      loadBrands();
+    }
+
+    if ("articles" === tab) {
+      syncArticleHints();
+    }
+
+    syncSummary();
+
+    if (window.history && window.history.replaceState) {
+      const url = new URL(window.location.href);
+
+      if ("overview" === tab) {
+        url.searchParams.delete("tab");
+      } else {
+        url.searchParams.set("tab", tab);
+      }
+
+      window.history.replaceState(null, "", url.toString());
+    }
+  }
+
+  document.addEventListener("click", function (e) {
+    const link = tabs && e.target.closest("[data-cbc-tab]");
+
+    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || 0 !== e.button) {
+      return;
+    }
+
+    e.preventDefault();
+    showTab(link.dataset.cbcTab);
+  });
+
+  document.addEventListener("click", function (e) {
+    if (busy || saving) {
+      return;
+    }
+
+    if (e.target.closest('[data-wizard="next"]')) {
+      next(currentStep());
+    }
+
+    if (e.target.closest('[data-wizard="prev"]') && currentStep() > 1) {
+      if (2 === currentStep()) {
+        hideCustomKeys();
+      }
+
+      goToStep(previous(currentStep()));
+    }
+
+    if (e.target.closest('[data-wizard="catalog-retry"]')) {
+      loadCatalog(catalog.redownload);
+    }
+
+    const saveButton = e.target.closest('[data-wizard="save"]');
+
+    if (saveButton) {
+      save("1" === saveButton.getAttribute("data-skip-import"));
+    }
+
+    const stepEl = e.target.closest(".cdc-wizard-step.is-done");
+
+    if (stepEl) {
+      goToStep(parseInt(stepEl.dataset.step, 10));
+    }
+
+    const close = e.target.closest(".cdc-notice__close");
+
+    if (close) {
+      close.closest(".cdc-notice").style.display = "none";
+    }
+
+    if (e.target.closest('[data-wizard="custom-keys"]')) {
+      submitCustomKeys();
+      return;
+    }
+
+    if (e.target.closest('[data-wizard="connect"]')) {
+      const button = e.target.closest('[data-wizard="connect"]');
+
+      if (button && button.dataset.customKeys && customProbe) {
+        showCustomKeys(customProbe);
+        return;
+      }
+
+      if (waitUntil > Date.now()) {
+        showWait();
+        return;
+      }
+
+      connect();
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Supplier cards, search and credential fields
+  // ---------------------------------------------------------------------------
+
+  function syncSupplierFields() {
+    const slug = fieldSlug(selectedSupplier());
+
+    form.querySelectorAll("[data-supplier-fields]").forEach(function (block) {
+      block.hidden = block.dataset.supplierFields !== slug;
+    });
+
+    form.querySelectorAll("[data-supplier-logo]").forEach(function (logo) {
+      logo.hidden = logo.dataset.supplierLogo !== slug;
+    });
+
+    form.querySelectorAll("[data-supplier-help]").forEach(function (help) {
+      help.hidden = help.dataset.supplierHelp !== slug;
+    });
+
+    syncToggleGroups();
+  }
+
+  function syncToggleGroups() {
+    form.querySelectorAll("[data-toggle-group]").forEach(function (group) {
+      const chosen = group.querySelector('input[type="radio"]:checked');
+      const value = chosen ? chosen.dataset.toggleValue : "";
+      const block = group.closest("[data-supplier-fields]");
+
+      group.querySelectorAll("label").forEach(function (label) {
+        label.classList.toggle(
+          "is-selected",
+          !!chosen && label.contains(chosen),
+        );
+      });
+
+      if (block) {
+        block.querySelectorAll("[data-show-when]").forEach(function (row) {
+          row.hidden = row.dataset.showWhen !== value;
+        });
+      }
+    });
+  }
+
+  form.addEventListener("change", function (e) {
+    if ("cbc_supplier" === e.target.name) {
+      syncSupplierFields();
+      hideNotices();
+    }
+
+    if (undefined !== e.target.dataset.toggleValue) {
+      syncToggleGroups();
+    }
+
+    const row = e.target.closest(".cdc-form-row.has-error");
+
+    if (row) {
+      row.classList.remove("has-error");
+    }
+  });
+
+  form.addEventListener("input", function (e) {
+    if (undefined !== e.target.dataset.supplierSearch) {
+      const term = e.target.value.trim().toLowerCase();
+
+      form.querySelectorAll("[data-supplier-card]").forEach(function (card) {
+        card.hidden =
+          "" !== term && -1 === card.dataset.supplierCard.indexOf(term);
+      });
+    }
+  });
+
+  form.addEventListener("click", function (e) {
+    const toggle = e.target.closest(".cdc-form-input-toggle");
+    const input = toggle && toggle.parentElement.querySelector("input");
+
+    if (!input) {
+      return;
+    }
+
+    const reveal = "password" === input.type;
+    const icon = toggle.querySelector(".dashicons");
+
+    input.type = reveal ? "text" : "password";
+
+    if (icon) {
+      icon.classList.toggle("dashicons-visibility", !reveal);
+      icon.classList.toggle("dashicons-hidden", reveal);
+    }
+  });
+
+  function validate(block) {
+    let valid = true;
+
+    block.querySelectorAll("[data-cbc-required]").forEach(function (input) {
+      const row = input.closest(".cdc-form-row");
+      const empty = !(row && row.hidden) && "" === input.value.trim();
+
+      if (row) {
+        row.classList.toggle("has-error", empty);
+      }
+
+      if (empty) {
+        valid = false;
+      }
+    });
+
+    return valid;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Notices and the busy overlay
+  // ---------------------------------------------------------------------------
+
+  function showNotice(notice, message) {
+    if (!notice) {
+      return;
+    }
+
+    const text = notice.querySelector(
+      "[data-cbc-error-text], [data-cbc-success-text]",
+    );
+
+    if (text) {
+      text.textContent = message;
+    }
+
+    notice.style.display = "flex";
+    notice.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  function hideNotices() {
+    [errorNotice, successNotice].forEach(hideNotice);
+  }
+
+  function hideNotice(notice) {
+    if (notice) {
+      notice.style.display = "none";
+    }
+  }
+
+  // A retry button, when the notice has one, shows only for errors a new download can fix.
+  function showError(notice, message, retry) {
+    const button =
+      notice && notice.querySelector('[data-wizard="catalog-retry"]');
+
+    if (button) {
+      button.style.display = retry ? "" : "none";
+    }
+
+    showNotice(notice, message || texts.network);
+  }
+
+  function setBusyPct(pct) {
+    const shown = Math.max(0, Math.min(100, Math.round(pct)));
+
+    if (busyFill) {
+      busyFill.style.width = shown + "%";
+    }
+
+    if (busyPct) {
+      busyPct.textContent = shown + "%";
+    }
+  }
+
+  function setBusyText(text) {
+    if (busyStatus && text) {
+      busyStatus.textContent = text;
+    }
+  }
+
+  // Eases towards 90 % while the server works, then runs to 100 % on success.
+  function tickBusy(now) {
+    if (finishing) {
+      displayPct += (100 - displayPct) * 0.22;
+
+      if (displayPct > 99.2) {
+        displayPct = 100;
+      }
+    } else {
+      const elapsed = (now - busyStart) / 1000;
+
+      displayPct += (90 * (1 - Math.exp(-elapsed / 6)) - displayPct) * 0.12;
+    }
+
+    setBusyPct(displayPct);
+
+    busyRaf = displayPct >= 100 ? 0 : requestAnimationFrame(tickBusy);
+  }
+
+  function startBusy() {
+    busy = true;
+    finishing = false;
+    displayPct = 1;
+    busyStart = performance.now();
+
+    if (busyEl) {
+      busyEl.hidden = false;
+    }
+
+    if (step2Main) {
+      step2Main.classList.add("is-busy");
+      step2Main.setAttribute("aria-busy", "true");
+    }
+
+    setBusyText(texts.sending);
+    setBusyPct(1);
+    toggleButtons(true);
+
+    if (busyRaf) {
+      cancelAnimationFrame(busyRaf);
+    }
+
+    busyRaf = requestAnimationFrame(tickBusy);
+  }
+
+  function stopBusy(success) {
+    const unlock = function () {
+      if (busyRaf) {
+        cancelAnimationFrame(busyRaf);
+        busyRaf = 0;
+      }
+
+      if (busyEl) {
+        busyEl.hidden = true;
+      }
+
+      if (step2Main) {
+        step2Main.classList.remove("is-busy");
+        step2Main.removeAttribute("aria-busy");
+      }
+
+      toggleButtons(false);
+      busy = false;
+    };
+
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = 0;
+    }
+
+    if (success) {
+      finishing = true;
+
+      if (!busyRaf) {
+        busyRaf = requestAnimationFrame(tickBusy);
+      }
+
+      window.setTimeout(unlock, 420);
+    } else {
+      unlock();
+    }
+  }
+
+  let customProbe = null;
+
+  function toggleButtons(disabled) {
+    form
+      .querySelectorAll(".cdc-wizard-panel.step-2 .cdc-wizard-footer button")
+      .forEach(function (btn) {
+        btn.disabled = disabled;
+      });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Connect and follow the check
+  // ---------------------------------------------------------------------------
+
+  function post(body) {
+    body.set("nonce", settings.nonce);
+
+    return fetch(settings.ajaxUrl, {
+      method: "POST",
+      body: body,
+      credentials: "same-origin",
+    }).then(function (response) {
+      return response.json();
+    });
+  }
+
+  function fail(message) {
+    stopBusy(false);
+    showNotice(errorNotice, message || texts.network);
+  }
+
+  function handle(result, supplier, started) {
+    if (!result || !result.success) {
+      fail(result && result.data && result.data.message);
+      return;
+    }
+
+    const connection = result.data;
+
+    if ("connected" === connection.status) {
+      stopBusy(true);
+
+      if (
+        !tabs &&
+        isCustom(supplier) &&
+        connection.probe &&
+        !connection.mapped
+      ) {
+        showCustomKeys(connection.probe);
+        return;
+      }
+
+      if (!tabs) {
+        enterCatalog(supplier, connection.message);
+        return;
+      }
+
+      showNotice(successNotice, connection.message);
+
+      if (!catalog.loaded) {
+        loadCatalog(false);
+      }
+
+      return;
+    }
+
+    if ("failed" === connection.status) {
+      if (connection.retry_at > Math.floor(Date.now() / 1000)) {
+        stopBusy(false);
+        applyWait(connection.retry_at);
+        return;
+      }
+
+      fail(connection.message);
+      return;
+    }
+
+    if (Date.now() - started > POLL_LIMIT) {
+      fail(connection.message || texts.timeout);
+      return;
+    }
+
+    setBusyText(connection.message || texts.checking);
+
+    pollTimer = window.setTimeout(
+      function () {
+        const body = new FormData();
+
+        body.set("action", "cbc_connection_status");
+        body.set("cbc_supplier", supplier);
+
+        post(body)
+          .then(function (next) {
+            handle(next, supplier, started);
+          })
+          .catch(function () {
+            fail(texts.network);
+          });
+      },
+      Date.now() - started > 5 * 60 * 1000 ? POLL_SLOW : POLL_EVERY,
+    );
+  }
+
+  function waitMinutes() {
+    return Math.max(1, Math.ceil((waitUntil - Date.now()) / 60000));
+  }
+
+  function showWait() {
+    const text = (texts.alsoWait || "Pokušajte ponovo za %d min.").replace(
+      "%d",
+      String(waitMinutes()),
+    );
+
+    showNotice(errorNotice, text);
+  }
+
+  function connectButtons() {
+    return form.querySelectorAll('[data-wizard="connect"]');
+  }
+
+  function applyWait(until) {
+    waitUntil = until > Math.floor(Date.now() / 1000) ? until * 1000 : 0;
+
+    if (waitTimer) {
+      clearInterval(waitTimer);
+      waitTimer = 0;
+    }
+
+    connectButtons().forEach(function (button) {
+      button.disabled = waitUntil > Date.now();
+    });
+
+    if (!waitUntil || "also" !== selectedSupplier()) {
+      waitUntil = 0;
+      connectButtons().forEach(function (button) {
+        button.disabled = false;
+      });
+
+      return;
+    }
+
+    showWait();
+
+    waitTimer = window.setInterval(function () {
+      if (Date.now() >= waitUntil) {
+        clearInterval(waitTimer);
+        waitTimer = 0;
+        waitUntil = 0;
+        connectButtons().forEach(function (button) {
+          button.disabled = false;
+        });
+        hideNotices();
+
+        return;
+      }
+
+      if (errorNotice && "none" !== errorNotice.style.display) {
+        showWait();
+      }
+    }, 15000);
+  }
+
+  function loadWait() {
+    if ("also" !== selectedSupplier()) {
+      applyWait(0);
+      return;
+    }
+
+    const body = new FormData();
+
+    body.set("action", "cbc_connection_status");
+    body.set("cbc_supplier", "also");
+
+    post(body)
+      .then(function (result) {
+        applyWait(
+          result && result.success && result.data
+            ? result.data.retry_at || 0
+            : 0,
+        );
+      })
+      .catch(function () {});
+  }
+
+  function connect() {
+    if (waitUntil > Date.now()) {
+      showWait();
+      return;
+    }
+
+    const block = activeBlock();
+    const supplier = selectedSupplier();
+
+    hideNotices();
+
+    if (!block) {
+      goToStep(1);
+      return;
+    }
+
+    if (!validate(block)) {
+      showNotice(errorNotice, texts.required);
+      return;
+    }
+
+    const body = new FormData(form);
+    const label = block
+      ? block.querySelector('[name="credentials[custom][label]"]')
+      : null;
+
+    if (label && label.value) {
+      block.dataset.supplierLabel = label.value;
+    }
+
+    body.set("action", "cbc_connect_supplier");
+    body.set("cbc_supplier", supplier);
+
+    startBusy();
+
+    post(body)
+      .then(function (result) {
+        const next =
+          result && result.success && result.data
+            ? adoptSupplier(result.data, supplier)
+            : supplier;
+
+        handle(result, next, Date.now());
+      })
+      .catch(function () {
+        fail(texts.network);
+      });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Catalog: follow the download on the server
+  // ---------------------------------------------------------------------------
+
+  const CATALOG_POLL = 2000;
+  const CATALOG_WAIT_POLL = 10000;
+  const CATALOG_SLOW = 3 * 60 * 1000;
+  const CATALOG_LIMIT = 45 * 60 * 1000;
+  const NONE_REFRESH = 15000;
+
+  const CHEVRON =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+
+  const numbers = new Intl.NumberFormat("hr-HR");
+  const dates = new Intl.DateTimeFormat("hr-HR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  const collator = new Intl.Collator("hr", {
+    sensitivity: "base",
+    numeric: true,
+  });
+
+  const catalogMain = document.getElementById("cbc-categories-main");
+  const catalogBusy = document.getElementById("cbc-catalog-busy");
+  const catalogStatus = document.getElementById("cbc-catalog-status");
+  const catalogFill = document.getElementById("cbc-catalog-fill");
+  const catalogPct = document.getElementById("cbc-catalog-pct");
+  const catalogNote = document.getElementById("cbc-catalog-note");
+  const catRows = document.getElementById("cbc-category-rows");
+  const catSearch = document.getElementById("cbc-cat-search");
+  const catEmpty = document.getElementById("cbc-cat-empty");
+  const catCheckAll = document.getElementById("cbc-cat-check-all");
+  const catCount = document.getElementById("cbc-cat-count");
+  const brandRows = document.getElementById("cbc-brand-rows");
+  const brandSearch = document.getElementById("cbc-brand-search");
+  const brandCount = document.getElementById("cbc-brand-count");
+  const articleWrap = document.getElementById("cbc-article-search-wrap");
+  const articleSearch = document.getElementById("cbc-article-search");
+  const articleMenu = document.getElementById("cbc-article-results");
+  const articleRows = document.getElementById("cbc-article-rows");
+  const articleCount = document.getElementById("cbc-article-count");
+  const fieldRows = document.getElementById("cbc-field-rows");
+  const fieldCount = document.getElementById("cbc-field-count");
+  const quantityBox = document.getElementById("cbc-import-quantity");
+  const quantityToggle = document.getElementById("cbc-import-quantity-toggle");
+  const pricingCard = document.getElementById("cbc-supplier-pricing");
+  const brandCols = settings.brandMargin ? 4 : 3;
+
+  const wooCategories = settings.wooCategories || [];
+  const wooTargets = settings.wooTargets || [];
+  const wooNames = Object.create(null);
+  const wooByName = Object.create(null);
+
+  const catalog = {
+    supplier: "",
+    label: "",
+    state: null,
+    loaded: false,
+    nodes: new Map(),
+    order: [],
+    roots: [],
+    expanded: new Set(),
+    opened: new Set(),
+    collapsed: new Set(),
+    selected: new Set(),
+    woo: {},
+    catMargins: {},
+    brandMargins: {},
+    brandCatMargins: {},
+    brandOpen: new Set(),
+    brandCatOpen: new Map(),
+    articleMargins: {},
+    articles: new Map(),
+    articleList: [],
+    brands: [],
+    brandsKey: "",
+    brandsReady: false,
+    fields: [],
+    needs: null,
+    targets: {},
+    importQuantity: !!settings.importQuantity,
+    locked: new Set(),
+    timer: 0,
+    started: 0,
+    refreshed: false,
+    redownload: false,
+    request: 0,
+    brandRequest: 0,
+  };
+
+  let wooMenu = null;
+  let wooNode = null;
+
+  function esc(value) {
+    return String(null === value || undefined === value ? "" : value).replace(
+      /[&<>"']/g,
+      function (c) {
+        return {
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        }[c];
+      },
+    );
+  }
+
+  function count(n) {
+    return numbers.format(n || 0);
+  }
+
+  // Croatian plural: 1 kategorija, 2 kategorije, 5 kategorija.
+  function plural(n, one, few, many) {
+    const ten = n % 10;
+    const hundred = n % 100;
+
+    if (1 === ten && 11 !== hundred) {
+      return one;
+    }
+
+    return ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14) ? few : many;
+  }
+
+  function stockHint(available, requested) {
+    return (
+      count(available) +
+      " " +
+      texts.available +
+      " · " +
+      count(requested) +
+      " " +
+      texts.on_request
+    );
+  }
+
+  function withStock(n, available, requested) {
+    return count(n) + " (" + stockHint(available, requested) + ")";
+  }
+
+  function normalize(text) {
+    return String(text)
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d");
+  }
+
+  function indexWooCategories() {
+    Object.keys(wooNames).forEach(function (id) {
+      delete wooNames[id];
+    });
+    Object.keys(wooByName).forEach(function (key) {
+      delete wooByName[key];
+    });
+
+    const stack = [];
+
+    wooCategories.forEach(function (row) {
+      const id = row[0];
+      const depth = row[1];
+      const name = row[2];
+
+      while (stack.length > depth) {
+        stack.pop();
+      }
+
+      const parentId =
+        depth > 0 && stack.length ? Number(stack[stack.length - 1]) : 0;
+      const key = normalize(name);
+
+      stack[depth] = id;
+      wooNames[id] = name;
+
+      if (!wooByName[key]) {
+        wooByName[key] = [];
+      }
+
+      wooByName[key].push({
+        id: Number(id),
+        parentId: parentId,
+        depth: depth,
+      });
+    });
+  }
+
+  function wooMatch(node) {
+    const hits = wooByName[normalize(node.name)] || [];
+
+    if (!hits.length) {
+      return 0;
+    }
+
+    if (1 === hits.length) {
+      return hits[0].id;
+    }
+
+    const parentName = node.parent ? normalize(node.parent.name) : "";
+    let i;
+
+    for (i = 0; i < hits.length; i++) {
+      const parentWoo = hits[i].parentId
+        ? normalize(wooNames[hits[i].parentId] || "")
+        : "";
+
+      if (parentName && parentWoo === parentName) {
+        return hits[i].id;
+      }
+
+      if (!parentName && 0 === hits[i].depth) {
+        return hits[i].id;
+      }
+    }
+
+    return hits[0].id;
+  }
+
+  function assignWooMatch(node) {
+    if (catalog.woo[node.id]) {
+      return;
+    }
+
+    const match = wooMatch(node);
+
+    if (match) {
+      catalog.woo[node.id] = match;
+    }
+  }
+
+  indexWooCategories();
+
+  function emptyRow(cols, text) {
+    return (
+      '<tr class="cdc-categories__empty-row"><td colspan="' +
+      cols +
+      '">' +
+      esc(text) +
+      "</td></tr>"
+    );
+  }
+
+  function connectButton() {
+    return form.querySelector('[data-footer-step="2"] [data-wizard="connect"]');
+  }
+
+  function setConnectLabel(ready) {
+    const button = connectButton();
+
+    if (!button) {
+      return;
+    }
+
+    if (ready) {
+      button.dataset.customKeys = "1";
+      button.innerHTML = "Ključevi";
+      return;
+    }
+
+    delete button.dataset.customKeys;
+    button.innerHTML =
+      '<span class="dashicons dashicons-admin-links"></span> Poveži';
+  }
+
+  function hideCustomKeys() {
+    const dialog = document.getElementById("cbc-custom-keys");
+
+    if (dialog && dialog.open) {
+      dialog.close();
+    }
+
+    customProbe = null;
+    setConnectLabel(false);
+  }
+
+  function closeKeyMenus() {
+    const fields = document.getElementById("cbc-custom-keys-fields");
+
+    if (!fields) {
+      return;
+    }
+
+    fields
+      .querySelectorAll("[data-key-picker].is-open")
+      .forEach(function (dropdown) {
+        if (window.cbcDropdown) {
+          window.cbcDropdown.close(dropdown);
+        } else {
+          dropdown.classList.remove("is-open");
+        }
+
+        const trigger = dropdown.querySelector(".cdc-dropdown__trigger");
+
+        if (trigger) {
+          trigger.setAttribute("aria-expanded", "false");
+        }
+      });
+  }
+
+  function keysReady() {
+    const pickers = document.querySelectorAll(
+      "#cbc-custom-keys [data-key-picker]",
+    );
+
+    if (pickers.length < 3) {
+      return false;
+    }
+
+    let ready = true;
+
+    pickers.forEach(function (picker) {
+      if ("1" !== picker.dataset.picked) {
+        ready = false;
+      }
+    });
+
+    return ready;
+  }
+
+  function syncKeysContinue() {
+    const button = document.querySelector(
+      '#cbc-custom-keys [data-wizard="custom-keys"]',
+    );
+
+    if (button) {
+      button.disabled = !keysReady();
+    }
+  }
+
+  function showCustomKeys(probe) {
+    const dialog = document.getElementById("cbc-custom-keys");
+    const fields = document.getElementById("cbc-custom-keys-fields");
+    const count = document.getElementById("cbc-custom-keys-count");
+    const roles = [
+      { id: "category", label: "Kategorija" },
+      { id: "brand", label: "Brend" },
+      {
+        id: "stock",
+        label: "Zaliha",
+        help: "Nema vrijednosti znači da katalog nema zalihu. Artikl se tada vodi kao dostupan.",
+      },
+    ];
+
+    if (!dialog || !fields || typeof dialog.showModal !== "function") {
+      return;
+    }
+
+    customProbe = probe;
+
+    if (count) {
+      count.textContent =
+        "Pronađeno " +
+        (probe.count || 0) +
+        " artikala. Odaberi kljuc koji označava kategoriju, brend i zalihu za nastavak na sljedeći korak.";
+    }
+
+    fields.innerHTML = roles
+      .map(function (role) {
+        let menu =
+          '<li class="cdc-dropdown__option" role="option" data-value="" data-none="1" aria-selected="false">' +
+          '<span class="cdc-dropdown__option-label">Nema vrijednosti</span></li>';
+
+        (probe.keys || []).forEach(function (key) {
+          menu +=
+            '<li class="cdc-dropdown__option" role="option" data-value="' +
+            esc(key) +
+            '" aria-selected="false">' +
+            '<span class="cdc-dropdown__option-label">' +
+            esc(key) +
+            "</span></li>";
+        });
+
+        return (
+          '<div class="cdc-custom-keys__row">' +
+          '<span class="cdc-custom-keys__label">' +
+          esc(role.label) +
+          (role.help
+            ? ' <button type="button" class="help dashicons dashicons-editor-help" data-tooltip="' +
+              esc(role.help) +
+              '" aria-label="' +
+              esc(role.help) +
+              '"></button>'
+            : "") +
+          "</span>" +
+          '<div class="cdc-dropdown is-empty" data-key-picker data-custom-key="' +
+          role.id +
+          '">' +
+          '<button type="button" class="cdc-dropdown__trigger is-empty" aria-haspopup="listbox" aria-expanded="false">' +
+          '<span class="cdc-dropdown__trigger-text">Odaberi</span>' +
+          CHEVRON +
+          "</button>" +
+          '<ul class="cdc-dropdown__menu" role="listbox">' +
+          menu +
+          "</ul></div>" +
+          "</div>"
+        );
+      })
+      .join("");
+
+    syncKeysContinue();
+    setConnectLabel(true);
+
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+  }
+
+  function submitCustomKeys() {
+    const body = new FormData();
+
+    body.set("action", "cbc_custom_keys");
+    body.set("cbc_supplier", selectedSupplier());
+    if (!keysReady()) {
+      return;
+    }
+
+    document
+      .querySelectorAll("#cbc-custom-keys [data-key-picker]")
+      .forEach(function (picker) {
+        body.set(picker.dataset.customKey, picker.dataset.value || "");
+
+        if ("brand" === picker.dataset.customKey) {
+          rememberBrand(picker.dataset.value || "");
+        }
+      });
+
+    const dialog = document.getElementById("cbc-custom-keys");
+
+    if (dialog && dialog.open) {
+      dialog.close();
+    }
+
+    startBusy();
+
+    post(body)
+      .then(function (result) {
+        if (!result || !result.success) {
+          fail(result && result.data && result.data.message);
+          return;
+        }
+
+        stopBusy(true);
+        enterCatalog(selectedSupplier(), "Katalog se preuzima.");
+      })
+      .catch(function () {
+        fail(texts.network);
+      });
+  }
+
+  const keyRows = document.getElementById("cbc-custom-keys-fields");
+
+  if (keyRows) {
+    keyRows.addEventListener("click", function (e) {
+      const trigger = e.target.closest(".cdc-dropdown__trigger");
+      const option = e.target.closest(".cdc-dropdown__option");
+      const dropdown = e.target.closest("[data-key-picker]");
+
+      if (trigger && dropdown) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const wasOpen = dropdown.classList.contains("is-open");
+
+        closeKeyMenus();
+
+        if (!wasOpen) {
+          dropdown.classList.add("is-open");
+          dropdown.classList.remove("is-drop-up");
+          trigger.setAttribute("aria-expanded", "true");
+        }
+
+        return;
+      }
+
+      if (!option || !dropdown) {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      dropdown.dataset.picked = "1";
+      dropdown.dataset.value = option.dataset.value || "";
+      dropdown
+        .querySelectorAll(".cdc-dropdown__option")
+        .forEach(function (item) {
+          const on = item === option;
+
+          item.classList.toggle("is-selected", on);
+          item.setAttribute("aria-selected", on ? "true" : "false");
+        });
+
+      const text = dropdown.querySelector(".cdc-dropdown__trigger-text");
+
+      if (text) {
+        text.textContent = option.textContent.trim();
+      }
+
+      dropdown.classList.remove("is-empty");
+      dropdown
+        .querySelector(".cdc-dropdown__trigger")
+        .classList.remove("is-empty");
+      closeKeyMenus();
+      syncKeysContinue();
+    });
+  }
+
+  const keysDialog = document.getElementById("cbc-custom-keys");
+
+  if (keysDialog) {
+    keysDialog
+      .querySelectorAll("[data-custom-keys-close]")
+      .forEach(function (button) {
+        button.addEventListener("click", function () {
+          keysDialog.close();
+        });
+      });
+  }
+
+  function enterCatalog(supplier, message) {
+    const block = fieldsBlock(supplier);
+
+    if (catalog.supplier !== supplier) {
+      catalog.loaded = false;
+      catalog.brandsReady = false;
+      catalog.brandsKey = "";
+      catalog.importQuantity =
+        supplier === settings.resume && !!settings.importQuantity;
+    }
+
+    catalog.supplier = supplier;
+    catalog.label = block ? block.dataset.supplierLabel || supplier : supplier;
+
+    rememberSupplier(supplier);
+    goToStep(3);
+
+    if (message) {
+      showNotice(catalogSuccess, message);
+    }
+
+    loadCatalog(false);
+  }
+
+  // A reload opens the wizard at the categories again.
+  function rememberSupplier(supplier) {
+    if (!window.history || !window.history.replaceState) {
+      return;
+    }
+
+    const url = new URL(window.location.href);
+
+    url.searchParams.set("supplier", supplier);
+    url.searchParams.delete("cbc_slots");
+    url.searchParams.delete("cbc_slots_error");
+    url.searchParams.delete("cbc_label");
+    url.searchParams.delete("cbc_count");
+    window.history.replaceState(null, "", url.toString());
+  }
+
+  function loadCatalog(refresh) {
+    if (catalog.timer) {
+      window.clearTimeout(catalog.timer);
+      catalog.timer = 0;
+    }
+
+    hideNotice(catalogError);
+
+    catalog.started = Date.now();
+    catalog.refreshed = refresh;
+
+    if (!catalog.loaded) {
+      showCatalogBusy({ progress: 0, message: "" }, false);
+    }
+
+    requestCatalog(refresh);
+  }
+
+  function requestCatalog(refresh) {
+    const body = new FormData();
+    const ticket = ++catalog.request;
+
+    body.set("action", "cbc_catalog");
+    body.set("cbc_supplier", catalog.supplier);
+
+    if (refresh) {
+      body.set("refresh", "1");
+    }
+
+    post(body)
+      .then(function (result) {
+        if (ticket === catalog.request) {
+          handleCatalog(result);
+        }
+      })
+      .catch(function () {
+        if (ticket === catalog.request) {
+          catalogFailed(texts.network);
+        }
+      });
+  }
+
+  function handleCatalog(result) {
+    if (!result || !result.success) {
+      catalogFailed(result && result.data && result.data.message);
+      return;
+    }
+
+    const data = result.data;
+    const state = data.catalog || {};
+
+    catalog.state = state;
+
+    if (state.refreshed_at > 0 && data.categories) {
+      if (!catalog.loaded) {
+        applyCatalog(data);
+      }
+
+      hideCatalogBusy();
+      syncSummary();
+      return;
+    }
+
+    if ("failed" === state.status) {
+      catalogFailed(state.message, true);
+      return;
+    }
+
+    const waited = Date.now() - catalog.started;
+
+    if (waited > CATALOG_LIMIT) {
+      catalogFailed(texts.catalogSlow);
+      return;
+    }
+
+    showCatalogBusy(state, waited > CATALOG_SLOW);
+
+    // The first download is queued right after the check; ask once more if it never shows up.
+    const refreshNow =
+      "none" === state.status && !catalog.refreshed && waited > NONE_REFRESH;
+
+    if (refreshNow) {
+      catalog.refreshed = true;
+    }
+
+    catalog.timer = window.setTimeout(
+      function () {
+        catalog.timer = 0;
+        requestCatalog(refreshNow);
+      },
+      "waiting" === state.status ? CATALOG_WAIT_POLL : CATALOG_POLL,
+    );
+  }
+
+  // Only a failed download is fetched again from the supplier; other errors just ask the server again.
+  function catalogFailed(message, redownload) {
+    const label = catalogError.querySelector("[data-cbc-retry-text]");
+
+    catalog.redownload = !!redownload;
+
+    if (label) {
+      label.textContent = redownload ? texts.redownload : texts.retry;
+    }
+
+    hideCatalogBusy();
+    showError(catalogError, message, true);
+  }
+
+  function showCatalogBusy(state, slow) {
+    const pct = Math.max(2, Math.min(100, Math.round(state.progress || 0)));
+
+    catalogMain.classList.add("is-loading");
+    catalogBusy.hidden = false;
+    catalogStatus.textContent = state.message || texts.catalogQueued;
+    catalogFill.style.width = pct + "%";
+    catalogPct.textContent = pct + "%";
+    catalogNote.hidden = !slow;
+    catalogNote.textContent = slow ? texts.catalogSlow : "";
+  }
+
+  function hideCatalogBusy() {
+    catalogMain.classList.remove("is-loading");
+    catalogBusy.hidden = true;
+  }
+
+  function applyCatalog(data) {
+    const saved = data.settings || null;
+
+    if (data.wooCategories) {
+      replaceWooCategories(data.wooCategories);
+    }
+
+    buildTree(data.categories || []);
+
+    catalog.selected = new Set(
+      saved
+        ? saved.categories.filter(function (id) {
+            return catalog.nodes.has(id);
+          })
+        : [],
+    );
+    catalog.woo = {};
+    catalog.fields = data.fields || [];
+    catalog.needs = data.needs || null;
+    catalog.expanded = new Set();
+    catalog.opened = new Set();
+    catalog.collapsed = new Set();
+
+    if (saved && saved.woo) {
+      Object.keys(saved.woo).forEach(function (id) {
+        if (catalog.nodes.has(id) && wooNames[saved.woo[id]]) {
+          catalog.woo[id] = Number(saved.woo[id]);
+        }
+      });
+    }
+
+    catalog.selected.forEach(function (id) {
+      const node = catalog.nodes.get(id);
+
+      if (node) {
+        assignWooMatch(node);
+      }
+    });
+
+    applyFieldTargets(saved ? saved.fields : null);
+    applyMargins(data.margins || {});
+    applyArticles(data.articles || []);
+
+    catalog.loaded = true;
+
+    renderCategories();
+    renderFields();
+    syncQuantityToggle();
+
+    if ("brands" === currentTab) {
+      loadBrands();
+    }
+  }
+
+  // Margins stay in the shop; the server knows only the choice.
+  function applyMargins(margins) {
+    const pricing = margins.pricing || {};
+
+    const split =
+      margins.brand_categories && "object" === typeof margins.brand_categories
+        ? margins.brand_categories
+        : {};
+
+    catalog.catMargins = textMap(margins.categories);
+    catalog.brandMargins = textMap(margins.brands);
+    catalog.articleMargins = textMap(margins.articles);
+    catalog.brandCatMargins = {};
+
+    Object.keys(split).forEach(function (brand) {
+      catalog.brandCatMargins[brand] = textMap(split[brand]);
+    });
+
+    // A brand with margins in its categories starts open down to them, so they show.
+    catalog.brandOpen = new Set(Object.keys(catalog.brandCatMargins));
+    catalog.brandCatOpen = new Map();
+
+    catalog.brandOpen.forEach(function (brand) {
+      const open = new Set();
+
+      Object.keys(catalog.brandCatMargins[brand]).forEach(function (id) {
+        for (let at = catalog.nodes.get(id); at && at.parent; at = at.parent) {
+          open.add(at.parent.id);
+        }
+      });
+
+      catalog.brandCatOpen.set(brand, open);
+    });
+
+    pricingCard
+      .querySelectorAll("[data-cbc-pricing]")
+      .forEach(function (input) {
+        const value = pricing[input.dataset.cbcPricing];
+
+        input.value =
+          null === value || undefined === value ? "" : String(value);
+      });
+
+    setRounding(pricing.rounding || "");
+  }
+
+  function textMap(values) {
+    const out = {};
+
+    Object.keys(values && "object" === typeof values ? values : {}).forEach(
+      function (key) {
+        out[key] = String(values[key]);
+      },
+    );
+
+    return out;
+  }
+
+  function setRounding(value) {
+    const dropdown = pricingCard.querySelector(".cdc-dropdown");
+    const input = dropdown.querySelector('input[type="hidden"]');
+    const text = dropdown.querySelector(".cdc-dropdown__trigger-text");
+    let chosen = null;
+
+    dropdown
+      .querySelectorAll(".cdc-dropdown__option")
+      .forEach(function (option) {
+        const on = option.dataset.value === value;
+
+        option.classList.toggle("is-selected", on);
+        option.setAttribute("aria-selected", on ? "true" : "false");
+        chosen = on ? option : chosen;
+      });
+
+    input.value = chosen ? value : "";
+    text.textContent = (
+      chosen || dropdown.querySelector(".cdc-dropdown__option")
+    ).textContent.trim();
+  }
+
+  function pricingValue(key) {
+    const input = pricingCard.querySelector('[data-cbc-pricing="' + key + '"]');
+
+    return input ? input.value.trim() : "";
+  }
+
+  // The margin a category without its own takes: its parent's, or the supplier's, or the one from Postavke.
+  function defaultMargin() {
+    const own = pricingValue("margin");
+
+    return "" !== own
+      ? { value: own, from: texts.fromSupplier }
+      : { value: String(settings.margin || 0), from: texts.fromSettings };
+  }
+
+  function syncMarginHints() {
+    const base = defaultMargin().value;
+
+    catalog.order.forEach(function (node) {
+      const parent = node.parent ? node.parent.margin : base;
+      const own = catalog.catMargins[node.id];
+
+      node.margin = undefined !== own ? own : parent;
+
+      if (node.marginInput) {
+        node.marginInput.placeholder = parent;
+      }
+    });
+  }
+
+  function knownCategories(map) {
+    const out = {};
+
+    Object.keys(map).forEach(function (id) {
+      if (catalog.nodes.has(id)) {
+        out[id] = map[id];
+      }
+    });
+
+    return out;
+  }
+
+  function marginsForSave() {
+    const brands = {};
+    const brandCategories = {};
+
+    Object.keys(catalog.brandMargins).forEach(function (brand) {
+      brands[brand] = catalog.brandMargins[brand];
+    });
+
+    Object.keys(catalog.brandCatMargins).forEach(function (brand) {
+      const kept = knownCategories(catalog.brandCatMargins[brand]);
+
+      if (Object.keys(kept).length) {
+        brandCategories[brand] = kept;
+      }
+    });
+
+    return {
+      pricing: {
+        margin: pricingValue("margin"),
+        min_profit: pricingValue("min_profit"),
+        vat: pricingValue("vat"),
+        rounding: pricingCard.querySelector("#cbc_supplier_rounding").value,
+      },
+      categories: knownCategories(catalog.catMargins),
+      brands: brands,
+      brand_categories: brandCategories,
+      articles: Object.assign({}, catalog.articleMargins),
+    };
+  }
+
+  function setMargin(map, key, value) {
+    const text = String(value).trim();
+
+    if ("" === text) {
+      delete map[key];
+    } else {
+      map[key] = text;
+    }
+  }
+
+  pricingCard.addEventListener("input", function (e) {
+    if (e.target.matches('[data-cbc-pricing="margin"]') && catalog.loaded) {
+      syncMarginHints();
+      syncSummary();
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Step 3: category tree
+  // ---------------------------------------------------------------------------
+
+  function buildTree(rows) {
+    const nodes = new Map();
+    const roots = [];
+    const order = [];
+    const seen = new Set();
+
+    rows.forEach(function (row) {
+      nodes.set(row[0], {
+        id: row[0],
+        parentId: row[1],
+        name: row[2],
+        key: normalize(row[2]),
+        own: row[3],
+        ownAvail: row[4],
+        ownRequested: row[5] || 0,
+        total: row[3],
+        avail: row[4],
+        requested: row[5] || 0,
+        children: [],
+        parent: null,
+        depth: 0,
+      });
+    });
+
+    nodes.forEach(function (node) {
+      const parent = node.parentId ? nodes.get(node.parentId) : null;
+
+      if (parent && parent !== node) {
+        parent.children.push(node);
+      } else {
+        roots.push(node);
+      }
+    });
+
+    function walk(list, depth, parent) {
+      list.sort(function (a, b) {
+        return collator.compare(a.name, b.name);
+      });
+
+      list.forEach(function (node) {
+        if (seen.has(node)) {
+          return;
+        }
+
+        seen.add(node);
+        node.depth = depth;
+        node.parent = parent;
+        order.push(node);
+        walk(node.children, depth + 1, node);
+      });
+    }
+
+    walk(roots, 0, null);
+
+    // Categories caught in a parent loop never hang under a root; they become roots.
+    nodes.forEach(function (node) {
+      if (!seen.has(node)) {
+        node.children = node.children.filter(function (child) {
+          return !seen.has(child);
+        });
+        roots.push(node);
+        walk([node], 0, null);
+      }
+    });
+
+    for (let i = order.length - 1; i >= 0; i--) {
+      const node = order[i];
+
+      if (node.parent) {
+        node.parent.total += node.total;
+        node.parent.avail += node.avail;
+        node.parent.requested += node.requested;
+      }
+    }
+
+    catalog.nodes = nodes;
+    catalog.order = order;
+    catalog.roots = roots.filter(function (node) {
+      return null === node.parent;
+    });
+  }
+
+  function treeToggle(branch, open, labels) {
+    return branch
+      ? '<button type="button" class="cdc-tree-toggle" aria-expanded="' +
+          (open ? "true" : "false") +
+          '" aria-label="' +
+          esc(open ? labels[1] : labels[0]) +
+          '">' +
+          CHEVRON +
+          "</button>"
+      : '<span class="cdc-tree-toggle is-leaf" aria-hidden="true"></span>';
+  }
+
+  function categoryRow(node) {
+    const branch = node.children.length > 0;
+    const toggle = treeToggle(branch, false, [texts.open, texts.close]);
+
+    return (
+      '<tr data-cat-id="' +
+      esc(node.id) +
+      '" data-depth="' +
+      node.depth +
+      '" class="' +
+      (branch ? "is-tree-branch" : "is-tree-leaf") +
+      '" hidden>' +
+      '<td class="cdc-data-table__checkbox"><input type="checkbox" data-cat-check aria-label="' +
+      esc(node.name) +
+      '"></td>' +
+      '<td class="cdc-data-table__name"><div class="cdc-tree-cell" style="--cdc-depth: ' +
+      node.depth +
+      '">' +
+      toggle +
+      '<span class="cdc-tree-label">' +
+      esc(node.name) +
+      "</span></div></td>" +
+      '<td class="cdc-data-table__products">' +
+      count(node.total) +
+      (node.total > 0
+        ? '<span class="cdc-category-table__avail">' +
+          count(node.avail) +
+          " " +
+          esc(texts.available) +
+          "</span>"
+        : "") +
+      "</td>" +
+      '<td class="cdc-data-table__type"><div class="cdc-dropdown" data-woo-picker hidden>' +
+      '<button type="button" class="cdc-dropdown__trigger is-empty" aria-haspopup="listbox" aria-expanded="false">' +
+      '<span class="cdc-dropdown__trigger-text">' +
+      esc(texts.auto) +
+      "</span>" +
+      CHEVRON +
+      "</button></div></td>" +
+      '<td class="cdc-data-table__mapping">' +
+      marginInput(
+        "data-cat-margin",
+        catalog.catMargins[node.id],
+        node.name,
+        true,
+      ) +
+      "</td>" +
+      "</tr>"
+    );
+  }
+
+  function marginInput(attribute, value, name, hidden) {
+    return (
+      '<div class="cdc-form-input-group"' +
+      (hidden ? " hidden" : "") +
+      ">" +
+      '<input type="number" class="cdc-form-input" min="0" step="any" ' +
+      attribute +
+      ' value="' +
+      esc(undefined === value ? "" : value) +
+      '" aria-label="' +
+      esc(texts.margin + ": " + name) +
+      '">' +
+      '<span class="cdc-form-input-suffix">%</span></div>'
+    );
+  }
+
+  function renderCategories() {
+    closeWooMenu();
+
+    if (!catalog.order.length) {
+      catRows.innerHTML = emptyRow(5, texts.noMatches);
+      updateCatCount();
+      return;
+    }
+
+    catRows.innerHTML =
+      catalog.order.map(categoryRow).join("") +
+      '<tr class="cdc-categories__empty-row" data-cat-empty hidden><td colspan="5">' +
+      esc(texts.noMatches) +
+      "</td></tr>";
+
+    const rows = catRows.querySelectorAll("tr[data-cat-id]");
+
+    catalog.order.forEach(function (node, i) {
+      node.row = rows[i];
+      node.check = rows[i].querySelector("[data-cat-check]");
+      node.toggle = rows[i].querySelector("button.cdc-tree-toggle");
+      node.picker = rows[i].querySelector("[data-woo-picker]");
+      node.trigger = node.picker.querySelector(".cdc-dropdown__trigger");
+      node.triggerText = node.picker.querySelector(
+        ".cdc-dropdown__trigger-text",
+      );
+      node.marginInput = rows[i].querySelector("[data-cat-margin]");
+      node.marginBox = node.marginInput.parentNode;
+      node.visible = false;
+    });
+
+    syncMarginHints();
+    applyVisibility();
+    syncChecks();
+  }
+
+  function nodeOf(el) {
+    const row = el.closest("tr[data-cat-id]");
+
+    return row ? catalog.nodes.get(row.dataset.catId) : null;
+  }
+
+  function searchTerm() {
+    return normalize(catSearch.value.trim());
+  }
+
+  // Matches and their ancestors, so every hit shows with its full path.
+  function matchPath(term, showEmpty) {
+    const path = new Set();
+
+    catalog.order.forEach(function (node) {
+      if ((showEmpty || node.total > 0) && -1 !== node.key.indexOf(term)) {
+        for (let at = node; at && !path.has(at); at = at.parent) {
+          path.add(at);
+        }
+      }
+    });
+
+    return path;
+  }
+
+  function applyVisibility() {
+    const showEmpty = catEmpty.checked;
+    const term = searchTerm();
+    const path = term ? matchPath(term, showEmpty) : null;
+    const open = term ? catalog.opened : catalog.expanded;
+    let shown = 0;
+
+    catalog.order.forEach(function (node) {
+      const parent = node.parent;
+      const parentOpen = !!parent && parent.visible && open.has(parent.id);
+      let visible = showEmpty || node.total > 0;
+
+      if (visible && path) {
+        visible =
+          (path.has(node) && !(parent && catalog.collapsed.has(parent.id))) ||
+          parentOpen;
+      } else if (visible) {
+        visible = !parent || parentOpen;
+      }
+
+      node.visible = visible;
+
+      if (node.row.hidden === visible) {
+        node.row.hidden = !visible;
+      }
+
+      if (visible) {
+        shown++;
+      }
+    });
+
+    catalog.order.forEach(function (node) {
+      if (!node.toggle) {
+        return;
+      }
+
+      const hasKids = node.children.some(function (child) {
+        return showEmpty || child.total > 0;
+      });
+      const open = node.children.some(function (child) {
+        return child.visible;
+      });
+
+      node.toggle.classList.toggle("is-leaf", !hasKids);
+      node.toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      node.toggle.setAttribute("aria-label", open ? texts.close : texts.open);
+    });
+
+    const empty = catRows.querySelector("[data-cat-empty]");
+
+    if (empty) {
+      empty.hidden = shown > 0;
+    }
+  }
+
+  function toggleNode(node) {
+    const open = node.children.some(function (child) {
+      return child.visible;
+    });
+
+    if (!searchTerm()) {
+      catalog.expanded[open ? "delete" : "add"](node.id);
+    } else if (open) {
+      catalog.opened.delete(node.id);
+      catalog.collapsed.add(node.id);
+    } else {
+      catalog.opened.add(node.id);
+      catalog.collapsed.delete(node.id);
+    }
+
+    applyVisibility();
+  }
+
+  function setSubtree(node, on) {
+    const stack = [node];
+
+    while (stack.length) {
+      const at = stack.pop();
+
+      if (on) {
+        catalog.selected.add(at.id);
+        assignWooMatch(at);
+      } else {
+        catalog.selected.delete(at.id);
+      }
+
+      Array.prototype.push.apply(stack, at.children);
+    }
+  }
+
+  // A category counts as fully chosen when every category with products under it is chosen.
+  function fullySelected(node) {
+    return node.cnt > 0 ? node.sel === node.cnt : node.allSel === node.allN;
+  }
+
+  function syncChecks() {
+    const order = catalog.order;
+    let total = 0;
+    let chosen = 0;
+
+    for (let i = order.length - 1; i >= 0; i--) {
+      const node = order[i];
+      const mine = catalog.selected.has(node.id);
+
+      node.cnt = node.own > 0 ? 1 : 0;
+      node.sel = node.own > 0 && mine ? 1 : 0;
+      node.allN = 1;
+      node.allSel = mine ? 1 : 0;
+
+      node.children.forEach(function (child) {
+        node.cnt += child.cnt;
+        node.sel += child.sel;
+        node.allN += child.allN;
+        node.allSel += child.allSel;
+      });
+
+      // A branch without own products is chosen exactly when all of its products are.
+      if (0 === node.own && node.cnt > 0 && (node.sel === node.cnt) !== mine) {
+        if (mine) {
+          catalog.selected.delete(node.id);
+          node.allSel--;
+        } else {
+          catalog.selected.add(node.id);
+          node.allSel++;
+        }
+      }
+    }
+
+    order.forEach(function (node) {
+      const full = fullySelected(node);
+      const some = node.cnt > 0 ? node.sel > 0 : node.allSel > 0;
+
+      node.check.checked = full;
+      node.check.indeterminate = !full && some;
+      node.row.classList.toggle("is-selected", some);
+      node.picker.hidden = !some;
+      node.marginBox.hidden = !some;
+
+      if (some) {
+        syncWooTrigger(node);
+      } else if (wooNode === node) {
+        closeWooMenu();
+      }
+    });
+
+    catalog.roots.forEach(function (node) {
+      total += node.cnt;
+      chosen += node.sel;
+    });
+
+    catCheckAll.checked = total > 0 && chosen === total;
+    catCheckAll.indeterminate = chosen > 0 && chosen < total;
+
+    updateCatCount();
+    syncSummary();
+  }
+
+  function selection() {
+    const out = { categories: 0, products: 0, available: 0, requested: 0 };
+
+    catalog.selected.forEach(function (id) {
+      const node = catalog.nodes.get(id);
+
+      if (node && node.own > 0) {
+        out.categories++;
+        out.products += node.own;
+        out.available += node.ownAvail;
+        out.requested += node.ownRequested;
+      }
+    });
+
+    return out;
+  }
+
+  function updateCatCount() {
+    const chosen = selection();
+
+    catCount.textContent =
+      "Odabrano: " +
+      count(chosen.categories) +
+      " " +
+      plural(chosen.categories, "kategorija", "kategorije", "kategorija") +
+      " · " +
+      count(chosen.products) +
+      " " +
+      plural(chosen.products, "artikl", "artikla", "artikala") +
+      " (" +
+      stockHint(chosen.available, chosen.requested) +
+      ")";
+  }
+
+  catRows.addEventListener("click", function (e) {
+    const toggle = e.target.closest("button.cdc-tree-toggle");
+    const node = nodeOf(e.target);
+
+    if (!node) {
+      return;
+    }
+
+    if (toggle && !toggle.classList.contains("is-leaf")) {
+      e.preventDefault();
+      toggleNode(node);
+      return;
+    }
+
+    if (e.target.closest("[data-woo-picker] .cdc-dropdown__trigger")) {
+      e.preventDefault();
+      openWooMenu(node);
+    }
+  });
+
+  catRows.addEventListener("input", function (e) {
+    const node = e.target.matches("[data-cat-margin]")
+      ? nodeOf(e.target)
+      : null;
+
+    if (node) {
+      setMargin(catalog.catMargins, node.id, e.target.value);
+      syncMarginHints();
+      syncSummary();
+    }
+  });
+
+  catRows.addEventListener("change", function (e) {
+    if (!e.target.matches("[data-cat-check]")) {
+      return;
+    }
+
+    const node = nodeOf(e.target);
+
+    if (node) {
+      setSubtree(node, !fullySelected(node));
+      syncChecks();
+    }
+  });
+
+  catCheckAll.addEventListener("change", function () {
+    const term = searchTerm();
+    const targets = term
+      ? catalog.order.filter(function (node) {
+          return node.visible && -1 !== node.key.indexOf(term);
+        })
+      : catalog.roots;
+    const on = !targets.every(fullySelected);
+
+    targets.forEach(function (node) {
+      setSubtree(node, on);
+    });
+
+    syncChecks();
+  });
+
+  catSearch.addEventListener("input", function () {
+    catalog.opened.clear();
+    catalog.collapsed.clear();
+
+    if (catalog.loaded) {
+      applyVisibility();
+    }
+  });
+
+  catEmpty.addEventListener("change", function () {
+    if (catalog.loaded) {
+      applyVisibility();
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Step 3: one WooCommerce category menu, moved into the row that opens it
+  // ---------------------------------------------------------------------------
+
+  function replaceWooCategories(rows) {
+    wooCategories.splice(0, wooCategories.length);
+
+    rows.forEach(function (row) {
+      wooCategories.push(row);
+    });
+
+    indexWooCategories();
+    wooMenu = null;
+  }
+
+  function wooOptionChildren(parentId) {
+    return Array.prototype.slice.call(
+      wooMenu.querySelectorAll(
+        '.cdc-dropdown__option[data-parent="' + parentId + '"]',
+      ),
+    );
+  }
+
+  function setWooBranch(option, open) {
+    const toggle = option.querySelector("button.cdc-tree-toggle");
+    const id = option.dataset.value;
+
+    if (!toggle || !id) {
+      return;
+    }
+
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    toggle.setAttribute("aria-label", open ? texts.close : texts.open);
+
+    wooOptionChildren(id).forEach(function (child) {
+      child.hidden = !open;
+
+      if (!open && child.classList.contains("is-tree-branch")) {
+        setWooBranch(child, false);
+      }
+    });
+  }
+
+  function collapseWooTree() {
+    if (!wooMenu) {
+      return;
+    }
+
+    wooMenu
+      .querySelectorAll(".cdc-dropdown__option[data-depth]")
+      .forEach(function (option) {
+        option.hidden = parseInt(option.dataset.depth, 10) > 0;
+
+        if (option.classList.contains("is-tree-branch")) {
+          const toggle = option.querySelector("button.cdc-tree-toggle");
+
+          if (toggle) {
+            toggle.setAttribute("aria-expanded", "false");
+            toggle.setAttribute("aria-label", texts.open);
+          }
+        }
+      });
+  }
+
+  function expandWooPath(value) {
+    const selected = wooMenu.querySelector(
+      '.cdc-dropdown__option[data-value="' + value + '"]',
+    );
+
+    if (!selected) {
+      return;
+    }
+
+    const path = [];
+    let parent = selected.dataset.parent;
+
+    while (parent) {
+      const option = wooMenu.querySelector(
+        '.cdc-dropdown__option[data-value="' + parent + '"]',
+      );
+
+      if (!option) {
+        break;
+      }
+
+      path.unshift(option);
+      parent = option.dataset.parent;
+    }
+
+    path.forEach(function (option) {
+      setWooBranch(option, true);
+    });
+  }
+
+  function placeWooMenu() {
+    if (wooNode && window.cbcDropdown) {
+      window.cbcDropdown.place(wooNode.picker);
+    }
+  }
+
+  function buildWooMenu() {
+    const menu = document.createElement("ul");
+    const stack = [];
+    let html =
+      '<li class="cdc-dropdown__option is-parent" role="option" data-value="0" title="' +
+      esc(texts.autoHint) +
+      '">' +
+      esc(texts.auto) +
+      "</li>";
+
+    wooCategories.forEach(function (row, i) {
+      const id = row[0];
+      const depth = row[1];
+      const next = wooCategories[i + 1];
+      const branch = !!(next && next[1] > depth);
+      const kind = branch ? "is-tree-branch" : "is-tree-leaf";
+
+      while (stack.length > depth) {
+        stack.pop();
+      }
+
+      const parent = depth > 0 && stack.length ? stack[stack.length - 1] : "";
+
+      stack[depth] = id;
+
+      html +=
+        '<li class="cdc-dropdown__option ' +
+        kind +
+        (depth > 0 ? " is-child" : "") +
+        '" role="option" data-value="' +
+        id +
+        '" data-depth="' +
+        depth +
+        '"' +
+        (parent ? ' data-parent="' + parent + '"' : "") +
+        ' style="--cdc-depth: ' +
+        depth +
+        '"' +
+        (depth > 0 ? " hidden" : "") +
+        ">" +
+        treeToggle(branch, false, [texts.open, texts.close]) +
+        '<span class="cdc-dropdown__option-label">' +
+        esc(row[2]) +
+        "</span></li>";
+    });
+
+    menu.className = "cdc-dropdown__menu";
+    menu.setAttribute("role", "listbox");
+    menu.innerHTML = html;
+
+    menu.addEventListener("click", function (e) {
+      const toggle = e.target.closest("button.cdc-tree-toggle");
+      const option = e.target.closest(".cdc-dropdown__option");
+
+      if (!option || !wooNode) {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (toggle && !toggle.classList.contains("is-leaf")) {
+        setWooBranch(option, toggle.getAttribute("aria-expanded") !== "true");
+        placeWooMenu();
+        return;
+      }
+
+      const node = wooNode;
+      const value = parseInt(option.dataset.value, 10) || 0;
+
+      if (value) {
+        catalog.woo[node.id] = value;
+      } else {
+        delete catalog.woo[node.id];
+      }
+
+      closeWooMenu();
+      syncWooTrigger(node);
+    });
+
+    return menu;
+  }
+
+  function openWooMenu(node) {
+    const again = wooNode === node;
+
+    closeWooMenu();
+    closeFieldMenus();
+
+    if (again) {
+      return;
+    }
+
+    const value = String(catalog.woo[node.id] || 0);
+
+    wooMenu = wooMenu || buildWooMenu();
+    collapseWooTree();
+
+    const auto = wooMenu.querySelector('.cdc-dropdown__option[data-value="0"]');
+
+    if (auto) {
+      auto.hidden = !!wooMatch(node);
+    }
+
+    wooMenu
+      .querySelectorAll(".cdc-dropdown__option")
+      .forEach(function (option) {
+        const on = option.dataset.value === value;
+
+        option.classList.toggle("is-selected", on);
+        option.setAttribute("aria-selected", on ? "true" : "false");
+      });
+
+    if ("0" !== value) {
+      expandWooPath(value);
+    }
+
+    node.picker.appendChild(wooMenu);
+    node.picker.classList.add("is-open");
+    node.trigger.setAttribute("aria-expanded", "true");
+    wooNode = node;
+
+    placeWooMenu();
+
+    const selected = wooMenu.querySelector(".cdc-dropdown__option.is-selected");
+
+    if (selected) {
+      selected.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function closeWooMenu() {
+    if (!wooNode) {
+      return;
+    }
+
+    if (window.cbcDropdown) {
+      window.cbcDropdown.close(wooNode.picker);
+    } else {
+      wooNode.picker.classList.remove("is-open");
+      wooNode.trigger.setAttribute("aria-expanded", "false");
+    }
+
+    if (wooMenu && wooMenu.parentNode) {
+      wooMenu.parentNode.removeChild(wooMenu);
+    }
+
+    wooNode = null;
+  }
+
+  function syncWooTrigger(node) {
+    const term = catalog.woo[node.id] || 0;
+    const text = term ? wooNames[term] : texts.auto;
+
+    node.trigger.classList.toggle("is-empty", !term);
+    node.trigger.title = term ? text : texts.autoHint;
+
+    if (node.triggerText.textContent !== text) {
+      node.triggerText.textContent = text;
+    }
+  }
+
+  document.addEventListener("click", function (e) {
+    if (wooNode && !e.target.closest("[data-woo-picker]")) {
+      closeWooMenu();
+    }
+
+    if (!e.target.closest("[data-field-picker]")) {
+      closeFieldMenus();
+    }
+
+    if (!e.target.closest("[data-key-picker]")) {
+      closeKeyMenus();
+    }
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if ("Escape" !== e.key) {
+      return;
+    }
+
+    if (wooNode) {
+      const trigger = wooNode.trigger;
+
+      closeWooMenu();
+      trigger.focus();
+      return;
+    }
+
+    closeFieldMenus();
+    closeKeyMenus();
+  });
+
+  // Only chosen branches keep their WooCommerce category.
+  function wooForSelection() {
+    const out = {};
+
+    Object.keys(catalog.woo).forEach(function (id) {
+      const node = catalog.nodes.get(id);
+
+      if (node && (node.sel > 0 || node.allSel > 0)) {
+        out[id] = catalog.woo[id];
+      }
+    });
+
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 4: brands in the chosen categories
+  // ---------------------------------------------------------------------------
+
+  function loadBrands() {
+    if (!catalog.loaded) {
+      return;
+    }
+
+    const ids = [];
+
+    catalog.selected.forEach(function (id) {
+      const node = catalog.nodes.get(id);
+
+      if (node && node.own > 0) {
+        ids.push(id);
+      }
+    });
+
+    const key = ids.slice().sort().join(",");
+
+    if (catalog.brandsReady && key === catalog.brandsKey) {
+      renderBrands();
+      return;
+    }
+
+    const body = new FormData();
+    const ticket = ++catalog.brandRequest;
+
+    catalog.brandsReady = false;
+    brandRows.innerHTML = emptyRow(brandCols, texts.loadingBrands);
+    hideNotice(brandsError);
+    updateBrandCount();
+
+    body.set("action", "cbc_catalog_brands");
+    body.set("cbc_supplier", catalog.supplier);
+    body.set("categories", JSON.stringify(ids));
+
+    post(body)
+      .then(function (result) {
+        if (ticket !== catalog.brandRequest) {
+          return;
+        }
+
+        if (!result || !result.success) {
+          brandRows.innerHTML = emptyRow(brandCols, "");
+          showError(
+            brandsError,
+            result && result.data && result.data.message,
+            false,
+          );
+          return;
+        }
+
+        catalog.brands = (result.data.brands || []).filter(function (brand) {
+          return "" !== String(brand[0] || "").trim();
+        });
+        catalog.brandsKey = key;
+        catalog.brandsReady = true;
+        renderBrands();
+      })
+      .catch(function () {
+        if (ticket === catalog.brandRequest) {
+          brandRows.innerHTML = emptyRow(brandCols, "");
+          showError(brandsError, texts.network, false);
+        }
+      });
+  }
+
+  function renderBrands() {
+    if (!catalog.brands.length) {
+      brandRows.innerHTML = emptyRow(brandCols, texts.noCategories);
+      updateBrandCount();
+      return;
+    }
+
+    brandRows.innerHTML =
+      catalog.brands
+        .map(function (brand, i) {
+          const name = brand[0] || texts.noBrand;
+          const branch = splitsByCategory(brand);
+          const open = branch && catalog.brandOpen.has(brand[0]);
+
+          return (
+            '<tr data-brand-index="' +
+            i +
+            '" data-depth="0" class="' +
+            (branch ? "is-tree-branch" : "is-tree-leaf") +
+            '">' +
+            '<td class="cdc-data-table__name"><div class="cdc-tree-cell">' +
+            treeToggle(branch, open, [texts.openBrand, texts.closeBrand]) +
+            '<span class="cdc-tree-label">' +
+            esc(name) +
+            "</span></div></td>" +
+            '<td class="cdc-data-table__products">' +
+            count(brand[1]) +
+            "</td>" +
+            '<td class="cdc-data-table__products">' +
+            count(brand[2]) +
+            "</td>" +
+            (settings.brandMargin
+              ? '<td class="cdc-data-table__mapping">' +
+                marginInput(
+                  "data-brand-margin",
+                  catalog.brandMargins[brand[0]],
+                  name,
+                  false,
+                ) +
+                "</td>"
+              : "") +
+            "</tr>" +
+            (open ? brandCategoryRows(brand, i) : "")
+          );
+        })
+        .join("") +
+      '<tr class="cdc-categories__empty-row" data-brand-empty hidden><td colspan="' +
+      brandCols +
+      '">' +
+      esc(texts.noBrandMatches) +
+      "</td></tr>";
+
+    syncBrandHints();
+    filterBrands();
+    updateBrandCount();
+  }
+
+  function brandSplits(brand) {
+    return Array.isArray(brand[4])
+      ? brand[4]
+      : Array.isArray(brand[3])
+        ? brand[3]
+        : [];
+  }
+
+  function brandRequested(brand) {
+    return Array.isArray(brand[3]) ? 0 : brand[3] || 0;
+  }
+
+  function splitsByCategory(brand) {
+    return !!settings.brandMargin && brandSplits(brand).length > 0;
+  }
+
+  // The brand's categories with their parents, in tree order, each with the brand's products under it.
+  function brandTree(brand) {
+    const counts = new Map();
+
+    brandSplits(brand).forEach(function (part) {
+      for (let node = catalog.nodes.get(part[0]); node; node = node.parent) {
+        const at = counts.get(node.id) || [0, 0];
+
+        at[0] += part[1];
+        at[1] += part[2];
+        counts.set(node.id, at);
+      }
+    });
+
+    return catalog.order
+      .filter(function (node) {
+        return counts.has(node.id);
+      })
+      .map(function (node) {
+        return {
+          node: node,
+          products: counts.get(node.id)[0],
+          available: counts.get(node.id)[1],
+        };
+      });
+  }
+
+  // Like the categories tab: a brand opens on its top categories, each parent opens on its own.
+  function brandCategoryRows(brand, index) {
+    const own = catalog.brandCatMargins[brand[0]] || {};
+    const name = brand[0] || texts.noBrand;
+    const open = brandCatOpen(brand[0]);
+    const items = brandTree(brand);
+    const parents = new Set();
+
+    items.forEach(function (item) {
+      if (item.node.parent) {
+        parents.add(item.node.parent.id);
+      }
+    });
+
+    return items
+      .map(function (item) {
+        const branch = parents.has(item.node.id);
+
+        return (
+          '<tr data-brand-of="' +
+          index +
+          '" data-brand-cat="' +
+          esc(item.node.id) +
+          '" class="cdc-brand-table__category ' +
+          (branch ? "is-tree-branch" : "is-tree-leaf") +
+          '"' +
+          (brandCatShown(item.node, open) ? "" : " hidden") +
+          ">" +
+          '<td class="cdc-data-table__name"><div class="cdc-tree-cell" style="--cdc-depth: ' +
+          (item.node.depth + 1) +
+          '">' +
+          treeToggle(branch, open.has(item.node.id), [
+            texts.open,
+            texts.close,
+          ]) +
+          '<span class="cdc-tree-label">' +
+          esc(item.node.name) +
+          "</span></div></td>" +
+          '<td class="cdc-data-table__products">' +
+          count(item.products) +
+          "</td>" +
+          '<td class="cdc-data-table__products">' +
+          count(item.available) +
+          "</td>" +
+          '<td class="cdc-data-table__mapping">' +
+          marginInput(
+            "data-brand-cat-margin",
+            own[item.node.id],
+            name + " · " + item.node.name,
+            false,
+          ) +
+          "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+  }
+
+  function brandCatOpen(brand) {
+    if (!catalog.brandCatOpen.has(brand)) {
+      catalog.brandCatOpen.set(brand, new Set());
+    }
+
+    return catalog.brandCatOpen.get(brand);
+  }
+
+  function brandCatShown(node, open) {
+    for (let at = node.parent; at; at = at.parent) {
+      if (!open.has(at.id)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  function syncBrandCategories(index) {
+    const brandRow = brandRows.querySelector(
+      'tr[data-brand-index="' + index + '"]',
+    );
+    const open = brandCatOpen(catalog.brands[index][0]);
+
+    brandRows
+      .querySelectorAll('tr[data-brand-of="' + index + '"]')
+      .forEach(function (row) {
+        const node = catalog.nodes.get(row.dataset.brandCat);
+        const toggle = row.querySelector("button.cdc-tree-toggle");
+
+        row.hidden = brandRow.hidden || !node || !brandCatShown(node, open);
+
+        if (toggle) {
+          const on = open.has(row.dataset.brandCat);
+
+          toggle.setAttribute("aria-expanded", on ? "true" : "false");
+          toggle.setAttribute("aria-label", on ? texts.close : texts.open);
+        }
+      });
+  }
+
+  function toggleBrandCategory(row) {
+    const open = brandCatOpen(catalog.brands[row.dataset.brandOf][0]);
+    const id = row.dataset.brandCat;
+
+    open[open.has(id) ? "delete" : "add"](id);
+    syncBrandCategories(row.dataset.brandOf);
+  }
+
+  // What the brand gets in a category while its field is empty: the brand's margin in a parent
+  // category, the brand's own margin, or the margin of the category itself.
+  function brandHint(brand, node) {
+    const own = catalog.brandCatMargins[brand] || {};
+
+    for (let at = node.parent; at; at = at.parent) {
+      if (undefined !== own[at.id]) {
+        return own[at.id];
+      }
+    }
+
+    if (undefined !== catalog.brandMargins[brand]) {
+      return catalog.brandMargins[brand];
+    }
+
+    return undefined !== node.margin ? node.margin : defaultMargin().value;
+  }
+
+  function syncBrandHints() {
+    brandRows
+      .querySelectorAll("[data-brand-cat-margin]")
+      .forEach(function (input) {
+        const row = input.closest("tr");
+        const node = catalog.nodes.get(row.dataset.brandCat);
+
+        if (node) {
+          input.placeholder = brandHint(
+            catalog.brands[row.dataset.brandOf][0],
+            node,
+          );
+        }
+      });
+  }
+
+  function toggleBrand(row) {
+    const index = row.dataset.brandIndex;
+    const brand = catalog.brands[index];
+    const open = !catalog.brandOpen.has(brand[0]);
+    const toggle = row.querySelector("button.cdc-tree-toggle");
+
+    catalog.brandOpen[open ? "add" : "delete"](brand[0]);
+
+    brandRows
+      .querySelectorAll('tr[data-brand-of="' + index + '"]')
+      .forEach(function (child) {
+        child.remove();
+      });
+
+    if (open) {
+      row.insertAdjacentHTML("afterend", brandCategoryRows(brand, index));
+      syncBrandHints();
+    }
+
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    toggle.setAttribute(
+      "aria-label",
+      open ? texts.closeBrand : texts.openBrand,
+    );
+  }
+
+  function brandRowsList() {
+    return Array.prototype.slice.call(
+      brandRows.querySelectorAll("tr[data-brand-index]"),
+    );
+  }
+
+  function filterBrands() {
+    const term = normalize(brandSearch.value.trim());
+    let shown = 0;
+
+    brandRowsList().forEach(function (row) {
+      const brand = catalog.brands[row.dataset.brandIndex];
+      const visible =
+        !term || -1 !== normalize(brand[0] || texts.noBrand).indexOf(term);
+
+      row.hidden = !visible;
+
+      if (visible) {
+        shown++;
+      }
+    });
+
+    catalog.brands.forEach(function (brand, index) {
+      if (catalog.brandOpen.has(brand[0])) {
+        syncBrandCategories(index);
+      }
+    });
+
+    const empty = brandRows.querySelector("[data-brand-empty]");
+
+    if (empty) {
+      empty.hidden = shown > 0;
+    }
+  }
+
+  function brandSelection() {
+    const out = { brands: 0, products: 0, available: 0, requested: 0 };
+
+    catalog.brands.forEach(function (brand) {
+      if (brand[1] > 0) {
+        out.brands++;
+        out.products += brand[1];
+        out.available += brand[2];
+        out.requested += brandRequested(brand);
+      }
+    });
+
+    return out;
+  }
+
+  function updateBrandCount() {
+    const all = brandSelection();
+
+    brandCount.textContent = catalog.brandsReady
+      ? count(all.brands) +
+        " " +
+        plural(all.brands, "brend", "brenda", "brendova") +
+        " · " +
+        count(all.products) +
+        " " +
+        plural(all.products, "artikl", "artikla", "artikala") +
+        " (" +
+        stockHint(all.available, all.requested) +
+        ")"
+      : "";
+
+    syncSummary();
+  }
+
+  brandRows.addEventListener("input", function (e) {
+    const row = e.target.closest("tr");
+
+    if (e.target.matches("[data-brand-margin]")) {
+      setMargin(
+        catalog.brandMargins,
+        catalog.brands[row.dataset.brandIndex][0],
+        e.target.value,
+      );
+    } else if (e.target.matches("[data-brand-cat-margin]")) {
+      const brand = catalog.brands[row.dataset.brandOf][0];
+      const own = catalog.brandCatMargins[brand] || {};
+
+      setMargin(own, row.dataset.brandCat, e.target.value);
+
+      if (Object.keys(own).length) {
+        catalog.brandCatMargins[brand] = own;
+      } else {
+        delete catalog.brandCatMargins[brand];
+      }
+    } else {
+      return;
+    }
+
+    syncBrandHints();
+    syncSummary();
+  });
+
+  brandRows.addEventListener("click", function (e) {
+    const toggle = e.target.closest("button.cdc-tree-toggle");
+    const row = toggle && toggle.closest("tr");
+
+    if (!row) {
+      return;
+    }
+
+    e.preventDefault();
+
+    if (undefined !== row.dataset.brandIndex) {
+      toggleBrand(row);
+    } else if (undefined !== row.dataset.brandCat) {
+      toggleBrandCategory(row);
+    }
+  });
+
+  brandSearch.addEventListener("input", filterBrands);
+
+  // ---------------------------------------------------------------------------
+  // Tab Marža po artiklu (Business)
+  // ---------------------------------------------------------------------------
+
+  const articleHits = new Map();
+  let articleTimer = 0;
+  let articleTicket = 0;
+
+  // Saved margins in name order; an article added now goes on top.
+  function applyArticles(rows) {
+    catalog.articles = new Map();
+
+    rows.forEach(function (row) {
+      catalog.articles.set(row.sku, row);
+    });
+
+    catalog.articleList = Object.keys(catalog.articleMargins).sort(
+      function (a, b) {
+        return collator.compare(articleName(a), articleName(b));
+      },
+    );
+
+    renderArticles();
+  }
+
+  function articleName(sku) {
+    const info = catalog.articles.get(sku);
+
+    return info ? info.name : sku;
+  }
+
+  function renderArticles() {
+    if (!articleRows) {
+      return;
+    }
+
+    articleRows.innerHTML = catalog.articleList.length
+      ? catalog.articleList.map(articleRow).join("")
+      : emptyRow(3, texts.noArticles);
+
+    syncArticleHints();
+    updateArticleCount();
+  }
+
+  function articleRow(sku) {
+    const name = articleName(sku);
+
+    return (
+      '<tr data-article="' +
+      esc(sku) +
+      '">' +
+      '<td class="cbc-article-product"><span class="cbc-article-hit">' +
+      articleHit(catalog.articles.get(sku), sku, true, "") +
+      "</span></td>" +
+      '<td class="cdc-data-table__mapping">' +
+      marginInput(
+        "data-article-margin",
+        catalog.articleMargins[sku],
+        name,
+        false,
+      ) +
+      "</td>" +
+      '<td class="cbc-article-actions"><button type="button" class="cbc-article-remove" data-article-remove data-tooltip="' +
+      esc(texts.removeArticle) +
+      '" aria-label="' +
+      esc(texts.removeArticle + ": " + name) +
+      '">' +
+      '<span class="dashicons dashicons-trash" aria-hidden="true"></span></button></td>' +
+      "</tr>"
+    );
+  }
+
+  // Photo, name and a line with the SKU, brand and category; in the table the name opens the product.
+  function articleHit(info, sku, linked, note) {
+    if (!info) {
+      return (
+        '<span class="cbc-article-hit__photo"></span><span class="cbc-article-hit__text"><strong>' +
+        esc(sku) +
+        "</strong><span>" +
+        esc(texts.articleAway) +
+        "</span></span>"
+      );
+    }
+
+    const node = deepestNode(info.path);
+    const line = [info.sku];
+
+    if (info.brand) {
+      line.push(info.brand);
+    }
+
+    if (node) {
+      line.push(node.name);
+    }
+
+    if (note) {
+      line.push(note);
+    }
+
+    const photo = info.image
+      ? '<img src="' + esc(info.image) + '" alt="" loading="lazy">'
+      : '<span class="cbc-article-hit__photo"></span>';
+    const name =
+      linked && info.url
+        ? '<a href="' +
+          esc(info.url) +
+          '" target="_blank" rel="noopener">' +
+          esc(info.name) +
+          "</a>"
+        : esc(info.name);
+
+    return (
+      photo +
+      '<span class="cbc-article-hit__text"><strong>' +
+      name +
+      "</strong><span>" +
+      esc(line.join(" · ")) +
+      "</span></span>"
+    );
+  }
+
+  function deepestNode(path) {
+    for (let i = path.length - 1; i >= 0; i--) {
+      if (catalog.nodes.has(path[i])) {
+        return catalog.nodes.get(path[i]);
+      }
+    }
+
+    return null;
+  }
+
+  // What the article gets while its field is empty, in the order the shop works prices out.
+  function articleHint(info) {
+    let margin = defaultMargin().value;
+
+    if (!info) {
+      return margin;
+    }
+
+    info.path.forEach(function (id) {
+      if (undefined !== catalog.catMargins[id]) {
+        margin = catalog.catMargins[id];
+      }
+    });
+
+    if (settings.brandMargin) {
+      const own = catalog.brandCatMargins[info.brand] || {};
+
+      if (undefined !== catalog.brandMargins[info.brand]) {
+        margin = catalog.brandMargins[info.brand];
+      }
+
+      info.path.forEach(function (id) {
+        if (undefined !== own[id]) {
+          margin = own[id];
+        }
+      });
+    }
+
+    return margin;
+  }
+
+  function syncArticleHints() {
+    if (!articleRows) {
+      return;
+    }
+
+    articleRows
+      .querySelectorAll("[data-article-margin]")
+      .forEach(function (input) {
+        input.placeholder = articleHint(
+          catalog.articles.get(input.closest("tr").dataset.article),
+        );
+      });
+  }
+
+  function updateArticleCount() {
+    const n = Object.keys(catalog.articleMargins).length;
+
+    articleCount.textContent =
+      count(n) + " " + plural(n, "artikl", "artikla", "artikala") + " s maržom";
+    syncSummary();
+  }
+
+  function articleNote(text) {
+    return '<li class="cdc-dropdown__option is-note">' + esc(text) + "</li>";
+  }
+
+  function openArticleMenu(html) {
+    articleMenu.innerHTML = html;
+    articleWrap.classList.add("is-open");
+  }
+
+  function closeArticleMenu() {
+    articleWrap.classList.remove("is-open");
+    articleMenu.innerHTML = "";
+  }
+
+  function searchArticles(query) {
+    const ticket = ++articleTicket;
+    const body = new FormData();
+
+    body.set("action", "cbc_article_search");
+    body.set("cbc_supplier", catalog.supplier);
+    body.set("query", query);
+
+    openArticleMenu(articleNote(texts.searching));
+
+    post(body)
+      .then(function (result) {
+        if (ticket !== articleTicket) {
+          return;
+        }
+
+        if (!result || !result.success) {
+          openArticleMenu(
+            articleNote(
+              (result && result.data && result.data.message) || texts.network,
+            ),
+          );
+          return;
+        }
+
+        const hits = result.data.articles || [];
+
+        articleHits.clear();
+        hits.forEach(function (hit) {
+          articleHits.set(hit.sku, hit);
+        });
+
+        openArticleMenu(
+          hits.length
+            ? hits
+                .map(function (hit) {
+                  const added = -1 !== catalog.articleList.indexOf(hit.sku);
+
+                  return (
+                    '<li><button type="button" class="cdc-dropdown__option cbc-article-hit" data-article-pick="' +
+                    esc(hit.sku) +
+                    '">' +
+                    articleHit(
+                      hit,
+                      hit.sku,
+                      false,
+                      added ? texts.articleAdded : "",
+                    ) +
+                    "</button></li>"
+                  );
+                })
+                .join("")
+            : articleNote(texts.noHits),
+        );
+      })
+      .catch(function () {
+        if (ticket === articleTicket) {
+          openArticleMenu(articleNote(texts.network));
+        }
+      });
+  }
+
+  function articleRowOf(sku) {
+    return Array.prototype.find.call(
+      articleRows.querySelectorAll("tr[data-article]"),
+      function (row) {
+        return row.dataset.article === sku;
+      },
+    );
+  }
+
+  function addArticle(sku) {
+    const hit = articleHits.get(sku);
+
+    if (!hit) {
+      return;
+    }
+
+    catalog.articles.set(sku, hit);
+
+    if (-1 === catalog.articleList.indexOf(sku)) {
+      catalog.articleList.unshift(sku);
+      renderArticles();
+    }
+
+    articleSearch.value = "";
+    closeArticleMenu();
+
+    const row = articleRowOf(sku);
+
+    if (row) {
+      row.querySelector("[data-article-margin]").focus();
+    }
+  }
+
+  function removeArticle(row) {
+    const sku = row.dataset.article;
+
+    delete catalog.articleMargins[sku];
+    catalog.articleList = catalog.articleList.filter(function (item) {
+      return item !== sku;
+    });
+
+    renderArticles();
+  }
+
+  if (articleRows) {
+    articleSearch.addEventListener("input", function () {
+      const query = articleSearch.value.trim();
+
+      window.clearTimeout(articleTimer);
+      articleTicket++;
+
+      if (query.length < (settings.articleTerm || 2)) {
+        closeArticleMenu();
+        return;
+      }
+
+      articleTimer = window.setTimeout(function () {
+        searchArticles(query);
+      }, 250);
+    });
+
+    articleSearch.addEventListener("keydown", function (e) {
+      if ("Escape" === e.key) {
+        closeArticleMenu();
+      } else if ("Enter" === e.key) {
+        const first = articleMenu.querySelector("[data-article-pick]");
+
+        e.preventDefault();
+
+        if (first) {
+          addArticle(first.dataset.articlePick);
+        }
+      }
+    });
+
+    articleMenu.addEventListener("click", function (e) {
+      const pick = e.target.closest("[data-article-pick]");
+
+      if (pick) {
+        e.preventDefault();
+        addArticle(pick.dataset.articlePick);
+      }
+    });
+
+    document.addEventListener("click", function (e) {
+      if (!articleWrap.contains(e.target)) {
+        closeArticleMenu();
+      }
+    });
+
+    articleRows.addEventListener("input", function (e) {
+      if (e.target.matches("[data-article-margin]")) {
+        setMargin(
+          catalog.articleMargins,
+          e.target.closest("tr").dataset.article,
+          e.target.value,
+        );
+        updateArticleCount();
+      }
+    });
+
+    articleRows.addEventListener("click", function (e) {
+      const button = e.target.closest("[data-article-remove]");
+
+      if (button) {
+        e.preventDefault();
+        removeArticle(button.closest("tr"));
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 5: fields
+  // ---------------------------------------------------------------------------
+
+  function applyFieldTargets(saved) {
+    const valid = new Set(
+      wooTargets.map(function (target) {
+        return target[0];
+      }),
+    );
+    const keys = catalog.fields.map(function (field) {
+      return field.key;
+    });
+    const stockKey =
+      -1 !== keys.indexOf("stock")
+        ? "stock"
+        : -1 !== keys.indexOf("availability")
+          ? "availability"
+          : "";
+
+    catalog.targets = {};
+    catalog.locked = catalog.needs
+      ? new Set()
+      : new Set((settings.required || []).concat(stockKey ? [stockKey] : []));
+
+    if (!catalog.needs && -1 !== keys.indexOf("sku")) {
+      catalog.locked.add("sku");
+    }
+
+    catalog.fields.forEach(function (field) {
+      let target = field.target;
+
+      const legacy =
+        catalog.needs &&
+        saved &&
+        !keys.includes("sku") &&
+        (Object.prototype.hasOwnProperty.call(saved, "sku") ||
+          Object.prototype.hasOwnProperty.call(saved, "name"));
+
+      if (
+        saved &&
+        Object.prototype.hasOwnProperty.call(saved, field.key) &&
+        !(legacy && !saved[field.key])
+      ) {
+        target = saved[field.key];
+      }
+
+      catalog.targets[field.key] = valid.has(target) ? target : "";
+    });
+  }
+
+  function requiredTarget(value) {
+    return !!(
+      value &&
+      catalog.needs &&
+      catalog.needs.targets &&
+      catalog.needs.targets.indexOf(value) >= 0
+    );
+  }
+
+  function targetLabel(value) {
+    if (!value) {
+      return texts.skip;
+    }
+
+    let i;
+    let label = value;
+
+    for (i = 0; i < wooTargets.length; i++) {
+      if (wooTargets[i][0] === value) {
+        label = wooTargets[i][1];
+        break;
+      }
+    }
+
+    return requiredTarget(value) ? label + " *" : label;
+  }
+
+  function fieldMenuHtml(key) {
+    const chosen = catalog.targets[key] || "";
+    const held = Object.create(null);
+
+    catalog.locked.forEach(function (locked) {
+      if (locked !== key && catalog.targets[locked]) {
+        held[catalog.targets[locked]] = true;
+      }
+    });
+
+    function option(target) {
+      const taken = !!held[target[0]];
+      const on = target[0] === chosen;
+
+      const star = requiredTarget(target[0])
+        ? ' <span class="cdc-required">*</span>'
+        : "";
+
+      return (
+        '<li class="cdc-dropdown__option' +
+        (on ? " is-selected" : "") +
+        (taken ? " is-taken" : "") +
+        '" role="option" data-value="' +
+        esc(target[0]) +
+        '" aria-selected="' +
+        (on ? "true" : "false") +
+        '">' +
+        esc(target[1]) +
+        star +
+        "</li>"
+      );
+    }
+
+    const product = wooTargets.filter(function (target) {
+      return "product" === target[2] && (catalog.needs || "sku" !== target[0]);
+    });
+    const attribute = wooTargets.filter(function (target) {
+      return "attribute" === target[2];
+    });
+    const acf = wooTargets.filter(function (target) {
+      return "acf" === target[2];
+    });
+
+    let html =
+      '<li class="cdc-dropdown__option' +
+      (chosen ? "" : " is-selected") +
+      '" role="option" data-value="" aria-selected="' +
+      (chosen ? "false" : "true") +
+      '">' +
+      esc(texts.skip) +
+      "</li>";
+
+    html +=
+      '<li class="cdc-dropdown__option is-header" role="presentation">' +
+      esc(texts.productFields) +
+      "</li>";
+    html += product.map(option).join("");
+
+    if (attribute.length) {
+      html +=
+        '<li class="cdc-dropdown__option is-header" role="presentation">' +
+        esc(texts.attributes) +
+        "</li>";
+      html += attribute.map(option).join("");
+    }
+
+    if (acf.length) {
+      html +=
+        '<li class="cdc-dropdown__option is-header" role="presentation">' +
+        esc(texts.acf) +
+        "</li>";
+      html += acf.map(option).join("");
+    }
+
+    return html;
+  }
+
+  function closeFieldMenus() {
+    if (!fieldRows) {
+      return;
+    }
+
+    fieldRows
+      .querySelectorAll("[data-field-picker].is-open")
+      .forEach(function (dropdown) {
+        if (window.cbcDropdown) {
+          window.cbcDropdown.close(dropdown);
+        } else {
+          dropdown.classList.remove("is-open");
+          const trigger = dropdown.querySelector(".cdc-dropdown__trigger");
+
+          if (trigger) {
+            trigger.setAttribute("aria-expanded", "false");
+          }
+        }
+      });
+  }
+
+  function syncFieldTrigger(row, value) {
+    const dropdown = row.querySelector("[data-field-picker]");
+    const trigger =
+      dropdown && dropdown.querySelector(".cdc-dropdown__trigger");
+    const text =
+      dropdown && dropdown.querySelector(".cdc-dropdown__trigger-text");
+
+    if (!dropdown || !trigger || !text) {
+      return;
+    }
+
+    text.textContent = targetLabel(value);
+    trigger.classList.toggle("is-empty", !value);
+    dropdown
+      .querySelectorAll(".cdc-dropdown__option[data-value]")
+      .forEach(function (option) {
+        const on = (option.dataset.value || "") === value;
+
+        option.classList.toggle("is-selected", on);
+        option.setAttribute("aria-selected", on ? "true" : "false");
+      });
+  }
+
+  function sourceLabel(key) {
+    let i;
+
+    for (i = 0; i < catalog.fields.length; i++) {
+      if (catalog.fields[i].key === key) {
+        return catalog.fields[i].label || key;
+      }
+    }
+
+    return key;
+  }
+
+  function lockedHolder(target) {
+    let holder = "";
+
+    catalog.locked.forEach(function (locked) {
+      if (catalog.targets[locked] === target) {
+        holder = locked;
+      }
+    });
+
+    return holder;
+  }
+
+  function lockedDefault(target) {
+    let i;
+
+    for (i = 0; i < catalog.fields.length; i++) {
+      const field = catalog.fields[i];
+
+      if (catalog.locked.has(field.key) && field.target === target) {
+        return field.key;
+      }
+    }
+
+    return "";
+  }
+
+  function fillText(template) {
+    const args = Array.prototype.slice.call(arguments, 1);
+
+    return String(template || "").replace(/%(\d+)\$s/g, function (_, n) {
+      return args[parseInt(n, 10) - 1] || "";
+    });
+  }
+
+  function stealNote(target) {
+    if ("regular_price" === target) {
+      return texts.stealPrice || "";
+    }
+
+    if ("name" === target) {
+      return texts.stealName || "";
+    }
+
+    if ("stock" === target) {
+      return texts.stealStock || "";
+    }
+
+    return "";
+  }
+
+  function askSteal(key, target, done) {
+    const holder = lockedHolder(target);
+    const woo = targetLabel(target);
+    const from = sourceLabel(holder);
+    const to = sourceLabel(key);
+    const extra = stealNote(target);
+    const title = fillText(texts.stealTitle, woo, to);
+    const body =
+      fillText(texts.stealBody, woo, from, to) + (extra ? " " + extra : "");
+    const open = window.cdcConfirm && window.cdcConfirm.open;
+
+    if (typeof open !== "function") {
+      if (window.confirm(title + "\n\n" + body)) {
+        done();
+      }
+
+      return;
+    }
+
+    open({
+      title: title,
+      message: body,
+      confirm: texts.stealOk || "Spoji",
+      danger: true,
+      onConfirm: done,
+    });
+  }
+
+  function refreshTaken() {
+    if (!fieldRows) {
+      return;
+    }
+
+    fieldRows.querySelectorAll("tr[data-field-key]").forEach(function (row) {
+      const menu = row.querySelector(".cdc-dropdown__menu");
+
+      if (menu) {
+        menu.innerHTML = fieldMenuHtml(row.dataset.fieldKey);
+      }
+    });
+  }
+
+  function setFieldTarget(key, target, force) {
+    const was = catalog.targets[key] || "";
+
+    if (target) {
+      Object.keys(catalog.targets).forEach(function (other) {
+        if (
+          other !== key &&
+          catalog.targets[other] === target &&
+          (force || !catalog.locked.has(other))
+        ) {
+          catalog.targets[other] = "";
+
+          const otherRow = fieldRows.querySelector(
+            'tr[data-field-key="' + other + '"]',
+          );
+
+          if (otherRow) {
+            syncFieldTrigger(otherRow, "");
+          }
+        }
+      });
+    }
+
+    catalog.targets[key] = target;
+
+    if (!target && was) {
+      const owner = lockedDefault(was);
+
+      if (owner && owner !== key && !catalog.targets[owner]) {
+        catalog.targets[owner] = was;
+
+        const ownerRow = fieldRows.querySelector(
+          'tr[data-field-key="' + owner + '"]',
+        );
+
+        if (ownerRow) {
+          syncFieldTrigger(ownerRow, was);
+        }
+      }
+    }
+
+    const row = fieldRows.querySelector('tr[data-field-key="' + key + '"]');
+
+    if (row) {
+      syncFieldTrigger(row, target);
+    }
+
+    refreshTaken();
+    updateFieldCount();
+  }
+
+  function hasStockField() {
+    if (catalog.needs && catalog.needs.stock) {
+      return true;
+    }
+
+    return catalog.fields.some(function (field) {
+      return "stock" === field.key;
+    });
+  }
+
+  function fieldsReady() {
+    if (!catalog.needs) {
+      return true;
+    }
+
+    const values = Object.keys(catalog.targets).map(function (key) {
+      return catalog.targets[key];
+    });
+
+    if (
+      values.indexOf("sku") < 0 ||
+      values.indexOf("name") < 0 ||
+      values.indexOf("regular_price") < 0
+    ) {
+      showError(saveError, texts.fieldsRequired, false);
+      return false;
+    }
+
+    if (
+      catalog.needs.stock &&
+      catalog.targets[catalog.needs.stock] !== "stock"
+    ) {
+      showError(saveError, texts.stockRequired, false);
+      return false;
+    }
+
+    return true;
+  }
+
+  function syncQuantityToggle() {
+    if (!quantityBox || !quantityToggle) {
+      return;
+    }
+
+    quantityBox.hidden = !hasStockField();
+    quantityToggle.checked = !!catalog.importQuantity;
+  }
+
+  function renderFields() {
+    closeFieldMenus();
+    syncQuantityToggle();
+
+    if (!catalog.fields.length) {
+      fieldRows.innerHTML = emptyRow(3, "");
+      updateFieldCount();
+      return;
+    }
+
+    fieldRows.innerHTML = catalog.fields
+      .map(function (field) {
+        const locked = catalog.locked.has(field.key);
+        const chosen = catalog.targets[field.key] || "";
+
+        return (
+          '<tr data-field-key="' +
+          esc(field.key) +
+          '"' +
+          (locked ? ' class="is-locked"' : "") +
+          ">" +
+          '<td class="cdc-field-table__source"><span class="cdc-field-table__source-name">' +
+          esc(field.label) +
+          (locked
+            ? '<span class="dashicons dashicons-lock" aria-hidden="true"></span>'
+            : "") +
+          "</span>" +
+          (field.label === field.key
+            ? ""
+            : '<span class="cdc-field-table__source-path">' +
+              esc(field.key) +
+              "</span>") +
+          "</td>" +
+          '<td class="cdc-field-table__values"><span class="cdc-field-table__sample" title="' +
+          esc(field.sample) +
+          '">' +
+          esc(field.sample || "—") +
+          "</span></td>" +
+          '<td class="cdc-field-table__woo"><div class="cdc-dropdown' +
+          (locked ? " is-disabled" : "") +
+          '" data-field-picker>' +
+          '<button type="button" class="cdc-dropdown__trigger' +
+          (chosen ? "" : " is-empty") +
+          '" aria-haspopup="listbox" aria-expanded="false" aria-label="' +
+          esc(field.label) +
+          '"' +
+          (locked ? " disabled" : "") +
+          ">" +
+          '<span class="cdc-dropdown__trigger-text">' +
+          esc(targetLabel(chosen)) +
+          "</span>" +
+          CHEVRON +
+          "</button>" +
+          '<ul class="cdc-dropdown__menu" role="listbox">' +
+          fieldMenuHtml(field.key) +
+          "</ul></div></td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    updateFieldCount();
+  }
+
+  function updateFieldCount() {
+    const used = catalog.fields.filter(function (field) {
+      return !!catalog.targets[field.key];
+    }).length;
+
+    fieldCount.textContent =
+      "Preuzima se " +
+      count(used) +
+      " od " +
+      count(catalog.fields.length) +
+      " " +
+      plural(catalog.fields.length, "polja", "polja", "polja");
+    syncSummary();
+  }
+
+  // One WooCommerce field takes one supplier field; picking it again moves it here.
+  fieldRows.addEventListener("click", function (e) {
+    const trigger = e.target.closest(".cdc-dropdown__trigger");
+    const option = e.target.closest(".cdc-dropdown__option");
+    const dropdown = e.target.closest("[data-field-picker]");
+
+    if (trigger && dropdown) {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (dropdown.classList.contains("is-disabled")) {
+        return;
+      }
+
+      const wasOpen = dropdown.classList.contains("is-open");
+
+      closeFieldMenus();
+      closeWooMenu();
+
+      if (!wasOpen) {
+        dropdown.classList.add("is-open");
+        trigger.setAttribute("aria-expanded", "true");
+
+        if (window.cbcDropdown) {
+          window.cbcDropdown.place(dropdown);
+        }
+      }
+
+      return;
+    }
+
+    if (!option || !dropdown || option.classList.contains("is-header")) {
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const row = option.closest("tr[data-field-key]");
+    const key = row ? row.dataset.fieldKey : "";
+    const target = option.dataset.value || "";
+
+    if (!key) {
+      return;
+    }
+
+    if (option.classList.contains("is-taken")) {
+      askSteal(key, target, function () {
+        setFieldTarget(key, target, true);
+      });
+      closeFieldMenus();
+      return;
+    }
+
+    setFieldTarget(key, target);
+    closeFieldMenus();
+  });
+
+  if (quantityToggle) {
+    quantityToggle.addEventListener("change", function () {
+      catalog.importQuantity = !!quantityToggle.checked;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Summary cards and save
+  // ---------------------------------------------------------------------------
+
+  function setSummary(name, text) {
+    form
+      .querySelectorAll('[data-cbc-summary="' + name + '"]')
+      .forEach(function (el) {
+        el.textContent = text;
+      });
+  }
+
+  function syncSummary() {
+    const state = catalog.state || {};
+    const chosen = catalog.loaded
+      ? selection()
+      : { categories: 0, products: 0, available: 0, requested: 0 };
+    const brands = brandSelection();
+    const used = catalog.fields.filter(function (field) {
+      return !!catalog.targets[field.key];
+    }).length;
+
+    setSummary("label", catalog.label || "—");
+    setSummary(
+      "catalog",
+      state.products
+        ? count(state.products) +
+            " " +
+            plural(state.products, "artikl", "artikla", "artikala") +
+            " (" +
+            stockHint(state.available, state.requested || 0) +
+            ")"
+        : "—",
+    );
+    setSummary(
+      "refreshed",
+      state.refreshed_at
+        ? dates.format(new Date(state.refreshed_at * 1000))
+        : "—",
+    );
+    setSummary("cats", count(chosen.categories));
+    setSummary(
+      "products",
+      withStock(chosen.products, chosen.available, chosen.requested),
+    );
+    setSummary("brands", catalog.brandsReady ? count(brands.brands) : "—");
+    setSummary(
+      "selection",
+      catalog.brandsReady
+        ? withStock(brands.products, brands.available, brands.requested)
+        : "—",
+    );
+    setSummary("fields", count(used) + " od " + count(catalog.fields.length));
+
+    const margin = defaultMargin();
+
+    setSummary("margin", margin.value + " % (" + margin.from + ")");
+    setSummary(
+      "catMargins",
+      count(
+        Object.keys(catalog.catMargins).filter(function (id) {
+          const node = catalog.nodes.get(id);
+
+          return node && (node.sel > 0 || node.allSel > 0);
+        }).length,
+      ),
+    );
+    setSummary(
+      "brandMargins",
+      count(
+        new Set(
+          Object.keys(catalog.brandMargins).concat(
+            Object.keys(catalog.brandCatMargins),
+          ),
+        ).size,
+      ),
+    );
+    setSummary(
+      "articleMargins",
+      count(Object.keys(catalog.articleMargins).length),
+    );
+  }
+
+  function setSaving(on) {
+    saving = on;
+
+    form.querySelectorAll('[data-wizard="save"]').forEach(function (button) {
+      button.disabled = on;
+
+      if (on) {
+        button.dataset.label = button.innerHTML;
+        button.textContent = texts.saving;
+      } else if (button.dataset.label) {
+        button.innerHTML = button.dataset.label;
+      }
+    });
+
+    form
+      .querySelectorAll('[data-footer-step="5"] [data-wizard="prev"]')
+      .forEach(function (button) {
+        button.disabled = on;
+      });
+  }
+
+  // A tab saves the whole choice, so it needs the catalog and at least one category.
+  function readyToSave() {
+    if (!catalog.loaded) {
+      showError(saveError, texts.notLoaded, false);
+      return false;
+    }
+
+    if (0 === selection().products) {
+      showTab("categories");
+      showError(catalogError, texts.noCategories, false);
+      return false;
+    }
+
+    return true;
+  }
+
+  function save(skip) {
+    const body = new FormData();
+
+    hideNotice(saveError);
+    hideNotice(saveSuccess);
+
+    if (!fieldsReady()) {
+      return;
+    }
+
+    if (tabs && !readyToSave()) {
+      return;
+    }
+
+    body.set("action", "cbc_save_supplier");
+    body.set("cbc_supplier", catalog.supplier);
+
+    const customLabel = form.querySelector(
+      '[name="credentials[custom][label]"]',
+    );
+
+    if (customLabel && isCustom(catalog.supplier)) {
+      body.set("cbc_custom_label", customLabel.value);
+    }
+
+    if (skip) {
+      body.set("skip_import", "1");
+    }
+    const payload = {
+      categories: Array.from(catalog.selected),
+      woo: wooForSelection(),
+      fields: catalog.targets,
+      margins: marginsForSave(),
+    };
+
+    if (hasStockField()) {
+      payload.import_quantity = !!catalog.importQuantity;
+    }
+
+    body.set("settings", JSON.stringify(payload));
+
+    setSaving(true);
+
+    post(body)
+      .then(function (result) {
+        if (!result || !result.success) {
+          setSaving(false);
+          showError(
+            saveError,
+            result && result.data && result.data.message,
+            false,
+          );
+          return;
+        }
+
+        if (!tabs) {
+          window.location.assign(result.data.redirect);
+          return;
+        }
+
+        setSaving(false);
+        showNotice(saveSuccess, texts.savedSettings);
+      })
+      .catch(function () {
+        setSaving(false);
+        showError(saveError, texts.network, false);
+      });
+  }
+
+  syncSupplierFields();
+
+  if (tabs && settings.resume) {
+    catalog.supplier = settings.resume;
+    catalog.label = tabs.label;
+    loadCatalog(false);
+    syncSummary();
+
+    if (
+      isCustom(settings.resume) &&
+      settings.customKeys &&
+      settings.customKeys.confirmed
+    ) {
+      rememberBrand(
+        settings.customKeys.map && settings.customKeys.map.brand
+          ? settings.customKeys.map.brand
+          : "",
+      );
+
+      if (!brandStep() && "brands" === currentTab) {
+        showTab("categories");
+      }
+    }
+
+    if (settings.customKeys && settings.customKeys.probe) {
+      customProbe = settings.customKeys.probe;
+
+      const openKeys = document.getElementById("cbc-custom-keys-open");
+
+      if (openKeys) {
+        openKeys.hidden = false;
+        openKeys.addEventListener("click", function () {
+          showCustomKeys(customProbe);
+        });
+      }
+    }
+  } else if (settings.resume && isCustom(settings.resume)) {
+    const input = document.getElementById("cbc-custom-id");
+    const radio = form.querySelector(
+      'input[name="cbc_supplier"][value="custom"]',
+    );
+    const keys = settings.customKeys || null;
+    const block = fieldsBlock("custom");
+
+    if (input) {
+      input.value = settings.resume;
+    }
+
+    if (radio) {
+      radio.checked = true;
+      syncSupplierFields();
+    }
+
+    if (block && keys && keys.label) {
+      block.dataset.supplierLabel = keys.label;
+    }
+
+    if (keys && keys.confirmed) {
+      rememberBrand(keys.map && keys.map.brand ? keys.map.brand : "");
+      enterCatalog(settings.resume, "");
+    } else if (keys && keys.probe) {
+      goToStep(2);
+      showCustomKeys(keys.probe);
+    } else {
+      goToStep(2);
+    }
+  } else if (settings.resume) {
+    const radio = form.querySelector(
+      'input[name="cbc_supplier"][value="' + settings.resume + '"]',
+    );
+
+    if (radio) {
+      radio.checked = true;
+      syncSupplierFields();
+      enterCatalog(settings.resume, "");
+    }
+  }
+})();

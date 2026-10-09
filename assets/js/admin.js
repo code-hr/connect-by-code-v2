@@ -7,6 +7,34 @@
 ( function () {
 	'use strict';
 
+	( function () {
+		const url = new URL( window.location.href );
+
+		if ( ! url.searchParams.has( 'cbc_slots' ) && ! url.searchParams.has( 'cbc_slots_error' ) ) {
+			return;
+		}
+
+		url.searchParams.delete( 'cbc_slots' );
+		url.searchParams.delete( 'cbc_slots_error' );
+		url.searchParams.delete( 'cbc_label' );
+		url.searchParams.delete( 'cbc_count' );
+		window.history.replaceState( null, '', url.toString() );
+	} )();
+
+	document.addEventListener( 'click', function ( event ) {
+		const close = event.target.closest( '.cdc-notice__close' );
+
+		if ( ! close ) {
+			return;
+		}
+
+		const notice = close.closest( '.cdc-notice' );
+
+		if ( notice ) {
+			notice.hidden = true;
+		}
+	} );
+
 	window.addEventListener( 'unhandledrejection', function ( event ) {
 		const reason = event.reason;
 
@@ -1438,4 +1466,22 @@
 	if ( dialog.hasAttribute( 'data-cbc-slots-auto' ) ) {
 		dialog.showModal();
 	}
+} )();
+
+( function () {
+	const toggle = document.querySelector( '[data-cbc-loose-toggle]' );
+	const panel  = document.getElementById( 'cbc-loose' );
+	const label  = toggle && toggle.querySelector( '[data-cbc-loose-label]' );
+
+	if ( ! toggle || ! panel || ! label ) {
+		return;
+	}
+
+	toggle.addEventListener( 'click', function () {
+		const open = panel.hidden;
+
+		panel.hidden = ! open;
+		toggle.setAttribute( 'aria-expanded', open ? 'true' : 'false' );
+		label.textContent = open ? toggle.getAttribute( 'data-cbc-loose-hide' ) : toggle.getAttribute( 'data-cbc-loose-show' );
+	} );
 } )();

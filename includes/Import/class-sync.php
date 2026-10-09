@@ -61,6 +61,10 @@ class Sync {
 			return;
 		}
 
+		// One check writes every supplier that is due. The queue otherwise keeps all but the
+		// first until the next visit, so a few price changes sit there for a quarter of an hour.
+		$until = microtime( true ) + 110;
+
 		foreach ( array_keys( Sources::all() ) as $supplier ) {
 			$supplier = (string) $supplier;
 
@@ -78,6 +82,7 @@ class Sync {
 			if ( $waiting > 0 && Import::since( $supplier ) < 1 ) {
 				if ( time() >= $waiting ) {
 					Import::start( $supplier );
+					Import::drive( $supplier, $until );
 				}
 
 				continue;
@@ -95,7 +100,9 @@ class Sync {
 				continue;
 			}
 
-			Import::changes( $supplier );
+			if ( Import::changes( $supplier ) ) {
+				Import::drive( $supplier, $until );
+			}
 		}
 	}
 }

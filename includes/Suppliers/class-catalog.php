@@ -32,12 +32,31 @@ class Catalog {
 		$catalog = array( 'catalog' => self::state( $body['catalog'] ?? array() ) );
 
 		if ( $catalog['catalog']['refreshed_at'] > 0 ) {
+			$custom = Custom::is( $supplier );
+
 			$catalog += array(
 				'categories' => self::categories( $body['categories'] ?? array() ),
 				'brands'     => self::brands_list( $body['brands'] ?? array() ),
-				'fields'     => self::fields( $body['fields'] ?? array() ),
+				'fields'     => self::fields( $body['fields'] ?? array(), ! $custom ),
 				'settings'   => self::settings( $body['settings'] ?? null ),
 			);
+
+			if ( $custom && is_array( $body['needs'] ?? null ) ) {
+				$targets = array();
+
+				foreach ( is_array( $body['needs']['targets'] ?? null ) ? $body['needs']['targets'] : array() as $target ) {
+					$target = sanitize_key( (string) $target );
+
+					if ( '' !== $target ) {
+						$targets[] = $target;
+					}
+				}
+
+				$catalog['needs'] = array(
+					'targets' => $targets,
+					'stock'   => sanitize_key( (string) ( $body['needs']['stock'] ?? '' ) ),
+				);
+			}
 		}
 
 		return $catalog;
@@ -206,7 +225,7 @@ class Catalog {
 	 * @param mixed $raw
 	 * @return list<array{key: string, label: string, target: string, sample: string}>
 	 */
-	private static function fields( $raw ): array {
+	private static function fields( $raw, bool $ensure_sku = true ): array {
 		$out = array();
 
 		foreach ( is_array( $raw ) ? $raw : array() as $field ) {
@@ -222,6 +241,10 @@ class Catalog {
 				'target' => sanitize_key( (string) ( $field['target'] ?? '' ) ),
 				'sample' => wp_check_invalid_utf8( wp_strip_all_tags( (string) ( $field['sample'] ?? '' ) ) ),
 			);
+		}
+
+		if ( ! $ensure_sku ) {
+			return $out;
 		}
 
 		foreach ( $out as $field ) {

@@ -143,6 +143,88 @@ class Slots {
 	}
 
 	/**
+	 * Connections that take a plan slot but are not a saved supplier in the shop.
+	 * A successful connect does that before the wizard is saved.
+	 *
+	 * @return list<array{id: string, label: string, added: int}>
+	 */
+	public static function loose(): array {
+		$body = Hub_Client::request( 'GET', '/v1/site', null, 10 );
+
+		if ( is_wp_error( $body ) || ! is_array( $body['connections'] ?? null ) ) {
+			return array();
+		}
+
+		$saved = Sources::all();
+		$rows  = array();
+
+		foreach ( $body['connections'] as $connection ) {
+			if ( ! is_array( $connection ) ) {
+				continue;
+			}
+
+			$id = sanitize_key( (string) ( $connection['supplier'] ?? '' ) );
+
+			if ( '' === $id || isset( $saved[ $id ] ) ) {
+				continue;
+			}
+
+			$configured = (int) ( $connection['configured_at'] ?? 0 );
+			$status     = (string) ( $connection['status'] ?? '' );
+			$paused     = (string) ( $connection['paused'] ?? '' );
+
+			if ( self::MANUAL === $paused || ( 0 === $configured && 'failed' === $status ) ) {
+				continue;
+			}
+
+			$label = trim( (string) ( $connection['label'] ?? '' ) );
+
+			if ( '' === $label ) {
+				$names = array(
+					'also'      => 'ALSO',
+					'msan'      => 'MSAN',
+					'asbis'     => 'ASBIS',
+					'microline' => 'Microline',
+				);
+				$label = $names[ $id ] ?? ( Custom::is( $id ) ? __( 'Prilagođeno povezivanje', 'connect-by-code' ) : $id );
+			}
+
+			$rows[] = array(
+				'id'    => $id,
+				'label' => $label,
+				'added' => (int) ( $connection['created_at'] ?? 0 ),
+			);
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * Drops a connection that was never saved as a supplier. The plan slot frees at once.
+	 *
+	 * @return true|\WP_Error
+	 */
+	public static function release( string $supplier ) {
+		if ( null !== Sources::get( $supplier ) ) {
+			return new \WP_Error( 'supplier', __( 'Spremljenog dobavljača briše se u njegovim postavkama.', 'connect-by-code' ) );
+		}
+
+		$body = Hub_Client::request( 'DELETE', '/v1/connections/' . rawurlencode( $supplier ), null, 15 );
+
+		if ( is_wp_error( $body ) && 'token' !== $body->get_error_code() ) {
+			return $body;
+		}
+
+		if ( ! is_wp_error( $body ) ) {
+			self::update( is_array( $body['connections'] ?? null ) ? $body['connections'] : array() );
+		}
+
+		Log::add( 'supplier.deleted', $supplier, __( 'Nedovršena veza je odvezana. Mjesto na planu je slobodno.', 'connect-by-code' ) );
+
+		return true;
+	}
+
+	/**
 	 * Removes the supplier from the server and the shop. Its products stay as they are or go to the trash.
 	 *
 	 * @return true|\WP_Error
