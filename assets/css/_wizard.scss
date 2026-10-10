@@ -523,6 +523,10 @@
 
   .cdc-confirm-actions {
     margin-top: 20px;
+
+    #cbc-custom-keys-preview {
+      margin-right: auto;
+    }
   }
 
   .cdc-dropdown {
@@ -542,6 +546,59 @@
 
 #cbc-custom-keys-open {
   margin-top: 16px;
+}
+
+#cbc-custom-keys-preview[hidden],
+#cbc-catalog-preview-open-wrap[hidden] {
+  display: none !important;
+}
+
+.cdc-confirm--preview {
+  overflow: hidden;
+
+  .cdc-confirm-box {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: min(720px, calc(100vw - 32px));
+  }
+
+  .cdc-catalog-preview__scroll {
+    overflow: auto;
+    max-height: max(160px, calc(80vh - 190px));
+    border: 1px solid #e2e4e7;
+    border-radius: 8px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  th,
+  td {
+    padding: 8px 12px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid #e2e4e7;
+    word-break: break-word;
+    white-space: pre-line;
+  }
+
+  thead th {
+    position: sticky;
+    top: 0;
+    background: #fff;
+    font-weight: 600;
+    color: $heading;
+  }
+
+  tbody th {
+    width: 34%;
+    font-weight: 600;
+    color: $heading;
+  }
 }
 
 .cdc-custom-keys {
@@ -1969,6 +2026,13 @@
       -webkit-box-orient: vertical;
       overflow: hidden;
       word-break: break-word;
+
+      &.is-lines {
+        display: block;
+        -webkit-line-clamp: unset;
+        overflow: visible;
+        white-space: pre-line;
+      }
     }
 
     .cdc-form-select {

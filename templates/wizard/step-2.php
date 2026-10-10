@@ -126,6 +126,7 @@ defined( 'ABSPATH' ) || exit;
                 <p class="cdc-confirm-text" id="cbc-custom-keys-count"></p>
                 <div class="cdc-custom-keys__fields" id="cbc-custom-keys-fields"></div>
                 <div class="cdc-confirm-actions">
+                    <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-custom-keys-preview" hidden><?php echo esc_html__( 'Pogledaj katalog', 'connect-by-code' ); ?></button>
                     <button type="button" class="cdc-btn cdc-btn--ghost" data-custom-keys-close><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
                     <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="custom-keys" disabled><?php echo esc_html__( 'Nastavi', 'connect-by-code' ); ?></button>
                 </div>
@@ -199,3 +200,31 @@ defined( 'ABSPATH' ) || exit;
         </div>
     </aside>
 </div>
+<?php if ( ! empty( $cbc_show_keys ) ) : ?>
+<dialog class="cdc-confirm cdc-confirm--preview" id="cbc-catalog-preview" aria-labelledby="cbc-catalog-preview-title">
+    <div class="cdc-confirm-box">
+        <button type="button" class="cdc-confirm-close" data-catalog-preview-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+            <span class="dashicons dashicons-no-alt"></span>
+        </button>
+        <div class="cdc-confirm-head">
+            <span class="cdc-confirm-icon dashicons dashicons-media-spreadsheet" aria-hidden="true"></span>
+            <h1 id="cbc-catalog-preview-title" class="cdc-confirm-title"><?php echo esc_html__( 'Pregled kataloga', 'connect-by-code' ); ?></h1>
+        </div>
+        <p class="cdc-confirm-text"><?php echo esc_html__( 'Jedan artikl iz kataloga, sa svim ključevima.', 'connect-by-code' ); ?></p>
+        <div class="cdc-catalog-preview__scroll">
+            <table>
+                <thead>
+                    <tr>
+                        <th scope="col"><?php echo esc_html__( 'Ključ', 'connect-by-code' ); ?></th>
+                        <th scope="col"><?php echo esc_html__( 'Vrijednost', 'connect-by-code' ); ?></th>
+                    </tr>
+                </thead>
+                <tbody id="cbc-catalog-preview-rows"></tbody>
+            </table>
+        </div>
+        <div class="cdc-confirm-actions">
+            <button type="button" class="cdc-btn cdc-btn--primary" data-catalog-preview-close><?php echo esc_html__( 'Zatvori', 'connect-by-code' ); ?></button>
+        </div>
+    </div>
+</dialog>
+<?php endif; ?>

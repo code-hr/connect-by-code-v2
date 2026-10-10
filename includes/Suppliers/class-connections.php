@@ -104,10 +104,30 @@ class Connections {
 				$guess[ $role ] = sanitize_key( (string) ( is_array( $probe['guess'] ?? null ) ? ( $probe['guess'][ $role ] ?? '' ) : '' ) );
 			}
 
+			$preview = array();
+
+			foreach ( is_array( $probe['preview'] ?? null ) ? $probe['preview'] : array() as $item ) {
+				if ( ! is_array( $item ) || count( $preview ) >= 80 ) {
+					continue;
+				}
+
+				$key = sanitize_key( (string) ( $item['key'] ?? '' ) );
+
+				if ( '' === $key ) {
+					continue;
+				}
+
+				$preview[] = array(
+					'key'   => $key,
+					'value' => mb_substr( sanitize_text_field( (string) ( $item['value'] ?? '' ) ), 0, 320 ),
+				);
+			}
+
 			$probe = array(
-				'keys'  => $keys,
-				'guess' => $guess,
-				'count' => max( 0, (int) ( $probe['count'] ?? 0 ) ),
+				'keys'    => $keys,
+				'guess'   => $guess,
+				'count'   => max( 0, (int) ( $probe['count'] ?? 0 ) ),
+				'preview' => $preview,
 			);
 		}
 

@@ -124,6 +124,9 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                 <strong>Primjer vrijednosti</strong>
             </div>
             <p>Primjer je jedan stvarni artikl iz kataloga dobavljača. Polja koja ne preuzimaš ostaju onakva kakva su u tvojoj trgovini.</p>
+            <div class="cdc-help-box__actions" id="cbc-catalog-preview-open-wrap" hidden>
+                <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-catalog-preview-open"><?php echo esc_html__( 'Pogledaj katalog', 'connect-by-code' ); ?></button>
+            </div>
         </div>
     </aside>
 </div>

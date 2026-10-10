@@ -1299,6 +1299,12 @@
         " artikala. Odaberi kljuc koji označava kategoriju, brend i zalihu za nastavak na sljedeći korak.";
     }
 
+    const preview = document.getElementById("cbc-custom-keys-preview");
+
+    if (preview) {
+      preview.hidden = !(probe.preview || []).length;
+    }
+
     fields.innerHTML = roles
       .map(function (role) {
         let menu =
@@ -1460,6 +1466,86 @@
           keysDialog.close();
         });
       });
+  }
+
+  function openCatalogPreview(rows) {
+    const dialog = document.getElementById("cbc-catalog-preview");
+    const body = document.getElementById("cbc-catalog-preview-rows");
+    const list = (rows || []).filter(function (row) {
+      return row && row.key;
+    });
+
+    if (
+      !dialog ||
+      !body ||
+      !list.length ||
+      typeof dialog.showModal !== "function"
+    ) {
+      return;
+    }
+
+    body.innerHTML = list
+      .map(function (row) {
+        return (
+          "<tr><th scope=\"row\">" +
+          esc(row.key) +
+          "</th><td>" +
+          esc(row.value || "—") +
+          "</td></tr>"
+        );
+      })
+      .join("");
+
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+  }
+
+  const catalogPreview = document.getElementById("cbc-catalog-preview");
+
+  if (catalogPreview) {
+    catalogPreview
+      .querySelectorAll("[data-catalog-preview-close]")
+      .forEach(function (button) {
+        button.addEventListener("click", function () {
+          catalogPreview.close();
+        });
+      });
+  }
+
+  const keysPreview = document.getElementById("cbc-custom-keys-preview");
+
+  if (keysPreview) {
+    keysPreview.addEventListener("click", function () {
+      openCatalogPreview(customProbe && customProbe.preview);
+    });
+  }
+
+  const fieldsPreview = document.getElementById("cbc-catalog-preview-open");
+
+  if (fieldsPreview) {
+    fieldsPreview.addEventListener("click", function () {
+      openCatalogPreview(
+        (catalog.fields || []).map(function (field) {
+          return { key: field.key, value: field.sample || "" };
+        }),
+      );
+    });
+  }
+
+  function syncCatalogPreview() {
+    const wrap = document.getElementById("cbc-catalog-preview-open-wrap");
+
+    if (!wrap) {
+      return;
+    }
+
+    wrap.hidden = !(
+      isCustom(catalog.supplier) &&
+      (catalog.fields || []).some(function (field) {
+        return field.sample;
+      })
+    );
   }
 
   function enterCatalog(supplier, message) {
@@ -1675,6 +1761,7 @@
     renderCategories();
     renderFields();
     syncQuantityToggle();
+    syncCatalogPreview();
 
     if ("brands" === currentTab) {
       loadBrands();
@@ -3890,6 +3977,7 @@
       .map(function (field) {
         const locked = catalog.locked.has(field.key);
         const chosen = catalog.targets[field.key] || "";
+        const lines = (field.sample || "").indexOf("\n") !== -1;
 
         return (
           '<tr data-field-key="' +
@@ -3909,7 +3997,9 @@
               esc(field.key) +
               "</span>") +
           "</td>" +
-          '<td class="cdc-field-table__values"><span class="cdc-field-table__sample" title="' +
+          '<td class="cdc-field-table__values"><span class="cdc-field-table__sample' +
+          (lines ? " is-lines" : "") +
+          '" title="' +
           esc(field.sample) +
           '">' +
           esc(field.sample || "—") +

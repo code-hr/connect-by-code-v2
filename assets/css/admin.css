@@ -4532,6 +4532,9 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-confirm--keys .cdc-confirm-actions {
   margin-top: 20px;
 }
+.cdc-confirm--keys .cdc-confirm-actions #cbc-custom-keys-preview {
+  margin-right: auto;
+}
 .cdc-confirm--keys .cdc-dropdown {
   display: block;
   width: 100%;
@@ -4546,6 +4549,53 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 #cbc-custom-keys-open {
   margin-top: 16px;
+}
+
+#cbc-custom-keys-preview[hidden],
+#cbc-catalog-preview-open-wrap[hidden] {
+  display: none !important;
+}
+
+.cdc-confirm--preview {
+  overflow: hidden;
+}
+.cdc-confirm--preview .cdc-confirm-box {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 32px));
+}
+.cdc-confirm--preview .cdc-catalog-preview__scroll {
+  overflow: auto;
+  max-height: max(160px, calc(80vh - 190px));
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+}
+.cdc-confirm--preview table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.cdc-confirm--preview th,
+.cdc-confirm--preview td {
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #e2e4e7;
+  word-break: break-word;
+  white-space: pre-line;
+}
+.cdc-confirm--preview thead th {
+  position: sticky;
+  top: 0;
+  background: #fff;
+  font-weight: 600;
+  color: #333;
+}
+.cdc-confirm--preview tbody th {
+  width: 34%;
+  font-weight: 600;
+  color: #333;
 }
 .cdc-custom-keys {
   display: flex;
@@ -5706,6 +5756,12 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;
+}
+.cdc-wizard-panel .cdc-field-table .cdc-field-table__sample.is-lines {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  white-space: pre-line;
 }
 .cdc-wizard-panel .cdc-field-table .cdc-form-select {
   max-width: 260px;
