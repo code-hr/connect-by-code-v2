@@ -39,6 +39,7 @@ class Catalog {
 				'brands'     => self::brands_list( $body['brands'] ?? array() ),
 				'fields'     => self::fields( $body['fields'] ?? array(), ! $custom ),
 				'settings'   => self::settings( $body['settings'] ?? null ),
+				'source'     => mb_substr( wp_check_invalid_utf8( (string) ( $body['source'] ?? '' ) ), 0, 42000 ),
 			);
 
 			if ( $custom && is_array( $body['needs'] ?? null ) ) {
@@ -235,11 +236,27 @@ class Catalog {
 				continue;
 			}
 
+			$inside = array();
+
+			foreach ( is_array( $field['inside'] ?? null ) ? $field['inside'] : array() as $row ) {
+				$inner = is_array( $row ) ? sanitize_key( (string) ( $row['key'] ?? '' ) ) : '';
+
+				if ( '' === $inner || count( $inside ) >= 40 ) {
+					continue;
+				}
+
+				$inside[] = array(
+					'key'    => $inner,
+					'sample' => wp_check_invalid_utf8( wp_strip_all_tags( (string) ( $row['sample'] ?? '' ) ) ),
+				);
+			}
+
 			$out[] = array(
 				'key'    => $key,
 				'label'  => sanitize_text_field( (string) ( $field['label'] ?? $key ) ),
 				'target' => sanitize_key( (string) ( $field['target'] ?? '' ) ),
 				'sample' => wp_check_invalid_utf8( wp_strip_all_tags( (string) ( $field['sample'] ?? '' ) ) ),
+				'inside' => $inside,
 			);
 		}
 
@@ -260,6 +277,7 @@ class Catalog {
 				'label'  => 'SKU',
 				'target' => 'sku',
 				'sample' => '',
+				'inside' => array(),
 			)
 		);
 
@@ -296,6 +314,44 @@ class Catalog {
 			'woo'             => $woo,
 			'brands_excluded' => array_values( array_map( static fn ( $brand ): string => sanitize_text_field( (string) $brand ), array_filter( is_array( $raw['brands_excluded'] ?? null ) ? $raw['brands_excluded'] : array(), 'is_scalar' ) ) ),
 			'fields'          => $fields,
+			'variations'      => self::variations( $raw['variations'] ?? null ),
 		);
+	}
+
+	/**
+	 * @param mixed $raw
+	 * @return array{list: string, parent: string, fallback: string, sku: string, price: string, stock: string, attributes: array<string, string>}
+	 */
+	public static function variations( $raw ): array {
+		$out = array(
+			'list'       => '',
+			'parent'     => '',
+			'fallback'   => '',
+			'sku'        => '',
+			'price'      => '',
+			'stock'      => '',
+			'attributes' => array(),
+		);
+
+		if ( ! is_array( $raw ) ) {
+			return $out;
+		}
+
+		foreach ( array( 'list', 'parent', 'fallback', 'sku', 'price', 'stock' ) as $key ) {
+			$out[ $key ] = sanitize_key( (string) ( $raw[ $key ] ?? '' ) );
+		}
+
+		foreach ( is_array( $raw['attributes'] ?? null ) ? $raw['attributes'] : array() as $name => $taxonomy ) {
+			$name = sanitize_key( (string) $name );
+
+			if ( '' === $name ) {
+				continue;
+			}
+
+			$taxonomy = sanitize_key( (string) $taxonomy );
+			$out['attributes'][ $name ] = preg_match( '/^pa_[a-z0-9_-]{1,32}$/', $taxonomy ) ? $taxonomy : '';
+		}
+
+		return $out;
 	}
 }

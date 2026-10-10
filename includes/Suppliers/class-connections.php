@@ -128,6 +128,7 @@ class Connections {
 				'guess'   => $guess,
 				'count'   => max( 0, (int) ( $probe['count'] ?? 0 ) ),
 				'preview' => $preview,
+				'source'  => mb_substr( wp_check_invalid_utf8( (string) ( $probe['source'] ?? '' ) ), 0, 42000 ),
 			);
 		}
 

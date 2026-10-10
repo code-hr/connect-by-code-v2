@@ -53,7 +53,7 @@ class Supplier_Products {
 			? array()
 			: $wpdb->get_results(
 				$wpdb->prepare(
-					'SELECT c.sku, c.ean, c.cost, c.in_stock, c.winner, c.category_path, c.brand, c.hidden, c.last, c.product_id, p.post_title, p.post_status FROM ' . $table . " c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where} ORDER BY CASE c.last WHEN 'created' THEN 0 WHEN 'updated' THEN 1 WHEN 'deleted' THEN 2 ELSE 3 END, p.post_title ASC, c.sku ASC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
+					'SELECT c.sku, c.ean, c.cost, c.in_stock, c.winner, c.category_path, c.brand, c.hidden, c.last, c.product_id, p.post_title, p.post_status, p.post_type, p.post_parent FROM ' . $table . " c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where} ORDER BY CASE c.last WHEN 'created' THEN 0 WHEN 'updated' THEN 1 WHEN 'deleted' THEN 2 ELSE 3 END, p.post_title ASC, c.sku ASC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
 					...$select
 				)
 			);
@@ -67,9 +67,14 @@ class Supplier_Products {
 				continue;
 			}
 
-			$path  = Margins::decode_path( (string) ( $row->category_path ?? '' ) );
-			$leaf  = array() !== $path ? (string) $path[ array_key_last( $path ) ] : '';
-			$ids[] = (int) $row->product_id;
+			$path   = Margins::decode_path( (string) ( $row->category_path ?? '' ) );
+			$leaf   = array() !== $path ? (string) $path[ array_key_last( $path ) ] : '';
+			$ids[]  = (int) $row->product_id;
+			$parent = (int) ( $row->post_parent ?? 0 );
+
+			if ( 'product_variation' === (string) ( $row->post_type ?? '' ) && $parent > 0 ) {
+				$ids[] = $parent;
+			}
 			$raw[] = array(
 				'row'  => $row,
 				'path' => $path,
@@ -86,9 +91,11 @@ class Supplier_Products {
 		$rows     = array();
 
 		foreach ( $raw as $item ) {
-			$row     = $item['row'];
-			$id      = (int) $row->product_id;
-			$cost    = isset( $row->cost ) && null !== $row->cost && '' !== $row->cost ? (float) $row->cost : 0.0;
+			$row       = $item['row'];
+			$id        = (int) $row->product_id;
+			$parent_id = (int) ( $row->post_parent ?? 0 );
+			$variation = 'product_variation' === (string) ( $row->post_type ?? '' );
+			$cost      = isset( $row->cost ) && null !== $row->cost && '' !== $row->cost ? (float) $row->cost : 0.0;
 			$winner  = 1 === (int) ( $row->winner ?? 1 );
 			$explain = Margins::explain( $supplier, $item['path'], (string) ( $row->brand ?? '' ), (string) $row->sku );
 			$sale    = Calculator::price(
@@ -107,7 +114,8 @@ class Supplier_Products {
 				'sku'          => (string) $row->sku,
 				'ean'          => (string) ( $row->ean ?? '' ),
 				'name'         => html_entity_decode( (string) $row->post_title, ENT_QUOTES, 'UTF-8' ),
-				'image'        => self::image( $id ),
+				'image'        => self::image( $variation && $parent_id > 0 ? $parent_id : $id ),
+				'variation'    => $variation ? self::variation_label( $id ) : '',
 				'url'          => (string) get_edit_post_link( $id, 'raw' ),
 				'supplier_cat' => '' !== $leaf && isset( $terms[ $leaf ] ) ? $terms[ $leaf ] : '',
 				'woo_cat'      => $woo_cats[ $id ] ?? '',
@@ -302,6 +310,21 @@ class Supplier_Products {
 		}
 
 		return implode( "\n", $lines );
+	}
+
+	private static function variation_label( int $id ): string {
+		$product = function_exists( 'wc_get_product' ) ? wc_get_product( $id ) : null;
+		$summary = $product instanceof \WC_Product_Variation ? trim( wp_strip_all_tags( $product->get_attribute_summary() ) ) : '';
+
+		if ( '' === $summary ) {
+			return __( '- Varijacija', 'connect-by-code' );
+		}
+
+		return sprintf(
+			/* translators: %s: variation attributes, for example "White" */
+			__( '- Varijacija %s', 'connect-by-code' ),
+			$summary
+		);
 	}
 
 	private static function image( int $id ): string {

@@ -87,6 +87,12 @@ class Product_Writer {
 			return self::FAILED;
 		}
 
+		if ( is_array( $item['variation'] ?? null ) ) {
+			$this->hid = false;
+
+			return $this->remember( $sku, $this->guarded( '', fn (): string => $this->write_variation( $sku, $item ) ) );
+		}
+
 		$ean   = Offers::ean( $item['ean'] ?? '' );
 		$merge = '' !== $ean && Offers::merging();
 
@@ -203,7 +209,15 @@ class Product_Writer {
 				$own         = $claimed['id'];
 				$prices_only = $claimed['prices_only'];
 			} elseif ( ! $this->may_create( $sku, $item, $in_stock ) ) {
-				return self::SKIPPED;
+				$existing_id = (int) wc_get_product_id_by_sku( $sku );
+				$existing    = $existing_id > 0 ? wc_get_product( $existing_id ) : null;
+
+				if ( ! $existing instanceof \WC_Product ) {
+					return self::SKIPPED;
+				}
+
+				$product = $existing;
+				$own     = $existing_id;
 			}
 		}
 
@@ -219,9 +233,11 @@ class Product_Writer {
 
 		try {
 			if ( $created ) {
-				$product = new \WC_Product_Simple();
+				$product = is_array( $item['variable'] ?? null ) ? new \WC_Product_Variable() : new \WC_Product_Simple();
 				$product->set_sku( $sku );
 				$product->set_status( (string) $this->settings['product_status'] );
+			} elseif ( is_array( $item['variable'] ?? null ) ) {
+				$product = $this->as_variable( $product );
 			}
 
 			if ( ! $prices_only ) {
@@ -237,6 +253,11 @@ class Product_Writer {
 
 			if ( ! $prices_only ) {
 				$this->attributes( $product, $fields );
+
+				if ( $product instanceof \WC_Product_Variable && is_array( $item['variable'] ?? null ) ) {
+					$this->set_variable_attributes( $product, $item['variable'] );
+					$product->set_manage_stock( false );
+				}
 
 				if ( is_array( $item['specs'] ?? null ) ) {
 					$this->specs( $product, $item['specs'] );
@@ -1296,6 +1317,443 @@ class Product_Writer {
 	/**
 	 * @param array<string, mixed>|null $stock {quantity: int|null, in_stock: bool, on_request?: bool}.
 	 */
+	/**
+	 * One sellable variation. The parent is created empty when this variation arrives first, and filled when its own item comes.
+	 *
+	 * @param array<string, mixed> $item
+	 */
+	private function write_variation( string $sku, array $item ): string {
+		$variation = is_array( $item['variation'] ?? null ) ? $item['variation'] : array();
+		$parent    = is_string( $variation['parent'] ?? null ) ? mb_substr( trim( $variation['parent'] ), 0, 64 ) : '';
+		$attrs     = array();
+
+		foreach ( is_array( $variation['attributes'] ?? null ) ? $variation['attributes'] : array() as $name => $value ) {
+			if ( ! is_scalar( $value ) ) {
+				continue;
+			}
+
+			$name  = trim( (string) $name );
+			$value = trim( (string) $value );
+
+			if ( '' !== $name && '' !== $value ) {
+				$attrs[ $name ] = $value;
+			}
+		}
+
+		if ( '' === $parent || array() === $attrs ) {
+			return self::FAILED;
+		}
+
+		$taxonomy  = $this->variation_taxonomy( $variation );
+		$parent_id = $this->ensure_parent( $parent, $attrs, $taxonomy );
+
+		if ( $parent_id < 1 ) {
+			return self::SKIPPED;
+		}
+
+		$fields   = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
+		$stock    = is_array( $item['stock'] ?? null ) ? $item['stock'] : null;
+		$cost     = self::cost( $fields );
+		$path     = self::path( $item );
+		$brand    = Margins::brand( $item['brand'] ?? '' );
+		$offer    = self::hash( array( $cost, $stock ) );
+		$content  = $item;
+
+		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'] );
+
+		$hash = self::hash( $content );
+		$link = $this->link( $sku );
+
+		if ( null !== $link && $link->hash === $hash && $link->offer_hash === $offer ) {
+			return self::UNCHANGED;
+		}
+
+		$product = $this->product( $link );
+
+		if ( null !== $product && ( self::user_trashed( $product, $link ) || self::is_locked( $product ) ) ) {
+			return self::SKIPPED;
+		}
+
+		$created = null === $product;
+		$images  = null;
+
+		if ( $created && ! $this->may_create( $sku, $item, self::in_stock( $stock ) ) ) {
+			return self::SKIPPED;
+		}
+
+		try {
+			if ( $created ) {
+				$product = new \WC_Product_Variation();
+				$product->set_sku( $sku );
+			} elseif ( ! $product instanceof \WC_Product_Variation ) {
+				wp_set_object_terms( $product->get_id(), 'variation', 'product_type' );
+				wc_delete_product_transients( $product->get_id() );
+				$loaded = wc_get_product( $product->get_id() );
+				$product = $loaded instanceof \WC_Product_Variation ? $loaded : new \WC_Product_Variation( $product->get_id() );
+			}
+
+			$product->set_parent_id( $parent_id );
+			$product->set_status( 'publish' );
+			$this->fields( $product, $fields );
+			$this->price( $product, $cost, $path, $brand, $sku );
+			$this->stock( $product, $stock );
+			$product->set_attributes( $this->variation_attributes( $attrs, $taxonomy ) );
+			$images = is_array( $item['images'] ?? null ) ? Image_Copies::resolve( $this->supplier, $sku, $item['images'] ) : null;
+
+			if ( null !== $images && array() !== $images['urls'] ) {
+				Product_Images::set( $product, $images['urls'] );
+			}
+
+			$id = (int) $product->save();
+		} catch ( \Throwable $e ) {
+			return self::FAILED;
+		}
+
+		if ( $id < 1 ) {
+			return self::FAILED;
+		}
+
+		\WC_Product_Variable::sync( $parent_id );
+		$this->merge_parent_options( $parent_id, $attrs, $taxonomy );
+		$this->parent_image( $parent_id, $images ?? null );
+
+		$this->save_link(
+			$sku,
+			null !== $link,
+			array(
+				'product_id' => $id,
+				'hash'       => $hash,
+				'offer_hash' => $offer,
+				'cost'       => $cost,
+				'stock'      => self::quantity( $stock ),
+				'in_stock'   => null === $stock ? null : (int) self::in_stock( $stock ),
+				'owner'      => 1,
+				'winner'     => 1,
+				'synced_at'  => current_time( 'mysql', true ),
+			)
+		);
+
+		return $created ? self::CREATED : self::UPDATED;
+	}
+
+	/**
+	 * @param array<string, mixed> $variation
+	 * @return array<string, string>
+	 */
+	private function variation_taxonomy( array $variation ): array {
+		$map = array();
+
+		foreach ( is_array( $variation['taxonomy'] ?? null ) ? $variation['taxonomy'] : array() as $name => $tax ) {
+			$name = trim( (string) $name );
+			$tax  = sanitize_key( (string) $tax );
+
+			if ( '' !== $name && preg_match( '/^pa_[a-z0-9_-]{1,32}$/', $tax ) && taxonomy_exists( $tax ) ) {
+				$map[ $name ] = $tax;
+			}
+		}
+
+		return $map;
+	}
+
+	/**
+	 * @param array<string, string> $attrs
+	 * @param array<string, string> $taxonomy
+	 */
+	/**
+	 * The variation list shows the parent's photo. A child that arrives first leaves that photo on the parent.
+	 *
+	 * @param array{urls: list<string>, waiting: bool}|null $images
+	 */
+	private function parent_image( int $parent_id, ?array $images ): void {
+		if ( null === $images || array() === $images['urls'] ) {
+			return;
+		}
+
+		$parent = wc_get_product( $parent_id );
+
+		if ( ! $parent instanceof \WC_Product || $parent->get_image_id() > 0 ) {
+			return;
+		}
+
+		if ( '' !== (string) $parent->get_meta( Product_Images::META_IMAGE, true ) ) {
+			return;
+		}
+
+		Product_Images::set( $parent, $images['urls'] );
+		$parent->save();
+	}
+
+	private function ensure_parent( string $sku, array $attrs, array $taxonomy = array() ): int {
+		$id = (int) wc_get_product_id_by_sku( $sku );
+
+		if ( $id < 1 ) {
+			try {
+				$parent = new \WC_Product_Variable();
+				$parent->set_sku( $sku );
+				$parent->set_name( $sku );
+				$parent->set_status( (string) $this->settings['product_status'] );
+				$parent->set_manage_stock( false );
+				$this->set_variable_attributes( $parent, $this->axes_from_values( $attrs, $taxonomy ) );
+				$id = (int) $parent->save();
+			} catch ( \Throwable $e ) {
+				return 0;
+			}
+		}
+
+		if ( $id < 1 ) {
+			return 0;
+		}
+
+		if ( null === $this->link( $sku ) ) {
+			$this->save_link(
+				$sku,
+				false,
+				array(
+					'product_id' => $id,
+					'hash'       => '',
+					'offer_hash' => '',
+					'owner'      => 1,
+					'winner'     => 1,
+				)
+			);
+		}
+
+		$this->merge_parent_options( $id, $attrs, $taxonomy );
+
+		return $id;
+	}
+
+	private function as_variable( \WC_Product $product ): \WC_Product {
+		if ( $product instanceof \WC_Product_Variable ) {
+			return $product;
+		}
+
+		$id = $product->get_id();
+		wp_set_object_terms( $id, 'variable', 'product_type' );
+		wc_delete_product_transients( $id );
+		$loaded = wc_get_product( $id );
+
+		return $loaded instanceof \WC_Product ? $loaded : $product;
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $axes
+	 */
+	private function set_variable_attributes( \WC_Product $product, array $axes ): void {
+		$attributes = array();
+
+		foreach ( $axes as $axis ) {
+			if ( ! is_array( $axis ) ) {
+				continue;
+			}
+
+			$name    = trim( (string) ( $axis['name'] ?? '' ) );
+			$options = array();
+
+			foreach ( is_array( $axis['options'] ?? null ) ? $axis['options'] : array() as $option ) {
+				$option = trim( (string) $option );
+
+				if ( '' !== $option ) {
+					$options[] = $option;
+				}
+			}
+
+			if ( '' === $name || array() === $options ) {
+				continue;
+			}
+
+			$tax    = sanitize_key( (string) ( $axis['taxonomy'] ?? '' ) );
+			$global = '' !== $tax && str_starts_with( $tax, 'pa_' ) && taxonomy_exists( $tax );
+			$attribute = new \WC_Product_Attribute();
+			$attribute->set_position( count( $attributes ) );
+			$attribute->set_visible( true );
+			$attribute->set_variation( true );
+
+			if ( $global ) {
+				$ids = array();
+
+				foreach ( $options as $option ) {
+					$term = $this->term_id( $option, $tax );
+
+					if ( $term > 0 ) {
+						$ids[] = $term;
+					}
+				}
+
+				$ids = array_values( array_unique( $ids ) );
+
+				if ( array() === $ids ) {
+					continue;
+				}
+
+				$attribute->set_id( wc_attribute_taxonomy_id_by_name( $tax ) );
+				$attribute->set_name( $tax );
+				$attribute->set_options( $ids );
+				$attributes[ $tax ] = $attribute;
+				continue;
+			}
+
+			$attribute->set_id( 0 );
+			$attribute->set_name( $name );
+			$attribute->set_options( array_values( array_unique( $options ) ) );
+			$attributes[ sanitize_title( $name ) ] = $attribute;
+		}
+
+		if ( array() !== $attributes ) {
+			$product->set_attributes( $attributes );
+		}
+	}
+
+	/**
+	 * @param array<string, string> $attrs
+	 */
+	/**
+	 * @param array<string, string> $taxonomy
+	 */
+	private function merge_parent_options( int $parent_id, array $attrs, array $taxonomy = array() ): void {
+		$parent = wc_get_product( $parent_id );
+
+		if ( ! $parent instanceof \WC_Product_Variable ) {
+			if ( ! $parent instanceof \WC_Product ) {
+				return;
+			}
+
+			$parent = $this->as_variable( $parent );
+		}
+
+		if ( ! $parent instanceof \WC_Product_Variable ) {
+			return;
+		}
+
+		$existing = array();
+
+		foreach ( $parent->get_attributes() as $attribute ) {
+			if ( $attribute instanceof \WC_Product_Attribute ) {
+				$existing[ sanitize_title( $attribute->get_name() ) ] = $attribute;
+			}
+		}
+
+		foreach ( $attrs as $name => $value ) {
+			$tax    = $taxonomy[ $name ] ?? '';
+			$global = '' !== $tax && taxonomy_exists( $tax );
+			$key    = $global ? $tax : sanitize_title( $name );
+
+			if ( '' === $key ) {
+				continue;
+			}
+
+			$options = array();
+
+			if ( isset( $existing[ $key ] ) ) {
+				foreach ( $existing[ $key ]->get_options() as $option ) {
+					if ( $global ) {
+						$id = (int) $option;
+
+						if ( $id > 0 ) {
+							$options[] = $id;
+						}
+
+						continue;
+					}
+
+					$text = trim( (string) $option );
+
+					if ( '' === $text ) {
+						continue;
+					}
+
+					if ( str_contains( $text, '|' ) ) {
+						foreach ( wc_get_text_attributes( $text ) as $part ) {
+							$options[] = $part;
+						}
+					} else {
+						$options[] = $text;
+					}
+				}
+			}
+
+			if ( $global ) {
+				$term = $this->term_id( $value, $tax );
+
+				if ( $term > 0 ) {
+					$options[] = $term;
+				}
+
+				$options = array_values( array_unique( array_filter( $options ) ) );
+
+				if ( array() === $options ) {
+					continue;
+				}
+			} else {
+				$options[] = $value;
+				$options   = array_values( array_unique( array_filter( $options ) ) );
+			}
+
+			$attribute = new \WC_Product_Attribute();
+			$attribute->set_id( $global ? wc_attribute_taxonomy_id_by_name( $tax ) : 0 );
+			$attribute->set_name( $global ? $tax : $name );
+			$attribute->set_options( $options );
+			$attribute->set_position( isset( $existing[ $key ] ) ? $existing[ $key ]->get_position() : count( $existing ) );
+			$attribute->set_visible( true );
+			$attribute->set_variation( true );
+			$existing[ $key ] = $attribute;
+		}
+
+		$parent->set_attributes( $existing );
+		$parent->set_manage_stock( false );
+		$parent->save();
+	}
+
+	/**
+	 * @param array<string, string> $attrs
+	 * @return array<string, string>
+	 */
+	/**
+	 * @param array<string, string> $taxonomy
+	 * @return array<string, string>
+	 */
+	private function variation_attributes( array $attrs, array $taxonomy = array() ): array {
+		$map = array();
+
+		foreach ( $attrs as $name => $value ) {
+			$tax = $taxonomy[ $name ] ?? '';
+			$key = '' !== $tax ? $tax : sanitize_title( $name );
+
+			if ( '' !== $key ) {
+				$map[ 'attribute_' . $key ] = '' !== $tax ? sanitize_title( $value ) : $value;
+			}
+		}
+
+		return $map;
+	}
+
+	/**
+	 * @param array<string, string> $attrs
+	 * @return list<array{name: string, options: list<string>}>
+	 */
+	/**
+	 * @param array<string, string> $taxonomy
+	 * @return list<array{name: string, options: list<string>, taxonomy?: string}>
+	 */
+	private function axes_from_values( array $attrs, array $taxonomy = array() ): array {
+		$axes = array();
+
+		foreach ( $attrs as $name => $value ) {
+			$axis = array(
+				'name'    => $name,
+				'options' => array( $value ),
+			);
+
+			if ( ! empty( $taxonomy[ $name ] ) ) {
+				$axis['taxonomy'] = $taxonomy[ $name ];
+			}
+
+			$axes[] = $axis;
+		}
+
+		return $axes;
+	}
+
 	private function stock( \WC_Product $product, ?array $stock ): void {
 		if ( null === $stock ) {
 			return;

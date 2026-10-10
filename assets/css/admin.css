@@ -4563,7 +4563,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: min(720px, calc(100vw - 32px));
+  width: min(860px, calc(100vw - 32px));
 }
 .cdc-confirm--preview .cdc-catalog-preview__scroll {
   overflow: auto;
@@ -4596,6 +4596,90 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   width: 34%;
   font-weight: 600;
   color: #333;
+}
+.cdc-catalog-source {
+  margin: 0;
+  padding: 8px 0;
+  list-style: none;
+  counter-reset: cbc-line;
+  background: #f6f7f8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.cdc-catalog-source li {
+  display: block;
+  padding: 0 12px 0 4.2em;
+  white-space: pre;
+  position: relative;
+  min-height: 1.55em;
+}
+.cdc-catalog-source li::before {
+  counter-increment: cbc-line;
+  content: counter(cbc-line);
+  position: absolute;
+  left: 0;
+  width: 3.2em;
+  text-align: right;
+  color: #8b919a;
+}
+.cdc-catalog-source .is-tag,
+.cdc-catalog-source .is-string {
+  color: #0b6e4f;
+}
+.cdc-catalog-source .is-key {
+  color: #1d4e89;
+}
+.cdc-catalog-source .is-attr {
+  color: #9a3412;
+}
+.cdc-variation-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 13px;
+  white-space: normal;
+}
+#cbc-variation-map {
+  overflow: visible;
+}
+#cbc-variation-map .cdc-confirm-box {
+  overflow: visible;
+}
+#cbc-variation-map .cdc-variation-role {
+  white-space: normal;
+  min-width: 200px;
+}
+#cbc-variation-map .cdc-dropdown {
+  display: block;
+  width: 100%;
+  min-width: 180px;
+}
+#cbc-variation-map .cdc-dropdown__trigger {
+  height: 30px;
+  min-height: 30px;
+  font-weight: 400;
+}
+#cbc-variation-map .cdc-dropdown__trigger.is-empty {
+  color: #646970;
+  font-weight: 300;
+}
+#cbc-variation-map .cdc-dropdown.is-open {
+  z-index: 30;
+}
+#cbc-variation-map .cdc-dropdown__menu {
+  min-width: 180px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+#cbc-variation-map .cdc-catalog-preview__scroll:has(.cdc-dropdown.is-open) {
+  overflow: visible;
+  position: relative;
+  z-index: 5;
+}
+#cbc-variation-map-error {
+  color: #9a3412;
 }
 .cdc-custom-keys {
   display: flex;

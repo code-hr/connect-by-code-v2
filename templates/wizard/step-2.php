@@ -227,4 +227,43 @@ defined( 'ABSPATH' ) || exit;
         </div>
     </div>
 </dialog>
+<dialog class="cdc-confirm cdc-confirm--preview" id="cbc-variation-map" aria-labelledby="cbc-variation-map-title">
+    <div class="cdc-confirm-box">
+        <button type="button" class="cdc-confirm-close" data-variation-cancel aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+            <span class="dashicons dashicons-no-alt"></span>
+        </button>
+        <div class="cdc-confirm-head">
+            <span class="cdc-confirm-icon dashicons dashicons-networking" aria-hidden="true"></span>
+            <h1 id="cbc-variation-map-title" class="cdc-confirm-title"><?php echo esc_html__( 'Izvedbe', 'connect-by-code' ); ?></h1>
+        </div>
+        <p class="cdc-confirm-text" id="cbc-variation-map-text"></p>
+        <div class="cdc-catalog-preview__scroll">
+            <table>
+                <thead>
+                    <tr>
+                        <th scope="col"><?php echo esc_html__( 'Ključ', 'connect-by-code' ); ?></th>
+                        <th scope="col"><?php echo esc_html__( 'Primjer', 'connect-by-code' ); ?></th>
+                        <th scope="col"><?php echo esc_html__( 'Uloga', 'connect-by-code' ); ?></th>
+                    </tr>
+                </thead>
+                <tbody id="cbc-variation-map-rows"></tbody>
+            </table>
+        </div>
+        <div class="cdc-variation-fallback">
+            <span><?php echo esc_html__( 'Šifra roditelja kad artikl nema SKU', 'connect-by-code' ); ?></span>
+            <div class="cdc-dropdown is-empty" id="cbc-variation-fallback" data-variation-fallback data-value="">
+                <button type="button" class="cdc-dropdown__trigger is-empty" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="cdc-dropdown__trigger-text"><?php echo esc_html__( '— Ne preuzimaj —', 'connect-by-code' ); ?></span>
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </button>
+                <ul class="cdc-dropdown__menu" role="listbox"></ul>
+            </div>
+        </div>
+        <p class="cdc-confirm-text" id="cbc-variation-map-error" hidden></p>
+        <div class="cdc-confirm-actions">
+            <button type="button" class="cdc-btn cdc-btn--ghost" data-variation-cancel><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
+            <button type="button" class="cdc-btn cdc-btn--primary" data-variation-save><?php echo esc_html__( 'Spremi', 'connect-by-code' ); ?></button>
+        </div>
+    </div>
+</dialog>
 <?php endif; ?>

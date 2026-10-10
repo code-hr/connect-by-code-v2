@@ -102,6 +102,17 @@ class Wizard {
 				'productFields'  => __( 'Polja proizvoda', 'connect-by-code' ),
 				'attributes'     => __( 'Atributi', 'connect-by-code' ),
 				'acf'            => __( 'ACF', 'connect-by-code' ),
+				'variations'     => __( 'Varijacije', 'connect-by-code' ),
+				'useVariations'  => __( 'Koristi varijacije', 'connect-by-code' ),
+				'parentSku'      => __( 'Šifra roditelja', 'connect-by-code' ),
+				'variationAttr'  => __( 'Atribut izvedbe', 'connect-by-code' ),
+				'childSku'       => __( 'Šifra izvedbe', 'connect-by-code' ),
+				'localAttr'      => __( 'Atribut', 'connect-by-code' ),
+				'variationNeed'  => __( 'Za listu izvedbi odaberi šifru izvedbe i barem jedan atribut.', 'connect-by-code' ),
+				'parentNeed'     => __( 'Za šifru roditelja odaberi barem jedan atribut izvedbe.', 'connect-by-code' ),
+				'attrNeed'       => __( 'Atribut izvedbe treba listu izvedbi ili šifru roditelja.', 'connect-by-code' ),
+				'fallbackLabel'  => __( 'Šifra roditelja kad artikl nema SKU', 'connect-by-code' ),
+				'variationTitle' => __( 'Izvedbe', 'connect-by-code' ),
 				'saving'         => __( 'Spremam postavke…', 'connect-by-code' ),
 				'open'           => __( 'Otvori podkategorije', 'connect-by-code' ),
 				'close'          => __( 'Zatvori podkategorije', 'connect-by-code' ),
@@ -239,6 +250,25 @@ class Wizard {
 	 *
 	 * @return list<array{0: string, 1: string, 2: string}>
 	 */
+	/**
+	 * @param array{list: string, parent: string, fallback: string, sku: string, price: string, stock: string, attributes: array<string, string>} $map
+	 */
+	private static function variation_message( array $map ): string {
+		if ( '' !== $map['list'] && ( '' === $map['sku'] || array() === $map['attributes'] ) ) {
+			return __( 'Za listu izvedbi odaberi šifru izvedbe i barem jedan atribut.', 'connect-by-code' );
+		}
+
+		if ( '' === $map['list'] && '' !== $map['parent'] && array() === $map['attributes'] ) {
+			return __( 'Za šifru roditelja odaberi barem jedan atribut izvedbe.', 'connect-by-code' );
+		}
+
+		if ( '' === $map['list'] && '' === $map['parent'] && array() !== $map['attributes'] ) {
+			return __( 'Atribut izvedbe treba listu izvedbi ili šifru roditelja.', 'connect-by-code' );
+		}
+
+		return '';
+	}
+
 	private static function woo_targets(): array {
 		$targets = array(
 			array( 'sku', __( 'SKU', 'connect-by-code' ), 'product' ),
@@ -463,6 +493,25 @@ class Wizard {
 			'woo'        => $woo,
 			'fields'     => $fields,
 		);
+
+		if ( Custom::is( $supplier['id'] ) ) {
+			$settings['variations'] = Catalog::variations( $raw['variations'] ?? null );
+			$message                = self::variation_message( $settings['variations'] );
+
+			if ( '' !== $message ) {
+				wp_send_json_error( array( 'message' => $message ) );
+			}
+
+			foreach ( array( $settings['variations']['list'], $settings['variations']['parent'] ) as $key ) {
+				if ( '' !== $key ) {
+					$settings['fields'][ $key ] = '';
+				}
+			}
+
+			foreach ( array_keys( $settings['variations']['attributes'] ) as $key ) {
+				$settings['fields'][ $key ] = '';
+			}
+		}
 
 		$saved = Catalog::save( $supplier['id'], $settings );
 

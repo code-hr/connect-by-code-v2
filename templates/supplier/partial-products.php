@@ -123,6 +123,9 @@ $cbc_empty = array() === $cbc_products['rows'];
 						<?php endif; ?>
 						<span class="cdc-product-table__product-copy">
 							<strong><?php echo esc_html( '' !== $cbc_item['name'] ? $cbc_item['name'] : $cbc_dash ); ?></strong>
+							<?php if ( '' !== ( $cbc_item['variation'] ?? '' ) ) : ?>
+							<small><?php echo esc_html( $cbc_item['variation'] ); ?></small>
+							<?php endif; ?>
 							<?php if ( '' !== $cbc_item['ean'] ) : ?>
 							<small><?php echo esc_html( $cbc_item['ean'] ); ?></small>
 							<?php endif; ?>
