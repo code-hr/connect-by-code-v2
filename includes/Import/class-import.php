@@ -189,9 +189,10 @@ class Import {
 	 * categories are applied afterwards, and only those. A hub that stores the shop's SKUs is
 	 * asked for the narrow feed; an older hub keeps the wide one.
 	 *
-	 * @param string $kind self::FULL, self::CHANGES or self::OFFERS.
+	 * @param string $kind  self::FULL, self::CHANGES or self::OFFERS.
+	 * @param bool   $quiet Automatic check. The progress bar stays hidden until a row is added or updated.
 	 */
-	public static function start( string $supplier, string $kind = self::FULL ): void {
+	public static function start( string $supplier, string $kind = self::FULL, bool $quiet = false ): void {
 		if ( ! Slots::active( $supplier ) ) {
 			return;
 		}
@@ -240,6 +241,8 @@ class Import {
 			'started_at'  => time(),
 			'updated_at'  => time(),
 			'finished_at' => 0,
+			'quiet'       => $quiet ? 1 : 0,
+			'visible_at'  => 0,
 		) + array_fill_keys( self::COUNTS, 0 );
 
 		update_option( self::option( $supplier ), $state, false );
@@ -347,7 +350,7 @@ class Import {
 			return false;
 		}
 
-		self::start( $supplier, self::CHANGES );
+		self::start( $supplier, self::CHANGES, true );
 
 		return true;
 	}
@@ -693,6 +696,8 @@ class Import {
 			'catchup'     => 0,
 			'phase_at'    => 0,
 			'fit'         => 0,
+			'quiet'       => 0,
+			'visible_at'  => 0,
 		);
 	}
 
@@ -722,11 +727,13 @@ class Import {
 		$status  = (string) $state['status'];
 		$total   = (int) $state['total'];
 		$done    = (int) $state['done'];
-		$busy    = in_array( $status, array( self::QUEUED, self::RUNNING ), true );
-		$end     = $busy ? time() : (int) $state['finished_at'];
-		$elapsed = max( 0, $end - (int) $state['started_at'] );
+		$running = in_array( $status, array( self::QUEUED, self::RUNNING ), true );
+		$busy    = $running && ( empty( $state['quiet'] ) || (int) $state['visible_at'] > 0 );
+		$origin  = (int) $state['visible_at'] > 0 ? (int) $state['visible_at'] : (int) $state['started_at'];
+		$end     = $running ? time() : (int) $state['finished_at'];
+		$elapsed = max( 0, $end - $origin );
 		$paced   = (int) $state['phase_at'] > 0 ? (int) $state['phase_at'] : (int) $state['started_at'];
-		$left    = $busy && $done > 0 && $total > $done ? (int) round( max( 0, $end - $paced ) / $done * ( $total - $done ) ) : 0;
+		$left    = $running && $done > 0 && $total > $done ? (int) round( max( 0, $end - $paced ) / $done * ( $total - $done ) ) : 0;
 
 		if ( $total > 0 ) {
 			$percent = min( 100, (int) floor( $done * 100 / $total ) );
@@ -882,7 +889,12 @@ class Import {
 			$state['as_of'] = (int) ( $page['as_of'] ?? 0 );
 		}
 
-		$items  = is_array( $page['items'] ?? null ) ? $page['items'] : array();
+		$items = is_array( $page['items'] ?? null ) ? $page['items'] : array();
+
+		if ( (int) $state['total'] > 0 || array() !== $items ) {
+			$state = self::reveal( $state );
+		}
+
 		$offers = self::OFFERS === $state['kind'];
 		$create = ! $offers && ! empty( Settings::get()['create_new'] );
 		$seen   = array();
@@ -963,7 +975,7 @@ class Import {
 			$state['phase'] = self::SKUS;
 			$state['after'] = '';
 
-			return $state;
+			return self::reveal( $state );
 		}
 
 		if ( $full && empty( $state['catchup'] ) ) {
@@ -998,6 +1010,20 @@ class Import {
 		$state['done']     = 0;
 		$state['total']    = 0;
 		$state['phase_at'] = time();
+
+		return self::reveal( $state );
+	}
+
+	/**
+	 * The automatic check stays off the screen until it has a row to write.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function reveal( array $state ): array {
+		if ( ! empty( $state['quiet'] ) && (int) ( $state['visible_at'] ?? 0 ) < 1 ) {
+			$state['visible_at'] = time();
+		}
 
 		return $state;
 	}
