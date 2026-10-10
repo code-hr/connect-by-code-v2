@@ -32,7 +32,8 @@ $cbc_added = Sources::all();
             <p>Odaberi jednog od podržanih dobavljača.</p>
         </div>
         <div class="cdc-search">
-            <input type="search" placeholder="Pretraži dobavljače..." aria-label="Pretraži dobavljače" data-supplier-search>
+            <input type="search" placeholder="Pretraži dobavljače..." aria-label="Pretraži dobavljače"
+                data-supplier-search>
             <button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <path
@@ -44,7 +45,7 @@ $cbc_added = Sources::all();
     </div>
 
     <div class="cdc-supplier">
-        <h3 class="cdc-wizard-section-title">Podržani dobavljači</h3>
+        <h3 class="cdc-wizard-section-title">Brzo povezivanje</h3>
 
         <div class="cdc-supplier-grid">
             <?php
@@ -54,17 +55,20 @@ $cbc_added = Sources::all();
                 ?>
             <label class="cdc-supplier-card<?php echo esc_attr( $cbc_card ); ?>"
                 data-supplier-card="<?php echo esc_attr( strtolower( $cbc_supplier['label'] ) ); ?>">
-                <input type="radio" name="cbc_supplier" value="<?php echo esc_attr( $cbc_supplier['id'] ); ?>"<?php disabled( $cbc_is_added || ! $cbc_supplier['ready'] ); ?>>
+                <input type="radio" name="cbc_supplier" value="<?php echo esc_attr( $cbc_supplier['id'] ); ?>"
+                    <?php disabled( $cbc_is_added || ! $cbc_supplier['ready'] ); ?>>
                 <div class="cdc-supplier-card__inner">
                     <div class="cdc-supplier-card__logo">
                         <?php if ( '' !== $cbc_supplier['logo'] ) : ?>
-                        <img src="<?php echo esc_url( Sources::logo_url( (string) $cbc_supplier['logo'] ) ); ?>" alt="<?php echo esc_attr( $cbc_supplier['label'] ); ?>">
+                        <img src="<?php echo esc_url( Sources::logo_url( (string) $cbc_supplier['logo'] ) ); ?>"
+                            alt="<?php echo esc_attr( $cbc_supplier['label'] ); ?>">
                         <?php endif; ?>
                     </div>
                     <strong class="cdc-supplier-card__name"><?php echo esc_html( $cbc_supplier['label'] ); ?></strong>
                     <span class="cdc-supplier-card__type">
                         <?php if ( $cbc_is_added ) : ?>
-                        Već je u trgovini · <a href="<?php echo esc_url( Supplier_Page::url( $cbc_supplier['id'] ) ); ?>">Otvori</a>
+                        Već je u trgovini · <a
+                            href="<?php echo esc_url( Supplier_Page::url( $cbc_supplier['id'] ) ); ?>">Otvori</a>
                         <?php elseif ( $cbc_supplier['ready'] ) : ?>
                         Službeni predložak
                         <?php else : ?>
@@ -74,7 +78,8 @@ $cbc_added = Sources::all();
                     <?php if ( $cbc_supplier['features'] ) : ?>
                     <ul class="cdc-supplier-card__features">
                         <?php foreach ( $cbc_supplier['features'] as $cbc_feature ) : ?>
-                        <li><span class="dashicons <?php echo esc_attr( $cbc_feature['icon'] ); ?>"></span> <?php echo esc_html( $cbc_feature['text'] ); ?></li>
+                        <li><span class="dashicons <?php echo esc_attr( $cbc_feature['icon'] ); ?>"></span>
+                            <?php echo esc_html( $cbc_feature['text'] ); ?></li>
                         <?php endforeach; ?>
                     </ul>
                     <?php endif; ?>
@@ -94,7 +99,8 @@ $cbc_added = Sources::all();
                 <div class="cdc-custom-connect-label__content">
                     <strong>Prilagođeno povezivanje</strong>
                     <p>Koristite vlastiti izvor podataka</p>
-                    <p class="cdc-custom-connect-label__sub">Adresa kataloga u JSON, XML ili CSV obliku, preko HTTPS, FTP ili SFTP.</p>
+                    <p class="cdc-custom-connect-label__sub">Adresa kataloga u JSON, XML ili CSV obliku, preko HTTPS,
+                        FTP ili SFTP.</p>
                 </div>
                 <div class="cdc-custom-connect-label__formats">
                     <span class="cdc-format-tag">XML</span>
