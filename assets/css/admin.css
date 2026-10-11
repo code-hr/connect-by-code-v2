@@ -4494,6 +4494,9 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   background: #fff;
 }
 
+.cdc-wizard-creds[data-supplier-fields=custom] #cbc_custom_label {
+  height: 44px;
+}
 .cdc-wizard-creds[data-supplier-fields=custom] .cdc-choice-group {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
