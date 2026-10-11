@@ -488,7 +488,8 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.cdc-wizard-creds[data-supplier-fields="custom"] .cdc-choice-group[data-toggle-group="auth"] {
+.cdc-wizard-creds[data-supplier-fields="custom"]
+  .cdc-choice-group[data-toggle-group="auth"] {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
@@ -1436,19 +1437,10 @@
 
     .cdc-wizard-footer__actions {
       display: flex;
-      flex-direction: column;
+      flex-direction: row-reverse;
       align-items: flex-end;
-      gap: 8px;
+      gap: 20px;
       margin-left: auto;
-    }
-
-    .cdc-wizard-footer__note {
-      margin: 0;
-      max-width: 280px;
-      font-size: 12px;
-      line-height: 1.4;
-      text-align: right;
-      color: #646970;
     }
   }
 }

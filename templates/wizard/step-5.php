@@ -15,7 +15,8 @@ defined( 'ABSPATH' ) || exit;
 
 $cbc_help = static fn ( string $text ): string => '<button type="button" class="help dashicons dashicons-editor-help" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
 ?>
-<div class="cdc-wizard-panel step-fields<?php echo 'fields' === $cbc_supplier_tab ? ' is-active' : ''; ?>" data-step="5" data-tab="fields">
+<div class="cdc-wizard-panel step-fields<?php echo 'fields' === $cbc_supplier_tab ? ' is-active' : ''; ?>" data-step="5"
+    data-tab="fields">
     <div class="cdc-wizard-main">
 
         <?php if ( ! $cbc_tabs ) : ?>
@@ -34,7 +35,8 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                     <span class="dashicons dashicons-tag cdc-tab-head__icon" aria-hidden="true"></span>
                     <div>
                         <h2>Polja proizvoda</h2>
-                        <p>Za svako polje dobavljača odaberi WooCommerce polje koje puni. SKU, naziv i cijena uvijek se preuzimaju.</p>
+                        <p>Za svako polje dobavljača odaberi WooCommerce polje koje puni. SKU, naziv i cijena uvijek se
+                            preuzimaju.</p>
                     </div>
                 </div>
 
@@ -92,7 +94,6 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                     <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="save" data-skip-import="1">
                         Spremi i preskoči uvoz
                     </button>
-                    <p class="cdc-wizard-footer__note">Uvoz tada krene sam po rasporedu cijena i zaliha, ili ga pokreneš ručno na Sinkronizaciji.</p>
                 </div>
             </div>
         </div>
@@ -123,9 +124,11 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                 <span class="dashicons dashicons-lightbulb"></span>
                 <strong>Primjer vrijednosti</strong>
             </div>
-            <p>Primjer je jedan stvarni artikl iz kataloga dobavljača. Polja koja ne preuzimaš ostaju onakva kakva su u tvojoj trgovini.</p>
+            <p>Primjer je jedan stvarni artikl iz kataloga dobavljača. Polja koja ne preuzimaš ostaju onakva kakva su u
+                tvojoj trgovini.</p>
             <div class="cdc-help-box__actions" id="cbc-catalog-preview-open-wrap" hidden>
-                <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-catalog-preview-open"><?php echo esc_html__( 'Pogledaj katalog', 'connect-by-code' ); ?></button>
+                <button type="button" class="cdc-btn cdc-btn--ghost"
+                    id="cbc-catalog-preview-open"><?php echo esc_html__( 'Pogledaj katalog', 'connect-by-code' ); ?></button>
             </div>
         </div>
     </aside>
