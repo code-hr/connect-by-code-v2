@@ -2544,8 +2544,12 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   max-height: 280px;
   overflow-y: auto;
 }
+.cdc-data-table.cdc-field-table .cdc-field-extra {
+  background: #f0f0f0;
+}
 .cdc-data-table.cdc-field-table .cdc-field-extra td {
   overflow: visible;
+  padding: 8px 10px;
 }
 .cdc-data-table.cdc-field-table .cdc-field-extra .cdc-dropdown {
   display: block;
@@ -2568,6 +2572,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   font-weight: 300;
 }
 .cdc-data-table.cdc-field-table .cdc-field-extra .cdc-dropdown__menu {
+  width: -moz-max-content;
   width: max-content;
   min-width: 100%;
   max-width: 360px;
@@ -5893,8 +5898,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   height: 16px;
   font-size: 16px;
 }
-.cdc-wizard-panel .cdc-field-table .cdc-field-extra__remove:hover,
-.cdc-wizard-panel .cdc-field-table .cdc-field-extra__remove:focus-visible {
+.cdc-wizard-panel .cdc-field-table .cdc-field-extra__remove:hover, .cdc-wizard-panel .cdc-field-table .cdc-field-extra__remove:focus-visible {
   border-color: #d63638;
   color: #d63638;
 }
@@ -6788,38 +6792,6 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   max-height: 280px;
   overflow-y: auto;
 }
-.cdc-fields .cdc-field-extra td {
-  overflow: visible;
-}
-.cdc-fields .cdc-field-extra .cdc-dropdown {
-  display: block;
-  width: 100%;
-  min-width: 160px;
-}
-.cdc-fields .cdc-field-extra .cdc-dropdown.is-open {
-  z-index: 20;
-}
-.cdc-fields .cdc-field-extra .cdc-dropdown__trigger {
-  width: 100%;
-  height: 30px;
-  min-height: 30px;
-  font-size: 13px;
-  font-weight: 400;
-}
-.cdc-fields .cdc-field-extra .cdc-dropdown__trigger.is-empty {
-  color: #646970;
-  font-weight: 300;
-}
-.cdc-fields .cdc-field-extra .cdc-dropdown__menu {
-  width: max-content;
-  min-width: 100%;
-  max-width: 360px;
-  max-height: 280px;
-  overflow-y: auto;
-}
-.cdc-fields .cdc-field-extra .cdc-dropdown__option {
-  white-space: nowrap;
-}
 .cdc-fields .cdc-field-table__woo .cdc-dropdown__option.is-header,
 .cdc-fields .cdc-field-table__maptype .cdc-dropdown__option.is-header {
   padding: 6px 12px;
@@ -6847,6 +6819,43 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-fields .cdc-field-table__maptype .cdc-dropdown__option.is-taken:focus {
   background: #fcf0f1;
   color: #b32d2e;
+}
+.cdc-fields .cdc-field-extra {
+  background: #f0f0f0;
+}
+.cdc-fields .cdc-field-extra td {
+  overflow: visible;
+  padding: 8px 10px;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown {
+  display: block;
+  width: 100%;
+  min-width: 160px;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown.is-open {
+  z-index: 20;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown__trigger {
+  width: 100%;
+  height: 30px;
+  min-height: 30px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown__trigger.is-empty {
+  color: #646970;
+  font-weight: 300;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown__menu {
+  width: -moz-max-content;
+  width: max-content;
+  min-width: 100%;
+  max-width: 360px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown__option {
+  white-space: nowrap;
 }
 .cdc-fields .cdc-xml-viewer {
   position: sticky;

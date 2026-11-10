@@ -268,8 +268,11 @@
   }
 
   .cdc-field-extra {
+    background: #f0f0f0;
+
     td {
       overflow: visible;
+      padding: 8px 10px;
     }
 
     .cdc-dropdown {
