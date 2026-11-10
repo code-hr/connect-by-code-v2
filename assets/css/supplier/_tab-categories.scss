@@ -270,6 +270,37 @@
       max-height: 400px;
       overflow-y: auto;
 
+      .cdc-dropdown__search {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        margin: 0;
+        padding: 8px;
+        list-style: none;
+        background: #fff;
+        border-bottom: 1px solid #e2e4e7;
+
+        .cdc-search {
+          width: 100%;
+
+          input {
+            width: 100%;
+          }
+        }
+      }
+
+      .cdc-dropdown__empty {
+        padding: 10px 12px;
+        list-style: none;
+        font-size: 13px;
+        font-weight: 300;
+        color: $text;
+
+        &[hidden] {
+          display: none !important;
+        }
+      }
+
       .cdc-dropdown__option {
         display: flex;
         align-items: center;

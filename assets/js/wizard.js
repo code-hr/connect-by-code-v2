@@ -2625,10 +2625,128 @@
     }
   }
 
+  function wooSearchInput() {
+    return wooMenu
+      ? wooMenu.querySelector(".cdc-dropdown__search input")
+      : null;
+  }
+
+  function wooSearchTerm() {
+    const input = wooSearchInput();
+
+    return input ? normalize(input.value.trim()) : "";
+  }
+
+  function wooOptionLabel(option) {
+    const label = option.querySelector(".cdc-dropdown__option-label");
+
+    return normalize((label ? label.textContent : option.textContent).trim());
+  }
+
+  // A query shows each hit with its parents. An empty query restores the closed tree.
+  function applyWooSearch() {
+    if (!wooMenu || !wooNode) {
+      return;
+    }
+
+    const term = wooSearchTerm();
+    const empty = wooMenu.querySelector(".cdc-dropdown__empty");
+    const auto = wooMenu.querySelector('.cdc-dropdown__option[data-value="0"]');
+    const options = Array.prototype.slice.call(
+      wooMenu.querySelectorAll(".cdc-dropdown__option[data-depth]"),
+    );
+
+    if (!term) {
+      if (empty) {
+        empty.hidden = true;
+      }
+
+      collapseWooTree();
+
+      if (auto) {
+        auto.hidden = !!wooMatch(wooNode);
+      }
+
+      const value = String(catalog.woo[wooNode.id] || 0);
+
+      if ("0" !== value) {
+        expandWooPath(value);
+      }
+
+      return;
+    }
+
+    const hits = new Set();
+
+    options.forEach(function (option) {
+      if (-1 !== wooOptionLabel(option).indexOf(term)) {
+        hits.add(option.dataset.value);
+      }
+    });
+
+    const shown = new Set(hits);
+
+    options.forEach(function (option) {
+      if (!hits.has(option.dataset.value)) {
+        return;
+      }
+
+      let parent = option.dataset.parent;
+
+      while (parent && !shown.has(parent)) {
+        shown.add(parent);
+
+        const ancestor = wooMenu.querySelector(
+          '.cdc-dropdown__option[data-value="' + parent + '"]',
+        );
+
+        parent = ancestor ? ancestor.dataset.parent : "";
+      }
+    });
+
+    options.forEach(function (option) {
+      const on = shown.has(option.dataset.value);
+
+      option.hidden = !on;
+
+      if (!option.classList.contains("is-tree-branch")) {
+        return;
+      }
+
+      const toggle = option.querySelector("button.cdc-tree-toggle");
+      const open =
+        on &&
+        wooOptionChildren(option.dataset.value).some(function (child) {
+          return shown.has(child.dataset.value);
+        });
+
+      if (toggle) {
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        toggle.setAttribute("aria-label", open ? texts.close : texts.open);
+      }
+    });
+
+    if (auto) {
+      auto.hidden = true;
+    }
+
+    if (empty) {
+      empty.hidden = hits.size > 0;
+    }
+  }
+
   function buildWooMenu() {
     const menu = document.createElement("ul");
     const stack = [];
     let html =
+      '<li class="cdc-dropdown__search" role="presentation">' +
+      '<div class="cdc-search">' +
+      '<input type="search" placeholder="Pretraži kategorije..." autocomplete="off" aria-label="Pretraži kategorije">' +
+      '<button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">' +
+      '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+      '<path d="M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>' +
+      "</svg></button></div></li>" +
+      '<li class="cdc-dropdown__empty" hidden>Nema kategorija.</li>' +
       '<li class="cdc-dropdown__option is-parent" role="option" data-value="0" title="' +
       esc(texts.autoHint) +
       '">' +
@@ -2675,7 +2793,34 @@
     menu.setAttribute("role", "listbox");
     menu.innerHTML = html;
 
+    const search = menu.querySelector(".cdc-dropdown__search input");
+
+    if (search) {
+      search.addEventListener("input", function () {
+        applyWooSearch();
+        placeWooMenu();
+      });
+      search.addEventListener("keydown", function (e) {
+        if ("Escape" === e.key) {
+          return;
+        }
+
+        e.stopPropagation();
+
+        if ("Enter" === e.key) {
+          e.preventDefault();
+        }
+      });
+      search.addEventListener("click", function (e) {
+        e.stopPropagation();
+      });
+    }
+
     menu.addEventListener("click", function (e) {
+      if (e.target.closest(".cdc-dropdown__search")) {
+        return;
+      }
+
       const toggle = e.target.closest("button.cdc-tree-toggle");
       const option = e.target.closest(".cdc-dropdown__option");
 
@@ -2687,7 +2832,10 @@
       e.stopPropagation();
 
       if (toggle && !toggle.classList.contains("is-leaf")) {
-        setWooBranch(option, toggle.getAttribute("aria-expanded") !== "true");
+        if (!wooSearchTerm()) {
+          setWooBranch(option, toggle.getAttribute("aria-expanded") !== "true");
+        }
+
         placeWooMenu();
         return;
       }
@@ -2721,6 +2869,19 @@
     const value = String(catalog.woo[node.id] || 0);
 
     wooMenu = wooMenu || buildWooMenu();
+
+    const search = wooSearchInput();
+
+    if (search) {
+      search.value = "";
+    }
+
+    const empty = wooMenu.querySelector(".cdc-dropdown__empty");
+
+    if (empty) {
+      empty.hidden = true;
+    }
+
     collapseWooTree();
 
     const auto = wooMenu.querySelector('.cdc-dropdown__option[data-value="0"]');
@@ -2753,6 +2914,10 @@
 
     if (selected) {
       selected.scrollIntoView({ block: "nearest" });
+    }
+
+    if (search && "function" === typeof search.focus) {
+      search.focus({ preventScroll: true });
     }
   }
 

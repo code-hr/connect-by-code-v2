@@ -6355,6 +6355,32 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   max-height: 400px;
   overflow-y: auto;
 }
+.cdc-categories .cdc-data-table__type .cdc-dropdown__menu .cdc-dropdown__search {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  background: #fff;
+  border-bottom: 1px solid #e2e4e7;
+}
+.cdc-categories .cdc-data-table__type .cdc-dropdown__menu .cdc-dropdown__search .cdc-search {
+  width: 100%;
+}
+.cdc-categories .cdc-data-table__type .cdc-dropdown__menu .cdc-dropdown__search .cdc-search input {
+  width: 100%;
+}
+.cdc-categories .cdc-data-table__type .cdc-dropdown__menu .cdc-dropdown__empty {
+  padding: 10px 12px;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 300;
+  color: #646970;
+}
+.cdc-categories .cdc-data-table__type .cdc-dropdown__menu .cdc-dropdown__empty[hidden] {
+  display: none !important;
+}
 .cdc-categories .cdc-data-table__type .cdc-dropdown__menu .cdc-dropdown__option {
   display: flex;
   align-items: center;
