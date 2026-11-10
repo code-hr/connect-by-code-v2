@@ -3973,14 +3973,20 @@
     const chosen = variationRole(key) || catalog.targets[key] || "";
     const held = Object.create(null);
 
-    catalog.locked.forEach(function (locked) {
-      if (locked !== key && catalog.targets[locked]) {
-        held[catalog.targets[locked]] = true;
+    Object.keys(catalog.targets).forEach(function (other) {
+      if (other !== key && catalog.targets[other]) {
+        held[catalog.targets[other]] = true;
+      }
+    });
+
+    catalog.extraRows.forEach(function (row) {
+      if (row.target) {
+        held[row.target] = true;
       }
     });
 
     function option(target) {
-      const taken = !!held[target[0]];
+      const taken = !!held[target[0]] && target[0] !== chosen;
       const on = target[0] === chosen;
 
       const star = requiredTarget(target[0])
@@ -4193,18 +4199,6 @@
     return key;
   }
 
-  function lockedHolder(target) {
-    let holder = "";
-
-    catalog.locked.forEach(function (locked) {
-      if (catalog.targets[locked] === target) {
-        holder = locked;
-      }
-    });
-
-    return holder;
-  }
-
   function lockedDefault(target) {
     let i;
 
@@ -4217,58 +4211,6 @@
     }
 
     return "";
-  }
-
-  function fillText(template) {
-    const args = Array.prototype.slice.call(arguments, 1);
-
-    return String(template || "").replace(/%(\d+)\$s/g, function (_, n) {
-      return args[parseInt(n, 10) - 1] || "";
-    });
-  }
-
-  function stealNote(target) {
-    if ("regular_price" === target) {
-      return texts.stealPrice || "";
-    }
-
-    if ("name" === target) {
-      return texts.stealName || "";
-    }
-
-    if ("stock" === target) {
-      return texts.stealStock || "";
-    }
-
-    return "";
-  }
-
-  function askSteal(key, target, done) {
-    const holder = lockedHolder(target);
-    const woo = targetLabel(target);
-    const from = sourceLabel(holder);
-    const to = sourceLabel(key);
-    const extra = stealNote(target);
-    const title = fillText(texts.stealTitle, woo, to);
-    const body =
-      fillText(texts.stealBody, woo, from, to) + (extra ? " " + extra : "");
-    const open = window.cdcConfirm && window.cdcConfirm.open;
-
-    if (typeof open !== "function") {
-      if (window.confirm(title + "\n\n" + body)) {
-        done();
-      }
-
-      return;
-    }
-
-    open({
-      title: title,
-      message: body,
-      confirm: texts.stealOk || "Spoji",
-      danger: true,
-      onConfirm: done,
-    });
   }
 
   function refreshTaken() {
@@ -5148,16 +5090,8 @@
       const value = option.dataset.value || "";
 
       if (!item || option.classList.contains("is-taken")) {
-        const ownerLocked =
-          value &&
-          Object.keys(catalog.targets).some(function (key) {
-            return catalog.locked.has(key) && catalog.targets[key] === value;
-          });
-
-        if (!item || ownerLocked) {
-          closeFieldMenus();
-          return;
-        }
+        closeFieldMenus();
+        return;
       }
 
       if (extra.hasAttribute("data-extra-source")) {
@@ -5225,9 +5159,6 @@
     }
 
     if (option.classList.contains("is-taken")) {
-      askSteal(key, target, function () {
-        setFieldTarget(key, target, true);
-      });
       closeFieldMenus();
       return;
     }
