@@ -2544,6 +2544,39 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   max-height: 280px;
   overflow-y: auto;
 }
+.cdc-data-table.cdc-field-table .cdc-field-extra td {
+  overflow: visible;
+}
+.cdc-data-table.cdc-field-table .cdc-field-extra .cdc-dropdown {
+  display: block;
+  width: 100%;
+  min-width: 160px;
+}
+.cdc-data-table.cdc-field-table .cdc-field-extra .cdc-dropdown.is-open {
+  z-index: 20;
+}
+.cdc-data-table.cdc-field-table .cdc-field-extra .cdc-dropdown__trigger {
+  width: 100%;
+  min-width: unset;
+  height: 30px;
+  min-height: 30px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.cdc-data-table.cdc-field-table .cdc-field-extra .cdc-dropdown__trigger.is-empty {
+  color: #646970;
+  font-weight: 300;
+}
+.cdc-data-table.cdc-field-table .cdc-field-extra .cdc-dropdown__menu {
+  width: max-content;
+  min-width: 100%;
+  max-width: 360px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.cdc-data-table.cdc-field-table .cdc-field-extra .cdc-dropdown__option {
+  white-space: nowrap;
+}
 .cdc-data-table.cdc-field-table .cdc-field-table__values {
   text-align: left;
   max-width: 300px;
@@ -5839,7 +5872,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 }
 .cdc-wizard-panel .cdc-field-table .cdc-field-extra__target .cdc-dropdown {
   flex: 1;
-  min-width: 0;
+  min-width: 160px;
 }
 .cdc-wizard-panel .cdc-field-table .cdc-field-extra__remove {
   display: inline-flex;
@@ -6754,6 +6787,38 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
 .cdc-fields .cdc-field-table__maptype .cdc-dropdown__menu {
   max-height: 280px;
   overflow-y: auto;
+}
+.cdc-fields .cdc-field-extra td {
+  overflow: visible;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown {
+  display: block;
+  width: 100%;
+  min-width: 160px;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown.is-open {
+  z-index: 20;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown__trigger {
+  width: 100%;
+  height: 30px;
+  min-height: 30px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown__trigger.is-empty {
+  color: #646970;
+  font-weight: 300;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown__menu {
+  width: max-content;
+  min-width: 100%;
+  max-width: 360px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.cdc-fields .cdc-field-extra .cdc-dropdown__option {
+  white-space: nowrap;
 }
 .cdc-fields .cdc-field-table__woo .cdc-dropdown__option.is-header,
 .cdc-fields .cdc-field-table__maptype .cdc-dropdown__option.is-header {

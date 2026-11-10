@@ -660,6 +660,48 @@
       }
     }
 
+    .cdc-field-extra {
+      td {
+        overflow: visible;
+      }
+
+      .cdc-dropdown {
+        display: block;
+        width: 100%;
+        min-width: 160px;
+
+        &.is-open {
+          z-index: 20;
+        }
+      }
+
+      .cdc-dropdown__trigger {
+        width: 100%;
+        min-width: unset;
+        height: 30px;
+        min-height: 30px;
+        font-size: 13px;
+        font-weight: 400;
+
+        &.is-empty {
+          color: $text;
+          font-weight: 300;
+        }
+      }
+
+      .cdc-dropdown__menu {
+        width: max-content;
+        min-width: 100%;
+        max-width: 360px;
+        max-height: 280px;
+        overflow-y: auto;
+      }
+
+      .cdc-dropdown__option {
+        white-space: nowrap;
+      }
+    }
+
     .cdc-field-table__values {
       text-align: left;
       max-width: 300px;
