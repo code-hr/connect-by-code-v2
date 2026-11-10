@@ -2543,6 +2543,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   min-width: 180px;
   max-height: 280px;
   overflow-y: auto;
+  width: 100%;
 }
 .cdc-data-table.cdc-field-table .cdc-field-extra {
   background: #f0f0f0;
@@ -4720,6 +4721,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   min-width: 180px;
   max-height: 280px;
   overflow-y: auto;
+  width: 100%;
 }
 #cbc-variation-map .cdc-catalog-preview__scroll:has(.cdc-dropdown.is-open) {
   overflow: visible;
