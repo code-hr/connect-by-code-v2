@@ -41,7 +41,13 @@ class Updater {
 		$remote = self::remote( true );
 		$plugin = plugin_basename( CBC_FILE );
 
-		if ( null === $remote || version_compare( CBC_VERSION, $remote['version'], '>=' ) ) {
+		// The constant is the version from the start of this request. After an upgrade the
+		// files on disk are already newer, so the offer is decided from the header there.
+		if ( null === $remote || version_compare( self::installed(), $remote['version'], '>=' ) ) {
+			if ( isset( $transient->response ) && is_array( $transient->response ) ) {
+				unset( $transient->response[ $plugin ] );
+			}
+
 			return $transient;
 		}
 
@@ -100,6 +106,16 @@ class Updater {
 				'description' => 'Ažuriranje Connect by CODE. plugina.',
 			),
 		);
+	}
+
+	/**
+	 * Version written in the plugin file now, not the constant loaded when the request started.
+	 */
+	private static function installed(): string {
+		$headers = get_file_data( CBC_FILE, array( 'Version' => 'Version' ), 'plugin' );
+		$version = trim( (string) ( $headers['Version'] ?? '' ) );
+
+		return '' !== $version ? $version : CBC_VERSION;
 	}
 
 	/**

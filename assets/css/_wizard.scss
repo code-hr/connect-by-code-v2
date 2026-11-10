@@ -2110,6 +2110,44 @@
   }
 
   .cdc-field-table {
+    .cdc-field-extra__target {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+
+      .cdc-dropdown {
+        flex: 1;
+        min-width: 0;
+      }
+    }
+
+    .cdc-field-extra__remove {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border: 1px solid #dcdcde;
+      border-radius: 8px;
+      background: #fff;
+      color: $text;
+      cursor: pointer;
+
+      .dashicons {
+        width: 16px;
+        height: 16px;
+        font-size: 16px;
+      }
+
+      &:hover,
+      &:focus-visible {
+        border-color: #d63638;
+        color: #d63638;
+      }
+    }
+
     .cdc-field-table__source-name .dashicons {
       width: 14px;
       height: 14px;

@@ -483,9 +483,18 @@ class Wizard {
 		}
 
 		foreach ( is_array( $raw['fields'] ?? null ) ? $raw['fields'] : array() as $key => $target ) {
-			$target = sanitize_key( (string) $target );
+			$key  = sanitize_key( (string) $key );
+			$list = array();
 
-			$fields[ sanitize_key( (string) $key ) ] = in_array( $target, $targets, true ) ? $target : '';
+			foreach ( is_array( $target ) ? $target : array( $target ) as $item ) {
+				$item = sanitize_key( is_scalar( $item ) ? (string) $item : '' );
+
+				if ( in_array( $item, $targets, true ) && ! in_array( $item, $list, true ) ) {
+					$list[] = $item;
+				}
+			}
+
+			$fields[ $key ] = count( $list ) > 1 ? $list : ( $list[0] ?? '' );
 		}
 
 		$settings = array(

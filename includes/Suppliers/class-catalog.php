@@ -306,7 +306,18 @@ class Catalog {
 		$fields = array();
 
 		foreach ( is_array( $raw['fields'] ?? null ) ? $raw['fields'] : array() as $key => $target ) {
-			$fields[ sanitize_key( (string) $key ) ] = sanitize_key( (string) $target );
+			$key  = sanitize_key( (string) $key );
+			$list = array();
+
+			foreach ( is_array( $target ) ? $target : array( $target ) as $item ) {
+				$item = sanitize_key( is_scalar( $item ) ? (string) $item : '' );
+
+				if ( '' !== $item && ! in_array( $item, $list, true ) ) {
+					$list[] = $item;
+				}
+			}
+
+			$fields[ $key ] = count( $list ) > 1 ? $list : ( $list[0] ?? '' );
 		}
 
 		return array(

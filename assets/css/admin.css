@@ -5832,6 +5832,39 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   color: #646970;
   white-space: nowrap;
 }
+.cdc-wizard-panel .cdc-field-table .cdc-field-extra__target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cdc-wizard-panel .cdc-field-table .cdc-field-extra__target .cdc-dropdown {
+  flex: 1;
+  min-width: 0;
+}
+.cdc-wizard-panel .cdc-field-table .cdc-field-extra__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid #dcdcde;
+  border-radius: 8px;
+  background: #fff;
+  color: #646970;
+  cursor: pointer;
+}
+.cdc-wizard-panel .cdc-field-table .cdc-field-extra__remove .dashicons {
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+.cdc-wizard-panel .cdc-field-table .cdc-field-extra__remove:hover,
+.cdc-wizard-panel .cdc-field-table .cdc-field-extra__remove:focus-visible {
+  border-color: #d63638;
+  color: #d63638;
+}
 .cdc-wizard-panel .cdc-field-table .cdc-field-table__source-name .dashicons {
   width: 14px;
   height: 14px;

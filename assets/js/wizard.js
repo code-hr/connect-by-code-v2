@@ -1010,6 +1010,7 @@
     collapsed: new Set(),
     selected: new Set(),
     woo: {},
+    extraRows: [],
     catMargins: {},
     brandMargins: {},
     brandCatMargins: {},
@@ -3842,6 +3843,7 @@
           : "";
 
     catalog.targets = {};
+    catalog.extraRows = [];
     catalog.locked = catalog.needs
       ? new Set()
       : new Set((settings.required || []).concat(stockKey ? [stockKey] : []));
@@ -3868,8 +3870,64 @@
         target = saved[field.key];
       }
 
-      catalog.targets[field.key] = valid.has(target) ? target : "";
+      const list = Array.isArray(target) ? target : [target];
+      const primary = list.length ? String(list[0] || "") : "";
+
+      catalog.targets[field.key] = valid.has(primary) ? primary : "";
+
+      list.slice(1).forEach(function (item) {
+        const extra = String(item || "");
+
+        if (extraAllowed(extra) && valid.has(extra)) {
+          catalog.extraRows.push({
+            id: "x" + ++extraSeq,
+            source: field.key,
+            target: extra,
+          });
+        }
+      });
     });
+  }
+
+  let extraSeq = 0;
+
+  function extraAllowed(target) {
+    if (!target) {
+      return false;
+    }
+
+    let i;
+
+    for (i = 0; i < wooTargets.length; i++) {
+      if (wooTargets[i][0] !== target) {
+        continue;
+      }
+
+      return (
+        "attribute" === wooTargets[i][2] ||
+        "acf" === wooTargets[i][2] ||
+        -1 !==
+          [
+            "description",
+            "short_description",
+            "global_unique_id",
+            "brand",
+            "tags",
+          ].indexOf(target)
+      );
+    }
+
+    return false;
+  }
+
+  function extraTargetsOf(source) {
+    return catalog.extraRows
+      .filter(function (row) {
+        return row.source === source && row.target;
+      })
+      .map(function (row) {
+        return row.target;
+      });
   }
 
   function requiredTarget(value) {
@@ -4085,7 +4143,7 @@
     }
 
     fieldRows
-      .querySelectorAll("[data-field-picker].is-open")
+      .querySelectorAll(".cdc-dropdown.is-open")
       .forEach(function (dropdown) {
         if (window.cbcDropdown) {
           window.cbcDropdown.close(dropdown);
@@ -4262,6 +4320,14 @@
 
     catalog.targets[key] = target;
 
+    if (target) {
+      catalog.extraRows.forEach(function (row) {
+        if (row.target === target) {
+          row.target = "";
+        }
+      });
+    }
+
     if (!target && was) {
       const owner = lockedDefault(was);
 
@@ -4285,6 +4351,7 @@
     }
 
     refreshTaken();
+    renderExtraRows();
     updateFieldCount();
   }
 
@@ -4361,6 +4428,9 @@
     const previous = copyVariations(catalog.variations);
 
     catalog.targets[key] = "";
+    catalog.extraRows = catalog.extraRows.filter(function (row) {
+      return row.source !== key;
+    });
 
     if ("variations" === role) {
       if (catalog.variations.list !== key) {
@@ -4702,7 +4772,8 @@
       return;
     }
 
-    fieldRows.innerHTML = catalog.fields
+    fieldRows.innerHTML =
+      catalog.fields
       .map(function (field) {
         const locked = catalog.locked.has(field.key);
         const chosen = variationRole(field.key) || catalog.targets[field.key] || "";
@@ -4754,9 +4825,230 @@
           "</tr>"
         );
       })
-      .join("");
+      .join("") + extraRowsHtml();
 
     updateFieldCount();
+  }
+
+  function extraRowsHtml() {
+    return (catalog.extraRows || [])
+      .map(function (row) {
+        const source = fieldByKey(row.source);
+        const sample = source ? source.sample || "" : "";
+        const lines = sample.indexOf("\n") !== -1;
+
+        return (
+          '<tr class="cdc-field-extra" data-extra-id="' +
+          esc(row.id) +
+          '">' +
+          '<td class="cdc-field-table__source">' +
+          extraDropdown(
+            "source",
+            row.source,
+            row.source ? sourceLabel(row.source) : "Odaberi polje",
+            extraSourceMenu(row),
+          ) +
+          "</td>" +
+          '<td class="cdc-field-table__values"><span class="cdc-field-table__sample' +
+          (lines ? " is-lines" : "") +
+          '" title="' +
+          esc(sample) +
+          '">' +
+          esc(sample || "—") +
+          "</span></td>" +
+          '<td class="cdc-field-table__woo"><div class="cdc-field-extra__target">' +
+          extraDropdown(
+            "target",
+            row.target,
+            row.target ? targetLabel(row.target) : "Odaberi odredište",
+            extraTargetMenu(row),
+          ) +
+          '<button type="button" class="cdc-field-extra__remove" data-extra-remove aria-label="Ukloni">' +
+          '<span class="dashicons dashicons-no-alt" aria-hidden="true"></span>' +
+          "</button></div></td></tr>"
+        );
+      })
+      .join("");
+  }
+
+  function extraDropdown(kind, value, label, menu) {
+    return (
+      '<div class="cdc-dropdown' +
+      (value ? "" : " is-empty") +
+      '" data-extra-' +
+      kind +
+      ">" +
+      '<button type="button" class="cdc-dropdown__trigger' +
+      (value ? "" : " is-empty") +
+      '" aria-haspopup="listbox" aria-expanded="false">' +
+      '<span class="cdc-dropdown__trigger-text">' +
+      esc(label) +
+      "</span>" +
+      CHEVRON +
+      "</button>" +
+      '<ul class="cdc-dropdown__menu" role="listbox">' +
+      menu +
+      "</ul></div>"
+    );
+  }
+
+  function extraSourceMenu(row) {
+    let html =
+      '<li class="cdc-dropdown__option' +
+      (row.source ? "" : " is-selected") +
+      '" role="option" data-value="" aria-selected="' +
+      (row.source ? "false" : "true") +
+      '">Odaberi polje</li>';
+
+    catalog.fields.forEach(function (field) {
+      const on = field.key === row.source;
+
+      html +=
+        '<li class="cdc-dropdown__option' +
+        (on ? " is-selected" : "") +
+        '" role="option" data-value="' +
+        esc(field.key) +
+        '" aria-selected="' +
+        (on ? "true" : "false") +
+        '">' +
+        esc(field.label || field.key) +
+        "</li>";
+    });
+
+    return html;
+  }
+
+  function extraTargetMenu(row) {
+    const used = Object.create(null);
+
+    Object.keys(catalog.targets).forEach(function (key) {
+      const target = catalog.targets[key];
+
+      if (target && key !== row.source) {
+        used[target] = true;
+      }
+    });
+
+    catalog.extraRows.forEach(function (other) {
+      if (other.id !== row.id && other.target) {
+        used[other.target] = true;
+      }
+    });
+
+    if (row.source && catalog.targets[row.source]) {
+      used[catalog.targets[row.source]] = true;
+    }
+
+    function option(target) {
+      const taken = !!used[target[0]] && target[0] !== row.target;
+      const on = target[0] === row.target;
+
+      return (
+        '<li class="cdc-dropdown__option' +
+        (on ? " is-selected" : "") +
+        (taken ? " is-taken" : "") +
+        '" role="option" data-value="' +
+        esc(target[0]) +
+        '" aria-selected="' +
+        (on ? "true" : "false") +
+        '">' +
+        esc(target[1]) +
+        "</li>"
+      );
+    }
+
+    let html =
+      '<li class="cdc-dropdown__option' +
+      (row.target ? "" : " is-selected") +
+      '" role="option" data-value="" aria-selected="' +
+      (row.target ? "false" : "true") +
+      '">Odaberi odredište</li>';
+    const copy = wooTargets.filter(function (target) {
+      return extraAllowed(target[0]);
+    });
+    const attribute = copy.filter(function (target) {
+      return "attribute" === target[2];
+    });
+    const acf = copy.filter(function (target) {
+      return "acf" === target[2];
+    });
+    const product = copy.filter(function (target) {
+      return "product" === target[2];
+    });
+
+    if (product.length) {
+      html +=
+        '<li class="cdc-dropdown__option is-header" role="presentation">' +
+        esc(texts.productFields) +
+        "</li>";
+      html += product.map(option).join("");
+    }
+
+    if (attribute.length) {
+      html +=
+        '<li class="cdc-dropdown__option is-header" role="presentation">' +
+        esc(texts.attributes) +
+        "</li>";
+      html += attribute.map(option).join("");
+    }
+
+    if (acf.length) {
+      html +=
+        '<li class="cdc-dropdown__option is-header" role="presentation">' +
+        esc(texts.acf) +
+        "</li>";
+      html += acf.map(option).join("");
+    }
+
+    return html;
+  }
+
+  function renderExtraRows() {
+    if (!fieldRows || !catalog.fields.length) {
+      return;
+    }
+
+    fieldRows.querySelectorAll(".cdc-field-extra").forEach(function (row) {
+      row.remove();
+    });
+    fieldRows.insertAdjacentHTML("beforeend", extraRowsHtml());
+  }
+
+  function extraRowById(id) {
+    let found = null;
+
+    (catalog.extraRows || []).forEach(function (row) {
+      if (row.id === id) {
+        found = row;
+      }
+    });
+
+    return found;
+  }
+
+  function fieldsPayload() {
+    const out = {};
+
+    catalog.fields.forEach(function (field) {
+      const primary = catalog.targets[field.key] || "";
+      const extras = [];
+
+      catalog.extraRows.forEach(function (row) {
+        if (
+          row.source === field.key &&
+          row.target &&
+          extraAllowed(row.target) &&
+          row.target !== primary &&
+          -1 === extras.indexOf(row.target)
+        ) {
+          extras.push(row.target);
+        }
+      });
+
+      out[field.key] = primary && extras.length ? [primary].concat(extras) : primary;
+    });
+
+    return out;
   }
 
   function updateFieldCount() {
@@ -4774,11 +5066,123 @@
     syncSummary();
   }
 
+  const extraButton = document.getElementById("cbc-field-extra");
+
+  if (extraButton) {
+    extraButton.addEventListener("click", function () {
+      catalog.extraRows.push({
+        id: "x" + ++extraSeq,
+        source: "",
+        target: "",
+      });
+      renderFields();
+    });
+  }
+
+  function releaseTarget(target, keep) {
+    Object.keys(catalog.targets).forEach(function (key) {
+      if (
+        catalog.targets[key] === target &&
+        !catalog.locked.has(key) &&
+        (!keep || keep.source !== key)
+      ) {
+        catalog.targets[key] = "";
+      }
+    });
+
+    catalog.extraRows.forEach(function (row) {
+      if (row.target === target && (!keep || keep.id !== row.id)) {
+        row.target = "";
+      }
+    });
+  }
+
   // One WooCommerce field takes one supplier field; picking it again moves it here.
   fieldRows.addEventListener("click", function (e) {
+    const remove = e.target.closest("[data-extra-remove]");
+
+    if (remove) {
+      e.preventDefault();
+      const row = remove.closest("tr[data-extra-id]");
+      const id = row ? row.dataset.extraId : "";
+
+      catalog.extraRows = catalog.extraRows.filter(function (item) {
+        return item.id !== id;
+      });
+      renderFields();
+      return;
+    }
+
+    const extra = e.target.closest("[data-extra-source], [data-extra-target]");
     const trigger = e.target.closest(".cdc-dropdown__trigger");
     const option = e.target.closest(".cdc-dropdown__option");
     const dropdown = e.target.closest("[data-field-picker]");
+
+    if (extra && trigger) {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const wasOpen = extra.classList.contains("is-open");
+
+      closeFieldMenus();
+      closeWooMenu();
+
+      if (!wasOpen) {
+        extra.classList.add("is-open");
+        trigger.setAttribute("aria-expanded", "true");
+
+        if (window.cbcDropdown) {
+          window.cbcDropdown.place(extra);
+        }
+      }
+
+      return;
+    }
+
+    if (extra && option && !option.classList.contains("is-header")) {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const row = extra.closest("tr[data-extra-id]");
+      const item = row ? extraRowById(row.dataset.extraId) : null;
+      const value = option.dataset.value || "";
+
+      if (!item || option.classList.contains("is-taken")) {
+        const ownerLocked =
+          value &&
+          Object.keys(catalog.targets).some(function (key) {
+            return catalog.locked.has(key) && catalog.targets[key] === value;
+          });
+
+        if (!item || ownerLocked) {
+          closeFieldMenus();
+          return;
+        }
+      }
+
+      if (extra.hasAttribute("data-extra-source")) {
+        item.source = value;
+
+        if (
+          item.target &&
+          (item.target === (catalog.targets[value] || "") ||
+            catalog.extraRows.some(function (other) {
+              return other.id !== item.id && other.target === item.target;
+            }))
+        ) {
+          item.target = "";
+        }
+      } else if (value) {
+        releaseTarget(value, { id: item.id, source: item.source });
+        item.target = value;
+      } else {
+        item.target = "";
+      }
+
+      closeFieldMenus();
+      renderFields();
+      return;
+    }
 
     if (trigger && dropdown) {
       e.preventDefault();
@@ -5071,7 +5475,7 @@
     const payload = {
       categories: Array.from(catalog.selected),
       woo: wooForSelection(),
-      fields: catalog.targets,
+      fields: fieldsPayload(),
       margins: marginsForSave(),
     };
 

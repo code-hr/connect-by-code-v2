@@ -70,6 +70,7 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
 
                 <div class="cdc-categories__foot">
                     <span class="cdc-categories__count" id="cbc-field-count">Preuzima se 0 polja</span>
+                    <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-field-extra">Dodaj još jedno polje</button>
                 </div>
             </div>
         </div>
