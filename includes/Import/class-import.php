@@ -235,6 +235,12 @@ class Import {
 			$phase = self::FEED;
 		}
 
+		$total = 0;
+
+		if ( self::REWRITE === $phase ) {
+			$total = self::linked_count( $supplier );
+		}
+
 		$state = array(
 			'run'         => $run,
 			'kind'        => $kind,
@@ -247,7 +253,7 @@ class Import {
 			'reconcile'   => $reconcile,
 			'choice'      => self::CHANGES === $kind && $since > 0 ? $delta : array( 'added' => array(), 'removed' => array() ),
 			'choice_snap' => self::CHANGES === $kind && $since > 0 ? $delta : array( 'added' => array(), 'removed' => array() ),
-			'total'       => 0,
+			'total'       => $total,
 			'done'        => 0,
 			'as_of'       => 0,
 			'catchup'     => 0,
@@ -258,7 +264,7 @@ class Import {
 			'updated_at'  => time(),
 			'finished_at' => 0,
 			'quiet'       => $quiet ? 1 : 0,
-			'visible_at'  => 0,
+			'visible_at'  => self::REWRITE === $phase && ! $quiet ? time() : 0,
 		) + array_fill_keys( self::COUNTS, 0 );
 
 		update_option( self::option( $supplier ), $state, false );
@@ -852,6 +858,11 @@ class Import {
 				$state = self::fetch( $supplier, $state, $writer );
 			} elseif ( self::REWRITE === $state['phase'] ) {
 				$state = self::rewrite( $supplier, $state, $writer, $deadline );
+
+				// One page per tick so the progress bar can advance between polls.
+				if ( self::REWRITE === $state['phase'] ) {
+					break;
+				}
 			} elseif ( self::SWEEP === $state['phase'] ) {
 				$state = self::sweep( $supplier, $state, $writer, $deadline );
 			} elseif ( self::SKUS === $state['phase'] ) {
@@ -864,7 +875,8 @@ class Import {
 				}
 
 				if ( self::needs_rewrite( $supplier ) && self::OFFERS !== $state['kind'] && (int) $state['since'] > 0 ) {
-					$state = self::count_phase( $state, self::REWRITE );
+					$state          = self::count_phase( $state, self::REWRITE );
+					$state['total'] = self::linked_count( $supplier );
 				}
 			} elseif ( self::ADD === $state['phase'] ) {
 				$state = self::choice_add( $supplier, $state, $writer, $deadline );
@@ -961,15 +973,24 @@ class Import {
 		$state['errors']  = 0;
 		$state['message'] = '';
 
+		$items = is_array( $page['items'] ?? null ) ? $page['items'] : array();
+
 		if ( isset( $page['total'] ) ) {
-			$state['total'] = max( 0, (int) $page['total'] );
+			$feed_total = max( 0, (int) $page['total'] );
+
+			// Keep rewrite progress on the bar when the change feed has nothing to show yet.
+			if ( $feed_total > 0 || array() !== $items || (int) $state['total'] < 1 ) {
+				if ( $feed_total > 0 && (int) $state['done'] >= (int) $state['total'] && (int) $state['total'] > 0 && array() !== $items ) {
+					$state['done'] = 0;
+				}
+
+				$state['total'] = $feed_total;
+			}
 		}
 
 		if ( 0 === $state['as_of'] ) {
 			$state['as_of'] = (int) ( $page['as_of'] ?? 0 );
 		}
-
-		$items = is_array( $page['items'] ?? null ) ? $page['items'] : array();
 
 		if ( (int) $state['total'] > 0 || array() !== $items ) {
 			$state = self::reveal( $state );
@@ -1369,8 +1390,23 @@ class Import {
 	}
 
 	/**
+	 * Linked products already in the shop for this supplier.
+	 */
+	private static function linked_count( string $supplier ): int {
+		global $wpdb;
+
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT COUNT(*) FROM ' . Schema::products() . ' WHERE supplier = %s AND product_id > 0', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+				$supplier
+			)
+		);
+	}
+
+	/**
 	 * Re-applies current field / woo mapping to products already in the shop. Uses hub /items for
-	 * batches of linked SKUs only — does not walk the whole catalog choice.
+	 * batches of linked SKUs only — does not walk the whole catalog choice. One page per call so the
+	 * progress bar can move between Action Scheduler steps.
 	 *
 	 * @param array<string, mixed> $state
 	 * @return array<string, mixed>
@@ -1381,13 +1417,8 @@ class Import {
 		$table = Schema::products();
 
 		if ( (int) $state['total'] < 1 ) {
-			$state['total'] = (int) $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT COUNT(*) FROM {$table} WHERE supplier = %s AND product_id > 0", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
-					$supplier
-				)
-			);
-			$state = self::reveal( $state );
+			$state['total'] = self::linked_count( $supplier );
+			$state          = self::reveal( $state );
 		}
 
 		if ( (int) $state['total'] < 1 ) {
@@ -1415,6 +1446,7 @@ class Import {
 
 		$state['errors']  = 0;
 		$state['message'] = '';
+		$tick             = 0;
 
 		foreach ( $skus as $sku ) {
 			$sku  = (string) $sku;
@@ -1433,18 +1465,28 @@ class Import {
 			}
 
 			++$state['done'];
-			$state['after'] = $sku;
+			++$tick;
+			$state['after']      = $sku;
+			$state['updated_at'] = time();
+
+			// Poll every 2s; flush often enough for the bar to climb during a long page.
+			if ( 0 === $tick % 5 ) {
+				update_option( self::option( $supplier ), $state, false );
+			}
 
 			if ( microtime( true ) >= $deadline ) {
-				return $state;
+				break;
 			}
 		}
+
+		update_option( self::option( $supplier ), $state, false );
 
 		return $state;
 	}
 
 	/**
 	 * Mapping rewrite finished; continue with the normal change feed for this run.
+	 * Keeps done/total so the bar stays at 100% instead of dropping to 0 while changes are checked.
 	 *
 	 * @param array<string, mixed> $state
 	 * @return array<string, mixed>
@@ -1452,11 +1494,16 @@ class Import {
 	private static function after_rewrite( string $supplier, array $state ): array {
 		self::clear_rewrite( $supplier );
 
-		$state['phase']    = self::FEED;
-		$state['after']    = '';
-		$state['done']     = 0;
-		$state['total']    = 0;
-		$state['phase_at'] = time();
+		if ( (int) $state['total'] > 0 ) {
+			$state['done'] = (int) $state['total'];
+		}
+
+		$state['phase']      = self::FEED;
+		$state['after']      = '';
+		$state['phase_at']   = time();
+		$state['updated_at'] = time();
+
+		update_option( self::option( $supplier ), $state, false );
 
 		return $state;
 	}

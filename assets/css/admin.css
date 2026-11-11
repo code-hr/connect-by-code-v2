@@ -3432,6 +3432,7 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   border-radius: 999px;
   background: #f84525;
   will-change: width;
+  transition: width 0.45s ease;
 }
 
 .cdc-sync-progress__pct {
