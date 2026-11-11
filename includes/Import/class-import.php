@@ -58,14 +58,21 @@ class Import {
 	/** Seconds without progress after which an open admin page runs a step itself. */
 	public const STALLED = 30;
 
-	private const FEED  = 'feed';
-	private const HELD  = 'held';
-	private const SKUS  = 'skus';
-	private const SWEEP = 'sweep';
-	private const ADD   = 'choice_add';
-	private const DROP  = 'choice_drop';
+	private const FEED    = 'feed';
+	private const HELD    = 'held';
+	private const SKUS    = 'skus';
+	private const SWEEP   = 'sweep';
+	private const ADD     = 'choice_add';
+	private const DROP    = 'choice_drop';
+	private const REWRITE = 'rewrite';
 
 	private const PAGE = 100;
+
+	/** Shop asked to re-apply field/woo mapping on linked products only. */
+	private const REWRITE_FLAG = 'cbc_rewrite_';
+
+	/** Fingerprint of fields + woo + variations last saved for the supplier. */
+	private const CONTENT_FP = 'cbc_content_fp_';
 
 	/** Linked products asked about at once after the feed; the server takes up to 500. */
 	private const SWEEP_PAGE = 200;
@@ -214,16 +221,25 @@ class Import {
 		$reconcile = self::CHANGES === $kind && $since > 0 && self::legacy_choice( $supplier );
 		$fit       = Held::enabled( $supplier );
 		$run       = wp_generate_uuid4();
+		$rewrite   = self::OFFERS !== $kind && $since > 0 && self::needs_rewrite( $supplier );
 
 		if ( $fit && self::FULL === $kind && Held::seeded( $supplier ) ) {
 			Held::cover( $supplier, $run );
+		}
+
+		if ( $fit && ! Held::seeded( $supplier ) ) {
+			$phase = self::HELD;
+		} elseif ( $rewrite ) {
+			$phase = self::REWRITE;
+		} else {
+			$phase = self::FEED;
 		}
 
 		$state = array(
 			'run'         => $run,
 			'kind'        => $kind,
 			'status'      => self::QUEUED,
-			'phase'       => $fit && ! Held::seeded( $supplier ) ? self::HELD : self::FEED,
+			'phase'       => $phase,
 			'fit'         => $fit ? 1 : 0,
 			'after'       => '',
 			'since'       => self::FULL === $kind ? 0 : $since,
@@ -390,7 +406,65 @@ class Import {
 		delete_option( 'cbc_since_' . $supplier );
 		delete_option( self::STORY . $supplier );
 		delete_option( self::CHOICE . $supplier );
+		delete_option( self::REWRITE_FLAG . $supplier );
+		delete_option( self::CONTENT_FP . $supplier );
 		Held::forget( $supplier );
+	}
+
+	/**
+	 * After field / woo / variation mapping changes: next sync rewrites linked products only.
+	 */
+	public static function request_rewrite( string $supplier ): void {
+		global $wpdb;
+
+		update_option( self::REWRITE_FLAG . $supplier, 1, false );
+
+		$wpdb->query(
+			$wpdb->prepare(
+				'UPDATE ' . Schema::products() . ' SET hash = %s WHERE supplier = %s AND product_id > 0', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+				'',
+				$supplier
+			)
+		);
+	}
+
+	public static function needs_rewrite( string $supplier ): bool {
+		return (bool) get_option( self::REWRITE_FLAG . $supplier, false );
+	}
+
+	public static function clear_rewrite( string $supplier ): void {
+		delete_option( self::REWRITE_FLAG . $supplier );
+	}
+
+	/**
+	 * Fingerprint of content mapping for the supplier. Empty string when nothing was saved yet.
+	 */
+	public static function content_fingerprint( string $supplier ): string {
+		return (string) get_option( self::CONTENT_FP . $supplier, '' );
+	}
+
+	/**
+	 * @param array<string, mixed> $fields
+	 * @param array<string, int>   $woo
+	 * @param array<string, mixed> $variations
+	 */
+	public static function remember_content_fingerprint( string $supplier, array $fields, array $woo, array $variations = array() ): string {
+		$fp = md5( (string) wp_json_encode( array( $fields, $woo, $variations ) ) );
+		update_option( self::CONTENT_FP . $supplier, $fp, false );
+
+		return $fp;
+	}
+
+	/**
+	 * @param array<string, mixed> $fields
+	 * @param array<string, int>   $woo
+	 * @param array<string, mixed> $variations
+	 */
+	public static function content_mapping_changed( string $supplier, array $fields, array $woo, array $variations = array() ): bool {
+		$previous = self::content_fingerprint( $supplier );
+		$next     = md5( (string) wp_json_encode( array( $fields, $woo, $variations ) ) );
+
+		return '' === $previous || ! hash_equals( $previous, $next );
 	}
 
 	/**
@@ -776,6 +850,8 @@ class Import {
 		while ( self::RUNNING === $state['status'] && microtime( true ) < $deadline ) {
 			if ( array() !== $state['fetch'] ) {
 				$state = self::fetch( $supplier, $state, $writer );
+			} elseif ( self::REWRITE === $state['phase'] ) {
+				$state = self::rewrite( $supplier, $state, $writer, $deadline );
 			} elseif ( self::SWEEP === $state['phase'] ) {
 				$state = self::sweep( $supplier, $state, $writer, $deadline );
 			} elseif ( self::SKUS === $state['phase'] ) {
@@ -785,6 +861,10 @@ class Import {
 
 				if ( self::HELD === $state['phase'] || $state['errors'] > 0 ) {
 					break;
+				}
+
+				if ( self::needs_rewrite( $supplier ) && self::OFFERS !== $state['kind'] && (int) $state['since'] > 0 ) {
+					$state = self::count_phase( $state, self::REWRITE );
 				}
 			} elseif ( self::ADD === $state['phase'] ) {
 				$state = self::choice_add( $supplier, $state, $writer, $deadline );
@@ -1289,6 +1369,99 @@ class Import {
 	}
 
 	/**
+	 * Re-applies current field / woo mapping to products already in the shop. Uses hub /items for
+	 * batches of linked SKUs only — does not walk the whole catalog choice.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function rewrite( string $supplier, array $state, Product_Writer $writer, float $deadline ): array {
+		global $wpdb;
+
+		$table = Schema::products();
+
+		if ( (int) $state['total'] < 1 ) {
+			$state['total'] = (int) $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT COUNT(*) FROM {$table} WHERE supplier = %s AND product_id > 0", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+					$supplier
+				)
+			);
+			$state = self::reveal( $state );
+		}
+
+		if ( (int) $state['total'] < 1 ) {
+			return self::after_rewrite( $supplier, $state );
+		}
+
+		$skus = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT sku FROM {$table} WHERE supplier = %s AND product_id > 0 AND sku > %s ORDER BY sku LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				$supplier,
+				(string) $state['after'],
+				self::PAGE
+			)
+		);
+
+		if ( array() === $skus ) {
+			return self::after_rewrite( $supplier, $state );
+		}
+
+		$items = self::items( $supplier, $skus );
+
+		if ( is_wp_error( $items ) ) {
+			return self::trouble( $state, $items );
+		}
+
+		$state['errors']  = 0;
+		$state['message'] = '';
+
+		foreach ( $skus as $sku ) {
+			$sku  = (string) $sku;
+			$item = $items[ strtolower( $sku ) ] ?? null;
+
+			if ( ! is_array( $item ) || in_array( (string) ( $item['part'] ?? '' ), array( 'removed', 'excluded' ), true ) ) {
+				++$state[ Product_Writer::SKIPPED ];
+			} else {
+				$result = self::apply( $writer, $item );
+
+				if ( Product_Writer::UNKNOWN !== $result ) {
+					++$state[ $result ];
+				} else {
+					++$state[ Product_Writer::SKIPPED ];
+				}
+			}
+
+			++$state['done'];
+			$state['after'] = $sku;
+
+			if ( microtime( true ) >= $deadline ) {
+				return $state;
+			}
+		}
+
+		return $state;
+	}
+
+	/**
+	 * Mapping rewrite finished; continue with the normal change feed for this run.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function after_rewrite( string $supplier, array $state ): array {
+		self::clear_rewrite( $supplier );
+
+		$state['phase']    = self::FEED;
+		$state['after']    = '';
+		$state['done']     = 0;
+		$state['total']    = 0;
+		$state['phase_at'] = time();
+
+		return $state;
+	}
+
+	/**
 	 * After a full feed or a SKU reconcile: linked products the choice did not list, as the server sees
 	 * them now. A plain change run has nothing to sweep and ends here.
 	 *
@@ -1507,8 +1680,8 @@ class Import {
 		}
 
 		if ( $updated > 0 ) {
-			/* translators: %s: existing products whose price or stock was written */
-			$parts[] = sprintf( __( 'Ažurirano %s proizvoda, cijene i zalihe.', 'connect-by-code' ), number_format_i18n( $updated ) );
+			/* translators: %s: existing products rewritten or whose price or stock was written */
+			$parts[] = sprintf( __( 'Ažurirano %s proizvoda.', 'connect-by-code' ), number_format_i18n( $updated ) );
 		}
 
 		if ( array() === $parts && $full ) {
@@ -1676,6 +1849,19 @@ class Import {
 
 		if ( self::HELD === $state['phase'] ) {
 			return __( 'Šaljem šifre koje trgovina vodi.', 'connect-by-code' );
+		}
+
+		if ( self::REWRITE === $state['phase'] ) {
+			if ( $total > 0 ) {
+				return sprintf(
+					/* translators: 1: rows rewritten, 2: linked products */
+					__( 'Ponovno upisujem postojeće artikle: %1$s od %2$s.', 'connect-by-code' ),
+					number_format_i18n( min( $done, $total ) ),
+					number_format_i18n( $total )
+				);
+			}
+
+			return __( 'Ponovno upisujem postojeće artikle zbog novog mapiranja.', 'connect-by-code' );
 		}
 
 		if ( self::SKUS === $state['phase'] ) {

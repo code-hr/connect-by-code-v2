@@ -705,7 +705,15 @@ class Wizard {
 			Import::note_choice( $supplier['id'] );
 		}
 
-		$repriced = Margins::save( $supplier['id'], is_array( $raw['margins'] ?? null ) ? $raw['margins'] : array() );
+		$repriced   = Margins::save( $supplier['id'], is_array( $raw['margins'] ?? null ) ? $raw['margins'] : array() );
+		$variations = is_array( $settings['variations'] ?? null ) ? $settings['variations'] : array();
+		$remap      = ! $added && Import::content_mapping_changed( $supplier['id'], $settings['fields'], $settings['woo'], $variations );
+
+		if ( $remap ) {
+			Import::request_rewrite( $supplier['id'] );
+		}
+
+		Import::remember_content_fingerprint( $supplier['id'], $settings['fields'], $settings['woo'], $variations );
 
 		$skip = isset( $_POST['skip_import'] ) && '1' === (string) wp_unslash( $_POST['skip_import'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
 
@@ -738,7 +746,9 @@ class Wizard {
 				$supplier['id'],
 				sprintf(
 					/* translators: 1: chosen categories, 2: products in them */
-					__( 'Kategorija u odabiru: %1$s, artikala: %2$s.', 'connect-by-code' ),
+					$remap
+						? __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Sljedeća sinkronizacija ponovno upisuje postojeće artikle zbog novog mapiranja.', 'connect-by-code' )
+						: __( 'Kategorija u odabiru: %1$s, artikala: %2$s.', 'connect-by-code' ),
 					number_format_i18n( (int) $saved['categories'] ),
 					number_format_i18n( (int) $saved['products'] )
 				)
