@@ -1903,7 +1903,7 @@ class Product_Writer {
 	}
 
 	/**
-	 * Brand and tags, which Woo keeps as plain taxonomies on the saved product.
+	 * Brand, tags, and extra product taxonomies (tax_{taxonomy}) from other plugins.
 	 *
 	 * @param array<string, mixed> $fields
 	 */
@@ -1922,6 +1922,55 @@ class Product_Writer {
 
 		if ( array() !== $tags ) {
 			wp_set_object_terms( $id, array_values( $tags ), 'product_tag' );
+		}
+
+		if ( ! License::allows_plugin_taxonomies() ) {
+			return;
+		}
+
+		$skip = array(
+			'product_cat'            => true,
+			'product_tag'            => true,
+			'product_type'           => true,
+			'product_shipping_class' => true,
+			'product_visibility'     => true,
+			'product_brand'          => true,
+		);
+
+		foreach ( $fields as $target => $value ) {
+			if ( ! is_string( $target ) || ! str_starts_with( $target, 'tax_' ) || ! is_scalar( $value ) ) {
+				continue;
+			}
+
+			$taxonomy = substr( $target, 4 );
+
+			if ( '' === $taxonomy || isset( $skip[ $taxonomy ] ) || str_starts_with( $taxonomy, 'pa_' ) ) {
+				continue;
+			}
+
+			if ( ! preg_match( '/^[a-z0-9_-]{1,32}$/', $taxonomy ) || ! taxonomy_exists( $taxonomy ) || ! is_object_in_taxonomy( 'product', $taxonomy ) ) {
+				continue;
+			}
+
+			$names = array_values( array_filter( array_map( 'sanitize_text_field', explode( ',', (string) $value ) ) ) );
+
+			if ( array() === $names ) {
+				continue;
+			}
+
+			$terms = array();
+
+			foreach ( $names as $name ) {
+				$term = $this->term_id( $name, $taxonomy );
+
+				if ( $term > 0 ) {
+					$terms[] = $term;
+				}
+			}
+
+			if ( array() !== $terms ) {
+				wp_set_object_terms( $id, $terms, $taxonomy );
+			}
 		}
 	}
 

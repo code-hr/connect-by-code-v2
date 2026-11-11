@@ -259,10 +259,24 @@ class License {
 	}
 
 	/**
+	 * Map onto ACF fields and third-party product taxonomies (Business, or an admin raise).
+	 */
+	public static function allows_extended_targets(): bool {
+		return self::is_active() && ( ! empty( self::license()['extended'] ) || 'business' === self::plan() );
+	}
+
+	/**
 	 * Map a supplier field onto an ACF product field.
 	 */
 	public static function allows_acf(): bool {
-		return 'business' === self::plan();
+		return self::allows_extended_targets();
+	}
+
+	/**
+	 * Map a supplier field onto a product taxonomy from another plugin.
+	 */
+	public static function allows_plugin_taxonomies(): bool {
+		return self::allows_extended_targets();
 	}
 
 	/**
@@ -367,7 +381,10 @@ class License {
 
 		if ( 'business' === $license['plan'] ) {
 			$includes[] = __( 'Postavljanje marže na pojedinačnom artiklu', 'connect-by-code' );
-			$includes[] = __( 'Mapiranje u ACF polja proizvoda', 'connect-by-code' );
+		}
+
+		if ( ! empty( $license['extended'] ) || 'business' === $license['plan'] ) {
+			$includes[] = __( 'Mapiranje u ACF polja i taksonomije plugina', 'connect-by-code' );
 		}
 
 		if ( 4 === $limit ) {
@@ -458,7 +475,7 @@ class License {
 	}
 
 	/**
-	 * @return array{plan: string, suppliers: int, ean: bool, offers: bool, expires_at: int, status: string}
+	 * @return array{plan: string, suppliers: int, ean: bool, offers: bool, extended: bool, expires_at: int, status: string}
 	 */
 	private static function license(): array {
 		$stored = self::stored();
@@ -468,16 +485,18 @@ class License {
 
 	/**
 	 * @param mixed $raw
-	 * @return array{plan: string, suppliers: int, ean: bool, offers: bool, expires_at: int, status: string}
+	 * @return array{plan: string, suppliers: int, ean: bool, offers: bool, extended: bool, expires_at: int, status: string}
 	 */
 	private static function clean( $raw ): array {
-		$raw = is_array( $raw ) ? $raw : array();
+		$raw  = is_array( $raw ) ? $raw : array();
+		$plan = sanitize_key( (string) ( $raw['plan'] ?? '' ) );
 
 		return array(
-			'plan'       => sanitize_key( (string) ( $raw['plan'] ?? '' ) ),
+			'plan'       => $plan,
 			'suppliers'  => max( 0, (int) ( $raw['suppliers'] ?? 0 ) ),
 			'ean'        => ! empty( $raw['ean'] ),
 			'offers'     => ! empty( $raw['offers'] ),
+			'extended'   => ! empty( $raw['extended'] ) || 'business' === $plan,
 			'expires_at' => max( 0, (int) ( $raw['expires_at'] ?? 0 ) ),
 			'status'     => 'active' === ( $raw['status'] ?? '' ) ? 'active' : 'expired',
 		);

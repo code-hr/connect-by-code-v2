@@ -3905,6 +3905,7 @@
 
       return (
         "attribute" === wooTargets[i][2] ||
+        "taxonomy" === wooTargets[i][2] ||
         "acf" === wooTargets[i][2] ||
         -1 !==
           [
@@ -4014,6 +4015,9 @@
     const attribute = wooTargets.filter(function (target) {
       return "attribute" === target[2];
     });
+    const taxonomy = wooTargets.filter(function (target) {
+      return "taxonomy" === target[2];
+    });
     const acf = wooTargets.filter(function (target) {
       return "acf" === target[2];
     });
@@ -4039,6 +4043,14 @@
         esc(texts.attributes) +
         "</li>";
       html += attribute.map(option).join("");
+    }
+
+    if (taxonomy.length) {
+      html +=
+        '<li class="cdc-dropdown__option is-header" role="presentation">' +
+        esc(texts.taxonomies || "Taksonomije") +
+        "</li>";
+      html += taxonomy.map(option).join("");
     }
 
     if (acf.length) {
@@ -4911,6 +4923,9 @@
     const attribute = copy.filter(function (target) {
       return "attribute" === target[2];
     });
+    const taxonomy = copy.filter(function (target) {
+      return "taxonomy" === target[2];
+    });
     const acf = copy.filter(function (target) {
       return "acf" === target[2];
     });
@@ -4932,6 +4947,14 @@
         esc(texts.attributes) +
         "</li>";
       html += attribute.map(option).join("");
+    }
+
+    if (taxonomy.length) {
+      html +=
+        '<li class="cdc-dropdown__option is-header" role="presentation">' +
+        esc(texts.taxonomies || "Taksonomije") +
+        "</li>";
+      html += taxonomy.map(option).join("");
     }
 
     if (acf.length) {

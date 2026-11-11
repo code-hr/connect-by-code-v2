@@ -101,6 +101,7 @@ class Wizard {
 				'stockRequired'  => __( 'Zaliha iz koraka povezivanja mora ići na Zalihu.', 'connect-by-code' ),
 				'productFields'  => __( 'Polja proizvoda', 'connect-by-code' ),
 				'attributes'     => __( 'Atributi', 'connect-by-code' ),
+				'taxonomies'     => __( 'Taksonomije', 'connect-by-code' ),
 				'acf'            => __( 'ACF', 'connect-by-code' ),
 				'variations'     => __( 'Varijacije', 'connect-by-code' ),
 				'useVariations'  => __( 'Koristi varijacije', 'connect-by-code' ),
@@ -246,7 +247,7 @@ class Wizard {
 	}
 
 	/**
-	 * Where a supplier field can go: product fields, global attributes, then ACF. Value, label, group.
+	 * Where a supplier field can go: product fields, global attributes, taxonomies, then ACF. Value, label, group.
 	 *
 	 * @return list<array{0: string, 1: string, 2: string}>
 	 */
@@ -298,7 +299,60 @@ class Wizard {
 			}
 		}
 
-		return array_merge( $targets, self::acf_targets() );
+		return array_merge( $targets, self::taxonomy_targets(), self::acf_targets() );
+	}
+
+	/**
+	 * Extra product taxonomies from other plugins (e.g. YITH Brands), Business plan only.
+	 * Target key is tax_{taxonomy}. Skips Woo built-ins already covered by product fields or attributes.
+	 *
+	 * @return list<array{0: string, 1: string, 2: string}>
+	 */
+	private static function taxonomy_targets(): array {
+		if ( ! License::allows_plugin_taxonomies() ) {
+			return array();
+		}
+
+		$skip = array(
+			'product_cat'            => true,
+			'product_tag'            => true,
+			'product_type'           => true,
+			'product_shipping_class' => true,
+			'product_visibility'     => true,
+			'product_brand'          => true,
+		);
+		$out  = array();
+
+		foreach ( get_object_taxonomies( 'product', 'objects' ) as $taxonomy ) {
+			$name = is_object( $taxonomy ) ? (string) ( $taxonomy->name ?? '' ) : '';
+			$key  = 'tax_' . $name;
+
+			if ( '' === $name || isset( $skip[ $name ] ) || str_starts_with( $name, 'pa_' ) ) {
+				continue;
+			}
+
+			if ( ! preg_match( '/^[a-z0-9_-]{1,64}$/', $key ) ) {
+				continue;
+			}
+
+			if ( empty( $taxonomy->public ) && empty( $taxonomy->show_ui ) ) {
+				continue;
+			}
+
+			$label = '';
+
+			if ( is_object( $taxonomy->labels ?? null ) ) {
+				$label = (string) ( $taxonomy->labels->singular_name ?? '' );
+
+				if ( '' === $label ) {
+					$label = (string) ( $taxonomy->labels->name ?? '' );
+				}
+			}
+
+			$out[] = array( $key, '' !== $label ? $label : $name, 'taxonomy' );
+		}
+
+		return $out;
 	}
 
 	/**
