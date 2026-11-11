@@ -4045,13 +4045,7 @@
       html += attribute.map(option).join("");
     }
 
-    if (taxonomy.length) {
-      html +=
-        '<li class="cdc-dropdown__option is-header" role="presentation">' +
-        esc(texts.taxonomies || "Taksonomije") +
-        "</li>";
-      html += taxonomy.map(option).join("");
-    }
+    html += taxonomyGroupHtml(taxonomy, option);
 
     if (acf.length) {
       html +=
@@ -4949,13 +4943,7 @@
       html += attribute.map(option).join("");
     }
 
-    if (taxonomy.length) {
-      html +=
-        '<li class="cdc-dropdown__option is-header" role="presentation">' +
-        esc(texts.taxonomies || "Taksonomije") +
-        "</li>";
-      html += taxonomy.map(option).join("");
-    }
+    html += taxonomyGroupHtml(taxonomy, option);
 
     if (acf.length) {
       html +=
@@ -4966,6 +4954,37 @@
     }
 
     return html;
+  }
+
+  function taxonomyGroupHtml(targets, option) {
+    if (!targets.length) {
+      return "";
+    }
+
+    const order = [];
+    const groups = Object.create(null);
+
+    targets.forEach(function (target) {
+      const title = target[3] || texts.taxonomies || "Taksonomije";
+
+      if (!groups[title]) {
+        groups[title] = [];
+        order.push(title);
+      }
+
+      groups[title].push(target);
+    });
+
+    return order
+      .map(function (title) {
+        return (
+          '<li class="cdc-dropdown__option is-header" role="presentation">' +
+          esc(title) +
+          "</li>" +
+          groups[title].map(option).join("")
+        );
+      })
+      .join("");
   }
 
   function renderExtraRows() {

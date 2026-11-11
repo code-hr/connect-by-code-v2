@@ -304,9 +304,9 @@ class Wizard {
 
 	/**
 	 * Extra product taxonomies from other plugins (e.g. YITH Brands), Business plan only.
-	 * Target key is tax_{taxonomy}. Skips Woo built-ins already covered by product fields or attributes.
+	 * Target key is tax_{taxonomy}. Fourth value is the plugin title for the dropdown group.
 	 *
-	 * @return list<array{0: string, 1: string, 2: string}>
+	 * @return list<array{0: string, 1: string, 2: string, 3?: string}>
 	 */
 	private static function taxonomy_targets(): array {
 		if ( ! License::allows_plugin_taxonomies() ) {
@@ -349,10 +349,86 @@ class Wizard {
 				}
 			}
 
-			$out[] = array( $key, '' !== $label ? $label : $name, 'taxonomy' );
+			$out[] = array(
+				$key,
+				'' !== $label ? $label : $name,
+				'taxonomy',
+				self::taxonomy_plugin_title( $name, $taxonomy ),
+			);
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Best-effort plugin title for a product taxonomy, so the dropdown can group by plugin.
+	 *
+	 * @param object $taxonomy WP_Taxonomy-like object from get_object_taxonomies().
+	 */
+	private static function taxonomy_plugin_title( string $name, object $taxonomy ): string {
+		static $cache = array();
+
+		if ( isset( $cache[ $name ] ) ) {
+			return $cache[ $name ];
+		}
+
+		if ( ! function_exists( 'get_plugin_data' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+
+		$needle  = "'" . $name . "'";
+		$alt     = '"' . $name . '"';
+		$plugins = (array) get_option( 'active_plugins', array() );
+
+		foreach ( $plugins as $plugin_file ) {
+			$plugin_file = (string) $plugin_file;
+			$main        = WP_PLUGIN_DIR . '/' . $plugin_file;
+			$dir         = dirname( $main );
+			$files       = is_readable( $main ) ? array( $main ) : array();
+
+			if ( is_dir( $dir ) ) {
+				foreach ( glob( $dir . '/*.php' ) ?: array() as $file ) {
+					$files[] = $file;
+				}
+
+				foreach ( glob( $dir . '/*/*.php' ) ?: array() as $file ) {
+					$files[] = $file;
+				}
+			}
+
+			foreach ( array_slice( array_unique( $files ), 0, 50 ) as $path ) {
+				$size = is_readable( $path ) ? filesize( $path ) : false;
+
+				if ( false === $size || $size < 1 || $size > 750000 ) {
+					continue;
+				}
+
+				$code = file_get_contents( $path );
+
+				if ( false === $code || ( ! str_contains( $code, $needle ) && ! str_contains( $code, $alt ) ) ) {
+					continue;
+				}
+
+				if ( ! str_contains( $code, 'register_taxonomy' ) ) {
+					continue;
+				}
+
+				$data  = get_plugin_data( $main, false, false );
+				$title = trim( (string) ( $data['Name'] ?? '' ) );
+
+				if ( '' !== $title ) {
+					return $cache[ $name ] = $title;
+				}
+			}
+		}
+
+		$fallback = '';
+
+		if ( is_object( $taxonomy->labels ?? null ) ) {
+			$fallback = (string) ( $taxonomy->labels->name ?? '' );
+		}
+
+		return $cache[ $name ] = '' !== $fallback ? $fallback : $name;
 	}
 
 	/**
