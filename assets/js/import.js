@@ -74,8 +74,17 @@
 			return;
 		}
 
-		const bar  = card.querySelector( '[data-cbc-import-bar]' );
-		const fill = card.querySelector( '[data-cbc-import-fill]' );
+		const bar      = card.querySelector( '[data-cbc-import-bar]' );
+		const fill     = card.querySelector( '[data-cbc-import-fill]' );
+		const phaseKey = job.phase_key || '';
+		const prevKey  = card.getAttribute( 'data-cbc-phase' ) || '';
+		const restarted = phaseKey !== '' && prevKey !== '' && phaseKey !== prevKey;
+
+		card.classList.toggle( 'is-soft', !! job.soft );
+
+		if ( phaseKey ) {
+			card.setAttribute( 'data-cbc-phase', phaseKey );
+		}
 
 		set( card, '[data-cbc-import-title]', job.label + ': ' + row.label );
 		set( card, '[data-cbc-import-phase]', job.phase );
@@ -88,6 +97,14 @@
 		}
 
 		if ( fill ) {
+			if ( restarted ) {
+				fill.style.transition = 'none';
+				fill.style.width = '0%';
+				// Force reflow so the next width change animates from 0.
+				void fill.offsetWidth;
+				fill.style.transition = '';
+			}
+
 			fill.style.width = job.percent + '%';
 		}
 	}

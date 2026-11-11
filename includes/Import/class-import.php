@@ -815,10 +815,19 @@ class Import {
 		$paced   = (int) $state['phase_at'] > 0 ? (int) $state['phase_at'] : (int) $state['started_at'];
 		$left    = $running && $done > 0 && $total > $done ? (int) round( max( 0, $end - $paced ) / $done * ( $total - $done ) ) : 0;
 
-		if ( $total > 0 ) {
+		$soft = false;
+
+		if ( self::DONE === $status ) {
+			$percent = 100;
+		} elseif ( $total > 0 ) {
 			$percent = min( 100, (int) floor( $done * 100 / $total ) );
+		} elseif ( $running ) {
+			// No countable total yet (e.g. waiting on hub): climb toward 90%, never 100%.
+			$soft    = true;
+			$waited  = max( 0, time() - $paced );
+			$percent = min( 90, (int) round( 8 + 82 * ( 1 - exp( -$waited / 18 ) ) ) );
 		} else {
-			$percent = self::DONE === $status ? 100 : 0;
+			$percent = 0;
 		}
 
 		return array(
@@ -827,6 +836,7 @@ class Import {
 			'label'       => self::label( (string) $state['kind'] ),
 			'busy'        => $busy,
 			'percent'     => $percent,
+			'soft'        => $soft,
 			'total'       => $total,
 			'done'        => $done,
 			'created'     => (int) $state['created'],
@@ -836,6 +846,7 @@ class Import {
 			'failed'      => (int) $state['failed'],
 			'removed'     => (int) $state['removed'],
 			'phase'       => self::phase( $state ),
+			'phase_key'   => (string) $state['phase'],
 			'elapsed'     => Format::duration( $elapsed ),
 			'remaining'   => $left > 0 ? Format::duration( $left ) : '—',
 			'finished_at' => (int) $state['finished_at'],
@@ -964,6 +975,9 @@ class Import {
 
 		$query = self::feed_query( $state, $query, $full );
 
+		$state['updated_at'] = time();
+		update_option( self::option( $supplier ), $state, false );
+
 		$page = Hub_Client::request( 'GET', self::path( $supplier, $full ? 'products' : 'changes' ) . '?' . http_build_query( $query ), null, 20 );
 
 		if ( is_wp_error( $page ) ) {
@@ -976,16 +990,7 @@ class Import {
 		$items = is_array( $page['items'] ?? null ) ? $page['items'] : array();
 
 		if ( isset( $page['total'] ) ) {
-			$feed_total = max( 0, (int) $page['total'] );
-
-			// Keep rewrite progress on the bar when the change feed has nothing to show yet.
-			if ( $feed_total > 0 || array() !== $items || (int) $state['total'] < 1 ) {
-				if ( $feed_total > 0 && (int) $state['done'] >= (int) $state['total'] && (int) $state['total'] > 0 && array() !== $items ) {
-					$state['done'] = 0;
-				}
-
-				$state['total'] = $feed_total;
-			}
+			$state['total'] = max( 0, (int) $page['total'] );
 		}
 
 		if ( 0 === $state['as_of'] ) {
@@ -1486,7 +1491,7 @@ class Import {
 
 	/**
 	 * Mapping rewrite finished; continue with the normal change feed for this run.
-	 * Keeps done/total so the bar stays at 100% instead of dropping to 0 while changes are checked.
+	 * Resets done/total so the feed phase owns a fresh 0→100% bar.
 	 *
 	 * @param array<string, mixed> $state
 	 * @return array<string, mixed>
@@ -1494,12 +1499,10 @@ class Import {
 	private static function after_rewrite( string $supplier, array $state ): array {
 		self::clear_rewrite( $supplier );
 
-		if ( (int) $state['total'] > 0 ) {
-			$state['done'] = (int) $state['total'];
-		}
-
 		$state['phase']      = self::FEED;
 		$state['after']      = '';
+		$state['done']       = 0;
+		$state['total']      = 0;
 		$state['phase_at']   = time();
 		$state['updated_at'] = time();
 
