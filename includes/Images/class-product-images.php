@@ -4,6 +4,8 @@
  *
  * A product keeps its image addresses in two meta fields: the main image and the gallery. Woo's image
  * filters show them wherever the product has no photo of its own; a photo the shop adds always wins.
+ * Markup mirrors wc_get_gallery_image_html so FlexSlider and PhotoSwipe work on any theme that uses
+ * the standard WooCommerce product gallery.
  *
  * @package ConnectByCode
  */
@@ -17,9 +19,15 @@ class Product_Images {
 	public const META_IMAGE   = '_cbc_image_url';
 	public const META_GALLERY = '_cbc_gallery_urls';
 
+	/** Fallback when a remote image cannot be measured. */
+	private const FALLBACK_W = 1200;
+
+	private const FALLBACK_H = 1200;
+
 	public static function register(): void {
 		add_filter( 'woocommerce_product_get_image', array( self::class, 'product_image' ), 10, 4 );
 		add_filter( 'woocommerce_single_product_image_thumbnail_html', array( self::class, 'single_featured_html' ), 10, 2 );
+		add_filter( 'woocommerce_single_product_image_gallery_classes', array( self::class, 'gallery_classes' ) );
 		add_action( 'woocommerce_product_thumbnails', array( self::class, 'gallery_thumbnails' ), 20 );
 		add_filter( 'render_block_woocommerce/product-image', array( self::class, 'product_image_block' ), 10, 3 );
 		add_filter( 'admin_post_thumbnail_html', array( self::class, 'admin_featured_html' ), 10, 3 );
@@ -57,16 +65,41 @@ class Product_Images {
 	}
 
 	/**
-	 * The FlexSlider strip of thumbnails says nothing when the product has one photo.
+	 * Woo marks products without attachments as without-images; CBC URL galleries still need with-images
+	 * so themes and FlexSlider treat the markup as a real gallery.
+	 *
+	 * @param list<string> $classes
+	 * @return list<string>
+	 */
+	public static function gallery_classes( $classes ): array {
+		$classes = is_array( $classes ) ? $classes : array();
+		$product = self::current_product();
+
+		if ( null === $product || self::has_own_photos( $product ) || array() === self::urls( $product ) ) {
+			return $classes;
+		}
+
+		$classes   = array_values( array_filter( $classes, static fn ( $c ): bool => 'woocommerce-product-gallery--without-images' !== (string) $c ) );
+		$classes[] = 'woocommerce-product-gallery--with-images';
+
+		return array_values( array_unique( $classes ) );
+	}
+
+	/**
+	 * FlexSlider / PhotoSwipe layout helpers for remote images (no attachment sizes).
 	 */
 	public static function front_styles(): void {
 		if ( ! function_exists( 'is_product' ) || ! is_product() ) {
 			return;
 		}
 
+		$css = '.woocommerce-product-gallery .flex-control-thumbs:has(> li:only-child){display:none}'
+			. '.woocommerce-product-gallery__image img{display:block;width:100%;height:auto;max-width:100%;object-fit:contain}'
+			. '.woocommerce-product-gallery .flex-viewport{min-height:1px}';
+
 		wp_register_style( 'cbc-product-images', false, array(), CBC_VERSION );
 		wp_enqueue_style( 'cbc-product-images' );
-		wp_add_inline_style( 'cbc-product-images', '.woocommerce-product-gallery .flex-control-thumbs:has(> li:only-child){display:none}' );
+		wp_add_inline_style( 'cbc-product-images', $css );
 	}
 
 	/**
@@ -90,12 +123,15 @@ class Product_Images {
 
 		$attr  = is_array( $attr ) ? $attr : array();
 		$class = isset( $attr['class'] ) ? (string) $attr['class'] : 'attachment-woocommerce_thumbnail size-woocommerce_thumbnail';
+		$dims  = self::dimensions( $url );
 
 		return sprintf(
-			'<img src="%1$s" alt="%2$s" class="%3$s" loading="lazy" decoding="async" />',
+			'<img src="%1$s" alt="%2$s" class="%3$s" width="%4$d" height="%5$d" loading="lazy" decoding="async" />',
 			esc_url( $url ),
 			esc_attr( $product->get_name() ),
-			esc_attr( $class )
+			esc_attr( $class ),
+			$dims[0],
+			$dims[1]
 		);
 	}
 
@@ -259,15 +295,104 @@ class Product_Images {
 	}
 
 	/**
-	 * Woo's PhotoSwipe reads the anchor and data-large_image; the real size is unknown, so it assumes 1200.
+	 * Markup aligned with wc_get_gallery_image_html so Woo FlexSlider and PhotoSwipe can walk every slide.
 	 */
 	private static function gallery_item_html( string $url, string $alt, bool $main ): string {
+		$dims  = self::dimensions( $url );
+		$class = $main
+			? 'wp-post-image attachment-woocommerce_single size-woocommerce_single'
+			: 'attachment-woocommerce_single size-woocommerce_single';
+
 		return sprintf(
-			'<div data-thumb="%1$s" data-thumb-alt="%2$s" class="woocommerce-product-gallery__image"><a href="%1$s"><img src="%1$s" alt="%2$s" class="%3$s" data-src="%1$s" data-large_image="%1$s" data-large_image_width="1200" data-large_image_height="1200" /></a></div>',
+			'<div data-thumb="%1$s" data-thumb-alt="%2$s" class="woocommerce-product-gallery__image"><a href="%1$s"><img width="%4$d" height="%5$d" src="%1$s" alt="%2$s" class="%3$s" data-src="%1$s" data-large_image="%1$s" data-large_image_width="%4$d" data-large_image_height="%5$d" decoding="async"%6$s /></a></div>',
 			esc_url( $url ),
 			esc_attr( $alt ),
-			$main ? 'wp-post-image' : ''
+			esc_attr( $class ),
+			$dims[0],
+			$dims[1],
+			$main ? '' : ' loading="lazy"'
 		);
+	}
+
+	/**
+	 * Real pixel size for PhotoSwipe / layout. Cached per URL so existing products work after plugin update without a sync.
+	 *
+	 * @return array{0: int, 1: int}
+	 */
+	private static function dimensions( string $url ): array {
+		$key    = 'cbc_img_dim_' . md5( $url );
+		$cached = get_transient( $key );
+
+		if ( is_array( $cached ) && (int) ( $cached[0] ?? 0 ) > 0 && (int) ( $cached[1] ?? 0 ) > 0 ) {
+			return array( (int) $cached[0], (int) $cached[1] );
+		}
+
+		$size = self::probe_dimensions( $url );
+		$w    = $size[0] > 0 ? $size[0] : self::FALLBACK_W;
+		$h    = $size[1] > 0 ? $size[1] : self::FALLBACK_H;
+
+		set_transient( $key, array( $w, $h ), MONTH_IN_SECONDS );
+
+		return array( $w, $h );
+	}
+
+	/**
+	 * @return array{0: int, 1: int}
+	 */
+	private static function probe_dimensions( string $url ): array {
+		$local = self::local_path( $url );
+
+		if ( '' !== $local && is_readable( $local ) ) {
+			$size = function_exists( 'wp_getimagesize' ) ? wp_getimagesize( $local ) : @getimagesize( $local ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- local probe.
+
+			if ( is_array( $size ) && (int) $size[0] > 0 && (int) $size[1] > 0 ) {
+				return array( (int) $size[0], (int) $size[1] );
+			}
+		}
+
+		$response = wp_safe_remote_get(
+			$url,
+			array(
+				'timeout'             => 5,
+				'redirection'         => 3,
+				'limit_response_size' => 65536,
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return array( 0, 0 );
+		}
+
+		$body = wp_remote_retrieve_body( $response );
+
+		if ( '' === $body || ! function_exists( 'getimagesizefromstring' ) ) {
+			return array( 0, 0 );
+		}
+
+		$size = @getimagesizefromstring( $body ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- remote probe.
+
+		if ( ! is_array( $size ) || (int) $size[0] < 1 || (int) $size[1] < 1 ) {
+			return array( 0, 0 );
+		}
+
+		return array( (int) $size[0], (int) $size[1] );
+	}
+
+	/**
+	 * Map an uploads URL back to a filesystem path when the shop already holds a CBC copy.
+	 */
+	private static function local_path( string $url ): string {
+		$uploads = wp_upload_dir( null, false );
+		$base    = rtrim( (string) ( $uploads['baseurl'] ?? '' ), '/' );
+		$dir     = rtrim( (string) ( $uploads['basedir'] ?? '' ), '/\\' );
+
+		if ( '' === $base || '' === $dir || ! str_starts_with( $url, $base . '/' ) ) {
+			return '';
+		}
+
+		$rel = substr( $url, strlen( $base ) );
+
+		return $dir . str_replace( '/', DIRECTORY_SEPARATOR, $rel );
 	}
 
 	private static function current_product(): ?\WC_Product {
