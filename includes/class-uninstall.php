@@ -10,8 +10,7 @@
 namespace ConnectByCode;
 
 use ConnectByCode\Hub\Hub_Client;
-use ConnectByCode\Images\Image_Copies;
-use ConnectByCode\Images\Product_Images;
+use ConnectByCode\Images\Product_Media;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Product_Writer;
 use ConnectByCode\Import\Schema;
@@ -42,11 +41,8 @@ class Uninstall {
 			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- table names from Schema.
 		}
 
-		foreach ( array( Product_Images::META_IMAGE, Product_Images::META_GALLERY, Product_Writer::SPEC_KEYS ) as $key ) {
-			delete_post_meta_by_key( $key );
-		}
-
-		Image_Copies::erase();
+		Product_Media::erase();
+		delete_post_meta_by_key( Product_Writer::SPEC_KEYS );
 
 		$wpdb->query(
 			$wpdb->prepare(

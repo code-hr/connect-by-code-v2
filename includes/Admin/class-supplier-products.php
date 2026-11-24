@@ -7,7 +7,6 @@
 
 namespace ConnectByCode\Admin;
 
-use ConnectByCode\Images\Product_Images;
 use ConnectByCode\Import\Schema;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Pricing\Margins;
@@ -331,7 +330,7 @@ class Supplier_Products {
 		$photo = (int) get_post_thumbnail_id( $id );
 		$url   = $photo > 0 ? wp_get_attachment_image_url( $photo, 'thumbnail' ) : '';
 
-		return is_string( $url ) && '' !== $url ? $url : Product_Images::sanitize_url( get_post_meta( $id, Product_Images::META_IMAGE, true ) );
+		return is_string( $url ) && '' !== $url ? $url : '';
 	}
 
 	private static function money( float $value ): string {

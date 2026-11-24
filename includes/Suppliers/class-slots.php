@@ -13,7 +13,6 @@
 namespace ConnectByCode\Suppliers;
 
 use ConnectByCode\Hub\Hub_Client;
-use ConnectByCode\Images\Image_Copies;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Schema;
 use ConnectByCode\Import\Withdrawal;
@@ -241,7 +240,6 @@ class Slots {
 
 		Sources::retire( $supplier );
 		Import::stop( $supplier );
-		Image_Copies::cancel( $supplier );
 		Alerts::forget( $supplier );
 
 		Log::add(
@@ -325,7 +323,6 @@ class Slots {
 
 	private static function stopped( string $supplier, string $reason ): void {
 		Import::stop( $supplier );
-		Image_Copies::cancel( $supplier );
 		Alerts::forget( $supplier );
 
 		$why = self::MANUAL === $reason

@@ -15,8 +15,7 @@
 
 namespace ConnectByCode\Import;
 
-use ConnectByCode\Images\Image_Copies;
-use ConnectByCode\Images\Product_Images;
+use ConnectByCode\Images\Product_Media;
 use ConnectByCode\License\License;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Pricing\Margins;
@@ -190,7 +189,7 @@ class Product_Writer {
 		if ( null !== $product && null !== $link ) {
 			$content_same = $prices_only || $link->hash === $hash;
 
-			if ( $content_same && $link->offer_hash === $offer && '' !== (string) $link->category_path && ( $group || $this->settled( $link, $in_stock ) ) ) {
+			if ( $content_same && $link->offer_hash === $offer && '' !== (string) $link->category_path && ( $group || $this->settled( $link, $in_stock ) ) && $this->images_current( $product, $item, $prices_only ) ) {
 				if ( (string) $link->ean !== $ean || ( null === $link->in_stock && null !== $stock ) ) {
 					$this->save_link( $sku, true, $terms );
 				}
@@ -221,10 +220,9 @@ class Product_Writer {
 			}
 		}
 
-		$created = null === $product;
-		$images  = ! $prices_only && is_array( $item['images'] ?? null ) ? Image_Copies::resolve( $this->supplier, $sku, $item['images'] ) : null;
-		$before  = array();
-		$winner  = null;
+		$created   = null === $product;
+		$images_ok = true;
+		$winner    = null;
 
 		if ( $group ) {
 			$this->save_link( $sku, true, $terms );
@@ -263,11 +261,6 @@ class Product_Writer {
 					$this->specs( $product, $item['specs'] );
 				}
 
-				if ( null !== $images ) {
-					$before = Product_Images::urls( $product );
-					Product_Images::set( $product, $images['urls'] );
-				}
-
 				$term = $this->categories->term( is_array( $item['category'] ?? null ) ? $item['category'] : array() );
 
 				if ( $term > 0 ) {
@@ -281,6 +274,9 @@ class Product_Writer {
 
 			if ( $id > 0 && $shown[2] ) {
 				$product->delete( false );
+			} elseif ( $id > 0 && ! $prices_only && is_array( $item['images'] ?? null ) ) {
+				$images_ok = Product_Media::apply( $product, $this->supplier, $sku, $item['images'] );
+				$product->save();
 			}
 		} catch ( \Throwable $e ) {
 			return self::FAILED;
@@ -295,21 +291,17 @@ class Product_Writer {
 			$this->acf( $id, $fields );
 		}
 
-		if ( null !== $images ) {
-			Image_Copies::prune( $this->supplier, $before, Product_Images::urls( $product ) );
-		}
-
 		$stored = $terms + array(
 			'product_id'    => $id,
 			'offer_hash'    => $offer,
 			'hidden'        => $shown[0],
 			'hidden_status' => $shown[1],
 			'synced_at'     => current_time( 'mysql', true ),
+			'images'        => null,
 		);
 
-		if ( ! $prices_only ) {
-			$stored['hash']   = $hash;
-			$stored['images'] = null !== $images && $images['waiting'] ? Image_Copies::pending( $images['entries'] ) : null;
+		if ( ! $prices_only && $images_ok ) {
+			$stored['hash'] = $hash;
 		}
 
 		$this->save_link(
@@ -633,10 +625,8 @@ class Product_Writer {
 
 		try {
 			if ( Settings::DELETE === $action ) {
-				$before = Product_Images::urls( $product );
-
+				Product_Media::drop( $product );
 				$product->delete( true );
-				Image_Copies::prune( $this->supplier, $before, array() );
 				$this->forget( $sku );
 
 				return $this->remember( $sku, self::REMOVED );
@@ -1365,7 +1355,11 @@ class Product_Writer {
 		$link = $this->link( $sku );
 
 		if ( null !== $link && $link->hash === $hash && $link->offer_hash === $offer ) {
-			return self::UNCHANGED;
+			$current = $this->product( $link );
+
+			if ( ! $current instanceof \WC_Product || $this->images_current( $current, $item, false ) ) {
+				return self::UNCHANGED;
+			}
 		}
 
 		$product = $this->product( $link );
@@ -1374,8 +1368,8 @@ class Product_Writer {
 			return self::SKIPPED;
 		}
 
-		$created = null === $product;
-		$images  = null;
+		$created   = null === $product;
+		$images_ok = true;
 
 		if ( $created && ! $this->may_create( $sku, $item, self::in_stock( $stock ) ) ) {
 			return self::SKIPPED;
@@ -1398,13 +1392,12 @@ class Product_Writer {
 			$this->price( $product, $cost, $path, $brand, $sku );
 			$this->stock( $product, $stock );
 			$product->set_attributes( $this->variation_attributes( $attrs, $taxonomy ) );
-			$images = is_array( $item['images'] ?? null ) ? Image_Copies::resolve( $this->supplier, $sku, $item['images'] ) : null;
-
-			if ( null !== $images && array() !== $images['urls'] ) {
-				Product_Images::set( $product, $images['urls'] );
-			}
-
 			$id = (int) $product->save();
+
+			if ( $id > 0 && is_array( $item['images'] ?? null ) ) {
+				$images_ok = Product_Media::apply( $product, $this->supplier, $sku, $item['images'] );
+				$product->save();
+			}
 		} catch ( \Throwable $e ) {
 			return self::FAILED;
 		}
@@ -1415,23 +1408,25 @@ class Product_Writer {
 
 		\WC_Product_Variable::sync( $parent_id );
 		$this->merge_parent_options( $parent_id, $attrs, $taxonomy );
-		$this->parent_image( $parent_id, $images ?? null );
+		$this->parent_image( $parent_id, is_array( $item['images'] ?? null ) ? $item['images'] : array() );
 
-		$this->save_link(
-			$sku,
-			null !== $link,
-			array(
-				'product_id' => $id,
-				'hash'       => $hash,
-				'offer_hash' => $offer,
-				'cost'       => $cost,
-				'stock'      => self::quantity( $stock ),
-				'in_stock'   => null === $stock ? null : (int) self::in_stock( $stock ),
-				'owner'      => 1,
-				'winner'     => 1,
-				'synced_at'  => current_time( 'mysql', true ),
-			)
+		$columns = array(
+			'product_id' => $id,
+			'offer_hash' => $offer,
+			'cost'       => $cost,
+			'stock'      => self::quantity( $stock ),
+			'in_stock'   => null === $stock ? null : (int) self::in_stock( $stock ),
+			'owner'      => 1,
+			'winner'     => 1,
+			'synced_at'  => current_time( 'mysql', true ),
+			'images'     => null,
 		);
+
+		if ( $images_ok ) {
+			$columns['hash'] = $hash;
+		}
+
+		$this->save_link( $sku, null !== $link, $columns );
 
 		return $created ? self::CREATED : self::UPDATED;
 	}
@@ -1456,31 +1451,37 @@ class Product_Writer {
 	}
 
 	/**
-	 * @param array<string, string> $attrs
-	 * @param array<string, string> $taxonomy
-	 */
-	/**
-	 * The variation list shows the parent's photo. A child that arrives first leaves that photo on the parent.
+	 * The variation list shows the parent's photo. The first child that has photos leaves them
+	 * when the parent still has none.
 	 *
-	 * @param array{urls: list<string>, waiting: bool}|null $images
+	 * @param list<array<string, mixed>> $entries
 	 */
-	private function parent_image( int $parent_id, ?array $images ): void {
-		if ( null === $images || array() === $images['urls'] ) {
+	private function parent_image( int $parent_id, array $entries ): void {
+		if ( array() === $entries ) {
 			return;
 		}
 
 		$parent = wc_get_product( $parent_id );
 
-		if ( ! $parent instanceof \WC_Product || $parent->get_image_id() > 0 ) {
+		if ( ! $parent instanceof \WC_Product || $parent->get_image_id() > 0 || array() !== $parent->get_gallery_image_ids() ) {
 			return;
 		}
 
-		if ( '' !== (string) $parent->get_meta( Product_Images::META_IMAGE, true ) ) {
-			return;
-		}
-
-		Product_Images::set( $parent, $images['urls'] );
+		Product_Media::apply( $parent, $this->supplier, (string) $parent->get_sku(), $entries );
 		$parent->save();
+	}
+
+	/**
+	 * Content can match while the photos are still only remote URLs, or a download failed last time.
+	 *
+	 * @param array<string, mixed> $item
+	 */
+	private function images_current( \WC_Product $product, array $item, bool $prices_only ): bool {
+		if ( $prices_only || ! is_array( $item['images'] ?? null ) ) {
+			return true;
+		}
+
+		return Product_Media::merchant_owned( $product ) || Product_Media::matches( $product, $item['images'] );
 	}
 
 	private function ensure_parent( string $sku, array $attrs, array $taxonomy = array() ): int {
@@ -1706,9 +1707,6 @@ class Product_Writer {
 
 	/**
 	 * @param array<string, string> $attrs
-	 * @return array<string, string>
-	 */
-	/**
 	 * @param array<string, string> $taxonomy
 	 * @return array<string, string>
 	 */

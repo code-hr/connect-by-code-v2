@@ -18,7 +18,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	private const VERSION = 9;
+	private const VERSION = 10;
 
 	private const OPTION = 'cbc_db_version';
 
@@ -88,6 +88,12 @@ class Schema {
 			update_option( Import::RESCAN, 1, false );
 		}
 
+		// Photos move onto real attachments on the next content sync.
+		if ( $installed > 0 && $installed < 10 ) {
+			update_option( 'cbc_drop_image_queue', 1, false );
+			self::queue_image_rewrite();
+		}
+
 		dbDelta(
 			'CREATE TABLE ' . self::terms() . " (
   supplier varchar(32) NOT NULL,
@@ -114,5 +120,42 @@ class Schema {
 		);
 
 		update_option( self::OPTION, self::VERSION );
+	}
+
+	/**
+	 * Stops the old background copy queue once Action Scheduler is up.
+	 */
+	public static function forget_image_copies(): void {
+		if ( ! get_option( 'cbc_drop_image_queue' ) ) {
+			return;
+		}
+
+		add_action( 'action_scheduler_init', array( self::class, 'drop_image_queue' ) );
+
+		if ( did_action( 'action_scheduler_init' ) ) {
+			self::drop_image_queue();
+		}
+	}
+
+	public static function drop_image_queue(): void {
+		if ( ! get_option( 'cbc_drop_image_queue' ) || ! function_exists( 'as_unschedule_all_actions' ) ) {
+			return;
+		}
+
+		as_unschedule_all_actions( 'cbc_images' );
+		delete_option( 'cbc_drop_image_queue' );
+	}
+
+	/**
+	 * Existing shops attach photos the next time a content sync runs.
+	 */
+	private static function queue_image_rewrite(): void {
+		foreach ( array_keys( \ConnectByCode\Suppliers\Sources::all() ) as $supplier ) {
+			$supplier = (string) $supplier;
+
+			if ( Import::since( $supplier ) > 0 ) {
+				Import::request_rewrite( $supplier );
+			}
+		}
 	}
 }

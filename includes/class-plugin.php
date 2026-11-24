@@ -1,6 +1,6 @@
 <?php
 /**
- * Wires the plugin on boot. The frontend gets only the image filters for supplier images.
+ * Wires the plugin on boot.
  *
  * @package ConnectByCode
  */
@@ -8,8 +8,6 @@
 namespace ConnectByCode;
 
 use ConnectByCode\Admin\Admin;
-use ConnectByCode\Images\Image_Copies;
-use ConnectByCode\Images\Product_Images;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Prior;
@@ -28,6 +26,7 @@ class Plugin {
 
 	public static function boot(): void {
 		Schema::install();
+		Schema::forget_image_copies();
 		Settings::register();
 		Updater::register();
 		Import::boot();
@@ -35,10 +34,8 @@ class Plugin {
 		Offers::boot();
 		Repricer::boot();
 		Restock::boot();
-		Image_Copies::boot();
 		Withdrawal::boot();
 		Prior::boot();
-		Product_Images::register();
 		License::register();
 
 		if ( is_admin() ) {

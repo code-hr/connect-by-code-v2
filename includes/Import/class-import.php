@@ -21,7 +21,6 @@
 namespace ConnectByCode\Import;
 
 use ConnectByCode\Hub\Hub_Client;
-use ConnectByCode\Images\Image_Copies;
 use ConnectByCode\License\License;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
@@ -715,10 +714,6 @@ class Import {
 
 		if ( ! empty( $state['paused'] ) ) {
 			License::refresh( true );
-		}
-
-		if ( self::DONE === $state['status'] && self::OFFERS !== $state['kind'] ) {
-			Image_Copies::schedule( $supplier );
 		}
 	}
 

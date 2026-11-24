@@ -1,8 +1,8 @@
 <?php
 /**
  * Every quarter of an hour: reads the license and which suppliers work, the server's events into the log,
- * what the server changed for each working supplier since the last import, and wakes imports and image
- * copies that stopped on the way. A supplier that just finished waits out this same quarter of an hour
+ * what the server changed for each working supplier since the last import, and wakes imports that stopped
+ * on the way. A supplier that just finished waits out this same quarter of an hour
  * before it is asked again. The server
  * refreshes catalogs, prices and stock on its own schedule, so the shop only has to ask.
  *
@@ -11,7 +11,6 @@
 
 namespace ConnectByCode\Import;
 
-use ConnectByCode\Images\Image_Copies;
 use ConnectByCode\License\License;
 use ConnectByCode\Logs\Log;
 use ConnectByCode\Suppliers\Slots;
@@ -91,8 +90,6 @@ class Sync {
 			if ( $waiting > 0 ) {
 				Import::release( $supplier );
 			}
-
-			Image_Copies::resume( $supplier );
 
 			$finished = Import::get( $supplier );
 

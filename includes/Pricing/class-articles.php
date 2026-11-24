@@ -8,7 +8,6 @@
 
 namespace ConnectByCode\Pricing;
 
-use ConnectByCode\Images\Product_Images;
 use ConnectByCode\Import\Schema;
 
 defined( 'ABSPATH' ) || exit;
@@ -114,6 +113,6 @@ class Articles {
 		$photo = (int) get_post_thumbnail_id( $id );
 		$url   = $photo > 0 ? wp_get_attachment_image_url( $photo, 'thumbnail' ) : '';
 
-		return is_string( $url ) && '' !== $url ? $url : Product_Images::sanitize_url( get_post_meta( $id, Product_Images::META_IMAGE, true ) );
+		return is_string( $url ) && '' !== $url ? $url : '';
 	}
 }
