@@ -2,9 +2,9 @@
 /**
  * Supplier photos as normal WooCommerce attachments.
  *
- * The first image is the featured image, the rest the gallery. A photo the shop already attached
- * (no _cbc_source_url) is left alone. Hub images are fetched through the server, then sideloaded
- * the same way as a public URL, including the sizes the shop has registered.
+ * The writer only records which URLs a product still needs. The media queue downloads them and
+ * sideloads each file with the sizes the shop has registered. Identical sizes are generated once.
+ * A photo the shop already attached (no _cbc_source_url) is left alone.
  *
  * @package ConnectByCode
  */
@@ -31,39 +31,48 @@ class Product_Media {
 
 	private const TYPES = array( 'jpg', 'jpeg', 'png', 'gif', 'webp' );
 
+	/** @var array<string, list<string>> Canonical size name => other names with the same geometry. */
+	private static array $size_aliases = array();
+
 	/**
-	 * Featured + gallery from the feed. True when the product's images match the feed, or the shop owns them.
+	 * JSON for cbc_products.images, or null when the row should not wait for a photo.
 	 *
 	 * @param mixed $entries list<{url: string, hub: bool}> from the feed.
 	 */
-	public static function apply( \WC_Product $product, string $supplier, string $sku, $entries ): bool {
-		if ( self::merchant_owned( $product ) ) {
-			return true;
+	public static function queue( \WC_Product $product, $entries ): ?string {
+		if ( self::merchant_owned( $product ) || self::matches( $product, $entries ) ) {
+			return null;
 		}
 
 		$wanted = self::entries( $entries );
-		$ids    = array();
-		$ok     = true;
 
-		foreach ( $wanted as $entry ) {
-			$id = self::attachment( $product, $supplier, $sku, $entry['url'], $entry['hub'] );
-
-			if ( $id < 1 ) {
-				$ok = false;
-				continue;
-			}
-
-			$ids[] = $id;
+		if ( array() === $wanted ) {
+			return (string) wp_json_encode(
+				array(
+					'stage'   => 'gallery',
+					'ids'     => array(),
+					'entries' => array(),
+				)
+			);
 		}
 
-		self::release( $product, $ids );
+		$list = array();
 
-		$product->set_image_id( $ids[0] ?? 0 );
-		$product->set_gallery_image_ids( array_slice( $ids, 1 ) );
-		$product->delete_meta_data( self::META_IMAGE );
-		$product->delete_meta_data( self::META_GALLERY );
+		foreach ( $wanted as $entry ) {
+			$list[] = array(
+				'url'   => $entry['url'],
+				'hub'   => $entry['hub'],
+				'tries' => 0,
+			);
+		}
 
-		return $ok;
+		return (string) wp_json_encode(
+			array(
+				'stage'   => 'featured',
+				'ids'     => array(),
+				'entries' => $list,
+			)
+		);
 	}
 
 	/**
@@ -195,28 +204,99 @@ class Product_Media {
 		return array_values( array_filter( $ids ) );
 	}
 
-	private static function attachment( \WC_Product $product, string $supplier, string $sku, string $url, bool $hub ): int {
-		$found = self::find( $url );
+	public static function locate( string $url ): int {
+		global $wpdb;
 
-		if ( $found > 0 ) {
-			return $found;
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s LIMIT 1", self::SOURCE, $url ) );
+	}
+
+	/**
+	 * Parallel download. Keys in the result are the job ids that landed an image file.
+	 *
+	 * @param list<array{id: string, url: string, hub: bool, supplier: string, sku: string}> $jobs
+	 * @return array<string, string>
+	 */
+	public static function fetch( array $jobs ): array {
+		self::files();
+
+		$hub    = array();
+		$public = array();
+
+		foreach ( $jobs as $job ) {
+			$file = wp_tempnam( self::filename( $job['sku'], $job['url'] ) );
+
+			if ( ! is_string( $file ) || '' === $file ) {
+				continue;
+			}
+
+			if ( $job['hub'] ) {
+				$hub[ $job['id'] ] = array(
+					'/v1/connections/' . rawurlencode( $job['supplier'] ) . '/image?' . http_build_query(
+						array(
+							'sku' => $job['sku'],
+							'url' => $job['url'],
+						)
+					),
+					$file,
+				);
+			} else {
+				$public[ $job['id'] ] = array( $job['url'], $file );
+			}
 		}
 
-		$file = $hub ? self::hub_file( $supplier, $sku, $url ) : self::public_file( $url );
+		$files = array();
 
-		if ( '' === $file ) {
+		if ( array() !== $hub ) {
+			$result = Hub_Client::download_many( $hub, self::TIMEOUT, self::MAX_BYTES );
+
+			foreach ( $hub as $id => $pair ) {
+				$file = $pair[1];
+
+				if ( true === ( $result[ $id ] ?? null ) && self::is_image( $file ) ) {
+					$files[ $id ] = $file;
+				} else {
+					wp_delete_file( $file );
+				}
+			}
+		}
+
+		foreach ( self::fetch_public( $public ) as $id => $file ) {
+			$files[ $id ] = $file;
+		}
+
+		return $files;
+	}
+
+	/**
+	 * Sideload one downloaded file. Size filters last only for this call.
+	 */
+	public static function attach( \WC_Product $product, string $sku, string $url, string $file ): int {
+		if ( '' === $file || ! self::is_image( $file ) ) {
+			if ( '' !== $file ) {
+				wp_delete_file( $file );
+			}
+
 			return 0;
 		}
 
 		self::files();
+		self::$size_aliases = array();
+		add_filter( 'intermediate_image_sizes_advanced', array( self::class, 'unique_sizes' ) );
+		add_filter( 'wp_generate_attachment_metadata', array( self::class, 'alias_sizes' ) );
 
-		$id = media_handle_sideload(
-			array(
-				'name'     => self::filename( $sku, $url ),
-				'tmp_name' => $file,
-			),
-			$product->get_id()
-		);
+		try {
+			$id = media_handle_sideload(
+				array(
+					'name'     => self::filename( $sku, $url ),
+					'tmp_name' => $file,
+				),
+				$product->get_id()
+			);
+		} finally {
+			remove_filter( 'intermediate_image_sizes_advanced', array( self::class, 'unique_sizes' ) );
+			remove_filter( 'wp_generate_attachment_metadata', array( self::class, 'alias_sizes' ) );
+			self::$size_aliases = array();
+		}
 
 		if ( is_wp_error( $id ) ) {
 			wp_delete_file( $file );
@@ -229,54 +309,145 @@ class Product_Media {
 		return (int) $id;
 	}
 
-	private static function find( string $url ): int {
-		global $wpdb;
+	/**
+	 * One registered size per width, height and crop. The others are filled in after generation.
+	 *
+	 * @param mixed $sizes
+	 * @return mixed
+	 */
+	public static function unique_sizes( $sizes ) {
+		if ( ! is_array( $sizes ) ) {
+			return $sizes;
+		}
 
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s LIMIT 1", self::SOURCE, $url ) );
-	}
+		$keep    = array();
+		$seen    = array();
+		$aliases = array();
 
-	private static function public_file( string $url ): string {
-		self::files();
-
-		$file = download_url( $url, self::TIMEOUT );
-
-		if ( is_wp_error( $file ) || ! self::is_image( (string) $file ) ) {
-			if ( is_string( $file ) ) {
-				wp_delete_file( $file );
+		foreach ( $sizes as $name => $data ) {
+			if ( ! is_array( $data ) ) {
+				$keep[ $name ] = $data;
+				continue;
 			}
 
-			return '';
+			$crop = $data['crop'] ?? false;
+			$key  = (int) ( $data['width'] ?? 0 ) . 'x' . (int) ( $data['height'] ?? 0 ) . ':' . ( is_array( $crop ) ? implode( ',', array_map( 'strval', $crop ) ) : ( $crop ? '1' : '0' ) );
+
+			if ( isset( $seen[ $key ] ) ) {
+				$aliases[ $seen[ $key ] ][] = (string) $name;
+				continue;
+			}
+
+			$seen[ $key ]  = (string) $name;
+			$keep[ $name ] = $data;
 		}
 
-		return (string) $file;
+		self::$size_aliases = $aliases;
+
+		return $keep;
 	}
 
-	private static function hub_file( string $supplier, string $sku, string $url ): string {
-		self::files();
-
-		$file = wp_tempnam( self::filename( $sku, $url ) );
-
-		if ( ! is_string( $file ) || '' === $file ) {
-			return '';
+	/**
+	 * @param mixed $meta
+	 * @return mixed
+	 */
+	public static function alias_sizes( $meta ) {
+		if ( ! is_array( $meta ) || ! is_array( $meta['sizes'] ?? null ) ) {
+			return $meta;
 		}
 
-		$path = '/v1/connections/' . rawurlencode( $supplier ) . '/image?' . http_build_query(
-			array(
-				'sku' => $sku,
-				'url' => $url,
-			)
-		);
+		foreach ( self::$size_aliases as $canonical => $names ) {
+			if ( empty( $meta['sizes'][ $canonical ] ) || ! is_array( $meta['sizes'][ $canonical ] ) ) {
+				continue;
+			}
 
-		$result = Hub_Client::download_many( array( $file => array( $path, $file ) ), self::TIMEOUT, self::MAX_BYTES );
-		$ok     = $result[ $file ] ?? null;
+			foreach ( $names as $name ) {
+				$meta['sizes'][ $name ] = $meta['sizes'][ $canonical ];
+			}
+		}
 
-		if ( true !== $ok || ! self::is_image( $file ) ) {
+		return $meta;
+	}
+
+	/**
+	 * Gallery is complete: drop CBC attachments that left the feed and the old URL meta.
+	 *
+	 * @param list<int> $gallery_ids
+	 */
+	public static function seal( \WC_Product $product, array $gallery_ids ): void {
+		$gallery_ids = array_values( array_filter( array_map( 'intval', $gallery_ids ) ) );
+		$keep        = array_values( array_filter( array_merge( array( (int) $product->get_image_id() ), $gallery_ids ) ) );
+
+		self::release( $product, $keep );
+		$product->set_gallery_image_ids( $gallery_ids );
+		$product->delete_meta_data( self::META_IMAGE );
+		$product->delete_meta_data( self::META_GALLERY );
+	}
+
+	/**
+	 * The feed no longer has a photo this plugin should show.
+	 */
+	public static function release_all( \WC_Product $product ): void {
+		self::release( $product, array() );
+		$product->set_image_id( 0 );
+		$product->set_gallery_image_ids( array() );
+		$product->delete_meta_data( self::META_IMAGE );
+		$product->delete_meta_data( self::META_GALLERY );
+	}
+
+	/**
+	 * @param array<string, array{0: string, 1: string}> $jobs id => [url, file]
+	 * @return array<string, string>
+	 */
+	private static function fetch_public( array $jobs ): array {
+		if ( array() === $jobs || ! class_exists( \WpOrg\Requests\Requests::class ) ) {
+			foreach ( $jobs as $pair ) {
+				wp_delete_file( $pair[1] );
+			}
+
+			return array();
+		}
+
+		$requests = array();
+
+		foreach ( $jobs as $id => $pair ) {
+			$requests[ $id ] = array(
+				'url'     => $pair[0],
+				'headers' => array( 'Accept' => 'image/*' ),
+				'options' => array( 'filename' => $pair[1] ),
+			);
+		}
+
+		try {
+			$responses = \WpOrg\Requests\Requests::request_multiple(
+				$requests,
+				array(
+					'timeout'         => self::TIMEOUT,
+					'connect_timeout' => min( 10, self::TIMEOUT ),
+					'max_bytes'       => self::MAX_BYTES,
+					'redirects'       => 5,
+					'useragent'       => 'ConnectByCode/' . CBC_VERSION . '; ' . home_url( '/' ),
+				)
+			);
+		} catch ( \Throwable $e ) {
+			$responses = array();
+		}
+
+		$files = array();
+
+		foreach ( $jobs as $id => $pair ) {
+			$file     = $pair[1];
+			$response = $responses[ $id ] ?? null;
+
+			if ( $response instanceof \WpOrg\Requests\Response && 200 === (int) $response->status_code && self::is_image( $file ) ) {
+				$files[ $id ] = $file;
+				continue;
+			}
+
 			wp_delete_file( $file );
-
-			return '';
 		}
 
-		return $file;
+		return $files;
 	}
 
 	private static function filename( string $sku, string $url ): string {
