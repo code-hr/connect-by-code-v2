@@ -93,20 +93,81 @@ class Media_Queue {
 	}
 
 	/**
+	 * Next batch for this stage. One newest row from each supplier, then a second round, until four.
+	 * Rows without a queued time stay behind every row that has one.
+	 *
 	 * @return list<object>
 	 */
 	private static function rows( string $stage ): array {
 		global $wpdb;
 
-		$rows = $wpdb->get_results(
+		$table = Schema::products();
+		$like  = '%"stage":"' . $stage . '"%';
+
+		$suppliers = $wpdb->get_col(
 			$wpdb->prepare(
-				'SELECT supplier, sku, product_id, images FROM ' . Schema::products() . ' WHERE product_id > 0 AND images LIKE %s ORDER BY supplier, sku LIMIT %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
-				'%"stage":"' . $stage . '"%',
-				self::BATCH
+				"SELECT DISTINCT supplier FROM {$table} WHERE product_id > 0 AND images LIKE %s", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				$like
 			)
 		);
 
-		return is_array( $rows ) ? $rows : array();
+		$buckets = array();
+
+		foreach ( is_array( $suppliers ) ? $suppliers : array() as $supplier ) {
+			$picked = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT supplier, sku, product_id, images FROM {$table} WHERE supplier = %s AND product_id > 0 AND images LIKE %s ORDER BY CAST(JSON_UNQUOTE(JSON_EXTRACT(images, '$.queued')) AS UNSIGNED) DESC, sku DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+					$supplier,
+					$like,
+					self::BATCH
+				)
+			);
+
+			if ( is_array( $picked ) && array() !== $picked ) {
+				$buckets[] = $picked;
+			}
+		}
+
+		usort(
+			$buckets,
+			static function ( array $a, array $b ): int {
+				return self::queued_of( $b[0] ) <=> self::queued_of( $a[0] );
+			}
+		);
+
+		$chosen = array();
+		$round  = 0;
+
+		while ( count( $chosen ) < self::BATCH ) {
+			$took = false;
+
+			foreach ( $buckets as $bucket ) {
+				if ( ! isset( $bucket[ $round ] ) ) {
+					continue;
+				}
+
+				$chosen[] = $bucket[ $round ];
+				$took    = true;
+
+				if ( count( $chosen ) >= self::BATCH ) {
+					break 2;
+				}
+			}
+
+			if ( ! $took ) {
+				break;
+			}
+
+			++$round;
+		}
+
+		return $chosen;
+	}
+
+	private static function queued_of( object $row ): int {
+		$decoded = json_decode( (string) $row->images, true );
+
+		return is_array( $decoded ) ? (int) ( $decoded['queued'] ?? 0 ) : 0;
 	}
 
 	/**
@@ -231,7 +292,7 @@ class Media_Queue {
 				return;
 			}
 
-			self::store( $state['row'], self::encode( 'featured', array(), $entries ) );
+			self::store( $state['row'], self::encode( 'featured', array(), $entries, (int) $state['queued'] ) );
 			return;
 		}
 
@@ -244,7 +305,7 @@ class Media_Queue {
 		}
 
 		$state['product']->save();
-		self::store( $state['row'], self::encode( 'gallery', array(), $rest ) );
+		self::store( $state['row'], self::encode( 'gallery', array(), $rest, (int) $state['queued'] ) );
 	}
 
 	/**
@@ -282,7 +343,7 @@ class Media_Queue {
 		}
 
 		if ( array() !== $left ) {
-			self::store( $state['row'], self::encode( 'gallery', $ids, $left ) );
+			self::store( $state['row'], self::encode( 'gallery', $ids, $left, (int) $state['queued'] ) );
 			return;
 		}
 
@@ -304,7 +365,7 @@ class Media_Queue {
 	}
 
 	/**
-	 * @return array{row: object, product: \WC_Product, ids: list<int>, entries: list<array{url: string, hub: bool, tries: int}>}|null
+	 * @return array{row: object, product: \WC_Product, queued: int, ids: list<int>, entries: list<array{url: string, hub: bool, tries: int}>}|null
 	 */
 	private static function open( object $row ): ?array {
 		$product = wc_get_product( (int) $row->product_id );
@@ -343,6 +404,7 @@ class Media_Queue {
 		return array(
 			'row'     => $row,
 			'product' => $product,
+			'queued'  => (int) ( $decoded['queued'] ?? 0 ),
 			'ids'     => array_values( array_filter( array_map( 'intval', is_array( $decoded['ids'] ?? null ) ? $decoded['ids'] : array() ) ) ),
 			'entries' => $entries,
 		);
@@ -363,13 +425,14 @@ class Media_Queue {
 	}
 
 	/**
-	 * @param list<int>                                 $ids
+	 * @param list<int>                                       $ids
 	 * @param list<array{url: string, hub: bool, tries: int}> $entries
 	 */
-	private static function encode( string $stage, array $ids, array $entries ): string {
+	private static function encode( string $stage, array $ids, array $entries, int $queued ): string {
 		return (string) wp_json_encode(
 			array(
 				'stage'   => $stage,
+				'queued'  => $queued,
 				'ids'     => array_values( array_map( 'intval', $ids ) ),
 				'entries' => array_values( $entries ),
 			)

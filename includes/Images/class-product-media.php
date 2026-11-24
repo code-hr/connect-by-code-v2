@@ -50,6 +50,7 @@ class Product_Media {
 			return (string) wp_json_encode(
 				array(
 					'stage'   => 'gallery',
+					'queued'  => time(),
 					'ids'     => array(),
 					'entries' => array(),
 				)
@@ -69,6 +70,7 @@ class Product_Media {
 		return (string) wp_json_encode(
 			array(
 				'stage'   => 'featured',
+				'queued'  => time(),
 				'ids'     => array(),
 				'entries' => $list,
 			)
