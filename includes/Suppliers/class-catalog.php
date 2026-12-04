@@ -69,12 +69,13 @@ class Catalog {
 	/**
 	 * Asks the server to download the catalog again.
 	 *
+	 * @param array<string, mixed> $body
 	 * @return array<string, mixed>|\WP_Error The new state.
 	 */
-	public static function refresh( string $supplier ) {
-		$body = Hub_Client::request( 'POST', self::path( $supplier, 'catalog' ), array(), 15 );
+	public static function refresh( string $supplier, array $body = array() ) {
+		$result = Hub_Client::request( 'POST', self::path( $supplier, 'catalog' ), $body, 15 );
 
-		return is_wp_error( $body ) ? $body : self::state( $body['catalog'] ?? array() );
+		return is_wp_error( $result ) ? $result : self::state( $result['catalog'] ?? array() );
 	}
 
 	/**
@@ -158,6 +159,32 @@ class Catalog {
 			'brands'       => max( 0, (int) ( $raw['brands'] ?? 0 ) ),
 			'refreshed_at' => max( 0, (int) ( $raw['refreshed_at'] ?? 0 ) ),
 			'specs_at'     => max( 0, (int) ( $raw['specs_at'] ?? 0 ) ),
+			'refresh'      => self::refresh_state( $raw['refresh'] ?? null ),
+		);
+	}
+
+	/**
+	 * The hub's proof that this refresh called the supplier. Absent on a hub that does not send it.
+	 *
+	 * @param mixed $raw
+	 * @return array{token: string, status: string, fetched: bool}|null
+	 */
+	private static function refresh_state( $raw ): ?array {
+		if ( ! is_array( $raw ) ) {
+			return null;
+		}
+
+		$token  = strtolower( (string) ( $raw['token'] ?? '' ) );
+		$status = (string) ( $raw['status'] ?? '' );
+
+		if ( 1 !== preg_match( '/^[a-f0-9]{8,32}$/', $token ) || ! in_array( $status, self::STATUSES, true ) ) {
+			return null;
+		}
+
+		return array(
+			'token'   => $token,
+			'status'  => $status,
+			'fetched' => ! empty( $raw['fetched'] ),
 		);
 	}
 

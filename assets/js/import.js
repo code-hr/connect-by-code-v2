@@ -105,7 +105,7 @@
 				fill.style.transition = '';
 			}
 
-			fill.style.width = job.percent + '%';
+			fill.style.width = job.soft ? '100%' : job.percent + '%';
 		}
 	}
 
