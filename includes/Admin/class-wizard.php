@@ -78,7 +78,7 @@ class Wizard {
 			'customKeys'     => self::saved_custom_keys(),
 			'texts'          => array(
 				'sending'        => __( 'Šaljem podatke na server…', 'connect-by-code' ),
-				'checking'       => __( 'Provjeravam vezu s dobavljačem…', 'connect-by-code' ),
+				'checking'       => __( 'Povezivanje s dobavljačem…', 'connect-by-code' ),
 				'required'       => __( 'Ispuni označena polja.', 'connect-by-code' ),
 				'network'        => __( 'Veza sa serverom je prekinuta. Pokušaj ponovo.', 'connect-by-code' ),
 				'timeout'        => __( 'Provjera još traje na serveru. Možeš zatvoriti stranicu, dohvat se nastavlja sam.', 'connect-by-code' ),
@@ -93,6 +93,9 @@ class Wizard {
 				'on_request'     => __( 'na upit', 'connect-by-code' ),
 				'noBrand'        => __( 'Bez brenda', 'connect-by-code' ),
 				'noCategories'   => __( 'Odaberi barem jednu kategoriju s artiklima.', 'connect-by-code' ),
+				'catalogPartial' => __( 'Kategorije se još učitavaju. Broj artikala još nije poznat, a stablo nije konačno.', 'connect-by-code' ),
+				'catalogCounting'=> __( 'broj se još zbraja', 'connect-by-code' ),
+				'catalogWait'    => __( 'Pričekaj da katalog bude potpun prije nastavka.', 'connect-by-code' ),
 				'noMatches'      => __( 'Nijedna kategorija ne odgovara pretrazi.', 'connect-by-code' ),
 				'noBrandMatches' => __( 'Nijedan brend ne odgovara pretrazi.', 'connect-by-code' ),
 				'loadingBrands'  => __( 'Učitavam brendove iz odabranih kategorija…', 'connect-by-code' ),

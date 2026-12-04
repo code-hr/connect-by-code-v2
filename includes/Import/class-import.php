@@ -711,6 +711,7 @@ class Import {
 		}
 
 		self::unlock( $supplier );
+		\ConnectByCode\Run\Pump::dispatch();
 
 		if ( ! empty( $state['paused'] ) ) {
 			License::refresh( true );
@@ -817,12 +818,17 @@ class Import {
 		} elseif ( $total > 0 ) {
 			$percent = min( 100, (int) floor( $done * 100 / $total ) );
 		} elseif ( $running ) {
-			// No countable total yet (e.g. waiting on hub): climb toward 90%, never 100%.
 			$soft    = true;
-			$waited  = max( 0, time() - $paced );
-			$percent = min( 90, (int) round( 8 + 82 * ( 1 - exp( -$waited / 18 ) ) ) );
+			$percent = 0;
 		} else {
 			$percent = 0;
+		}
+
+		$media = \ConnectByCode\Images\Media_Queue::snapshot( $supplier );
+		$phase = self::phase( $state );
+
+		if ( (int) $media['waiting'] > 0 || (int) $media['processed'] > 0 ) {
+			$phase = trim( $phase . ' ' . self::media_line( $media ) );
 		}
 
 		return array(
@@ -840,8 +846,10 @@ class Import {
 			'skipped'     => (int) $state['skipped'],
 			'failed'      => (int) $state['failed'],
 			'removed'     => (int) $state['removed'],
-			'phase'       => self::phase( $state ),
+			'phase'       => $phase,
 			'phase_key'   => (string) $state['phase'],
+			'follow'      => (int) $media['waiting'] > 0,
+			'media'       => $media,
 			'elapsed'     => Format::duration( $elapsed ),
 			'remaining'   => $left > 0 ? Format::duration( $left ) : '—',
 			'finished_at' => (int) $state['finished_at'],
@@ -1866,6 +1874,62 @@ class Import {
 	/**
 	 * @param array<string, mixed> $state
 	 */
+	/**
+	 * @param array{waiting: int, downloaded: int, processed: int, linked: int, galleries: int, failed: int, rate: float, remaining: int} $media
+	 */
+	private static function media_line( array $media ): string {
+		$line = sprintf(
+			/* translators: 1: downloaded photos, 2: processed photos, 3: featured photos, 4: gallery photos, 5: photos still waiting, 6: failed photos */
+			__( 'Fotografije: preuzeto %1$s, obrađeno %2$s, naslovnih %3$s, galerija %4$s, na čekanju %5$s, neuspjelo %6$s.', 'connect-by-code' ),
+			number_format_i18n( (int) $media['downloaded'] ),
+			number_format_i18n( (int) $media['processed'] ),
+			number_format_i18n( (int) $media['linked'] ),
+			number_format_i18n( (int) $media['galleries'] ),
+			number_format_i18n( (int) $media['waiting'] ),
+			number_format_i18n( (int) $media['failed'] )
+		);
+
+		$missed = (int) ( $media['missed'] ?? 0 );
+		$format = (int) ( $media['format'] ?? 0 );
+		$plugin = (int) ( $media['plugin'] ?? 0 );
+
+		if ( $missed + $format + $plugin > 0 ) {
+			$line .= ' ' . sprintf(
+				/* translators: 1: supplier files that were not available, 2: files that were not images, 3: failures inside the plugin */
+				__( 'Nedostupno %1$s, neispravan format %2$s, greška plugina %3$s.', 'connect-by-code' ),
+				number_format_i18n( $missed ),
+				number_format_i18n( $format ),
+				number_format_i18n( $plugin )
+			);
+		}
+
+		if ( (float) ( $media['recent'] ?? 0 ) > 0 ) {
+			$line .= ' ' . sprintf(
+				/* translators: %s: newly downloaded photos per minute */
+				__( 'Novih %s/min.', 'connect-by-code' ),
+				number_format_i18n( (float) $media['recent'] * 60, 1 )
+			);
+		}
+
+		if ( (int) $media['remaining'] > 0 ) {
+			$line .= ' ' . sprintf(
+				/* translators: %s: estimated time left for photos */
+				__( 'Preostalo %s.', 'connect-by-code' ),
+				Format::duration( (int) $media['remaining'] )
+			);
+		}
+
+		if ( (float) ( $media['gap'] ?? 0 ) > 0 ) {
+			$line .= ' ' . sprintf(
+				/* translators: %s: average seconds between photo batches */
+				__( 'Čekanje između batcheva %s s.', 'connect-by-code' ),
+				number_format_i18n( (float) $media['gap'], 1 )
+			);
+		}
+
+		return $line;
+	}
+
 	private static function phase( array $state ): string {
 		$total   = (int) $state['total'];
 		$done    = (int) $state['done'];

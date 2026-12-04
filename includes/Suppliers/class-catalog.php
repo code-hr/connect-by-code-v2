@@ -30,8 +30,9 @@ class Catalog {
 		}
 
 		$catalog = array( 'catalog' => self::state( $body['catalog'] ?? array() ) );
+		$partial = ! empty( $body['partial'] ) || ( $catalog['catalog']['refreshed_at'] < 1 && is_array( $body['categories'] ?? null ) && array() !== $body['categories'] );
 
-		if ( $catalog['catalog']['refreshed_at'] > 0 ) {
+		if ( $catalog['catalog']['refreshed_at'] > 0 || $partial ) {
 			$custom = Custom::is( $supplier );
 
 			$catalog += array(
@@ -41,6 +42,8 @@ class Catalog {
 				'settings'   => self::settings( $body['settings'] ?? null ),
 				'source'     => mb_substr( wp_check_invalid_utf8( (string) ( $body['source'] ?? '' ) ), 0, 42000 ),
 			);
+
+			$catalog['partial'] = $catalog['catalog']['refreshed_at'] < 1;
 
 			if ( $custom && is_array( $body['needs'] ?? null ) ) {
 				$targets = array();

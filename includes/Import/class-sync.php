@@ -51,7 +51,7 @@ class Sync {
 		return is_int( $next ) ? $next : 0;
 	}
 
-	public static function run(): void {
+	public static function run( $wake = false ): void {
 		License::refresh();
 		Log::pull();
 		Log::purge();
@@ -93,7 +93,7 @@ class Sync {
 
 			$finished = Import::get( $supplier );
 
-			if ( is_array( $finished ) && (int) $finished['finished_at'] > 0 && time() < (int) $finished['finished_at'] + self::EVERY ) {
+			if ( ! $wake && is_array( $finished ) && (int) $finished['finished_at'] > 0 && time() < (int) $finished['finished_at'] + self::EVERY ) {
 				continue;
 			}
 

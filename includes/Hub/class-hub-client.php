@@ -67,7 +67,7 @@ class Hub_Client {
 	 * @param array<string, mixed>|null $data JSON body for POST and PUT.
 	 * @return array<string, mixed>|\WP_Error Decoded JSON body.
 	 */
-	public static function request( string $method, string $path, ?array $data = null, int $timeout = 15 ) {
+	public static function request( string $method, string $path, ?array $data = null, int $timeout = 15, array $headers = array() ) {
 		$base = self::base_url();
 
 		if ( '' === $base ) {
@@ -77,7 +77,7 @@ class Hub_Client {
 		$args = array(
 			'method'  => $method,
 			'timeout' => $timeout,
-			'headers' => self::headers( 'application/json' ),
+			'headers' => self::headers( 'application/json' ) + $headers,
 		);
 
 		if ( null !== $data ) {
@@ -99,6 +99,43 @@ class Hub_Client {
 		}
 
 		return self::failure( $code, $body );
+	}
+
+	/**
+	 * One binary block. The body is not JSON and is not written to the log.
+	 *
+	 * @param array<string, string> $headers
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public static function binary( string $path, string $body, array $headers ) {
+		$base = self::base_url();
+
+		if ( '' === $base ) {
+			return new \WP_Error( 'hub_url', __( 'Adresa servera nije postavljena (CBC_HUB_URL).', 'connect-by-code' ) );
+		}
+
+		$response = wp_remote_request(
+			$base . $path,
+			array(
+				'method'  => 'PUT',
+				'timeout' => 60,
+				'headers' => self::headers( 'application/json' ) + $headers,
+				'body'    => $body,
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return new \WP_Error( 'hub_offline', __( 'Server se ne javlja.', 'connect-by-code' ) );
+		}
+
+		$code    = (int) wp_remote_retrieve_response_code( $response );
+		$decoded = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+
+		if ( $code >= 200 && $code < 300 && is_array( $decoded ) ) {
+			return $decoded;
+		}
+
+		return self::failure( $code, $decoded );
 	}
 
 	/**
@@ -164,8 +201,10 @@ class Hub_Client {
 	 */
 	private static function headers( string $accept ): array {
 		$headers = array(
-			'Accept'     => $accept,
-			'User-Agent' => 'ConnectByCode/' . CBC_VERSION . '; ' . home_url( '/' ),
+			'Accept'       => $accept,
+			'User-Agent'   => 'ConnectByCode/' . CBC_VERSION . '; ' . home_url( '/' ),
+			'X-Cbc-Fetch'  => '1',
+			'Cache-Control' => 'no-store',
 		);
 
 		$token = License::token();

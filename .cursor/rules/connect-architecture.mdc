@@ -1,0 +1,15 @@
+---
+description: Trajna arhitektura Connect by CODE za sve dobavljače i buduće funkcije.
+alwaysApply: true
+---
+
+# Connect by CODE
+
+- Dobavljački promet ide s webshopa kad je Fetch Agent potvrđen. Hub obrađuje katalog i ne zove dobavljača kad je transport webshop. ALSO i MSAN ne ostaju na hubu ako agent još nije spreman. Prebacivanje je `fetch.migrate` i ne radi se samo nadogradnjom huba.
+- Jedan obavezan izvor, jedan dohvat. Prvi stvarni dohvat je i provjera pristupa. Nema zasebnog probnog zahtjeva za istu datoteku.
+- Preuzeta valjana datoteka služi za polja, pregled, kategorije, mapiranje, marže i prvi uvoz. Novi dohvat ide samo kad je datoteka nevaljana, nepotpuna, starija od limita ili su se promijenili pristupni podaci ili izvor.
+- Promjena mapiranja, kategorije ili marže ne poništava datoteku.
+- Svaki izvor ima svoj rate limit. Veći server ga ne diže. Cijene i zalihe zadržavaju rezervirani kapacitet.
+- Proizvodi i fotografije ostaju standardni WooCommerce zapisi na webshopu. Zaštićene slike preuzima taj webshop svojim certifikatom. Hub ne šalje certifikat na drugu domenu.
+- Klijenti, certifikati i pristupni podaci ostaju odvojeni. Ne zapisivati tajne u log, git ni javni direktorij.
+- Kapacitet se diže CPU-om, RAM-om, diskom, brojem workera i postojećim limitima. Ne uvoditi Redis, Kubernetes, RabbitMQ ni drugi poslužitelj bez izmjerenog zida.

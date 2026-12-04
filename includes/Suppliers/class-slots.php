@@ -118,7 +118,7 @@ class Slots {
 			return $body;
 		}
 
-		self::update( is_array( $body['connections'] ?? null ) ? $body['connections'] : array() );
+		self::update( is_array( $body['connections'] ?? null ) ? $body['connections'] : array(), true );
 
 		return true;
 	}
@@ -136,7 +136,7 @@ class Slots {
 			return $body;
 		}
 
-		self::update( is_array( $body['connections'] ?? null ) ? $body['connections'] : array() );
+		self::update( is_array( $body['connections'] ?? null ) ? $body['connections'] : array(), true );
 
 		return true;
 	}
@@ -287,7 +287,7 @@ class Slots {
 	 *
 	 * @param array<int, mixed> $connections
 	 */
-	public static function update( array $connections ): void {
+	public static function update( array $connections, bool $follow = false ): void {
 		$after = array();
 
 		foreach ( $connections as $connection ) {
@@ -314,7 +314,9 @@ class Slots {
 			$now      = $after[ $supplier ] ?? '';
 
 			if ( '' === $now && '' !== $was ) {
-				self::resumed( $supplier );
+				if ( $follow ) {
+					self::resumed( $supplier );
+				}
 			} elseif ( '' !== $now && '' === $was ) {
 				self::stopped( $supplier, $now );
 			}

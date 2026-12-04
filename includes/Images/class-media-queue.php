@@ -2,9 +2,9 @@
 /**
  * Attaches queued supplier photos after the product write.
  *
- * One Action Scheduler run resizes at a time. Featured images go first, then galleries.
- * A tick downloads at most four files together, sideloads them, and chains another tick
- * while rows remain.
+ * Featured images go first, then galleries. Downloads run in parallel up to what this
+ * host can hold; resizing stays inside the process. A roomy host may run a few of these
+ * at once. A tight host keeps one short run so the shop stays responsive.
  *
  * @package ConnectByCode
  */
@@ -13,6 +13,7 @@ namespace ConnectByCode\Images;
 
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Schema;
+use ConnectByCode\Run\Pump;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -20,13 +21,16 @@ class Media_Queue {
 
 	public const HOOK = 'cbc_media';
 
-	private const BUDGET = 20;
-
-	private const BATCH = 4;
-
 	private const TRIES = 3;
 
-	private const LOCK = 'cbc_media_lock';
+	private const STALE = 180;
+
+	private static string $token = '';
+
+	private static string $lock = '';
+
+	/** @var array<string, int> */
+	private static array $notes = array();
 
 	public static function boot(): void {
 		add_action( self::HOOK, array( self::class, 'run' ) );
@@ -34,30 +38,51 @@ class Media_Queue {
 	}
 
 	/**
-	 * Starts the queue when a row is waiting and a run is not already lined up.
+	 * Lines one run per available slot when photos are still waiting.
 	 */
 	public static function poke(): void {
-		if ( get_transient( self::LOCK ) || ! function_exists( 'as_enqueue_async_action' ) || ! function_exists( 'as_has_scheduled_action' ) ) {
+		if ( ! function_exists( 'as_next_scheduled_action' ) || ! function_exists( 'as_schedule_single_action' ) || ! self::pending() ) {
 			return;
 		}
 
-		if ( as_has_scheduled_action( self::HOOK, array(), Import::GROUP ) || ! self::pending() ) {
-			return;
+		if ( false === as_next_scheduled_action( self::HOOK, array(), Import::GROUP ) ) {
+			as_schedule_single_action( time() + 30, self::HOOK, array(), Import::GROUP );
 		}
-
-		as_enqueue_async_action( self::HOOK, array(), Import::GROUP );
 	}
 
-	public static function run(): void {
-		if ( get_transient( self::LOCK ) || ! self::pending() ) {
+	/**
+	 * An open admin screen keeps photos moving when cron has not picked them up.
+	 */
+	public static function nudge( int $budget ): void {
+		if ( $budget < 1 || ! self::pending() || '' !== self::$lock ) {
 			return;
 		}
 
-		set_transient( self::LOCK, 1, 5 * MINUTE_IN_SECONDS );
-		$deadline = microtime( true ) + self::BUDGET;
+		self::run( 0, $budget );
+	}
+
+	/**
+	 * @param mixed $slot
+	 */
+	public static function run( $slot = 0, int $budget = 0 ): void {
+		unset( $slot );
+
+		if ( ! self::pending() || ! self::hold() ) {
+			return;
+		}
+
+		self::$token = function_exists( 'wp_generate_uuid4' ) ? wp_generate_uuid4() : uniqid( 'cbc', true );
+		$began       = microtime( true );
+		$lock        = self::$lock;
+		self::mark_gap( $began );
+		$deadline    = $began + ( $budget > 0 ? $budget : Pace::budget() );
 
 		try {
 			do {
+				if ( Pace::tight() && microtime( true ) + 2 > $deadline ) {
+					break;
+				}
+
 				$featured = self::rows( 'featured' );
 
 				if ( array() !== $featured ) {
@@ -72,17 +97,18 @@ class Media_Queue {
 				}
 
 				self::gallery( $gallery );
-			} while ( microtime( true ) < $deadline && self::pending() );
+			} while ( microtime( true ) < $deadline && self::pending() && ! Pace::tight() );
 		} finally {
-			delete_transient( self::LOCK );
+			self::release();
+			self::$token = '';
 		}
 
-		if ( self::pending() && function_exists( 'as_enqueue_async_action' ) ) {
-			as_enqueue_async_action( self::HOOK, array(), Import::GROUP );
-		}
+		self::mark_batch( microtime( true ) - $began, $lock );
+		self::poke();
+		Pump::dispatch( true );
 	}
 
-	private static function pending(): bool {
+	public static function pending(): bool {
 		global $wpdb;
 
 		$found = $wpdb->get_var(
@@ -103,6 +129,7 @@ class Media_Queue {
 
 		$table = Schema::products();
 		$like  = '%"stage":"' . $stage . '"%';
+		$want  = Pace::batch();
 
 		$suppliers = $wpdb->get_col(
 			$wpdb->prepare(
@@ -116,10 +143,11 @@ class Media_Queue {
 		foreach ( is_array( $suppliers ) ? $suppliers : array() as $supplier ) {
 			$picked = $wpdb->get_results(
 				$wpdb->prepare(
-					"SELECT supplier, sku, product_id, images FROM {$table} WHERE supplier = %s AND product_id > 0 AND images LIKE %s ORDER BY CAST(JSON_UNQUOTE(JSON_EXTRACT(images, '$.queued')) AS UNSIGNED) DESC, sku DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+					"SELECT supplier, sku, product_id, images FROM {$table} WHERE supplier = %s AND product_id > 0 AND images LIKE %s AND (JSON_EXTRACT(images, '$.claim') IS NULL OR JSON_EXTRACT(images, '$.claim_at') < %d) ORDER BY CAST(JSON_UNQUOTE(JSON_EXTRACT(images, '$.queued')) AS UNSIGNED) DESC, sku DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 					$supplier,
 					$like,
-					self::BATCH
+					time() - self::STALE,
+					$want
 				)
 			);
 
@@ -138,7 +166,7 @@ class Media_Queue {
 		$chosen = array();
 		$round  = 0;
 
-		while ( count( $chosen ) < self::BATCH ) {
+		while ( count( $chosen ) < $want ) {
 			$took = false;
 
 			foreach ( $buckets as $bucket ) {
@@ -146,10 +174,13 @@ class Media_Queue {
 					continue;
 				}
 
-				$chosen[] = $bucket[ $round ];
-				$took    = true;
+				if ( self::claim( $bucket[ $round ] ) ) {
+					$chosen[] = $bucket[ $round ];
+				}
 
-				if ( count( $chosen ) >= self::BATCH ) {
+				$took = true;
+
+				if ( count( $chosen ) >= $want ) {
 					break 2;
 				}
 			}
@@ -174,8 +205,9 @@ class Media_Queue {
 	 * @param list<object> $rows
 	 */
 	private static function featured( array $rows ): void {
-		$work = array();
-		$jobs = array();
+		$work  = array();
+		$jobs  = array();
+		$hosts = array();
 
 		foreach ( $rows as $row ) {
 			$state = self::open( $row );
@@ -193,10 +225,14 @@ class Media_Queue {
 			$entry = $state['entries'][0];
 			$have  = Product_Media::locate( $entry['url'] );
 			$key   = self::key( $row );
+			$wait  = (int) ( $entry['after'] ?? 0 ) > time();
 
-			$work[ $key ] = $state + array( 'have' => $have );
+			$work[ $key ] = $state + array(
+				'have' => $have,
+				'wait' => $wait,
+			);
 
-			if ( $have < 1 ) {
+			if ( $have < 1 && ! $wait && self::room( $hosts, $entry ) ) {
 				$jobs[] = self::job( $key, $row, $entry );
 			}
 		}
@@ -214,7 +250,9 @@ class Media_Queue {
 	private static function gallery( array $rows ): void {
 		$work      = array();
 		$jobs      = array();
+		$hosts     = array();
 		$downloads = 0;
+		$limit     = Pace::batch();
 
 		foreach ( $rows as $row ) {
 			$state = self::open( $row );
@@ -240,7 +278,7 @@ class Media_Queue {
 					continue;
 				}
 
-				if ( $downloads >= self::BATCH ) {
+				if ( $downloads >= $limit || (int) ( $entry['after'] ?? 0 ) > time() || ! self::room( $hosts, $entry ) ) {
 					break;
 				}
 
@@ -251,7 +289,7 @@ class Media_Queue {
 
 			$work[ $key ] = $state;
 
-			if ( $downloads >= self::BATCH ) {
+			if ( $downloads >= $limit ) {
 				break;
 			}
 		}
@@ -272,17 +310,31 @@ class Media_Queue {
 		$rest    = array_slice( $entries, 1 );
 		$id      = (int) $state['have'];
 
+		if ( $id < 1 && ! empty( $state['wait'] ) ) {
+			self::store( $state['row'], self::encode( 'featured', array(), $entries, (int) $state['queued'] ) );
+			return;
+		}
+
 		if ( $id < 1 && '' !== $file ) {
 			$id = Product_Media::attach( $state['product'], (string) $state['row']->sku, $entry['url'], $file );
+
+			if ( $id > 0 ) {
+				self::note( 'downloaded' );
+				self::note( 'processed' );
+			}
+		} elseif ( $id > 0 ) {
+			self::note( 'processed' );
 		}
 
 		if ( $id < 1 ) {
 			$tries = (int) $entry['tries'] + 1;
 
 			if ( $tries >= self::TRIES ) {
+				self::fail( $key );
 				$entries = $rest;
 			} else {
 				$entry['tries'] = $tries;
+				$entry['after'] = time() + min( 30, 2 ** $tries );
 				$entries        = array_merge( array( $entry ), $rest );
 			}
 
@@ -297,6 +349,7 @@ class Media_Queue {
 		}
 
 		$state['product']->set_image_id( $id );
+		self::note( 'linked' );
 
 		if ( array() === $rest ) {
 			self::finish( $state['product'], array(), false );
@@ -331,6 +384,13 @@ class Media_Queue {
 
 			if ( $id > 0 ) {
 				$ids[] = $id;
+
+				if ( isset( $files[ $key . '#' . $index ] ) ) {
+					self::note( 'downloaded' );
+				}
+
+				self::note( 'processed' );
+				self::note( 'gallery' );
 				continue;
 			}
 
@@ -338,7 +398,10 @@ class Media_Queue {
 
 			if ( $tries < self::TRIES ) {
 				$entry['tries'] = $tries;
+				$entry['after'] = time() + min( 30, 2 ** $tries );
 				$left[]         = $entry;
+			} else {
+				self::fail( $key . '#' . $index );
 			}
 		}
 
@@ -454,5 +517,314 @@ class Media_Queue {
 
 	private static function key( object $row ): string {
 		return (string) $row->supplier . "\n" . (string) $row->sku;
+	}
+
+	/**
+	 * One worker owns the row until it writes the next state, or for three minutes.
+	 */
+	private static function claim( object $row ): bool {
+		global $wpdb;
+
+		if ( '' === self::$token ) {
+			return true;
+		}
+
+		$updated = $wpdb->query(
+			$wpdb->prepare(
+				'UPDATE ' . Schema::products() . " SET images = JSON_SET(images, '$.claim', %s, '$.claim_at', %d) WHERE supplier = %s AND sku = %s AND (JSON_EXTRACT(images, '$.claim') IS NULL OR JSON_EXTRACT(images, '$.claim_at') < %d)", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+				self::$token,
+				time(),
+				(string) $row->supplier,
+				(string) $row->sku,
+				time() - self::STALE
+			)
+		);
+
+		return 1 === (int) $updated;
+	}
+
+	/**
+	 * @param array<string, int>                         $hosts
+	 * @param array{url: string, hub: bool, tries: int} $entry
+	 */
+	private static function room( array &$hosts, array $entry ): bool {
+		$host = strtolower( (string) wp_parse_url( $entry['url'], PHP_URL_HOST ) );
+		$cap  = ! empty( $entry['hub'] ) ? Pace::hub_host() : Pace::public_host();
+
+		if ( '' === $host || ( $hosts[ $host ] ?? 0 ) >= $cap ) {
+			return false;
+		}
+
+		$hosts[ $host ] = ( $hosts[ $host ] ?? 0 ) + 1;
+
+		return true;
+	}
+
+	private static function hold(): bool {
+		global $wpdb;
+
+		$slots = Pace::runners();
+
+		for ( $i = 1; $i <= $slots; $i++ ) {
+			$name = $wpdb->prefix . 'cbc_media_' . $i;
+			$got  = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) );
+
+			if ( '1' === (string) $got ) {
+				self::$lock = $name;
+
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static function release(): void {
+		global $wpdb;
+
+		if ( '' === self::$lock ) {
+			return;
+		}
+
+		self::flush_notes();
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::$lock ) );
+		self::$lock = '';
+	}
+
+	/**
+	 * New downloads per second over the newest samples that cover at least twenty seconds.
+	 *
+	 * @param mixed $samples
+	 */
+	private static function recent_downloads( $samples ): float {
+		if ( ! is_array( $samples ) || count( $samples ) < 2 ) {
+			return 0.0;
+		}
+
+		$last  = end( $samples );
+		$first = null;
+
+		foreach ( $samples as $sample ) {
+			if ( ! is_array( $sample ) || ! isset( $sample[0], $sample[1] ) ) {
+				continue;
+			}
+
+			if ( null === $first || ( (int) $last[0] - (int) $sample[0] ) >= 20 ) {
+				$first = $sample;
+			}
+		}
+
+		if ( ! is_array( $first ) || ! is_array( $last ) ) {
+			return 0.0;
+		}
+
+		$span = (int) $last[0] - (int) $first[0];
+
+		if ( $span < 20 ) {
+			return 0.0;
+		}
+
+		return max( 0, (int) $last[1] - (int) $first[1] ) / $span;
+	}
+
+	/**
+	 * @param mixed $values
+	 */
+	private static function average( $values ): float {
+		$values = is_array( $values ) ? array_map( 'floatval', $values ) : array();
+
+		if ( array() === $values ) {
+			return 0.0;
+		}
+
+		return array_sum( $values ) / count( $values );
+	}
+
+	/**
+	 * A photo is finished failing. The reason separates a missing supplier file, a file that is not an image, and a failure inside the plugin.
+	 */
+	private static function fail( string $id ): void {
+		self::note( 'failed' );
+		$cause = Product_Media::cause( $id );
+		self::note( '' === $cause ? 'plugin' : $cause );
+	}
+
+	private static function note( string $key ): void {
+		self::$notes[ $key ] = ( self::$notes[ $key ] ?? 0 ) + 1;
+	}
+
+	private static function flush_notes(): void {
+		if ( array() === self::$notes ) {
+			return;
+		}
+
+		self::write_totals(
+			function ( array $all ): array {
+				if ( empty( $all['started'] ) ) {
+					$all['started'] = time();
+				}
+
+				foreach ( self::$notes as $key => $count ) {
+					$all[ $key ] = (int) ( $all[ $key ] ?? 0 ) + $count;
+				}
+
+				$all['last'] = time();
+				$samples     = is_array( $all['downloads'] ?? null ) ? $all['downloads'] : array();
+				$samples[]   = array( time(), (int) ( $all['downloaded'] ?? 0 ) );
+				$all['downloads'] = array_slice( $samples, -40 );
+				self::$notes      = array();
+
+				return $all;
+			}
+		);
+	}
+
+	public static function bytes( int $source, int $original, int $sizes ): void {
+		self::$notes['bytes_source']   = ( self::$notes['bytes_source'] ?? 0 ) + max( 0, $source );
+		self::$notes['bytes_original'] = ( self::$notes['bytes_original'] ?? 0 ) + max( 0, $original );
+		self::$notes['bytes_sizes']    = ( self::$notes['bytes_sizes'] ?? 0 ) + max( 0, $sizes );
+		self::$notes['files']          = ( self::$notes['files'] ?? 0 ) + 1;
+	}
+
+	public static function span( string $key, float $seconds ): void {
+		self::$notes[ $key ] = ( self::$notes[ $key ] ?? 0 ) + (int) round( max( 0, $seconds ) * 1000 );
+	}
+
+	private static function mark_gap( float $began ): void {
+		self::write_totals(
+			function ( array $all ) use ( $began ): array {
+				$last = (float) ( $all['batch_end'] ?? 0 );
+
+				if ( $last > 0 ) {
+					$gaps   = is_array( $all['gaps'] ?? null ) ? $all['gaps'] : array();
+					$gaps[] = round( $began - $last, 2 );
+					$all['gaps'] = array_slice( $gaps, -20 );
+				}
+
+				$all['batch_start'] = $began;
+				$workers            = is_array( $all['workers'] ?? null ) ? $all['workers'] : array();
+				$workers[ self::$lock ] = $began;
+				$all['workers']     = self::fresh_workers( $workers, $began );
+
+				return $all;
+			}
+		);
+	}
+
+	private static function mark_batch( float $seconds, string $lock ): void {
+		$ended = microtime( true );
+
+		self::write_totals(
+			function ( array $all ) use ( $seconds, $ended, $lock ): array {
+				$all['batch_end']    = $ended;
+				$all['last_batch_s'] = round( $seconds, 2 );
+				$runs                = is_array( $all['runs'] ?? null ) ? $all['runs'] : array();
+				$runs[]              = round( $seconds, 2 );
+				$all['runs']         = array_slice( $runs, -20 );
+				$workers             = is_array( $all['workers'] ?? null ) ? $all['workers'] : array();
+
+				if ( '' !== $lock ) {
+					unset( $workers[ $lock ] );
+				}
+
+				$all['workers'] = self::fresh_workers( $workers, $ended );
+
+				return $all;
+			}
+		);
+	}
+
+	/**
+	 * @param array<string, float> $workers
+	 * @return array<string, float>
+	 */
+	private static function fresh_workers( array $workers, float $now ): array {
+		$live = array();
+
+		foreach ( $workers as $name => $seen ) {
+			if ( is_string( $name ) && is_numeric( $seen ) && ( $now - (float) $seen ) < 25 ) {
+				$live[ $name ] = (float) $seen;
+			}
+		}
+
+		return $live;
+	}
+
+	/**
+	 * @param callable(array<string, mixed>): array<string, mixed> $change
+	 */
+	private static function write_totals( callable $change ): void {
+		global $wpdb;
+
+		$name = $wpdb->prefix . 'cbc_media_totals';
+		$got  = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 2)', $name ) );
+
+		if ( '1' !== (string) $got ) {
+			return;
+		}
+
+		$all = get_option( 'cbc_media_totals', array() );
+		$all = is_array( $all ) ? $all : array();
+
+		try {
+			update_option( 'cbc_media_totals', $change( $all ), false );
+		} finally {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
+		}
+	}
+
+	/**
+	 * Counts the photo work still queued for one supplier, plus the running totals.
+	 *
+	 * @return array{waiting: int, featured: int, gallery: int, downloaded: int, processed: int, linked: int, failed: int, rate: float, remaining: int}
+	 */
+	public static function snapshot( string $supplier ): array {
+		global $wpdb;
+
+		$table = Schema::products();
+		$row   = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT SUM(images LIKE %s) featured, SUM(images LIKE %s) gallery FROM {$table} WHERE supplier = %s AND product_id > 0", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				'%"stage":"featured"%',
+				'%"stage":"gallery"%',
+				$supplier
+			)
+		);
+		$all      = get_option( 'cbc_media_totals', array() );
+		$all      = is_array( $all ) ? $all : array();
+		$featured = (int) ( $row->featured ?? 0 );
+		$gallery  = (int) ( $row->gallery ?? 0 );
+		$waiting  = $featured + $gallery;
+		$done     = (int) ( $all['processed'] ?? 0 );
+		$elapsed  = max( 1, time() - (int) ( $all['started'] ?? time() ) );
+		$rate     = $done > 9 ? $done / $elapsed : 0.0;
+		$recent   = self::recent_downloads( $all['downloads'] ?? array() );
+		$workers  = is_array( $all['workers'] ?? null ) ? $all['workers'] : array();
+
+		return array(
+			'waiting'    => $waiting,
+			'featured'   => $featured,
+			'gallery'    => $gallery,
+			'downloaded' => (int) ( $all['downloaded'] ?? 0 ),
+			'processed'  => $done,
+			'linked'     => (int) ( $all['linked'] ?? 0 ),
+			'galleries'  => (int) ( $all['gallery'] ?? 0 ),
+			'failed'     => (int) ( $all['failed'] ?? 0 ),
+			'missed'     => (int) ( $all['missed'] ?? 0 ),
+			'format'     => (int) ( $all['format'] ?? 0 ),
+			'plugin'     => (int) ( $all['plugin'] ?? 0 ),
+			'rate'       => $rate,
+			'recent'     => $recent,
+			'workers'    => count( self::fresh_workers( $workers, microtime( true ) ) ),
+			'remaining'  => $recent > 0 ? (int) round( $waiting / $recent ) : 0,
+			'gap'        => self::average( $all['gaps'] ?? array() ),
+			'batch'      => (float) ( $all['last_batch_s'] ?? 0 ),
+			'source'     => (int) ( $all['bytes_source'] ?? 0 ),
+			'original'   => (int) ( $all['bytes_original'] ?? 0 ),
+			'sizes'      => (int) ( $all['bytes_sizes'] ?? 0 ),
+			'download_s' => (int) ( $all['ms_download'] ?? 0 ),
+			'attach_s'   => (int) ( $all['ms_attach'] ?? 0 ),
+			'files'      => (int) ( $all['files'] ?? 0 ),
+		);
 	}
 }

@@ -200,6 +200,11 @@
     }
 
     if (3 === step) {
+      if (catalog.partial) {
+        showError(catalogError, texts.catalogWait, false);
+        return;
+      }
+
       if (!catalog.loaded || 0 === selection().products) {
         showError(catalogError, texts.noCategories, false);
         return;
@@ -625,17 +630,17 @@
       if (serverPct - displayPct < 0.4) {
         displayPct = serverPct;
       }
-    } else if (tracked && serverPct <= 0) {
-      const elapsed = (now - busyStart) / 1000;
-
-      displayPct += (8 * (1 - Math.exp(-elapsed / 6)) - displayPct) * 0.12;
-    } else if (!tracked) {
-      const elapsed = (now - busyStart) / 1000;
-
-      displayPct += (90 * (1 - Math.exp(-elapsed / 6)) - displayPct) * 0.12;
     }
 
-    setBusyPct(displayPct);
+    if (serverPct > 0 || finishing) {
+      setBusyPct(displayPct);
+    } else if (busyPct) {
+      busyPct.textContent = "";
+    }
+
+    if (busyFill && serverPct <= 0 && !finishing) {
+      busyFill.style.width = "0%";
+    }
 
     busyRaf = displayPct >= 100 ? 0 : requestAnimationFrame(tickBusy);
   }
@@ -645,7 +650,7 @@
     finishing = false;
     displayPct = 1;
     serverPct = 0;
-    tracked = isCustom(supplier || "");
+    tracked = true;
     busyStart = performance.now();
 
     if (busyEl) {
@@ -658,7 +663,14 @@
     }
 
     setBusyText(texts.sending);
-    setBusyPct(1);
+
+    if (busyPct) {
+      busyPct.textContent = "";
+    }
+
+    if (busyFill) {
+      busyFill.style.width = "0%";
+    }
     toggleButtons(true);
 
     if (busyRaf) {
@@ -775,7 +787,7 @@
     if ("failed" === connection.status) {
       if (connection.retry_at > Math.floor(Date.now() / 1000)) {
         stopBusy(false);
-        applyWait(connection.retry_at);
+        applyWait(connection.retry_at, connection.message);
         return;
       }
 
@@ -817,11 +829,13 @@
     return Math.max(1, Math.ceil((waitUntil - Date.now()) / 60000));
   }
 
-  function showWait() {
-    const text = (texts.alsoWait || "Pokušajte ponovo za %d min.").replace(
-      "%d",
-      String(waitMinutes()),
-    );
+  function showWait(message) {
+    const text =
+      message ||
+      (texts.alsoWait || "Pokušajte ponovo za %d min.").replace(
+        "%d",
+        String(waitMinutes()),
+      );
 
     showNotice(errorNotice, text);
   }
@@ -830,7 +844,7 @@
     return form.querySelectorAll('[data-wizard="connect"]');
   }
 
-  function applyWait(until) {
+  function applyWait(until, message) {
     waitUntil = until > Math.floor(Date.now() / 1000) ? until * 1000 : 0;
 
     if (waitTimer) {
@@ -842,8 +856,7 @@
       button.disabled = waitUntil > Date.now();
     });
 
-    if (!waitUntil || "also" !== selectedSupplier()) {
-      waitUntil = 0;
+    if (!waitUntil) {
       connectButtons().forEach(function (button) {
         button.disabled = false;
       });
@@ -851,7 +864,7 @@
       return;
     }
 
-    showWait();
+    showWait(message);
 
     waitTimer = window.setInterval(function () {
       if (Date.now() >= waitUntil) {
@@ -867,13 +880,15 @@
       }
 
       if (errorNotice && "none" !== errorNotice.style.display) {
-        showWait();
+        showWait(message);
       }
     }, 15000);
   }
 
   function loadWait() {
-    if ("also" !== selectedSupplier()) {
+    const supplier = selectedSupplier();
+
+    if (!supplier) {
       applyWait(0);
       return;
     }
@@ -881,14 +896,15 @@
     const body = new FormData();
 
     body.set("action", "cbc_connection_status");
-    body.set("cbc_supplier", "also");
+    body.set("cbc_supplier", supplier);
 
     post(body)
       .then(function (result) {
+        const data = result && result.success ? result.data : null;
+
         applyWait(
-          result && result.success && result.data
-            ? result.data.retry_at || 0
-            : 0,
+          data ? data.retry_at || 0 : 0,
+          data ? data.message || "" : "",
         );
       })
       .catch(function () {});
@@ -951,7 +967,6 @@
   const CATALOG_WAIT_POLL = 10000;
   const CATALOG_SLOW = 3 * 60 * 1000;
   const CATALOG_LIMIT = 45 * 60 * 1000;
-  const NONE_REFRESH = 15000;
 
   const CHEVRON =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
@@ -1009,6 +1024,9 @@
     opened: new Set(),
     collapsed: new Set(),
     selected: new Set(),
+    excluded: new Set(),
+    followAll: false,
+    partial: false,
     woo: {},
     extraRows: [],
     catMargins: {},
@@ -1734,19 +1752,30 @@
     const state = data.catalog || {};
 
     catalog.state = state;
+    catalog.partial = !(state.refreshed_at > 0);
 
-    if (state.refreshed_at > 0 && data.categories) {
+    if (data.categories && data.categories.length) {
       if (!catalog.loaded) {
         applyCatalog(data);
+      } else {
+        mergeTree(data);
       }
 
-      hideCatalogBusy();
-      syncSummary();
-      return;
+      if (!catalog.partial) {
+        catalog.followAll = false;
+        hideCatalogBusy();
+        syncSummary();
+        return;
+      }
     }
 
     if ("failed" === state.status) {
       catalogFailed(state.message, true);
+      return;
+    }
+
+    if ("none" === state.status) {
+      hideCatalogBusy();
       return;
     }
 
@@ -1759,18 +1788,10 @@
 
     showCatalogBusy(state, waited > CATALOG_SLOW);
 
-    // The first download is queued right after the check; ask once more if it never shows up.
-    const refreshNow =
-      "none" === state.status && !catalog.refreshed && waited > NONE_REFRESH;
-
-    if (refreshNow) {
-      catalog.refreshed = true;
-    }
-
     catalog.timer = window.setTimeout(
       function () {
         catalog.timer = 0;
-        requestCatalog(refreshNow);
+        requestCatalog(false);
       },
       "waiting" === state.status ? CATALOG_WAIT_POLL : CATALOG_POLL,
     );
@@ -1791,20 +1812,51 @@
   }
 
   function showCatalogBusy(state, slow) {
-    const pct = Math.max(2, Math.min(100, Math.round(state.progress || 0)));
+    const measured = Math.round(state.progress || 0);
+    const pct = measured > 0 ? Math.max(0, Math.min(100, measured)) : 0;
 
     catalogMain.classList.add("is-loading");
     catalogBusy.hidden = false;
     catalogStatus.textContent = state.message || texts.catalogQueued;
     catalogFill.style.width = pct + "%";
-    catalogPct.textContent = pct + "%";
-    catalogNote.hidden = !slow;
-    catalogNote.textContent = slow ? texts.catalogSlow : "";
+    catalogPct.textContent = pct > 0 ? pct + "%" : "";
+    catalogNote.hidden = !slow && !catalog.partial;
+    catalogNote.textContent = catalog.partial
+      ? texts.catalogPartial
+      : slow
+        ? texts.catalogSlow
+        : "";
   }
 
   function hideCatalogBusy() {
     catalogMain.classList.remove("is-loading");
     catalogBusy.hidden = true;
+  }
+
+  function mergeTree(data) {
+    const selected = new Set(catalog.selected);
+    const woo = Object.assign({}, catalog.woo);
+
+    buildTree(data.categories || []);
+
+    if (catalog.followAll) {
+      catalog.nodes.forEach(function (node) {
+        if (!catalog.excluded.has(node.id)) {
+          selected.add(node.id);
+        }
+      });
+    }
+
+    catalog.selected = selected;
+    catalog.woo = woo;
+
+    if (data.fields && data.fields.length) {
+      catalog.fields = data.fields;
+      renderFields();
+    }
+
+    renderCategories();
+    syncSummary();
   }
 
   function applyCatalog(data) {
@@ -2154,14 +2206,16 @@
       esc(node.name) +
       "</span></div></td>" +
       '<td class="cdc-data-table__products">' +
-      count(node.total) +
-      (node.total > 0
-        ? '<span class="cdc-category-table__avail">' +
-          count(node.avail) +
-          " " +
-          esc(texts.available) +
-          "</span>"
-        : "") +
+      (catalog.partial
+        ? esc(texts.catalogCounting)
+        : count(node.total) +
+          (node.total > 0
+            ? '<span class="cdc-category-table__avail">' +
+              count(node.avail) +
+              " " +
+              esc(texts.available) +
+              "</span>"
+            : "")) +
       "</td>" +
       '<td class="cdc-data-table__type"><div class="cdc-dropdown" data-woo-picker hidden>' +
       '<button type="button" class="cdc-dropdown__trigger is-empty" aria-haspopup="listbox" aria-expanded="false">' +
@@ -2332,6 +2386,26 @@
     applyVisibility();
   }
 
+  function trackExclusion(node, on) {
+    if (!catalog.followAll) {
+      return;
+    }
+
+    const stack = [node];
+
+    while (stack.length) {
+      const at = stack.pop();
+
+      if (on) {
+        catalog.excluded.delete(at.id);
+      } else {
+        catalog.excluded.add(at.id);
+      }
+
+      Array.prototype.push.apply(stack, at.children);
+    }
+  }
+
   function setSubtree(node, on) {
     const stack = [node];
 
@@ -2436,18 +2510,29 @@
   function updateCatCount() {
     const chosen = selection();
 
-    catCount.textContent =
-      "Odabrano: " +
-      count(chosen.categories) +
-      " " +
-      plural(chosen.categories, "kategorija", "kategorije", "kategorija") +
-      " · " +
-      count(chosen.products) +
-      " " +
-      plural(chosen.products, "artikl", "artikla", "artikala") +
-      " (" +
-      stockHint(chosen.available, chosen.requested) +
-      ")";
+    catCount.textContent = catalog.partial
+      ? "Odabrano: " +
+        count(chosen.categories || catalog.selected.size) +
+        " " +
+        plural(
+          catalog.selected.size,
+          "kategorija",
+          "kategorije",
+          "kategorija",
+        ) +
+        " · " +
+        texts.catalogCounting
+      : "Odabrano: " +
+        count(chosen.categories) +
+        " " +
+        plural(chosen.categories, "kategorija", "kategorije", "kategorija") +
+        " · " +
+        count(chosen.products) +
+        " " +
+        plural(chosen.products, "artikl", "artikla", "artikala") +
+        " (" +
+        stockHint(chosen.available, chosen.requested) +
+        ")";
   }
 
   catRows.addEventListener("click", function (e) {
@@ -2490,7 +2575,10 @@
     const node = nodeOf(e.target);
 
     if (node) {
-      setSubtree(node, !fullySelected(node));
+      const on = !fullySelected(node);
+
+      setSubtree(node, on);
+      trackExclusion(node, on);
       syncChecks();
     }
   });
@@ -2504,8 +2592,15 @@
       : catalog.roots;
     const on = !targets.every(fullySelected);
 
+    catalog.followAll = on && catalog.partial && "" === term;
+
+    if (!catalog.followAll) {
+      catalog.excluded.clear();
+    }
+
     targets.forEach(function (node) {
       setSubtree(node, on);
+      trackExclusion(node, on);
     });
 
     syncChecks();
@@ -5403,8 +5498,8 @@
 
   // A tab saves the whole choice, so it needs the catalog and at least one category.
   function readyToSave() {
-    if (!catalog.loaded) {
-      showError(saveError, texts.notLoaded, false);
+    if (!catalog.loaded || catalog.partial) {
+      showError(saveError, catalog.partial ? texts.catalogWait : texts.notLoaded, false);
       return false;
     }
 

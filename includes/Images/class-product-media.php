@@ -31,6 +31,9 @@ class Product_Media {
 
 	private const TYPES = array( 'jpg', 'jpeg', 'png', 'gif', 'webp' );
 
+	/** @var array<string, string> */
+	private static $causes = array();
+
 	/** @var array<string, list<string>> Canonical size name => other names with the same geometry. */
 	private static array $size_aliases = array();
 
@@ -247,6 +250,7 @@ class Product_Media {
 		}
 
 		$files = array();
+		$began = microtime( true );
 
 		if ( array() !== $hub ) {
 			$result = Hub_Client::download_many( $hub, self::TIMEOUT, self::MAX_BYTES );
@@ -257,6 +261,7 @@ class Product_Media {
 				if ( true === ( $result[ $id ] ?? null ) && self::is_image( $file ) ) {
 					$files[ $id ] = $file;
 				} else {
+					self::$causes[ $id ] = is_file( $file ) && filesize( $file ) > 32 ? 'format' : 'missed';
 					wp_delete_file( $file );
 				}
 			}
@@ -264,6 +269,10 @@ class Product_Media {
 
 		foreach ( self::fetch_public( $public ) as $id => $file ) {
 			$files[ $id ] = $file;
+		}
+
+		if ( array() !== $hub || array() !== $public ) {
+			Media_Queue::span( 'ms_download', microtime( true ) - $began );
 		}
 
 		return $files;
@@ -281,10 +290,13 @@ class Product_Media {
 			return 0;
 		}
 
+		$source = is_file( $file ) ? (int) filesize( $file ) : 0;
 		self::files();
+		self::compact( $file );
 		self::$size_aliases = array();
 		add_filter( 'intermediate_image_sizes_advanced', array( self::class, 'unique_sizes' ) );
 		add_filter( 'wp_generate_attachment_metadata', array( self::class, 'alias_sizes' ) );
+		$began = microtime( true );
 
 		try {
 			$id = media_handle_sideload(
@@ -307,6 +319,8 @@ class Product_Media {
 		}
 
 		update_post_meta( (int) $id, self::SOURCE, $url );
+		Media_Queue::span( 'ms_attach', microtime( true ) - $began );
+		self::account( (int) $id, $source );
 
 		return (int) $id;
 	}
@@ -433,6 +447,13 @@ class Product_Media {
 			);
 		} catch ( \Throwable $e ) {
 			$responses = array();
+
+			foreach ( $jobs as $id => $pair ) {
+				self::$causes[ $id ] = 'plugin';
+				wp_delete_file( $pair[1] );
+			}
+
+			return array();
 		}
 
 		$files = array();
@@ -446,6 +467,7 @@ class Product_Media {
 				continue;
 			}
 
+			self::$causes[ $id ] = self::classify( $response );
 			wp_delete_file( $file );
 		}
 
@@ -511,6 +533,77 @@ class Product_Media {
 		return false;
 	}
 
+	/**
+	 * Why the last download of this job did not become a file.
+	 * missed: the supplier did not return the file. format: the bytes are not a supported image. plugin: the download itself broke.
+	 */
+	public static function cause( string $id ): string {
+		$cause = self::$causes[ $id ] ?? '';
+
+		return in_array( $cause, array( 'missed', 'format', 'plugin' ), true ) ? $cause : '';
+	}
+
+	/**
+	 * @param mixed $response
+	 */
+	private static function classify( $response ): string {
+		$status = $response instanceof \WpOrg\Requests\Response ? (int) $response->status_code : 0;
+
+		if ( in_array( $status, array( 406, 415 ), true ) || ( $status >= 200 && $status < 300 ) ) {
+			return 'format';
+		}
+
+		return 'missed';
+	}
+
+	/**
+	 * Re-encodes a JPEG at high quality only when the result is smaller and the pixel size is unchanged.
+	 * The downloaded file is left as it is when the editor cannot beat it.
+	 */
+	private static function compact( string $file ): void {
+		if ( ! is_file( $file ) ) {
+			return;
+		}
+
+		$before = (int) filesize( $file );
+
+		if ( $before < 8192 ) {
+			return;
+		}
+
+		$head = (string) file_get_contents( $file, false, null, 0, 3 );
+
+		if ( ! str_starts_with( $head, "\xFF\xD8\xFF" ) ) {
+			return;
+		}
+
+		$editor = wp_get_image_editor( $file );
+
+		if ( is_wp_error( $editor ) ) {
+			return;
+		}
+
+		$size = $editor->get_size();
+		$editor->set_quality( 90 );
+		$saved = $editor->save( $file . '.cbc.jpg', 'image/jpeg' );
+
+		if ( is_wp_error( $saved ) || ! is_array( $saved ) || ! is_file( (string) ( $saved['path'] ?? '' ) ) ) {
+			return;
+		}
+
+		$after  = (int) filesize( (string) $saved['path'] );
+		$width  = (int) ( $saved['width'] ?? 0 );
+		$height = (int) ( $saved['height'] ?? 0 );
+		$same   = $width > 0 && $width === (int) ( $size['width'] ?? 0 ) && $height === (int) ( $size['height'] ?? 0 );
+
+		if ( $same && $after > 0 && $after < (int) ( $before * 0.9 ) ) {
+			rename( (string) $saved['path'], $file );
+			return;
+		}
+
+		wp_delete_file( (string) $saved['path'] );
+	}
+
 	private static function is_image( string $path ): bool {
 		if ( '' === $path || ! is_file( $path ) || filesize( $path ) < 32 ) {
 			return false;
@@ -519,6 +612,35 @@ class Product_Media {
 		$size = function_exists( 'wp_getimagesize' ) ? wp_getimagesize( $path ) : @getimagesize( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- local file just downloaded.
 
 		return is_array( $size ) && (int) $size[0] > 0 && (int) $size[1] > 0;
+	}
+
+	private static function account( int $id, int $source ): void {
+		$path = get_attached_file( $id );
+		$meta = wp_get_attachment_metadata( $id );
+		$original = is_string( $path ) && is_file( $path ) ? (int) filesize( $path ) : 0;
+		$sizes    = 0;
+
+		if ( is_array( $meta ) && isset( $meta['sizes'] ) && is_array( $meta['sizes'] ) && is_string( $path ) ) {
+			$dir  = dirname( $path );
+			$seen = array();
+
+			foreach ( $meta['sizes'] as $size ) {
+				if ( ! is_array( $size ) || ! isset( $size['file'] ) ) {
+					continue;
+				}
+
+				$name = (string) $size['file'];
+
+				if ( isset( $seen[ $name ] ) || ! is_file( $dir . '/' . $name ) ) {
+					continue;
+				}
+
+				$seen[ $name ] = true;
+				$sizes        += (int) filesize( $dir . '/' . $name );
+			}
+		}
+
+		Media_Queue::bytes( $source, $original, $sizes );
 	}
 
 	private static function files(): void {
