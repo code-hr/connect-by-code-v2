@@ -338,7 +338,7 @@ class Slots {
 	}
 
 	private static function resumed( string $supplier ): void {
-		Log::add( 'supplier.resumed', $supplier, __( 'Dobavljač opet radi. Puni uvoz vraća proizvode.', 'connect-by-code' ) );
+		Log::add( 'supplier.resumed', $supplier, __( 'Pauza je uklonjena. Sinkronizacija koristi posljednje spremljene podatke dok sljedeći dohvat ne uspije.', 'connect-by-code' ) );
 
 		Import::start( $supplier );
 	}

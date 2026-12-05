@@ -53,7 +53,7 @@ class Log {
 			'supplier.saved'   => __( 'Odabir spremljen', 'connect-by-code' ),
 			'supplier.login'   => __( 'Novi pristupni podaci', 'connect-by-code' ),
 			'supplier.paused'  => __( 'Dobavljač pauziran', 'connect-by-code' ),
-			'supplier.resumed' => __( 'Dobavljač opet radi', 'connect-by-code' ),
+			'supplier.resumed' => __( 'Dobavljač ponovno aktiviran', 'connect-by-code' ),
 			'supplier.deleted' => __( 'Dobavljač obrisan', 'connect-by-code' ),
 			'import.full'      => __( 'Uvoz', 'connect-by-code' ),
 			'import.changes'   => __( 'Ažuriranje', 'connect-by-code' ),
