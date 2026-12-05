@@ -140,7 +140,7 @@ class Agent {
 		$lock  = $large ? 'cbc_fetch_lock' : 'cbc_fetch_offers_lock';
 
 		if ( get_transient( $lock ) ) {
-			Hub_Client::request( 'POST', '/v1/fetches/release?fetch=' . (int) $task['id'], array(), 15, self::lease( $task ) );
+			self::give_back( $task );
 
 			return false;
 		}
@@ -195,12 +195,16 @@ class Agent {
 			if ( is_wp_error( $answer ) ) {
 				if ( 'host_key' === $answer->get_error_code() ) {
 					self::fail( (int) $task['id'], (string) $task['lease'], (int) $task['generation'], 0, 'host_key' );
+				} else {
+					self::give_back( $task );
 				}
 
 				return;
 			}
 
 			if ( ! is_array( $answer ) || empty( $answer['request'] ) || empty( $answer['download'] ) ) {
+				self::give_back( $task, is_array( $answer ) ? (int) ( $answer['retry_in'] ?? 0 ) : 0 );
+
 				return;
 			}
 
@@ -216,6 +220,8 @@ class Agent {
 		}
 
 		if ( ! is_file( $file ) ) {
+			self::give_back( $task );
+
 			return;
 		}
 
@@ -895,6 +901,19 @@ class Agent {
 		);
 
 		return ! is_wp_error( $answer );
+	}
+
+	/**
+	 * @param array<string, mixed> $task
+	 */
+	private static function give_back( array $task, int $delay = 0 ): void {
+		Hub_Client::request(
+			'POST',
+			'/v1/fetches/release?fetch=' . (int) $task['id'],
+			$delay > 0 ? array( 'delay' => $delay ) : array(),
+			15,
+			self::lease( $task )
+		);
 	}
 
 	/**
