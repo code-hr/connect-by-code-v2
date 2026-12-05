@@ -1313,13 +1313,19 @@ class Product_Writer {
 
 			switch ( $target ) {
 				case 'name':
-					$product->set_name( wp_strip_all_tags( $value ) );
+					if ( '' !== trim( $value ) ) {
+						$product->set_name( wp_strip_all_tags( $value ) );
+					}
 					break;
 				case 'description':
-					$product->set_description( wp_kses_post( $value ) );
+					if ( '' !== trim( wp_strip_all_tags( $value ) ) ) {
+						$product->set_description( wp_kses_post( $value ) );
+					}
 					break;
 				case 'short_description':
-					$product->set_short_description( wp_kses_post( $value ) );
+					if ( '' !== trim( wp_strip_all_tags( $value ) ) ) {
+						$product->set_short_description( wp_kses_post( $value ) );
+					}
 					break;
 				case 'global_unique_id':
 					$this->gtin( $product, $value );
@@ -1868,6 +1874,10 @@ class Product_Writer {
 	 * @param array<int, mixed> $specs [name, value] rows in the supplier's order.
 	 */
 	private function specs( \WC_Product $product, array $specs ): void {
+		if ( array() === $specs ) {
+			return;
+		}
+
 		$attributes = $product->get_attributes();
 		$owned      = $product->get_meta( self::SPEC_KEYS, true );
 

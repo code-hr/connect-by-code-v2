@@ -217,7 +217,6 @@ class Media_Queue {
 			}
 
 			if ( array() === $state['entries'] ) {
-				self::finish( $state['product'], array(), true );
 				self::store( $row, null );
 				continue;
 			}
@@ -262,7 +261,6 @@ class Media_Queue {
 			}
 
 			if ( array() === $state['entries'] ) {
-				self::finish( $state['product'], $state['ids'], array() === $state['ids'] );
 				self::store( $row, null );
 				continue;
 			}

@@ -49,15 +49,9 @@ class Product_Media {
 
 		$wanted = self::entries( $entries );
 
+		// An empty list means this source did not deliver photos. It is not a confirmed removal.
 		if ( array() === $wanted ) {
-			return (string) wp_json_encode(
-				array(
-					'stage'   => 'gallery',
-					'queued'  => time(),
-					'ids'     => array(),
-					'entries' => array(),
-				)
-			);
+			return null;
 		}
 
 		$list = array();
