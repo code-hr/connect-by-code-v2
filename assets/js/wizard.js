@@ -890,13 +890,30 @@
       return;
     }
 
-    if ("failed" === connection.status) {
-      if (connection.retry_at > Math.floor(Date.now() / 1000)) {
-        stopBusy(false);
-        applyWait(connection.retry_at, connection.message);
-        return;
-      }
+    if (
+      connection.retry_at > Math.floor(Date.now() / 1000) &&
+      ("failed" === connection.status || "checking" === connection.status)
+    ) {
+      stopBusy(false);
+      applyWait(connection.retry_at, connection.message);
+      pollTimer = window.setTimeout(function () {
+        const body = new FormData();
 
+        body.set("action", "cbc_connection_status");
+        body.set("cbc_supplier", supplier);
+
+        post(body)
+          .then(function (next) {
+            handle(next, supplier, started);
+          })
+          .catch(function () {
+            fail(texts.network);
+          });
+      }, Math.min(15000, Math.max(1000, connection.retry_at * 1000 - Date.now())));
+      return;
+    }
+
+    if ("failed" === connection.status) {
       fail(connection.message);
       return;
     }
@@ -937,6 +954,19 @@
     return Math.max(1, Math.ceil((waitUntil - Date.now()) / 60000));
   }
 
+  function waitClock() {
+    const left = Math.max(0, Math.ceil((waitUntil - Date.now()) / 1000));
+
+    if (left < 60) {
+      return left + " s";
+    }
+
+    const minutes = Math.floor(left / 60);
+    const seconds = left % 60;
+
+    return seconds > 0 ? minutes + " min " + seconds + " s" : minutes + " min";
+  }
+
   function showWait(message) {
     const text =
       message ||
@@ -944,8 +974,9 @@
         "%d",
         String(waitMinutes()),
       );
+    const clock = waitUntil > Date.now() ? "Sljedeći pokušaj za " + waitClock() + "." : "";
 
-    showNotice(errorNotice, text);
+    showNotice(errorNotice, clock ? text + " " + clock : text);
   }
 
   function connectButtons() {

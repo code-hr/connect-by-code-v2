@@ -823,9 +823,12 @@ class Import {
 		$busy    = $running && ( empty( $state['quiet'] ) || (int) $state['visible_at'] > 0 );
 		$origin  = (int) $state['visible_at'] > 0 ? (int) $state['visible_at'] : (int) $state['started_at'];
 		$end     = $running ? time() : (int) $state['finished_at'];
-		$elapsed = max( 0, $end - $origin );
-		$paced   = (int) $state['phase_at'] > 0 ? (int) $state['phase_at'] : (int) $state['started_at'];
-		$left    = $running && $done > 0 && $total > $done ? (int) round( max( 0, $end - $paced ) / $done * ( $total - $done ) ) : 0;
+		$paced   = (int) $state['phase_at'] > 0 ? (int) $state['phase_at'] : $origin;
+		$elapsed = max( 0, $end - $paced );
+		$span    = max( 0, $end - $paced );
+		$left    = $running && self::FEED === (string) $state['phase'] && $done >= 2 && $span >= 15 && $total > $done
+			? (int) round( $span / $done * ( $total - $done ) )
+			: 0;
 
 		$soft = false;
 

@@ -292,39 +292,33 @@ class Agent {
 				$request['port'] = isset( $target[1] ) ? (int) $target[1] : 22;
 			}
 
-			for ( $try = 0; $try < 2; $try++ ) {
-				$gate = self::supplier_attempt( $fetch, $lease, $generation, $continued || $try > 0 );
+			$gate = self::supplier_attempt( $fetch, $lease, $generation, $continued );
 
-				if ( true !== $gate ) {
-					self::fail( $fetch, $lease, $generation, 0, false === $gate ? 'connection_failure' : 'supplier_wait', false === $gate ? 0 : $gate );
+			if ( true !== $gate ) {
+				self::fail( $fetch, $lease, $generation, 0, false === $gate ? 'connection_failure' : 'supplier_wait', false === $gate ? 30 : $gate );
 
-					return false;
-				}
-
-				try {
-					Sftp::save(
-						$request,
-						$file . '.part',
-						static function () use ( $fetch, $lease, $generation ): void {
-							if ( ! self::beat( $fetch, $lease, $generation ) ) {
-								throw new \RuntimeException( 'lease' );
-							}
-						}
-					);
-					rename( $file . '.part', $file );
-
-					return true;
-				} catch ( \RuntimeException $error ) {
-					if ( in_array( $error->getMessage(), array( 'host_key', 'target', 'lease' ), true ) || $try > 0 ) {
-						@unlink( $file . '.part' );
-						self::fail( $fetch, $lease, $generation, 0, $error->getMessage() );
-
-						return false;
-					}
-				}
+				return false;
 			}
 
-			return false;
+			try {
+				Sftp::save(
+					$request,
+					$file . '.part',
+					static function () use ( $fetch, $lease, $generation ): void {
+						if ( ! self::beat( $fetch, $lease, $generation ) ) {
+							throw new \RuntimeException( 'lease' );
+						}
+					}
+				);
+				rename( $file . '.part', $file );
+
+				return true;
+			} catch ( \RuntimeException $error ) {
+				@unlink( $file . '.part' );
+				self::fail( $fetch, $lease, $generation, 0, $error->getMessage() );
+
+				return false;
+			}
 		}
 
 		$url  = (string) ( $request['url'] ?? '' );

@@ -66,29 +66,47 @@ class Sftp {
 		}
 
 		$sftp = new \phpseclib3\Net\SFTP( $chosen, (int) ( $request['port'] ?? 22 ), 20 );
-		$key  = $sftp->getServerPublicHostKey();
-		$hash = is_string( $key ) ? hash( 'sha256', $key ) : '';
-		$match = false;
 
-		foreach ( $pins as $pin ) {
-			if ( hash_equals( $pin, $hash ) ) {
-				$match = true;
-				break;
+		try {
+			$key  = $sftp->getServerPublicHostKey();
+			$hash = is_string( $key ) ? hash( 'sha256', $key ) : '';
+			$match = false;
+
+			foreach ( $pins as $pin ) {
+				if ( hash_equals( $pin, $hash ) ) {
+					$match = true;
+					break;
+				}
 			}
-		}
 
-		if ( ! $match ) {
+			if ( ! $match ) {
+				throw new \RuntimeException( 'host_key' );
+			}
+
+			if ( ! $sftp->login( (string) ( $request['username'] ?? '' ), (string) ( $request['password'] ?? '' ) ) ) {
+				throw new \RuntimeException( 'authentication_failure' );
+			}
+
+			$path = (string) ( $request['path'] ?? '' );
+
+			if ( ! $sftp->get( $path, $dest, 0, -1, $progress ) ) {
+				throw new \RuntimeException( self::missing( $sftp, $path ) ? 'missing_file' : 'transfer' );
+			}
+		} finally {
 			$sftp->disconnect();
+		}
+	}
 
-			throw new \RuntimeException( 'host_key' );
+	/**
+	 * A missing remote file fails at once. A broken session does not look like a missing file.
+	 */
+	private static function missing( \phpseclib3\Net\SFTP $sftp, string $path ): bool {
+		$detail = strtoupper( (string) $sftp->getLastSFTPError() );
+
+		if ( str_contains( $detail, 'NO_SUCH_FILE' ) || str_contains( $detail, 'NOT_FOUND' ) ) {
+			return true;
 		}
 
-		if ( ! $sftp->login( (string) ( $request['username'] ?? '' ), (string) ( $request['password'] ?? '' ) ) ) {
-			throw new \RuntimeException( 'authentication_failure' );
-		}
-
-		if ( ! $sftp->get( (string) ( $request['path'] ?? '' ), $dest, 0, -1, $progress ) ) {
-			throw new \RuntimeException( 'transfer' );
-		}
+		return $sftp->isConnected() && false === $sftp->stat( $path );
 	}
 }
