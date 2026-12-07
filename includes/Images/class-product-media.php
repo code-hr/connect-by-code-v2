@@ -42,8 +42,16 @@ class Product_Media {
 	 *
 	 * @param mixed $entries list<{url: string, hub: bool}> from the feed.
 	 */
-	public static function queue( \WC_Product $product, $entries ): ?string {
-		if ( self::merchant_owned( $product ) || self::matches( $product, $entries ) ) {
+	public static function queue( \WC_Product $product, $entries, bool $keep_gallery = false, bool $keep_featured = false ): ?string {
+		if ( self::merchant_owned( $product ) ) {
+			return null;
+		}
+
+		if ( $keep_featured ) {
+			if ( self::gallery_matches( $product, $entries ) ) {
+				return null;
+			}
+		} elseif ( self::matches( $product, $entries ) ) {
 			return null;
 		}
 
@@ -64,14 +72,22 @@ class Product_Media {
 			);
 		}
 
-		return (string) wp_json_encode(
-			array(
-				'stage'   => 'featured',
-				'queued'  => time(),
-				'ids'     => array(),
-				'entries' => $list,
-			)
+		$payload = array(
+			'stage'   => $keep_featured ? 'gallery' : 'featured',
+			'queued'  => time(),
+			'ids'     => array(),
+			'entries' => $list,
 		);
+
+		if ( $keep_gallery ) {
+			$payload['keep_gallery'] = true;
+		}
+
+		if ( $keep_featured ) {
+			$payload['keep_featured'] = true;
+		}
+
+		return (string) wp_json_encode( $payload );
 	}
 
 	/**
@@ -97,6 +113,27 @@ class Product_Media {
 
 		foreach ( self::ids( $product ) as $id ) {
 			$have[] = (string) get_post_meta( $id, self::SOURCE, true );
+		}
+
+		$want = array();
+
+		foreach ( self::entries( $entries ) as $entry ) {
+			$want[] = $entry['url'];
+		}
+
+		return $have === $want;
+	}
+
+	/**
+	 * Gallery-only work compares gallery attachments and leaves the featured image out.
+	 *
+	 * @param mixed $entries
+	 */
+	public static function gallery_matches( \WC_Product $product, $entries ): bool {
+		$have = array();
+
+		foreach ( $product->get_gallery_image_ids() as $id ) {
+			$have[] = (string) get_post_meta( (int) $id, self::SOURCE, true );
 		}
 
 		$want = array();
@@ -250,12 +287,15 @@ class Product_Media {
 			$result = Hub_Client::download_many( $hub, self::TIMEOUT, self::MAX_BYTES );
 
 			foreach ( $hub as $id => $pair ) {
-				$file = $pair[1];
+				$file  = $pair[1];
+				$error = $result[ $id ] ?? null;
 
-				if ( true === ( $result[ $id ] ?? null ) && self::is_image( $file ) ) {
+				if ( true === $error && self::is_image( $file ) ) {
 					$files[ $id ] = $file;
 				} else {
-					self::$causes[ $id ] = is_file( $file ) && filesize( $file ) > 32 ? 'format' : 'missed';
+					self::$causes[ $id ] = $error instanceof \WP_Error && self::waiting( $error )
+						? 'wait'
+						: ( is_file( $file ) && filesize( $file ) > 32 ? 'format' : 'missed' );
 					wp_delete_file( $file );
 				}
 			}
@@ -534,7 +574,21 @@ class Product_Media {
 	public static function cause( string $id ): string {
 		$cause = self::$causes[ $id ] ?? '';
 
-		return in_array( $cause, array( 'missed', 'format', 'plugin' ), true ) ? $cause : '';
+		return in_array( $cause, array( 'missed', 'format', 'plugin', 'wait' ), true ) ? $cause : '';
+	}
+
+	/**
+	 * A later attempt can still fetch this photo. A missing file and a rejected format are not in this set.
+	 */
+	private static function waiting( \WP_Error $error ): bool {
+		if ( in_array( $error->get_error_code(), array( 'fetch_required', 'rate_limit', 'network', 'stalled', 'active', 'hub_offline' ), true ) ) {
+			return true;
+		}
+
+		$data   = $error->get_error_data();
+		$status = is_array( $data ) ? (int) ( $data['status'] ?? 0 ) : 0;
+
+		return in_array( $status, array( 403, 408, 409, 425, 429, 500, 502, 503, 504 ), true );
 	}
 
 	/**

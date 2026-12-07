@@ -7,6 +7,8 @@
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Hub\Hub_Client;
+use ConnectByCode\Images\Media_Queue;
 use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Import;
 use ConnectByCode\License\License;
@@ -39,12 +41,19 @@ class Wizard {
 
 	public function register(): void {
 		add_action( 'wp_ajax_cbc_connect_supplier', array( $this, 'connect' ) );
+		add_action( 'wp_ajax_cbc_reveal_secret', array( $this, 'reveal' ) );
 		add_action( 'wp_ajax_cbc_connection_status', array( $this, 'status' ) );
+		add_action( 'wp_ajax_cbc_source_continue', array( $this, 'source_continue' ) );
 		add_action( 'wp_ajax_cbc_catalog', array( $this, 'catalog' ) );
+		add_action( 'wp_ajax_cbc_category_field', array( $this, 'category_field' ) );
 		add_action( 'wp_ajax_cbc_catalog_brands', array( $this, 'brands' ) );
 		add_action( 'wp_ajax_cbc_article_search', array( $this, 'articles' ) );
 		add_action( 'wp_ajax_cbc_save_supplier', array( $this, 'save' ) );
 		add_action( 'wp_ajax_cbc_custom_keys', array( $this, 'custom_keys' ) );
+		add_action( 'wp_ajax_cbc_connection_sources', array( $this, 'sources' ) );
+		add_action( 'wp_ajax_cbc_connection_source_add', array( $this, 'source_add' ) );
+		add_action( 'wp_ajax_cbc_connection_source_save', array( $this, 'source_save' ) );
+		add_action( 'wp_ajax_cbc_connection_source_remove', array( $this, 'source_remove' ) );
 	}
 
 	/**
@@ -62,6 +71,8 @@ class Wizard {
 	 * @return array<string, mixed>
 	 */
 	public static function script_data(): array {
+		$resume = Sources::get( self::resume() ) ?? array();
+
 		return array(
 			'ajaxUrl'       => admin_url( 'admin-ajax.php' ),
 			'nonce'         => wp_create_nonce( self::NONCE ),
@@ -74,7 +85,12 @@ class Wizard {
 			'articleMargin' => License::allows_article_margin(),
 			'articleTerm'    => Articles::MIN_TERM,
 			'stockMode'      => Settings::get()['stock_mode'],
-			'importQuantity' => (bool) ( ( Sources::get( self::resume() ) ?? array() )['import_quantity'] ?? false ),
+			'importQuantity' => (bool) ( $resume['import_quantity'] ?? false ),
+			'importStock'    => array_key_exists( 'import_stock', $resume ) ? (bool) $resume['import_stock'] : null,
+			'availability'   => is_array( $resume['availability'] ?? null ) ? $resume['availability'] : null,
+			'availabilityHold' => array_key_exists( 'import_stock', $resume ) && empty( $resume['import_stock'] ) && empty( $resume['availability_confirmed'] ),
+			'importImages'   => array_key_exists( 'import_images', $resume ) ? (bool) $resume['import_images'] : null,
+			'importGallery'  => array_key_exists( 'import_gallery', $resume ) ? (bool) $resume['import_gallery'] : null,
 			'customKeys'     => self::saved_custom_keys(),
 			'texts'          => array(
 				'sending'        => __( 'Šaljem podatke na server…', 'connect-by-code' ),
@@ -284,6 +300,8 @@ class Wizard {
 			array( 'description', __( 'Opis', 'connect-by-code' ), 'product' ),
 			array( 'short_description', __( 'Kratki opis', 'connect-by-code' ), 'product' ),
 			array( 'images', __( 'Slike', 'connect-by-code' ), 'product' ),
+			array( 'gallery', __( 'Galerija', 'connect-by-code' ), 'product' ),
+			array( 'warranty', __( 'Garancija', 'connect-by-code' ), 'product' ),
 			array( 'specifications', __( 'Tablica specifikacija', 'connect-by-code' ), 'product' ),
 			array( 'weight', __( 'Težina', 'connect-by-code' ), 'product' ),
 			array( 'length', __( 'Duljina', 'connect-by-code' ), 'product' ),
@@ -485,6 +503,21 @@ class Wizard {
 	/**
 	 * POST cbc_supplier, credentials[slug][field], file uploads.
 	 */
+	/**
+	 * One saved password or PIN. The value is not written to the log.
+	 */
+	public function reveal(): void {
+		$supplier = $this->supplier();
+		$field    = isset( $_POST['field'] ) ? sanitize_key( wp_unslash( (string) $_POST['field'] ) ) : '';
+		$value    = \ConnectByCode\Suppliers\Connections::secret( (string) $supplier['id'], $field );
+
+		if ( is_wp_error( $value ) ) {
+			$this->fail( $value );
+		}
+
+		wp_send_json_success( array( 'value' => $value ) );
+	}
+
 	public function connect(): void {
 		$supplier = $this->supplier();
 
@@ -534,6 +567,26 @@ class Wizard {
 	}
 
 	/**
+	 * POST cbc_supplier. Continues without an optional source that did not arrive.
+	 */
+	public function source_continue(): void {
+		$supplier = $this->supplier();
+		$body     = Hub_Client::request( 'POST', '/v1/connections/' . rawurlencode( $supplier['id'] ) . '/sources/continue', array(), 20 );
+
+		if ( is_wp_error( $body ) ) {
+			$this->fail( $body );
+		}
+
+		$connection = Connections::status( $supplier['id'] );
+
+		if ( is_wp_error( $connection ) ) {
+			$this->fail( $connection );
+		}
+
+		wp_send_json_success( $this->view( $supplier, $connection ) );
+	}
+
+	/**
 	 * POST cbc_supplier, refresh=1 to download the catalog again.
 	 */
 	public function catalog(): void {
@@ -566,6 +619,27 @@ class Wizard {
 				'wooCategories' => self::woo_categories(),
 			)
 		);
+	}
+
+	/**
+	 * POST cbc_category_field. Categories of one source field, prepared on the hub from the saved catalog.
+	 */
+	public function category_field(): void {
+		$supplier = $this->supplier();
+		$field    = isset( $_POST['field'] ) ? wp_unslash( $_POST['field'] ) : '';
+		$field    = is_string( $field ) ? trim( $field ) : '';
+
+		if ( 1 !== preg_match( '/^[A-Za-z0-9_@.\/\[\]=\-]{1,180}$/', $field ) ) {
+			wp_send_json_error( array( 'message' => __( 'Odaberi polje kategorije.', 'connect-by-code' ) ) );
+		}
+
+		$tree = Catalog::field_tree( $supplier['id'], $field );
+
+		if ( is_wp_error( $tree ) ) {
+			$this->fail( $tree );
+		}
+
+		wp_send_json_success( $tree );
 	}
 
 	/**
@@ -616,7 +690,12 @@ class Wizard {
 		}
 
 		foreach ( is_array( $raw['fields'] ?? null ) ? $raw['fields'] : array() as $key => $target ) {
-			$key  = sanitize_key( (string) $key );
+			$key = Catalog::field_key( $key );
+
+			if ( '' === $key ) {
+				continue;
+			}
+
 			$list = array();
 
 			foreach ( is_array( $target ) ? $target : array( $target ) as $item ) {
@@ -661,7 +740,8 @@ class Wizard {
 			$this->fail( $saved );
 		}
 
-		$added = null === Sources::get( $supplier['id'] );
+		$kept_source = Sources::get( $supplier['id'] );
+		$added       = null === $kept_source;
 
 		if ( $added ) {
 			Schedule::save( $supplier['id'], Settings::get()['catalog_every'], Settings::get()['offers_every'] );
@@ -679,7 +759,7 @@ class Wizard {
 		}
 
 		$source = array(
-			'label'              => $supplier['label'],
+			'label'              => self::kept_label( $supplier, $kept_source ),
 			'logo'               => $logo,
 			'connection'         => $supplier['connection'],
 			'products'           => $saved['products'],
@@ -698,7 +778,45 @@ class Wizard {
 			}
 		}
 
+		foreach ( array( 'import_images', 'import_gallery', 'import_stock' ) as $flag ) {
+			if ( array_key_exists( $flag, $raw ) ) {
+				$source[ $flag ] = ! empty( $raw[ $flag ] );
+			} elseif ( ! $added ) {
+				$kept_flag = Sources::get( $supplier['id'] );
+
+				if ( is_array( $kept_flag ) && array_key_exists( $flag, $kept_flag ) ) {
+					$source[ $flag ] = (bool) $kept_flag[ $flag ];
+				}
+			}
+		}
+
+		if ( is_array( $raw['availability'] ?? null ) ) {
+			$kept_availability = Sources::get( $supplier['id'] );
+			$source['availability'] = \ConnectByCode\Import\Availability::config( $raw['availability'] );
+			$confirm                = ! empty( $raw['availability_confirm'] );
+			$held                   = is_array( $kept_availability ) && array_key_exists( 'import_stock', $kept_availability ) && empty( $kept_availability['import_stock'] ) && empty( $kept_availability['availability_confirmed'] );
+
+			if ( ! $held || $confirm ) {
+				$source['import_stock']           = true;
+				$source['availability_confirmed'] = true;
+			} else {
+				$source['import_stock'] = false;
+			}
+		}
+
 		Sources::save( $supplier['id'], $source );
+
+		if ( array_key_exists( 'import_images', $raw ) && empty( $raw['import_images'] ) && array_key_exists( 'import_gallery', $raw ) && empty( $raw['import_gallery'] ) ) {
+			Media_Queue::settle( $supplier['id'], 'all' );
+		} else {
+			if ( array_key_exists( 'import_images', $raw ) && empty( $raw['import_images'] ) ) {
+				Media_Queue::settle( $supplier['id'], 'featured' );
+			}
+
+			if ( array_key_exists( 'import_gallery', $raw ) && empty( $raw['import_gallery'] ) ) {
+				Media_Queue::settle( $supplier['id'], 'gallery' );
+			}
+		}
 
 		if ( ! $added && is_array( $saved['added'] ) && is_array( $saved['removed'] ) ) {
 			if ( array() !== $saved['added'] || array() !== $saved['removed'] ) {
@@ -729,7 +847,7 @@ class Wizard {
 				sprintf(
 					/* translators: 1: chosen categories, 2: products in them */
 					$skip
-						? __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz čeka raspored.', 'connect-by-code' )
+						? __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Prvi uvoz nije pokrenut.', 'connect-by-code' )
 						: __( 'Kategorija u odabiru: %1$s, artikala: %2$s. Uvoz je pokrenut.', 'connect-by-code' ),
 					number_format_i18n( (int) $saved['categories'] ),
 					number_format_i18n( (int) $saved['products'] )
@@ -795,6 +913,24 @@ class Wizard {
 		$data = is_string( $raw ) ? json_decode( $raw, true ) : null;
 
 		return is_array( $data ) ? $data : array();
+	}
+
+	/**
+	 * The merchant's name. A later save keeps it when the form posts only the connection-method title.
+	 *
+	 * @param array<string, mixed>      $supplier
+	 * @param array<string, mixed>|null $kept
+	 */
+	private static function kept_label( array $supplier, ?array $kept ): string {
+		$label = trim( (string) ( $supplier['label'] ?? '' ) );
+
+		if ( ! Custom::is( (string) ( $supplier['id'] ?? '' ) ) || Custom::named( $label ) ) {
+			return $label;
+		}
+
+		$saved = trim( (string) ( is_array( $kept ) ? ( $kept['label'] ?? '' ) : '' ) );
+
+		return Custom::named( $saved ) ? $saved : $label;
 	}
 
 	/**
@@ -985,11 +1121,25 @@ class Wizard {
 	private function view( array $supplier, array $connection ): array {
 		$message = $connection['message'];
 
-		if ( 'connected' === $connection['status'] ) {
+		if ( 'connected' === $connection['status'] && ! empty( $connection['sources_ready'] ) ) {
+			$name = (string) $supplier['label'];
+
+			if ( Custom::is( (string) $supplier['id'] ) ) {
+				$known = Sources::label( (string) $supplier['id'] );
+
+				if ( ! Custom::named( $known ) ) {
+					$known = (string) ( $connection['label'] ?? '' );
+				}
+
+				if ( Custom::named( $known ) ) {
+					$name = $known;
+				}
+			}
+
 			$message = sprintf(
 				/* translators: %s: supplier name */
 				__( 'Veza s dobavljačem %s je uspostavljena.', 'connect-by-code' ),
-				$supplier['label']
+				$name
 			);
 
 			if ( $connection['cert_expires_at'] > 0 ) {
@@ -1006,8 +1156,10 @@ class Wizard {
 			'status'   => $connection['status'],
 			'error'    => $connection['error'],
 			'message'  => $message,
-			'progress' => max( 0, min( 100, (int) ( $connection['progress'] ?? 0 ) ) ),
-			'retry_at' => (int) ( $connection['retry_at'] ?? 0 ),
+			'progress'       => max( 0, min( 100, (int) ( $connection['progress'] ?? 0 ) ) ),
+			'retry_at'       => (int) ( $connection['retry_at'] ?? 0 ),
+			'sources_ready'  => ! empty( $connection['sources_ready'] ),
+			'source_hold'    => (string) ( $connection['source_hold'] ?? '' ),
 			'mapped'   => ! empty( $connection['mapped'] ),
 			'probe'    => is_array( $connection['probe'] ?? null ) ? $connection['probe'] : null,
 		);
@@ -1036,6 +1188,195 @@ class Wizard {
 		}
 
 		wp_send_json_success( array( 'ok' => true ) );
+	}
+
+	/**
+	 * Profiles and sources already stored for this supplier.
+	 */
+	public function sources(): void {
+		$supplier = $this->supplier();
+
+		if ( ! Custom::is( $supplier['id'] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Predložak sam priprema svoje izvore.', 'connect-by-code' ) ) );
+		}
+
+		$id       = rawurlencode( $supplier['id'] );
+		$profiles = Hub_Client::request( 'GET', '/v1/connections/' . $id . '/profiles', null, 15 );
+		$sources  = Hub_Client::request( 'GET', '/v1/connections/' . $id . '/sources', null, 15 );
+
+		if ( is_wp_error( $profiles ) ) {
+			$this->fail( $profiles );
+		}
+
+		if ( is_wp_error( $sources ) ) {
+			$this->fail( $sources );
+		}
+
+		wp_send_json_success(
+			array(
+				'profiles' => is_array( $profiles['profiles'] ?? null ) ? $profiles['profiles'] : array(),
+				'sources'  => is_array( $sources['sources'] ?? null ) ? $sources['sources'] : array(),
+			)
+		);
+	}
+
+	/**
+	 * Adds one source on an existing profile, or on a new profile posted with it.
+	 */
+	public function source_add(): void {
+		$supplier = $this->supplier();
+
+		if ( ! Custom::is( $supplier['id'] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Predložak sam priprema svoje izvore.', 'connect-by-code' ) ) );
+		}
+		$this->source_result(
+			Hub_Client::request(
+				'POST',
+				'/v1/connections/' . rawurlencode( $supplier['id'] ) . '/sources',
+				$this->source_input(),
+				20
+			)
+		);
+	}
+
+	/**
+	 * Updates one source the shop added.
+	 */
+	public function source_save(): void {
+		$supplier = $this->supplier();
+
+		if ( ! Custom::is( $supplier['id'] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Predložak sam priprema svoje izvore.', 'connect-by-code' ) ) );
+		}
+		$source   = isset( $_POST['source'] ) ? sanitize_key( wp_unslash( (string) $_POST['source'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+
+		if ( 1 !== preg_match( '/^s[a-f0-9]{15}$/', $source ) ) {
+			wp_send_json_error( array( 'message' => __( 'Odaberi izvor.', 'connect-by-code' ) ) );
+		}
+
+		$this->source_result(
+			Hub_Client::request(
+				'POST',
+				'/v1/connections/' . rawurlencode( $supplier['id'] ) . '/sources/' . rawurlencode( $source ),
+				$this->source_input(),
+				20
+			)
+		);
+	}
+
+	/**
+	 * Removes one source the shop added.
+	 */
+	public function source_remove(): void {
+		$supplier = $this->supplier();
+
+		if ( ! Custom::is( $supplier['id'] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Predložak sam priprema svoje izvore.', 'connect-by-code' ) ) );
+		}
+		$source   = isset( $_POST['source'] ) ? sanitize_key( wp_unslash( (string) $_POST['source'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+
+		if ( 1 !== preg_match( '/^s[a-f0-9]{15}$/', $source ) ) {
+			wp_send_json_error( array( 'message' => __( 'Odaberi izvor.', 'connect-by-code' ) ) );
+		}
+
+		$this->source_result(
+			Hub_Client::request(
+				'DELETE',
+				'/v1/connections/' . rawurlencode( $supplier['id'] ) . '/sources/' . rawurlencode( $source ),
+				null,
+				20
+			)
+		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function source_input(): array {
+		$purpose = isset( $_POST['purpose'] ) ? sanitize_key( wp_unslash( (string) $_POST['purpose'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+		$format  = isset( $_POST['format'] ) ? sanitize_key( wp_unslash( (string) $_POST['format'] ) ) : 'auto'; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$name    = isset( $_POST['name'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['name'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$locator = isset( $_POST['locator'] ) ? trim( wp_unslash( (string) $_POST['locator'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- a supplier URL or path; the hub checks the host.
+		$profile_id = isset( $_POST['profile_id'] ) ? sanitize_key( wp_unslash( (string) $_POST['profile_id'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$profile    = $this->profile_input();
+
+		if ( strlen( $locator ) > 2000 ) {
+			wp_send_json_error( array( 'message' => __( 'Adresa izvora je preduga.', 'connect-by-code' ) ) );
+		}
+
+		$input = array(
+			'name'     => $name,
+			'purpose'  => $purpose,
+			'format'   => $format,
+			'required' => ! empty( $_POST['required'] ), // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		);
+
+		if ( '' !== $locator ) {
+			$input['locator'] = $locator;
+		}
+
+		if ( array() !== $profile ) {
+			$input['profile'] = $profile;
+		} else {
+			$input['profile_id'] = $profile_id;
+		}
+
+		return $input;
+	}
+
+	/**
+	 * A new login for one source. Secrets stay in this array and are not written to the log.
+	 *
+	 * @return array<string, string>
+	 */
+	private function profile_input(): array {
+		$raw = isset( $_POST['profile'] ) ? wp_unslash( (string) $_POST['profile'] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON checked below; the hub validates every field.
+
+		if ( '' === $raw ) {
+			return array();
+		}
+
+		if ( strlen( $raw ) > 400000 ) {
+			wp_send_json_error( array( 'message' => __( 'Prijava izvora je prevelika.', 'connect-by-code' ) ) );
+		}
+
+		$decoded = json_decode( $raw, true );
+
+		if ( ! is_array( $decoded ) ) {
+			wp_send_json_error( array( 'message' => __( 'Prijava izvora nije ispravna.', 'connect-by-code' ) ) );
+		}
+
+		$text   = array( 'mode', 'auth', 'host', 'port', 'user', 'header', 'cert_mode', 'host_key', 'host_key_next' );
+		$secret = array( 'password', 'token', 'passphrase', 'p12', 'client_file', 'key_file', 'ca_file' );
+		$out    = array();
+
+		foreach ( $text as $key ) {
+			$out[ $key ] = isset( $decoded[ $key ] ) ? sanitize_text_field( (string) $decoded[ $key ] ) : '';
+		}
+
+		foreach ( $secret as $key ) {
+			$value = isset( $decoded[ $key ] ) ? (string) $decoded[ $key ] : '';
+
+			if ( strlen( $value ) > 120000 ) {
+				wp_send_json_error( array( 'message' => __( 'Datoteka prijave je prevelika.', 'connect-by-code' ) ) );
+			}
+
+			$out[ $key ] = wp_check_invalid_utf8( $value );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * @param array<string, mixed>|\WP_Error $body
+	 * @return never
+	 */
+	private function source_result( $body ): void {
+		if ( is_wp_error( $body ) ) {
+			$this->fail( $body );
+		}
+
+		wp_send_json_success( $body );
 	}
 
 	/**

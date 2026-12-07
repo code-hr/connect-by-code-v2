@@ -13,3 +13,95 @@ alwaysApply: true
 - Proizvodi i fotografije ostaju standardni WooCommerce zapisi na webshopu. Zaštićene slike preuzima taj webshop svojim certifikatom. Hub ne šalje certifikat na drugu domenu.
 - Klijenti, certifikati i pristupni podaci ostaju odvojeni. Ne zapisivati tajne u log, git ni javni direktorij.
 - Kapacitet se diže CPU-om, RAM-om, diskom, brojem workera i postojećim limitima. Ne uvoditi Redis, Kubernetes, RabbitMQ ni drugi poslužitelj bez izmjerenog zida.
+
+# CONNECT BY CODE — PRODUCT & DEVELOPMENT RULES
+
+## PRODUCT
+
+- Connect is a universal supplier integration platform.
+- Custom/universal supplier integration is the primary functionality.
+- ASBIS, MICROLINE, MSAN and ALSO are predefined connection templates, not separate product architectures.
+- Reuse shared transports, authentication methods, parsers, mapping, normalization and synchronization.
+- Keep supplier-specific adapters only where genuinely necessary.
+- One supplier may have multiple connection profiles and data sources.
+- All sources belonging to one supplier consume one supplier license slot.
+- Automatically discover, match and merge supplier sources using validated product identifiers.
+- Never guess ambiguous product identities or critical prices.
+- Preserve identifiers as strings, including leading zeros.
+- All supplier fields must be available in one unified mapping interface.
+- Automatic mapping is editable and must support one source mapped to multiple compatible destinations.
+- Respect license feature restrictions on the Hub and in the plugin.
+
+## USER EXPERIENCE
+
+- Preserve the original Connect design and existing visual components.
+- Do not introduce a new UI framework or redesign unrelated screens.
+- Keep technical complexity hidden wherever possible.
+- Use this onboarding order: supplier selection, connection, fields, categories, prices and margins, settings, completion.
+- Reuse the same configuration and UI logic in the wizard and supplier tabs.
+- Do not create WooCommerce products before the initial configuration is confirmed.
+- Keep existing user settings when automatically proposing mappings.
+
+## BACKWARD COMPATIBILITY
+
+- Existing customers must receive the new functionality through a normal WordPress plugin update.
+- Never require existing customers to reconnect suppliers.
+- Preserve licenses, connection IDs, credentials, certificates, mappings, categories, margins, schedules, pause states, product IDs, supplier links and media.
+- Use additive, versioned and idempotent migrations.
+- Support existing plugin versions during the Hub transition.
+- Do not silently overwrite existing mappings or activate paused suppliers.
+- Missing, invalid or temporarily unavailable source data must not erase existing valid content.
+- Preserve existing pricing and supplier winner semantics unless explicitly requested otherwise.
+
+## ARCHITECTURE & PERFORMANCE
+
+- Webshop Fetch Agent performs supplier downloads using the webshop IP.
+- Hub performs resource-intensive parsing, discovery, matching, normalization and catalog processing.
+- Reuse existing transport, queue, worker, rate-limiter, wake and recovery infrastructure.
+- One required source, one physical fetch.
+- Mapping and margin changes must not cause unnecessary supplier requests.
+- Respect supplier limits across sources sharing the same account or endpoint.
+- Use bounded memory, streaming parsers, indexed staging and atomic catalog publication.
+- Synchronize changed data only.
+- Keep price and stock synchronization independent of slow content and media processing where safe.
+- Do not process supplier catalogs in frontend customer requests.
+- Preserve standard WooCommerce products and locally stored media.
+- Avoid duplicate files, duplicate jobs, duplicate attachments and unnecessary database writes.
+- Retain only required source snapshots, active transfers and necessary recovery data.
+- Automatically clean expired temporary files, completed test artifacts and obsolete generations.
+- Never delete the last valid data required for safe recovery or remapping.
+- Scale existing infrastructure vertically before introducing new services.
+
+## SECURITY
+
+- Keep credentials encrypted and isolated per tenant.
+- Never expose secrets in logs, reports, fixtures, Git or release packages.
+- Preserve SSRF, DNS pinning, redirect, TLS, SSH host verification, archive and XML protections.
+- Do not introduce insecure transport fallbacks.
+- Validate destination fields and protect internal WooCommerce and Connect metadata.
+- Local test exceptions must never be available in production.
+
+## LOCAL DEVELOPMENT
+
+- Work exclusively in the three existing local projects.
+- Do not contact production Hub, website, customer shops or real supplier APIs.
+- Do not use live payment, invoicing or email services.
+- Use local fixtures and isolated mocks.
+- Local development uses the real licensing flow. Issue a license through the existing admin screen and activate it in the plugin. Do not bypass checks, feature gating or supplier limits.
+- Never implement a global license bypass.
+- If a local service is down, do not fall back to production Hub, website, payment, mail or supplier APIs.
+- Do not modify production configuration.
+- Do not commit, push, deploy, publish plugin releases or create release ZIP files.
+- The owner performs all release and deployment actions manually.
+
+## WORKFLOW
+
+- Execute only the currently requested phase.
+- Inspect existing code only as needed for implementation.
+- Reuse existing functionality instead of rewriting it.
+- Avoid unrelated refactors and unnecessary dependencies.
+- Keep file names, PHP namespaces, classes, JavaScript and SCSS consistent with the existing project.
+- Run targeted local tests for the changed functionality.
+- Clean up test artifacts safely.
+- Finish with a short report containing changes, tests, results, blockers and exact manual verification steps.
+- Do not proceed to the next phase without explicit instruction.

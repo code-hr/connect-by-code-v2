@@ -28,8 +28,8 @@ $cbc_added = Sources::all();
 
     <div class="cdc-wizard-panel__head">
         <div>
-            <h2>Odaberi dobavljača</h2>
-            <p>Odaberi jednog od podržanih dobavljača.</p>
+            <h2>Poveži dobavljača</h2>
+            <p>Univerzalno povezivanje je glavni način. Predlošci ispod pripremaju izvore i prijavu za ASBIS, Microline, MSAN i ALSO. Svi izvori jednog dobavljača zauzimaju jedno mjesto licence.</p>
         </div>
         <div class="cdc-search">
             <input type="search" placeholder="Pretraži dobavljače..." aria-label="Pretraži dobavljače"
@@ -44,8 +44,32 @@ $cbc_added = Sources::all();
         </div>
     </div>
 
+    <div class="cdc-custom-connect">
+        <h3 class="cdc-wizard-section-title">Univerzalno povezivanje</h3>
+
+        <label class="cdc-custom-connect-label">
+            <input type="radio" name="cbc_supplier" value="custom">
+            <div class="cdc-custom-connect-label__inner">
+                <div class="cdc-custom-connect__icon dashicons dashicons-admin-settings"></div>
+                <div class="cdc-custom-connect-label__content">
+                    <strong>Univerzalno povezivanje</strong>
+                    <p>Vlastiti katalog i dodatni izvori, jedan dobavljač</p>
+                    <p class="cdc-custom-connect-label__sub">JSON, XML, CSV ili zip, preko HTTPS, certifikata ili FTP-a. Prvi izvor je katalog, ostale dodaješ prema potrebi.</p>
+                </div>
+                <div class="cdc-custom-connect-label__formats">
+                    <span class="cdc-format-tag">XML</span>
+                    <span class="cdc-format-tag">JSON</span>
+                    <span class="cdc-format-tag">CSV</span>
+                    <span class="cdc-format-tag">HTTPS</span>
+                    <span class="cdc-format-tag">FTP / SFTP</span>
+                </div>
+            </div>
+        </label>
+        <input type="hidden" id="cbc-custom-id" value="">
+    </div>
+
     <div class="cdc-supplier">
-        <h3 class="cdc-wizard-section-title">Brzo povezivanje</h3>
+        <h3 class="cdc-wizard-section-title">Predlošci za brzo povezivanje</h3>
 
         <div class="cdc-supplier-grid">
             <?php
@@ -70,7 +94,7 @@ $cbc_added = Sources::all();
                         Već je u trgovini · <a
                             href="<?php echo esc_url( Supplier_Page::url( $cbc_supplier['id'] ) ); ?>">Otvori</a>
                         <?php elseif ( $cbc_supplier['ready'] ) : ?>
-                        Službeni predložak
+                        Predložak za brzo povezivanje
                         <?php else : ?>
                         <span class="cdc-soon-badge">Uskoro</span>
                         <?php endif; ?>
@@ -87,31 +111,6 @@ $cbc_added = Sources::all();
             </label>
             <?php endforeach; ?>
         </div>
-    </div>
-
-    <div class="cdc-custom-connect">
-        <h3 class="cdc-wizard-section-title">Prilagođeno povezivanje</h3>
-
-        <label class="cdc-custom-connect-label">
-            <input type="radio" name="cbc_supplier" value="custom">
-            <div class="cdc-custom-connect-label__inner">
-                <div class="cdc-custom-connect__icon dashicons dashicons-admin-settings"></div>
-                <div class="cdc-custom-connect-label__content">
-                    <strong>Prilagođeno povezivanje</strong>
-                    <p>Koristite vlastiti izvor podataka</p>
-                    <p class="cdc-custom-connect-label__sub">Adresa kataloga u JSON, XML ili CSV obliku, preko HTTPS,
-                        FTP ili SFTP.</p>
-                </div>
-                <div class="cdc-custom-connect-label__formats">
-                    <span class="cdc-format-tag">XML</span>
-                    <span class="cdc-format-tag">JSON</span>
-                    <span class="cdc-format-tag">CSV</span>
-                    <span class="cdc-format-tag">HTTPS</span>
-                    <span class="cdc-format-tag">FTP / SFTP</span>
-                </div>
-            </div>
-        </label>
-        <input type="hidden" id="cbc-custom-id" value="">
     </div>
 
     <div class="cdc-wizard-footer">

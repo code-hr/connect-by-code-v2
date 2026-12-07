@@ -39,6 +39,10 @@ class Pump {
 	}
 
 	public static function dispatch( bool $follow = false ): void {
+		if ( getenv( 'CBC_NO_MEDIA' ) ) {
+			return;
+		}
+
 		if ( ! Media_Queue::pending() ) {
 			return;
 		}

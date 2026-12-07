@@ -13,7 +13,7 @@ use ConnectByCode\Suppliers\Slots;
 defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title    = 'Novi dobavljač';
-$cbc_head_subtitle = 'Odaberi dobavljača i poveži ga sa svojom trgovinom.';
+$cbc_head_subtitle = 'Poveži dobavljača, pa odaberi polja, kategorije i cijene.';
 $cbc_head_new_url  = '';
 $cbc_wizard_step   = 1;
 $cbc_tabs          = false;
@@ -61,9 +61,10 @@ $cbc_supplier_tab  = '';
     <form method="post" enctype="multipart/form-data" id="cbc-wizard-form" novalidate>
         <?php include CBC_PATH . 'templates/wizard/step-1.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-2.php'; ?>
-        <?php include CBC_PATH . 'templates/wizard/step-3.php'; ?>
-        <?php include CBC_PATH . 'templates/wizard/step-4.php'; ?>
         <?php include CBC_PATH . 'templates/wizard/step-5.php'; ?>
+        <?php include CBC_PATH . 'templates/wizard/step-3.php'; ?>
+        <?php include CBC_PATH . 'templates/wizard/step-prices.php'; ?>
+        <?php include CBC_PATH . 'templates/wizard/step-finish.php'; ?>
     </form>
     <?php endif; ?>
 

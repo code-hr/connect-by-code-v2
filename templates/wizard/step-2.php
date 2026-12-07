@@ -9,6 +9,7 @@
  * @var bool                       $cbc_tabs
  * @var string                     $cbc_supplier_tab
  * @var array<string, string>      $cbc_form Saved fields on the supplier page.
+ * @var array<string, true>        $cbc_saved_secrets Secret fields that exist but are not in the HTML.
  *
  * @package ConnectByCode
  */
@@ -38,6 +39,9 @@ defined( 'ABSPATH' ) || exit;
         <div class="cdc-notice cdc-notice--error" id="cbc-connection-error" role="alert" style="display:none;">
             <span class="cdc-notice__icon dashicons dashicons-warning"></span>
             <p data-cbc-error-text></p>
+            <button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm cdc-notice__action" data-wizard="source-continue" hidden>
+                Nastavi bez tog izvora
+            </button>
             <button type="button" class="cdc-notice__close" aria-label="Zatvori">
                 <span class="dashicons dashicons-no-alt"></span>
             </button>
@@ -55,11 +59,9 @@ defined( 'ABSPATH' ) || exit;
             <div>
                 <h2>Podaci za povezivanje</h2>
                 <?php if ( $cbc_tabs ) : ?>
-                <p>Novi pristupni podaci zamjenjuju spremljene. Server odmah provjerava vezu, a odabir kategorija,
-                    polja i marže ostaju kakvi jesu.</p>
+                <p>Izvori i prijave ovog dobavljača. Nova prijava zamjenjuje spremljenu, a odabir kategorija, polja i marže ostaju.</p>
                 <?php else : ?>
-                <p>Unesi pristupne podatke koje si dobio od dobavljača. Ako nisi siguran koje podatke
-                    koristiti, javi se svom prodajnom predstavniku.</p>
+                <p>Glavni katalog nosi povezivanje. Dodatni izvor može imati vlastitu prijavu, a predložak svoje izvore već pripremi.</p>
                 <?php endif; ?>
             </div>
             <?php foreach ( $cbc_suppliers as $cbc_supplier ) : ?>
@@ -87,53 +89,24 @@ defined( 'ABSPATH' ) || exit;
 				?>
             <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="<?php echo esc_attr( $cbc_field_slug ); ?>"
                 data-supplier-label="<?php echo esc_attr( (string) $cbc_supplier['label'] ); ?>" hidden>
-                <?php Credential_Renderer::render( $cbc_render, $cbc_values ); ?>
+                <?php
+				Credential_Renderer::render( $cbc_render, $cbc_values, isset( $cbc_saved_secrets ) && is_array( $cbc_saved_secrets ) ? $cbc_saved_secrets : array() );
+				if ( $cbc_is_custom ) {
+					include CBC_PATH . 'templates/wizard/partial-source-list.php';
+				}
+				?>
             </div>
             <?php endif; ?>
         <?php endforeach; ?>
 
         <?php if ( empty( $cbc_tabs ) ) : ?>
-        <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="custom" data-supplier-label="Prilagođeno povezivanje" hidden>
-            <?php Credential_Renderer::render( Custom::describe( 'custom' ), array() ); ?>
+        <div class="cdc-wizard-form cdc-wizard-creds" data-supplier-fields="custom" data-supplier-label="Univerzalno povezivanje" hidden>
+            <?php
+			Credential_Renderer::render( Custom::describe( 'custom' ), array() );
+			include CBC_PATH . 'templates/wizard/partial-source-list.php';
+			?>
         </div>
         <?php endif; ?>
-        <?php
-		$cbc_show_keys = empty( $cbc_tabs );
-
-		if ( ! $cbc_show_keys ) {
-			foreach ( $cbc_suppliers as $cbc_keys_supplier ) {
-				if ( \ConnectByCode\Suppliers\Custom::is( (string) $cbc_keys_supplier['id'] ) ) {
-					$cbc_show_keys = true;
-				}
-			}
-		}
-		?>
-        <?php if ( ! empty( $cbc_tabs ) && $cbc_show_keys ) : ?>
-        <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-custom-keys-open" hidden>
-            <?php echo esc_html__( 'Ključevi kataloga', 'connect-by-code' ); ?>
-        </button>
-        <?php endif; ?>
-        <?php if ( $cbc_show_keys ) : ?>
-        <dialog class="cdc-confirm cdc-confirm--keys" id="cbc-custom-keys" aria-labelledby="cbc-custom-keys-title">
-            <div class="cdc-confirm-box">
-                <button type="button" class="cdc-confirm-close" data-custom-keys-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
-                    <span class="dashicons dashicons-no-alt"></span>
-                </button>
-                <div class="cdc-confirm-head">
-                    <span class="cdc-confirm-icon dashicons dashicons-tag" aria-hidden="true"></span>
-                    <h1 id="cbc-custom-keys-title" class="cdc-confirm-title"><?php echo esc_html__( 'Ključevi kataloga', 'connect-by-code' ); ?></h1>
-                </div>
-                <p class="cdc-confirm-text" id="cbc-custom-keys-count"></p>
-                <div class="cdc-custom-keys__fields" id="cbc-custom-keys-fields"></div>
-                <div class="cdc-confirm-actions">
-                    <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-custom-keys-preview" hidden><?php echo esc_html__( 'Pogledaj katalog', 'connect-by-code' ); ?></button>
-                    <button type="button" class="cdc-btn cdc-btn--ghost" data-custom-keys-close><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
-                    <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="custom-keys" disabled><?php echo esc_html__( 'Nastavi', 'connect-by-code' ); ?></button>
-                </div>
-            </div>
-        </dialog>
-        <?php endif; ?>
-
         <?php
         if ( $cbc_tabs ) :
             $cbc_tab_action = 'connect';
@@ -162,7 +135,7 @@ defined( 'ABSPATH' ) || exit;
                 <strong>Sigurna veza</strong>
             </div>
             <p>Pristupni podaci putuju šifriranom vezom na server Connect by CODE. Tamo se čuvaju šifrirani
-                i služe samo za preuzimanje kataloga, cijena i zaliha od tvog dobavljača.</p>
+                i služe samo za preuzimanje izvora ovog dobavljača.</p>
         </div>
 
         <div class="cdc-help-box">
@@ -200,7 +173,6 @@ defined( 'ABSPATH' ) || exit;
         </div>
     </aside>
 </div>
-<?php if ( ! empty( $cbc_show_keys ) ) : ?>
 <dialog class="cdc-confirm cdc-confirm--preview" id="cbc-catalog-preview" aria-labelledby="cbc-catalog-preview-title">
     <div class="cdc-confirm-box">
         <button type="button" class="cdc-confirm-close" data-catalog-preview-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
@@ -266,4 +238,3 @@ defined( 'ABSPATH' ) || exit;
         </div>
     </div>
 </dialog>
-<?php endif; ?>

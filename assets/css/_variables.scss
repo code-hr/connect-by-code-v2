@@ -3,6 +3,7 @@
 // Tekstualne boje
 $heading: #333;     // tamna boja — naslovi, primarni tekst
 $text:    #646970;  // srednja boja — body tekst, labele
+$surface: #f0f0f0;  // svijetla pozadina zaglavlja i označenog retka
 
 @mixin cdc-choice-radio {
   position: absolute;

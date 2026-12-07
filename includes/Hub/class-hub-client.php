@@ -184,7 +184,17 @@ class Hub_Client {
 				continue;
 			}
 
-			$body = $response instanceof \WpOrg\Requests\Response && is_file( $file ) ? json_decode( (string) file_get_contents( $file, false, null, 0, 4096 ), true ) : null;
+			$body = null;
+
+			if ( $response instanceof \WpOrg\Requests\Response ) {
+				if ( is_file( $file ) && filesize( $file ) > 0 ) {
+					$body = json_decode( (string) file_get_contents( $file, false, null, 0, 4096 ), true );
+				}
+
+				if ( ! is_array( $body ) && is_string( $response->body ) && '' !== $response->body ) {
+					$body = json_decode( $response->body, true );
+				}
+			}
 
 			wp_delete_file( $file );
 

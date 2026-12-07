@@ -623,7 +623,8 @@ class Import {
 	}
 
 	/**
-	 * The first import waits until this time. The wizard uses it when the merchant saves without importing.
+	 * Marks the first import as not started. The recurring sync does not start it;
+	 * only an explicit import does.
 	 */
 	public static function wait( string $supplier, int $until ): void {
 		$all               = self::waiting_all();
@@ -1050,11 +1051,11 @@ class Import {
 			$result = ! is_array( $item ) ? Product_Writer::FAILED : ( $offers ? $writer->offer( $item ) : self::apply( $writer, $item ) );
 
 			if ( Product_Writer::UNKNOWN !== $result ) {
-				++$state[ $result ];
+				self::tally( $state, $result, $sku );
 			} elseif ( $create ) {
 				$state['fetch'][] = $sku;
 			} else {
-				++$state[ Product_Writer::SKIPPED ];
+				self::tally( $state, Product_Writer::SKIPPED, $sku );
 			}
 
 			++$state['done'];
@@ -1165,6 +1166,30 @@ class Import {
 	 * @param array<string, mixed> $state
 	 * @return array<string, mixed>
 	 */
+	/**
+	 * A later pass of the same run must not count a product as skipped again.
+	 *
+	 * @param array<string, mixed> $state
+	 */
+	private static function tally( array &$state, string $result, string $sku ): void {
+		if ( Product_Writer::UNKNOWN === $result || ! in_array( $result, self::COUNTS, true ) ) {
+			return;
+		}
+
+		if ( '' !== $sku ) {
+			$seen = is_array( $state['counted'] ?? null ) ? $state['counted'] : array();
+
+			if ( isset( $seen[ $sku ] ) ) {
+				return;
+			}
+
+			$seen[ $sku ]     = 1;
+			$state['counted'] = $seen;
+		}
+
+		++$state[ $result ];
+	}
+
 	private static function finish_or_catchup( array $state ): array {
 		if ( ! empty( $state['catchup'] ) || (int) $state['as_of'] < 1 || self::OFFERS === $state['kind'] ) {
 			return self::finish( $state );
@@ -1229,14 +1254,15 @@ class Import {
 		}
 
 		foreach ( is_array( $page['items'] ?? null ) ? $page['items'] : array() as $item ) {
+			$sku    = is_array( $item ) && is_string( $item['sku'] ?? null ) ? $item['sku'] : '';
 			$result = is_array( $item ) ? self::apply( $writer, $item ) : Product_Writer::FAILED;
 
 			if ( Product_Writer::UNKNOWN !== $result ) {
-				++$state[ $result ];
+				self::tally( $state, $result, $sku );
 			}
 
-			if ( is_array( $item ) && is_string( $item['sku'] ?? null ) && '' !== $item['sku'] ) {
-				$state['after'] = $item['sku'];
+			if ( '' !== $sku ) {
+				$state['after'] = $sku;
 			}
 
 			++$state['done'];
@@ -1320,7 +1346,7 @@ class Import {
 			$result = $writer->remove( $sku, Product_Writer::EXCLUDED );
 
 			if ( ! in_array( $result, array( Product_Writer::UNCHANGED, Product_Writer::UNKNOWN ), true ) ) {
-				++$state[ $result ];
+				self::tally( $state, $result, $sku );
 			}
 		}
 
@@ -1481,14 +1507,14 @@ class Import {
 			$item = $items[ strtolower( $sku ) ] ?? null;
 
 			if ( ! is_array( $item ) || in_array( (string) ( $item['part'] ?? '' ), array( 'removed', 'excluded' ), true ) ) {
-				++$state[ Product_Writer::SKIPPED ];
+				self::tally( $state, Product_Writer::SKIPPED, $sku );
 			} else {
 				$result = self::apply( $writer, $item );
 
 				if ( Product_Writer::UNKNOWN !== $result ) {
-					++$state[ $result ];
+					self::tally( $state, $result, $sku );
 				} else {
-					++$state[ Product_Writer::SKIPPED ];
+					self::tally( $state, Product_Writer::SKIPPED, $sku );
 				}
 			}
 
@@ -1571,7 +1597,7 @@ class Import {
 			$result = self::apply( $writer, $item );
 
 			if ( ! in_array( $result, array( Product_Writer::UNCHANGED, Product_Writer::UNKNOWN ), true ) ) {
-				++$state[ $result ];
+				self::tally( $state, $result, (string) $sku );
 			}
 
 			$state['after'] = (string) $sku;
@@ -1602,10 +1628,11 @@ class Import {
 		$state['message'] = '';
 
 		foreach ( $items as $item ) {
+			$sku    = is_array( $item ) && is_string( $item['sku'] ?? null ) ? $item['sku'] : '';
 			$result = self::apply( $writer, $item );
 
 			if ( Product_Writer::UNKNOWN !== $result ) {
-				++$state[ $result ];
+				self::tally( $state, $result, $sku );
 			}
 		}
 

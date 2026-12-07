@@ -78,12 +78,8 @@ class Sync {
 
 			$waiting = Import::waiting_until( $supplier );
 
+			// A first import saved without starting stays held until the merchant starts it.
 			if ( $waiting > 0 && Import::since( $supplier ) < 1 ) {
-				if ( time() >= $waiting ) {
-					Import::start( $supplier );
-					Import::drive( $supplier, $until );
-				}
-
 				continue;
 			}
 

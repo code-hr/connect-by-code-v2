@@ -38,8 +38,12 @@ class Catalog {
 			$catalog += array(
 				'categories' => self::categories( $body['categories'] ?? array() ),
 				'brands'     => self::brands_list( $body['brands'] ?? array() ),
-				'fields'     => self::fields( $body['fields'] ?? array(), ! $custom ),
-				'settings'   => self::settings( $body['settings'] ?? null ),
+				'fields'      => self::fields( $body['fields'] ?? array(), ! $custom ),
+				'available'   => self::available( $body['available'] ?? array() ),
+				'suggestions' => self::suggestions( $body['suggestions'] ?? array() ),
+				'gaps'        => self::gaps( $body['gaps'] ?? array() ),
+				'discovery'   => 'ready' === ( $body['discovery'] ?? '' ) ? 'ready' : 'kept',
+				'settings'    => self::settings( $body['settings'] ?? null ),
 				'source'     => mb_substr( wp_check_invalid_utf8( (string) ( $body['source'] ?? '' ) ), 0, 42000 ),
 			);
 
@@ -64,6 +68,26 @@ class Catalog {
 		}
 
 		return $catalog;
+	}
+
+	/**
+	 * Category tree for one source field. The hub reads the saved catalog and does not call the supplier.
+	 *
+	 * @return array{categories: list<array{0: string, 1: string, 2: string, 3: int, 4: int, 5: int}>, products: int, cached: bool}|\WP_Error
+	 */
+	public static function field_tree( string $supplier, string $field ) {
+		$body = Hub_Client::request( 'GET', self::path( $supplier, 'categories' ) . '?field=' . rawurlencode( $field ), null, 120 );
+
+		if ( is_wp_error( $body ) ) {
+			return $body;
+		}
+
+		return array(
+			'categories' => self::categories( $body['tree'] ?? array() ),
+			'products'   => max( 0, (int) ( $body['products'] ?? 0 ) ),
+			'cached'     => ! empty( $body['cached'] ),
+			'empty'      => ! empty( $body['empty'] ),
+		);
 	}
 
 	/**
@@ -95,6 +119,18 @@ class Catalog {
 	 * @return array{products: int, categories: int, catalog_categories: int, added: list<string>|null, removed: list<string>|null}|\WP_Error Products the choice covers. added and removed are null on a hub that does not send the difference.
 	 */
 	public static function save( string $supplier, array $settings ) {
+		if ( ! \ConnectByCode\License\License::allows_extended_targets() ) {
+			foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $target ) {
+				foreach ( is_array( $target ) ? $target : array( $target ) as $one ) {
+					$one = (string) $one;
+
+					if ( str_starts_with( $one, 'acf_' ) || str_starts_with( $one, 'tax_' ) ) {
+						return new \WP_Error( 'license', __( 'Prošireno mapiranje nije uključeno u licencu.', 'connect-by-code' ) );
+					}
+				}
+			}
+		}
+
 		$settings['woo']    = (object) $settings['woo'];
 		$settings['intake'] = Settings::intake();
 
@@ -132,6 +168,15 @@ class Catalog {
 		$id = is_scalar( $value ) ? (string) $value : '';
 
 		return preg_match( '/^[A-Za-z0-9_.-]{1,64}$/', $id ) ? $id : '';
+	}
+
+	/**
+	 * Supplier field path. Slashes and nested names stay intact.
+	 */
+	public static function field_key( $value ): string {
+		$key = is_scalar( $value ) ? trim( (string) $value ) : '';
+
+		return 1 === preg_match( '/^[A-Za-z0-9_@=\[\]\/.-]{1,180}$/', $key ) ? $key : '';
 	}
 
 	private static function path( string $supplier, string $part ): string {
@@ -256,6 +301,119 @@ class Catalog {
 	 * @param mixed $raw
 	 * @return list<array{key: string, label: string, target: string, sample: string}>
 	 */
+	/**
+	 * @param mixed $raw
+	 * @return list<array{key: string, label: string, sample: string, source: string, many: bool}>
+	 */
+	private static function available( $raw ): array {
+		$out = array();
+
+		foreach ( is_array( $raw ) ? $raw : array() as $field ) {
+			if ( ! is_array( $field ) ) {
+				continue;
+			}
+
+			$path   = (string) ( $field['path'] ?? '' );
+			$legacy = sanitize_key( (string) ( $field['legacy'] ?? '' ) );
+			$id     = sanitize_key( (string) ( $field['id'] ?? '' ) );
+			$key    = '' !== $id ? $id : ( 1 === preg_match( '/^[A-Za-z0-9_@=\[\]\/.-]{1,180}$/', $path ) ? $path : $legacy );
+
+			if ( '' === $key ) {
+				continue;
+			}
+
+			$values = array();
+
+			foreach ( array_slice( is_array( $field['values'] ?? null ) ? $field['values'] : array(), 0, 16 ) as $value ) {
+				$value = sanitize_text_field( (string) $value );
+
+				if ( '' !== $value ) {
+					$values[] = $value;
+				}
+			}
+
+			$pending = ! empty( $field['pending'] );
+
+			$out[] = array(
+				'id'      => $key,
+				'key'     => $key,
+				'path'    => sanitize_text_field( $path ),
+				'legacy'  => $legacy,
+				'label'   => sanitize_text_field( (string) ( $field['label'] ?? $path ) ),
+				'photo'   => ! empty( $field['photo'] ),
+				'sample'  => $pending ? '' : mb_substr( wp_strip_all_tags( (string) ( $field['sample'] ?? '' ) ), 0, 80 ),
+				'source'  => sanitize_text_field( (string) ( $field['source'] ?? '' ) ),
+				'many'    => ! empty( $field['many'] ),
+				'values'  => $pending ? array() : $values,
+				'pending'  => $pending,
+				'prepared' => ! empty( $field['prepared'] ),
+				'role'     => sanitize_key( (string) ( $field['role'] ?? '' ) ),
+				'choice'   => sanitize_text_field( (string) ( $field['choice'] ?? $field['label'] ?? $path ) ),
+				'fit'      => array_values( array_filter( array_map( 'sanitize_key', is_array( $field['fit'] ?? null ) ? $field['fit'] : array() ) ) ),
+				'note'    => sanitize_text_field( (string) ( $field['note'] ?? '' ) ),
+			);
+		}
+
+		return $out;
+	}
+
+	/**
+	 * @param mixed $raw
+	 * @return list<array{target: string, field: string, status: string}>
+	 */
+	/**
+	 * @param mixed $raw
+	 * @return list<array{target: string, text: string}>
+	 */
+	private static function gaps( $raw ): array {
+		$out = array();
+
+		foreach ( is_array( $raw ) ? $raw : array() as $row ) {
+			if ( ! is_array( $row ) || count( $out ) >= 12 ) {
+				continue;
+			}
+
+			$target = sanitize_key( (string) ( $row['target'] ?? '' ) );
+			$text   = sanitize_text_field( (string) ( $row['text'] ?? '' ) );
+
+			if ( '' === $target || '' === $text ) {
+				continue;
+			}
+
+			$out[] = array(
+				'target' => $target,
+				'text'   => $text,
+			);
+		}
+
+		return $out;
+	}
+
+	private static function suggestions( $raw ): array {
+		$out = array();
+
+		foreach ( is_array( $raw ) ? $raw : array() as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+
+			$target = sanitize_key( (string) ( $row['target'] ?? '' ) );
+			$field  = (string) ( $row['field'] ?? '' );
+
+			if ( '' === $target || 1 !== preg_match( '/^[A-Za-z0-9_@=\[\]\/.-]{1,180}$/', $field ) ) {
+				continue;
+			}
+
+			$out[] = array(
+				'target' => $target,
+				'field'  => $field,
+				'status' => 'needs_confirmation' === ( $row['status'] ?? '' ) ? 'needs_confirmation' : 'matched',
+			);
+		}
+
+		return $out;
+	}
+
 	private static function fields( $raw, bool $ensure_sku = true ): array {
 		$out = array();
 
@@ -336,7 +494,12 @@ class Catalog {
 		$fields = array();
 
 		foreach ( is_array( $raw['fields'] ?? null ) ? $raw['fields'] : array() as $key => $target ) {
-			$key  = sanitize_key( (string) $key );
+			$key = self::field_key( $key );
+
+			if ( '' === $key ) {
+				continue;
+			}
+
 			$list = array();
 
 			foreach ( is_array( $target ) ? $target : array( $target ) as $item ) {

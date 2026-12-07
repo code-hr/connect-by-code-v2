@@ -11,10 +11,22 @@ defined( 'ABSPATH' ) || exit;
 
 class Custom {
 
+	/** Name of the connection method, never the name of one saved supplier. */
+	public const TYPE_LABEL = 'Univerzalno povezivanje';
+
 	private const LOGOS = 'cbc_custom_logos';
 
 	public static function is( string $id ): bool {
 		return 1 === preg_match( '/^c[a-f0-9]{8}$/', $id );
+	}
+
+	/**
+	 * A name the merchant typed. The connection-method title is not one.
+	 */
+	public static function named( string $label ): bool {
+		$label = trim( $label );
+
+		return '' !== $label && self::TYPE_LABEL !== $label;
 	}
 
 	/**
@@ -23,15 +35,8 @@ class Custom {
 	 * @return array<string, mixed>
 	 */
 	public static function describe( string $id ): array {
-		$label = 'Prilagođeno povezivanje';
-
-		if ( isset( $_POST['cbc_custom_label'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by the wizard before this runs.
-			$posted = sanitize_text_field( wp_unslash( (string) $_POST['cbc_custom_label'] ) );
-
-			if ( '' !== $posted ) {
-				$label = $posted;
-			}
-		}
+		$label  = self::posted_name();
+		$label  = self::named( $label ) ? $label : self::TYPE_LABEL;
 
 		$fields = array(
 			array(
@@ -39,18 +44,18 @@ class Custom {
 				'label'       => 'Naziv dobavljača',
 				'type'        => 'text',
 				'required'    => true,
-				'description' => 'Ime pod kojim će veza stajati u trgovini.',
+				'description' => 'Ime veze u trgovini.',
 			),
 			array(
 				'name'        => 'logo',
 				'label'       => 'Logo',
 				'type'        => 'file',
 				'accept'      => '.png,.jpg,.jpeg,.webp,.gif,.svg,image/png,image/jpeg,image/webp,image/gif,image/svg+xml',
-				'description' => 'Prikazuje se uz naziv u tablici dobavljača. PNG, JPG, WEBP, GIF ili SVG, do 1 MB.',
+				'description' => 'PNG, JPG, WEBP, GIF ili SVG, do 1 MB.',
 			),
 			array(
 				'name'     => 'mode',
-				'label'    => 'Način veze',
+				'label'    => 'Način povezivanja',
 				'type'     => 'choice',
 				'default'  => 'link',
 				'required' => true,
@@ -68,7 +73,7 @@ class Custom {
 						'features' => array(),
 					),
 					'ftp'  => array(
-						'label'    => 'FTP',
+						'label'    => 'FTP/SFTP',
 						'type'     => 'Poslužitelj i putanja',
 						'icon'     => 'dashicons-portfolio',
 						'features' => array(),
@@ -93,8 +98,9 @@ class Custom {
 				'description' => 'Prazno: ista datoteka. Inače lakši popis samo s cijenama i zalihama.',
 			),
 			array(
-				'name'      => 'auth',
-				'label'     => 'Prijava',
+				'name'        => 'auth',
+				'label'       => 'Način prijave',
+				'description' => '',
 				'type'      => 'choice',
 				'default'   => 'embedded',
 				'show_when' => 'link',
@@ -230,7 +236,21 @@ class Custom {
 				'type'        => 'text',
 				'default'     => '22',
 				'show_when'   => 'ftp',
-				'description' => '22 je SFTP. Za obični FTP upiši 21.',
+				'description' => '22 je SFTP, 21 je FTP.',
+			),
+			array(
+				'name'        => 'host_key',
+				'label'       => 'Host ključ',
+				'type'        => 'text',
+				'show_when'   => 'ftp',
+				'description' => '64 heksadecimalna znaka. SFTP kreće samo ako se ključ poklapa.',
+			),
+			array(
+				'name'        => 'host_key_next',
+				'label'       => 'Rezervni host ključ',
+				'type'        => 'text',
+				'show_when'   => 'ftp',
+				'description' => 'Drugi potvrđeni otisak, ako postoji.',
 			),
 			array(
 				'name'        => 'catalog_path',
@@ -289,10 +309,11 @@ class Custom {
 			'ready'      => true,
 			'features'   => array(),
 			'steps'      => array(
-				'Odaberi način: link, certifikat ili FTP.',
-				'Upiši ono što taj način traži. Kriva prijava ne ostavlja vezu.',
-				'Klikni „Poveži”. Server skine cijeli katalog i pokaže ključeve.',
-				'Odaberi kategoriju, brend i zalihu ako ih katalog ima. Dalje vrijede iste postavke kao za ostale dobavljače.',
+				'Upiši naziv i, ako želiš, logo.',
+				'Glavni katalog: način povezivanja, adresa i prijava.',
+				'Dodatni izvor koristi istu ili novu prijavu, samo na svom poslužitelju.',
+				'Za SFTP upiši potvrđeni host ključ od 64 heksadecimalna znaka.',
+				'Klikni „Poveži”. Server pripremi polja.',
 			),
 			'fields'     => $fields,
 		);
@@ -385,10 +406,47 @@ class Custom {
 	}
 
 	/**
+	 * The name posted with the wizard, from the explicit field or the connection form.
+	 */
+	public static function posted_name(): string {
+		$candidates = array();
+
+		if ( isset( $_POST['cbc_custom_label'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by the wizard before this runs.
+			$candidates[] = wp_unslash( $_POST['cbc_custom_label'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized below.
+		}
+
+		if ( isset( $_POST['credentials']['custom']['label'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by the wizard before this runs.
+			$candidates[] = wp_unslash( $_POST['credentials']['custom']['label'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized below.
+		}
+
+		foreach ( $candidates as $raw ) {
+			if ( ! is_scalar( $raw ) ) {
+				continue;
+			}
+
+			$name = sanitize_text_field( (string) $raw );
+
+			if ( self::named( $name ) ) {
+				return $name;
+			}
+		}
+
+		return '';
+	}
+
+	/**
 	 * @param array<string, string> $form Fields the connection form can show again.
 	 * @return array<string, string>
 	 */
 	public static function form_values( string $id, array $form ): array {
+		if ( ! self::named( (string) ( $form['label'] ?? '' ) ) ) {
+			$known = Sources::label( $id );
+
+			if ( self::named( $known ) ) {
+				$form['label'] = $known;
+			}
+		}
+
 		$source = Sources::get( $id );
 		$logo   = Sources::logo_url( is_array( $source ) ? (string) ( $source['logo'] ?? '' ) : '' );
 

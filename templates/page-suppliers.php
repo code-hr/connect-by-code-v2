@@ -35,7 +35,7 @@ $cbc_saved_supplier = '' !== $cbc_saved ? Suppliers::ready( $cbc_saved ) : null;
 		$cbc_notice_message   = $cbc_held
 			? sprintf(
 				/* translators: 1: supplier name, 2: number of products */
-				__( 'Dobavljač %1$s je spremljen. Uvoz nije pokrenut i krene sam po rasporedu cijena i zaliha. Artikala u odabiru: %2$s.', 'connect-by-code' ),
+				__( 'Dobavljač %1$s je spremljen. Prvi uvoz nije pokrenut i neće krenuti sam. Artikala u odabiru: %2$s.', 'connect-by-code' ),
 				$cbc_saved_supplier['label'],
 				number_format_i18n( $cbc_saved_products )
 			)

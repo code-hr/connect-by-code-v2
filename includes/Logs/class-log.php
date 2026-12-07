@@ -317,10 +317,10 @@ class Log {
 	 * The supplier's name as the shop saved it, or as the server lists it.
 	 */
 	public static function label( string $supplier ): string {
-		$source = Sources::get( $supplier );
+		$label = Sources::label( $supplier );
 
-		if ( null !== $source && '' !== (string) $source['label'] ) {
-			return (string) $source['label'];
+		if ( '' !== $label ) {
+			return $label;
 		}
 
 		foreach ( (array) get_transient( self::SUPPLIERS ) as $listed ) {

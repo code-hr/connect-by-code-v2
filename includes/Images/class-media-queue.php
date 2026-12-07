@@ -40,6 +40,38 @@ class Media_Queue {
 	/**
 	 * Lines one run per available slot when photos are still waiting.
 	 */
+	/**
+	 * Drop queued photo work without touching attachments already on the product.
+	 */
+	public static function settle( string $supplier, string $part ): void {
+		global $wpdb;
+
+		$table = Schema::products();
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT sku, images FROM {$table} WHERE supplier = %s AND product_id > 0 AND images IS NOT NULL", $supplier ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			$row->supplier = $supplier;
+			$decoded = json_decode( (string) $row->images, true );
+
+			if ( ! is_array( $decoded ) ) {
+				continue;
+			}
+
+			$stage = (string) ( $decoded['stage'] ?? '' );
+
+			if ( 'all' === $part || ( 'gallery' === $part && 'gallery' === $stage ) || ( 'featured' === $part && 'featured' === $stage && empty( $decoded['keep_featured'] ) ) ) {
+				self::store( $row, null );
+				continue;
+			}
+
+			if ( 'gallery' === $part && 'featured' === $stage && count( (array) ( $decoded['entries'] ?? array() ) ) > 1 ) {
+				$decoded['entries']      = array_slice( (array) $decoded['entries'], 0, 1 );
+				$decoded['keep_gallery'] = true;
+				self::store( $row, (string) wp_json_encode( $decoded ) );
+			}
+		}
+	}
+
 	public static function poke(): void {
 		if ( ! function_exists( 'as_next_scheduled_action' ) || ! function_exists( 'as_schedule_single_action' ) || ! self::pending() ) {
 			return;
@@ -112,7 +144,7 @@ class Media_Queue {
 		global $wpdb;
 
 		$found = $wpdb->get_var(
-			'SELECT 1 FROM ' . Schema::products() . " WHERE product_id > 0 AND images IS NOT NULL AND ( images LIKE '%\"stage\":\"featured\"%' OR images LIKE '%\"stage\":\"gallery\"%' ) LIMIT 1" // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+			'SELECT 1 FROM ' . Schema::products() . " WHERE product_id > 0 AND JSON_UNQUOTE(JSON_EXTRACT(images, '$.stage')) IN ('featured', 'gallery') LIMIT 1" // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
 		);
 
 		return '1' === (string) $found;
@@ -128,13 +160,12 @@ class Media_Queue {
 		global $wpdb;
 
 		$table = Schema::products();
-		$like  = '%"stage":"' . $stage . '"%';
 		$want  = Pace::batch();
 
 		$suppliers = $wpdb->get_col(
 			$wpdb->prepare(
-				"SELECT DISTINCT supplier FROM {$table} WHERE product_id > 0 AND images LIKE %s", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
-				$like
+				"SELECT DISTINCT supplier FROM {$table} WHERE product_id > 0 AND JSON_UNQUOTE(JSON_EXTRACT(images, '$.stage')) = %s", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				$stage
 			)
 		);
 
@@ -143,9 +174,9 @@ class Media_Queue {
 		foreach ( is_array( $suppliers ) ? $suppliers : array() as $supplier ) {
 			$picked = $wpdb->get_results(
 				$wpdb->prepare(
-					"SELECT supplier, sku, product_id, images FROM {$table} WHERE supplier = %s AND product_id > 0 AND images LIKE %s AND (JSON_EXTRACT(images, '$.claim') IS NULL OR JSON_EXTRACT(images, '$.claim_at') < %d) ORDER BY CAST(JSON_UNQUOTE(JSON_EXTRACT(images, '$.queued')) AS UNSIGNED) DESC, sku DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+					"SELECT supplier, sku, product_id, images FROM {$table} WHERE supplier = %s AND product_id > 0 AND JSON_UNQUOTE(JSON_EXTRACT(images, '$.stage')) = %s AND (JSON_EXTRACT(images, '$.claim') IS NULL OR JSON_EXTRACT(images, '$.claim_at') < %d) ORDER BY CAST(JSON_UNQUOTE(JSON_EXTRACT(images, '$.queued')) AS UNSIGNED) DESC, sku DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 					$supplier,
-					$like,
+					$stage,
 					time() - self::STALE,
 					$want
 				)
@@ -239,7 +270,7 @@ class Media_Queue {
 		$files = Product_Media::fetch( $jobs );
 
 		foreach ( $work as $key => $state ) {
-			self::place_featured( $state, $files[ $key ] ?? '' );
+			self::place_featured( $key, $state, $files[ $key ] ?? '' );
 		}
 	}
 
@@ -302,14 +333,14 @@ class Media_Queue {
 	/**
 	 * @param array<string, mixed> $state
 	 */
-	private static function place_featured( array $state, string $file ): void {
+	private static function place_featured( string $key, array $state, string $file ): void {
 		$entries = $state['entries'];
 		$entry   = $entries[0];
 		$rest    = array_slice( $entries, 1 );
 		$id      = (int) $state['have'];
 
 		if ( $id < 1 && ! empty( $state['wait'] ) ) {
-			self::store( $state['row'], self::encode( 'featured', array(), $entries, (int) $state['queued'] ) );
+			self::store( $state['row'], self::encode( 'featured', array(), $entries, (int) $state['queued'], ! empty( $state['keep_gallery'] ), ! empty( $state['keep_featured'] ) ) );
 			return;
 		}
 
@@ -325,15 +356,20 @@ class Media_Queue {
 		}
 
 		if ( $id < 1 ) {
-			$tries = (int) $entry['tries'] + 1;
-
-			if ( $tries >= self::TRIES ) {
-				self::fail( $key );
-				$entries = $rest;
-			} else {
-				$entry['tries'] = $tries;
-				$entry['after'] = time() + min( 30, 2 ** $tries );
+			if ( 'wait' === Product_Media::cause( $key ) ) {
+				$entry['after'] = time() + 5;
 				$entries        = array_merge( array( $entry ), $rest );
+			} else {
+				$tries = (int) $entry['tries'] + 1;
+
+				if ( $tries >= self::TRIES ) {
+					self::fail( $key );
+					$entries = $rest;
+				} else {
+					$entry['tries'] = $tries;
+					$entry['after'] = time() + min( 30, 2 ** $tries );
+					$entries        = array_merge( array( $entry ), $rest );
+				}
 			}
 
 			if ( array() === $entries ) {
@@ -342,7 +378,7 @@ class Media_Queue {
 				return;
 			}
 
-			self::store( $state['row'], self::encode( 'featured', array(), $entries, (int) $state['queued'] ) );
+			self::store( $state['row'], self::encode( 'featured', array(), $entries, (int) $state['queued'], ! empty( $state['keep_gallery'] ), ! empty( $state['keep_featured'] ) ) );
 			return;
 		}
 
@@ -350,13 +386,14 @@ class Media_Queue {
 		self::note( 'linked' );
 
 		if ( array() === $rest ) {
-			self::finish( $state['product'], array(), false );
+			$gallery = ! empty( $state['keep_gallery'] ) ? $state['product']->get_gallery_image_ids() : array();
+			self::finish( $state['product'], $gallery, false );
 			self::store( $state['row'], null );
 			return;
 		}
 
 		$state['product']->save();
-		self::store( $state['row'], self::encode( 'gallery', array(), $rest, (int) $state['queued'] ) );
+		self::store( $state['row'], self::encode( 'gallery', array(), $rest, (int) $state['queued'], ! empty( $state['keep_gallery'] ), ! empty( $state['keep_featured'] ) ) );
 	}
 
 	/**
@@ -394,7 +431,10 @@ class Media_Queue {
 
 			$tries = (int) $entry['tries'] + 1;
 
-			if ( $tries < self::TRIES ) {
+			if ( 'wait' === Product_Media::cause( $key . '#' . $index ) ) {
+				$entry['after'] = time() + 5;
+				$left[]         = $entry;
+			} elseif ( $tries < self::TRIES ) {
 				$entry['tries'] = $tries;
 				$entry['after'] = time() + min( 30, 2 ** $tries );
 				$left[]         = $entry;
@@ -404,7 +444,7 @@ class Media_Queue {
 		}
 
 		if ( array() !== $left ) {
-			self::store( $state['row'], self::encode( 'gallery', $ids, $left, (int) $state['queued'] ) );
+			self::store( $state['row'], self::encode( 'gallery', $ids, $left, (int) $state['queued'], ! empty( $state['keep_gallery'] ), ! empty( $state['keep_featured'] ) ) );
 			return;
 		}
 
@@ -416,6 +456,16 @@ class Media_Queue {
 	 * @param list<int> $gallery_ids
 	 */
 	private static function finish( \WC_Product $product, array $gallery_ids, bool $empty ): void {
+		$featured    = (int) $product->get_image_id();
+		$gallery_ids = array_values(
+			array_filter(
+				array_map( 'intval', $gallery_ids ),
+				static function ( int $id ) use ( $featured ): bool {
+					return $id > 0 && $id !== $featured;
+				}
+			)
+		);
+
 		if ( $empty ) {
 			Product_Media::release_all( $product );
 		} else {
@@ -455,16 +505,24 @@ class Media_Queue {
 				continue;
 			}
 
-			$entries[] = array(
+			$next = array(
 				'url'   => $entry['url'],
 				'hub'   => ! empty( $entry['hub'] ),
 				'tries' => (int) ( $entry['tries'] ?? 0 ),
 			);
+
+			if ( isset( $entry['after'] ) ) {
+				$next['after'] = (int) $entry['after'];
+			}
+
+			$entries[] = $next;
 		}
 
 		return array(
-			'row'     => $row,
-			'product' => $product,
+			'row'          => $row,
+			'product'      => $product,
+			'keep_gallery'  => ! empty( $decoded['keep_gallery'] ),
+			'keep_featured' => ! empty( $decoded['keep_featured'] ),
 			'queued'  => (int) ( $decoded['queued'] ?? 0 ),
 			'ids'     => array_values( array_filter( array_map( 'intval', is_array( $decoded['ids'] ?? null ) ? $decoded['ids'] : array() ) ) ),
 			'entries' => $entries,
@@ -489,15 +547,23 @@ class Media_Queue {
 	 * @param list<int>                                       $ids
 	 * @param list<array{url: string, hub: bool, tries: int}> $entries
 	 */
-	private static function encode( string $stage, array $ids, array $entries, int $queued ): string {
-		return (string) wp_json_encode(
-			array(
-				'stage'   => $stage,
-				'queued'  => $queued,
-				'ids'     => array_values( array_map( 'intval', $ids ) ),
-				'entries' => array_values( $entries ),
-			)
+	private static function encode( string $stage, array $ids, array $entries, int $queued, bool $keep_gallery = false, bool $keep_featured = false ): string {
+		$payload = array(
+			'stage'   => $stage,
+			'queued'  => $queued,
+			'ids'     => array_values( array_map( 'intval', $ids ) ),
+			'entries' => array_values( $entries ),
 		);
+
+		if ( $keep_gallery ) {
+			$payload['keep_gallery'] = true;
+		}
+
+		if ( $keep_featured ) {
+			$payload['keep_featured'] = true;
+		}
+
+		return (string) wp_json_encode( $payload );
 	}
 
 	private static function store( object $row, ?string $images ): void {
@@ -782,9 +848,7 @@ class Media_Queue {
 		$table = Schema::products();
 		$row   = $wpdb->get_row(
 			$wpdb->prepare(
-				"SELECT SUM(images LIKE %s) featured, SUM(images LIKE %s) gallery FROM {$table} WHERE supplier = %s AND product_id > 0", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
-				'%"stage":"featured"%',
-				'%"stage":"gallery"%',
+				"SELECT SUM(JSON_UNQUOTE(JSON_EXTRACT(images, '$.stage')) = 'featured') featured, SUM(JSON_UNQUOTE(JSON_EXTRACT(images, '$.stage')) = 'gallery') gallery FROM {$table} WHERE supplier = %s AND product_id > 0", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 				$supplier
 			)
 		);

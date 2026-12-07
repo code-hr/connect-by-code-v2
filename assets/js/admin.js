@@ -52,9 +52,22 @@
 	function resetMenuHeight( dropdown ) {
 		const menu = dropdown && dropdown.querySelector( '.cdc-dropdown__menu' );
 
-		if ( menu ) {
-			menu.style.maxHeight = '';
+		if ( ! menu ) {
+			return;
 		}
+
+		menu.style.maxHeight = '';
+		menu.style.position = '';
+		menu.style.top = '';
+		menu.style.left = '';
+		menu.style.right = '';
+		menu.style.bottom = '';
+		menu.style.width = '';
+		menu.style.minWidth = '';
+		menu.style.maxWidth = '';
+		menu.style.boxSizing = '';
+		menu.style.overflowX = '';
+		menu.style.zIndex = '';
 	}
 
 	function closeCdcDropdown( dropdown ) {
@@ -90,21 +103,38 @@
 			return;
 		}
 
-		menu.style.maxHeight = '';
+		menu.style.maxHeight = '320px';
+		menu.style.position = 'fixed';
+		menu.style.visibility = 'hidden';
 
 		const gap        = 4;
-		const edge       = 32;
+		const edge       = 12;
 		const rect       = trigger.getBoundingClientRect();
-		const menuHeight = menu.offsetHeight;
 		const spaceBelow = Math.max( 0, window.innerHeight - rect.bottom - gap - edge );
 		const spaceAbove = Math.max( 0, rect.top - gap - edge );
-		const dropUp     = spaceBelow < menuHeight && spaceAbove > spaceBelow;
+		const dropUp     = spaceBelow < 180 && spaceAbove > spaceBelow;
 		const available  = dropUp ? spaceAbove : spaceBelow;
-		const cssMax     = parseFloat( window.getComputedStyle( menu ).maxHeight );
-		const cap        = Number.isFinite( cssMax ) ? cssMax : available;
+		const cap   = Math.max( 0, Math.min( 320, available ) );
+		const width = Math.max( 0, Math.round( rect.width ) );
 
 		dropdown.classList.toggle( 'is-drop-up', dropUp );
-		menu.style.maxHeight = Math.max( 0, Math.min( available, cap ) ) + 'px';
+		menu.style.boxSizing = 'border-box';
+		menu.style.left = rect.left + 'px';
+		menu.style.width = width + 'px';
+		menu.style.minWidth = width + 'px';
+		menu.style.maxWidth = width + 'px';
+		menu.style.right = 'auto';
+		menu.style.bottom = 'auto';
+		menu.style.overflowX = 'hidden';
+		menu.style.maxHeight = cap + 'px';
+		menu.style.zIndex = '100000';
+		menu.style.top = ( rect.bottom + gap ) + 'px';
+
+		if ( dropUp ) {
+			menu.style.top = Math.max( edge, rect.top - gap - Math.min( cap, menu.offsetHeight ) ) + 'px';
+		}
+
+		menu.style.visibility = '';
 	}
 
 	function replaceOpenDropdowns() {

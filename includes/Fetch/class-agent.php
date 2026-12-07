@@ -51,6 +51,7 @@ class Agent {
 	 * Schedules the fetch runner and returns. The transfer itself stays in the background hook.
 	 */
 	public static function wake( \WP_REST_Request $request ): \WP_REST_Response {
+		ignore_user_abort( true );
 		$time = (string) $request->get_header( 'x-cbc-wake-time' );
 		$sign = strtolower( (string) $request->get_header( 'x-cbc-wake-sign' ) );
 
@@ -67,12 +68,8 @@ class Agent {
 
 		if ( $inline ) {
 			add_action( 'shutdown', array( self::class, 'after_wake' ) );
-		} elseif ( ! get_transient( 'cbc_fetch_wake' ) ) {
-			set_transient( 'cbc_fetch_wake', 1, 15 );
-
-			if ( function_exists( 'as_schedule_single_action' ) && ( ! function_exists( 'as_has_scheduled_action' ) || ! as_has_scheduled_action( self::NOW, array(), Import::GROUP ) ) ) {
-				as_schedule_single_action( time(), self::NOW, array(), Import::GROUP );
-			}
+		} elseif ( function_exists( 'as_schedule_single_action' ) && ( ! function_exists( 'as_has_scheduled_action' ) || ! as_has_scheduled_action( self::NOW, array(), Import::GROUP ) ) ) {
+			as_schedule_single_action( time(), self::NOW, array(), Import::GROUP );
 		}
 
 		if ( 'catalog' === $reason && function_exists( 'as_schedule_single_action' ) ) {
@@ -113,10 +110,27 @@ class Agent {
 
 	public static function run(): void {
 		$until = microtime( true ) + 45;
+		$done  = false;
+		$extra = 0;
 
 		do {
 			$again = self::one();
-		} while ( $again && microtime( true ) < $until );
+
+			if ( $again ) {
+				$done  = true;
+				$extra = 0;
+				continue;
+			}
+
+			// The hub schedules the next file only after this upload returns. A few
+			// one-second looks catch it without waiting for the minute cron.
+			if ( ! $done || $extra >= 4 || microtime( true ) + 1 >= $until ) {
+				break;
+			}
+
+			++$extra;
+			sleep( 1 );
+		} while ( microtime( true ) < $until );
 	}
 
 	/**
@@ -562,6 +576,8 @@ class Agent {
 				$next = self::redirect_gate( $fetch, $lease, $generation, $url, $location, $status, $seen );
 
 				if ( 'stop' === $next ) {
+					self::wipe( $cert );
+
 					return false;
 				}
 
@@ -705,9 +721,11 @@ class Agent {
 		file_put_contents( $cert, (string) $request['certificate'] );
 		file_put_contents( $key, (string) $request['key'] );
 		file_put_contents( $ca, (string) ( $request['ca'] ?? '' ) );
+		chmod( $dir, 0700 );
 		chmod( $cert, 0600 );
 		chmod( $key, 0600 );
 		chmod( $ca, 0600 );
+		Store::hold( $fetch );
 
 		return array(
 			'cert' => $cert,
@@ -722,6 +740,7 @@ class Agent {
 	private static function wipe( array $cert ): void {
 		foreach ( $cert as $path ) {
 			if ( is_file( $path ) ) {
+				Store::release( (int) basename( dirname( $path ) ) );
 				unlink( $path );
 			}
 		}
@@ -889,6 +908,7 @@ class Agent {
 		}
 
 		$last   = time();
+		Store::lease( $fetch );
 		$answer = Hub_Client::request(
 			'POST',
 			'/v1/fetches/beat?fetch=' . $fetch,

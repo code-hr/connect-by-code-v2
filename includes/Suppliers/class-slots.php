@@ -185,7 +185,7 @@ class Slots {
 					'asbis'     => 'ASBIS',
 					'microline' => 'Microline',
 				);
-				$label = $names[ $id ] ?? ( Custom::is( $id ) ? __( 'Prilagođeno povezivanje', 'connect-by-code' ) : $id );
+				$label = $names[ $id ] ?? ( Custom::is( $id ) ? Custom::TYPE_LABEL : $id );
 			}
 
 			$rows[] = array(
@@ -273,6 +273,7 @@ class Slots {
 		Margins::forget( $supplier );
 		Import::forget( $supplier );
 		Sources::forget( $supplier );
+		\ConnectByCode\Fetch\Store::sweep();
 
 		$paused = License::paused();
 
