@@ -221,7 +221,7 @@ class Product_List {
 	}
 
 	private static function label( string $supplier ): string {
-		$label = Sources::label( $supplier );
+		$label = (string) ( Sources::get( $supplier )['label'] ?? '' );
 
 		return '' !== $label ? $label : ucfirst( $supplier );
 	}

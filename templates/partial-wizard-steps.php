@@ -2,7 +2,7 @@
 /**
  * Wizard stepper — prikazuje korake na vrhu wizard stranice.
  *
- * Pet koraka. Povezivanje obuhvaća odabir i pristupne podatke. Postavke ostaju tab spremljenog dobavljača.
+ * Starter nema marže po brendu, pa njegov čarobnjak preskače taj korak i broji dalje.
  *
  * Varijable koje se postavljaju prije include-a:
  * @var int $cbc_wizard_step Trenutni korak (1–5)
@@ -10,17 +10,23 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\License\License;
+
 defined( 'ABSPATH' ) || exit;
 
 $cbc_wizard_step = isset( $cbc_wizard_step ) ? (int) $cbc_wizard_step : 1;
 
 $cbc_steps = array(
-	1 => 'Povezivanje',
-	5 => 'Polja',
+	1 => 'Odabir dobavljača',
+	2 => 'Povezivanje',
 	3 => 'Kategorije',
-	6 => 'Cijene i marže',
-	7 => 'Završetak',
+	4 => 'Marža po brendu',
+	5 => 'Polja',
 );
+
+if ( ! License::allows_brand_margin() ) {
+	unset( $cbc_steps[4] );
+}
 
 $cbc_wizard_last = array_key_last( $cbc_steps );
 $cbc_shown       = 0;

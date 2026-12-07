@@ -68,7 +68,7 @@
 			return;
 		}
 
-		card.hidden = ! ( job && ( job.busy || job.follow ) );
+		card.hidden = ! ( job && job.busy );
 
 		if ( ! job ) {
 			return;
@@ -88,7 +88,7 @@
 
 		set( card, '[data-cbc-import-title]', job.label + ': ' + row.label );
 		set( card, '[data-cbc-import-phase]', job.phase );
-		set( card, '[data-cbc-import-pct]', job.soft ? '' : job.percent + '%' );
+		set( card, '[data-cbc-import-pct]', job.percent + '%' );
 		set( card, '[data-cbc-import-elapsed]', job.elapsed );
 		set( card, '[data-cbc-import-remaining]', job.remaining );
 
@@ -105,7 +105,7 @@
 				fill.style.transition = '';
 			}
 
-			fill.style.width = job.soft ? '100%' : job.percent + '%';
+			fill.style.width = job.percent + '%';
 		}
 	}
 

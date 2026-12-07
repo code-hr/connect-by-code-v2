@@ -51,7 +51,7 @@ class Sync {
 		return is_int( $next ) ? $next : 0;
 	}
 
-	public static function run( $wake = false ): void {
+	public static function run(): void {
 		License::refresh();
 		Log::pull();
 		Log::purge();
@@ -78,8 +78,12 @@ class Sync {
 
 			$waiting = Import::waiting_until( $supplier );
 
-			// A first import saved without starting stays held until the merchant starts it.
 			if ( $waiting > 0 && Import::since( $supplier ) < 1 ) {
+				if ( time() >= $waiting ) {
+					Import::start( $supplier );
+					Import::drive( $supplier, $until );
+				}
+
 				continue;
 			}
 
@@ -89,7 +93,7 @@ class Sync {
 
 			$finished = Import::get( $supplier );
 
-			if ( ! $wake && is_array( $finished ) && (int) $finished['finished_at'] > 0 && time() < (int) $finished['finished_at'] + self::EVERY ) {
+			if ( is_array( $finished ) && (int) $finished['finished_at'] > 0 && time() < (int) $finished['finished_at'] + self::EVERY ) {
 				continue;
 			}
 

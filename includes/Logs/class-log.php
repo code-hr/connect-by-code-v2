@@ -53,7 +53,7 @@ class Log {
 			'supplier.saved'   => __( 'Odabir spremljen', 'connect-by-code' ),
 			'supplier.login'   => __( 'Novi pristupni podaci', 'connect-by-code' ),
 			'supplier.paused'  => __( 'Dobavljač pauziran', 'connect-by-code' ),
-			'supplier.resumed' => __( 'Dobavljač ponovno aktiviran', 'connect-by-code' ),
+			'supplier.resumed' => __( 'Dobavljač opet radi', 'connect-by-code' ),
 			'supplier.deleted' => __( 'Dobavljač obrisan', 'connect-by-code' ),
 			'import.full'      => __( 'Uvoz', 'connect-by-code' ),
 			'import.changes'   => __( 'Ažuriranje', 'connect-by-code' ),
@@ -317,10 +317,10 @@ class Log {
 	 * The supplier's name as the shop saved it, or as the server lists it.
 	 */
 	public static function label( string $supplier ): string {
-		$label = Sources::label( $supplier );
+		$source = Sources::get( $supplier );
 
-		if ( '' !== $label ) {
-			return $label;
+		if ( null !== $source && '' !== (string) $source['label'] ) {
+			return (string) $source['label'];
 		}
 
 		foreach ( (array) get_transient( self::SUPPLIERS ) as $listed ) {

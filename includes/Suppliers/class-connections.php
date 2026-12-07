@@ -51,77 +51,30 @@ class Connections {
 	 *
 	 * @return array<string, string>
 	 */
-	public const SECRET_FIELDS = array( 'password', 'passphrase', 'token', 'sftp_password', 'link' );
-
-	/**
-	 * Saved fields for the page, without passwords, and the names of secrets that exist.
-	 *
-	 * @return array{fields: array<string, string>, saved: array<string, true>}
-	 */
-	public static function screen( string $supplier ): array {
-		$body = Hub_Client::request( 'GET', '/v1/connections/' . rawurlencode( $supplier ), null, 10 );
-		$form = array();
-		$saved = array();
-
-		if ( ! is_wp_error( $body ) && is_array( $body['form'] ?? null ) ) {
-			foreach ( $body['form'] as $key => $value ) {
-				$key = sanitize_key( (string) $key );
-
-				if ( '' === $key || ! is_scalar( $value ) || in_array( $key, self::SECRET_FIELDS, true ) ) {
-					continue;
-				}
-
-				$text = wp_check_invalid_utf8( (string) $value );
-
-				if ( '' !== $text && strlen( $text ) <= 2000 && ! str_contains( $text, 'BEGIN ' ) ) {
-					$form[ $key ] = $text;
-				}
-			}
-		}
-
-		$listed = ! is_wp_error( $body ) && is_array( $body['saved_secrets'] ?? null ) ? $body['saved_secrets'] : array();
-
-		foreach ( $listed as $field ) {
-			$field = sanitize_key( (string) $field );
-
-			if ( in_array( $field, self::SECRET_FIELDS, true ) ) {
-				$saved[ $field ] = true;
-			}
-		}
-
-		return array(
-			'fields' => $form,
-			'saved'  => $saved,
-		);
-	}
-
-	/**
-	 * One saved secret. The caller has already checked the admin capability and nonce.
-	 *
-	 * @return string|\WP_Error
-	 */
-	public static function secret( string $supplier, string $field ) {
-		if ( ! in_array( $field, self::SECRET_FIELDS, true ) ) {
-			return new \WP_Error( 'secret', __( 'To polje nije lozinka.', 'connect-by-code' ) );
-		}
-
-		$body = Hub_Client::request( 'POST', '/v1/connections/' . rawurlencode( $supplier ) . '/secret', array( 'field' => $field ), 10 );
-
-		if ( is_wp_error( $body ) ) {
-			return $body;
-		}
-
-		$value = is_scalar( $body['value'] ?? null ) ? (string) $body['value'] : '';
-
-		if ( '' === $value || str_contains( $value, 'BEGIN ' ) ) {
-			return new \WP_Error( 'secret', __( 'Spremljena vrijednost nije dostupna.', 'connect-by-code' ) );
-		}
-
-		return $value;
-	}
-
 	public static function form( string $supplier ): array {
-		return self::screen( $supplier )['fields'];
+		$body = Hub_Client::request( 'GET', '/v1/connections/' . rawurlencode( $supplier ), null, 10 );
+
+		if ( is_wp_error( $body ) || ! is_array( $body['form'] ?? null ) ) {
+			return array();
+		}
+
+		$form = array();
+
+		foreach ( $body['form'] as $key => $value ) {
+			$key = sanitize_key( (string) $key );
+
+			if ( '' === $key || ! is_scalar( $value ) ) {
+				continue;
+			}
+
+			$text = wp_check_invalid_utf8( (string) $value );
+
+			if ( '' !== $text && strlen( $text ) <= 2000 && ! str_contains( $text, 'BEGIN ' ) ) {
+				$form[ $key ] = $text;
+			}
+		}
+
+		return $form;
 	}
 
 	/**
@@ -193,8 +146,6 @@ class Connections {
 			'progress'        => max( 0, min( 100, (int) ( $raw['progress'] ?? 0 ) ) ),
 			'cert_expires_at' => max( 0, (int) ( $raw['cert_expires_at'] ?? 0 ) ),
 			'retry_at'        => max( 0, (int) ( $raw['retry_at'] ?? 0 ) ),
-			'sources_ready'   => ! empty( $raw['sources_ready'] ),
-			'source_hold'     => sanitize_text_field( (string) ( $raw['source_hold'] ?? '' ) ),
 			'mapped'          => ! empty( $raw['mapped'] ),
 			'confirmed'       => is_array( $raw['map'] ?? null ),
 			'label'           => sanitize_text_field( (string) ( $raw['label'] ?? '' ) ),

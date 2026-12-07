@@ -87,12 +87,6 @@
 
   &.is-open &__menu {
     display: block;
-    box-sizing: border-box;
-    min-width: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    max-height: 320px;
   }
 
   &.is-drop-up &__menu {

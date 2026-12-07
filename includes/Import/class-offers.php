@@ -91,10 +91,6 @@ class Offers {
 		$score = array();
 
 		foreach ( $offers as $offer ) {
-			if ( null === self::cost( $offer ) ) {
-				continue;
-			}
-
 			$mine = self::score( $offer, $rule );
 
 			if ( null === $best || $mine < $score || ( $mine === $score && strcmp( $offer->supplier . "\n" . $offer->sku, $best->supplier . "\n" . $best->sku ) < 0 ) ) {
@@ -107,74 +103,39 @@ class Offers {
 	}
 
 	/**
-	 * A positive purchase price. Null, zero, negative and non-numeric values cannot win.
-	 */
-	private static function cost( object $offer ): ?float {
-		if ( ! isset( $offer->cost ) || ! is_numeric( $offer->cost ) ) {
-			return null;
-		}
-
-		$cost = (float) $offer->cost;
-
-		if ( ! is_finite( $cost ) || $cost <= 0 ) {
-			return null;
-		}
-
-		return $cost;
-	}
-
-	/**
 	 * Lower is better.
 	 *
 	 * @return list<float|int>
 	 */
 	private static function score( object $offer, string $rule ): array {
-		$known    = self::availability( $offer );
-		$in_stock = true === $known;
+		$in_stock = self::in_stock( $offer );
+		$cost     = null === $offer->cost ? null : (float) $offer->cost;
 		$current  = (int) $offer->winner ? 0 : 1;
-		$cost     = self::cost( $offer );
 
 		if ( self::MOST_STOCK === $rule ) {
-			if ( null === $offer->stock ) {
-				$pieces = $in_stock ? 1 : 0;
-			} else {
-				$pieces = max( 0, (int) $offer->stock );
-			}
+			$pieces = null === $offer->stock ? (int) $in_stock : max( 0, (int) $offer->stock );
 
-			return array( -$pieces, null === $cost ? PHP_FLOAT_MAX : $cost, $current );
+			return array( -$pieces, $cost ?? PHP_FLOAT_MAX, $current );
 		}
 
-		$value = self::DEAREST === $rule ? -$cost : $cost;
-		$rank  = $in_stock ? 0 : ( self::on_request( $offer ) ? 1 : ( false === $known ? 2 : 3 ) );
+		if ( null === $cost ) {
+			$value = PHP_FLOAT_MAX;
+		} else {
+			$value = self::DEAREST === $rule ? -$cost : $cost;
+		}
 
-		return array( $rank, $value, $current );
+		return array( $in_stock ? 0 : ( self::on_request( $offer ) ? 1 : 2 ), $value, $current );
 	}
 
 	/**
-	 * True when the supplier confirms stock, false for a confirmed sell-out, null when it says neither.
-	 * A positive quantity confirms stock. An unknown quantity does not.
-	 */
-	private static function availability( object $offer ): ?bool {
-		if ( null !== $offer->in_stock ) {
-			return (bool) (int) $offer->in_stock;
-		}
-
-		if ( ! empty( $offer->on_request ) ) {
-			return false;
-		}
-
-		if ( null === $offer->stock ) {
-			return null;
-		}
-
-		return (int) $offer->stock > 0;
-	}
-
-	/**
-	 * Confirmed stock only. An unknown flag is not availability.
+	 * An offer without stock in the feed counts as available, as a product of its own does.
 	 */
 	public static function in_stock( object $offer ): bool {
-		return true === self::availability( $offer );
+		if ( null === $offer->in_stock ) {
+			return true;
+		}
+
+		return (bool) (int) $offer->in_stock;
 	}
 
 	public static function on_request( object $offer ): bool {

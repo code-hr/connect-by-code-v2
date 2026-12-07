@@ -221,23 +221,6 @@ class License {
 		return self::secret( 'token' );
 	}
 
-	/**
-	 * The hub signs a wake with the license key. The key stays in this class.
-	 */
-	public static function wake_signature( string $time, string $sign ): bool {
-		$key = self::secret( 'key' );
-
-		if ( '' === $key || 1 !== preg_match( '/^\d{10}$/', $time ) || 1 !== preg_match( '/^[a-f0-9]{64}$/', $sign ) ) {
-			return false;
-		}
-
-		if ( abs( time() - (int) $time ) > 60 ) {
-			return false;
-		}
-
-		return hash_equals( hash_hmac( 'sha256', $time, $key ), $sign );
-	}
-
 	public static function has_license(): bool {
 		return null !== self::stored();
 	}

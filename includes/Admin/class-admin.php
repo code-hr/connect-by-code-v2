@@ -207,8 +207,7 @@ class Admin {
 				);
 			}
 
-			wp_enqueue_script( 'cbc-sources', CBC_URL . 'assets/js/sources.js', array( 'cbc-confirm' ), CBC_VERSION . '.' . filemtime( CBC_PATH . 'assets/js/sources.js' ), true );
-			wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array( 'cbc-sources' ), CBC_VERSION . '.' . filemtime( CBC_PATH . 'assets/js/wizard.js' ), true );
+			wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array( 'cbc-confirm' ), CBC_VERSION, true );
 			wp_localize_script( 'cbc-wizard', 'cbcWizard', $data );
 		}
 

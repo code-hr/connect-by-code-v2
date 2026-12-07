@@ -45,9 +45,6 @@ class Import {
 	public const FULL    = 'full';
 	public const CHANGES = 'changes';
 
-	/** A new supplier fetch, then a shop sync of that result. */
-	public const REFRESH = 'refresh';
-
 	/** Price and stock of products already in the shop. Does not add or remove any. */
 	public const OFFERS = 'offers';
 
@@ -205,8 +202,6 @@ class Import {
 		if ( ! Slots::active( $supplier ) ) {
 			return;
 		}
-
-		Refresh::clear( $supplier );
 
 		self::release( $supplier );
 		self::reset_last( $supplier );
@@ -623,8 +618,7 @@ class Import {
 	}
 
 	/**
-	 * Marks the first import as not started. The recurring sync does not start it;
-	 * only an explicit import does.
+	 * The first import waits until this time. The wizard uses it when the merchant saves without importing.
 	 */
 	public static function wait( string $supplier, int $until ): void {
 		$all               = self::waiting_all();
@@ -717,7 +711,6 @@ class Import {
 		}
 
 		self::unlock( $supplier );
-		\ConnectByCode\Run\Pump::dispatch();
 
 		if ( ! empty( $state['paused'] ) ) {
 			License::refresh( true );
@@ -751,10 +744,6 @@ class Import {
 	 * Whether an import of the supplier is queued or running.
 	 */
 	public static function busy( string $supplier ): bool {
-		if ( Refresh::running( $supplier ) ) {
-			return true;
-		}
-
 		$state = self::stored( $supplier );
 
 		return null !== $state && in_array( $state['status'], array( self::QUEUED, self::RUNNING ), true );
@@ -804,12 +793,6 @@ class Import {
 	 * @return array<string, mixed>|null
 	 */
 	public static function view( string $supplier ): ?array {
-		$refresh = Refresh::card( $supplier );
-
-		if ( null !== $refresh ) {
-			return $refresh;
-		}
-
 		$state = self::get( $supplier );
 
 		if ( null === $state ) {
@@ -823,12 +806,9 @@ class Import {
 		$busy    = $running && ( empty( $state['quiet'] ) || (int) $state['visible_at'] > 0 );
 		$origin  = (int) $state['visible_at'] > 0 ? (int) $state['visible_at'] : (int) $state['started_at'];
 		$end     = $running ? time() : (int) $state['finished_at'];
-		$paced   = (int) $state['phase_at'] > 0 ? (int) $state['phase_at'] : $origin;
-		$elapsed = max( 0, $end - $paced );
-		$span    = max( 0, $end - $paced );
-		$left    = $running && self::FEED === (string) $state['phase'] && $done >= 2 && $span >= 15 && $total > $done
-			? (int) round( $span / $done * ( $total - $done ) )
-			: 0;
+		$elapsed = max( 0, $end - $origin );
+		$paced   = (int) $state['phase_at'] > 0 ? (int) $state['phase_at'] : (int) $state['started_at'];
+		$left    = $running && $done > 0 && $total > $done ? (int) round( max( 0, $end - $paced ) / $done * ( $total - $done ) ) : 0;
 
 		$soft = false;
 
@@ -837,22 +817,12 @@ class Import {
 		} elseif ( $total > 0 ) {
 			$percent = min( 100, (int) floor( $done * 100 / $total ) );
 		} elseif ( $running ) {
+			// No countable total yet (e.g. waiting on hub): climb toward 90%, never 100%.
 			$soft    = true;
-			$percent = 0;
+			$waited  = max( 0, time() - $paced );
+			$percent = min( 90, (int) round( 8 + 82 * ( 1 - exp( -$waited / 18 ) ) ) );
 		} else {
 			$percent = 0;
-		}
-
-		$media  = \ConnectByCode\Images\Media_Queue::snapshot( $supplier );
-		$photos = (int) $media['waiting'] > 0;
-		$phase  = self::phase( $state );
-
-		if ( ! $running && $photos ) {
-			$phase   = __( 'Sinkronizacija fotografija...', 'connect-by-code' );
-			$soft    = true;
-			$percent = 0;
-			$left    = 0;
-			$busy    = true;
 		}
 
 		return array(
@@ -870,10 +840,8 @@ class Import {
 			'skipped'     => (int) $state['skipped'],
 			'failed'      => (int) $state['failed'],
 			'removed'     => (int) $state['removed'],
-			'phase'       => $phase,
+			'phase'       => self::phase( $state ),
 			'phase_key'   => (string) $state['phase'],
-			'follow'      => (int) $media['waiting'] > 0,
-			'media'       => $media,
 			'elapsed'     => Format::duration( $elapsed ),
 			'remaining'   => $left > 0 ? Format::duration( $left ) : '—',
 			'finished_at' => (int) $state['finished_at'],
@@ -1054,11 +1022,11 @@ class Import {
 			$result = ! is_array( $item ) ? Product_Writer::FAILED : ( $offers ? $writer->offer( $item ) : self::apply( $writer, $item ) );
 
 			if ( Product_Writer::UNKNOWN !== $result ) {
-				self::tally( $state, $result, $sku );
+				++$state[ $result ];
 			} elseif ( $create ) {
 				$state['fetch'][] = $sku;
 			} else {
-				self::tally( $state, Product_Writer::SKIPPED, $sku );
+				++$state[ Product_Writer::SKIPPED ];
 			}
 
 			++$state['done'];
@@ -1169,30 +1137,6 @@ class Import {
 	 * @param array<string, mixed> $state
 	 * @return array<string, mixed>
 	 */
-	/**
-	 * A later pass of the same run must not count a product as skipped again.
-	 *
-	 * @param array<string, mixed> $state
-	 */
-	private static function tally( array &$state, string $result, string $sku ): void {
-		if ( Product_Writer::UNKNOWN === $result || ! in_array( $result, self::COUNTS, true ) ) {
-			return;
-		}
-
-		if ( '' !== $sku ) {
-			$seen = is_array( $state['counted'] ?? null ) ? $state['counted'] : array();
-
-			if ( isset( $seen[ $sku ] ) ) {
-				return;
-			}
-
-			$seen[ $sku ]     = 1;
-			$state['counted'] = $seen;
-		}
-
-		++$state[ $result ];
-	}
-
 	private static function finish_or_catchup( array $state ): array {
 		if ( ! empty( $state['catchup'] ) || (int) $state['as_of'] < 1 || self::OFFERS === $state['kind'] ) {
 			return self::finish( $state );
@@ -1257,15 +1201,14 @@ class Import {
 		}
 
 		foreach ( is_array( $page['items'] ?? null ) ? $page['items'] : array() as $item ) {
-			$sku    = is_array( $item ) && is_string( $item['sku'] ?? null ) ? $item['sku'] : '';
 			$result = is_array( $item ) ? self::apply( $writer, $item ) : Product_Writer::FAILED;
 
 			if ( Product_Writer::UNKNOWN !== $result ) {
-				self::tally( $state, $result, $sku );
+				++$state[ $result ];
 			}
 
-			if ( '' !== $sku ) {
-				$state['after'] = $sku;
+			if ( is_array( $item ) && is_string( $item['sku'] ?? null ) && '' !== $item['sku'] ) {
+				$state['after'] = $item['sku'];
 			}
 
 			++$state['done'];
@@ -1349,7 +1292,7 @@ class Import {
 			$result = $writer->remove( $sku, Product_Writer::EXCLUDED );
 
 			if ( ! in_array( $result, array( Product_Writer::UNCHANGED, Product_Writer::UNKNOWN ), true ) ) {
-				self::tally( $state, $result, $sku );
+				++$state[ $result ];
 			}
 		}
 
@@ -1510,14 +1453,14 @@ class Import {
 			$item = $items[ strtolower( $sku ) ] ?? null;
 
 			if ( ! is_array( $item ) || in_array( (string) ( $item['part'] ?? '' ), array( 'removed', 'excluded' ), true ) ) {
-				self::tally( $state, Product_Writer::SKIPPED, $sku );
+				++$state[ Product_Writer::SKIPPED ];
 			} else {
 				$result = self::apply( $writer, $item );
 
 				if ( Product_Writer::UNKNOWN !== $result ) {
-					self::tally( $state, $result, $sku );
+					++$state[ $result ];
 				} else {
-					self::tally( $state, Product_Writer::SKIPPED, $sku );
+					++$state[ Product_Writer::SKIPPED ];
 				}
 			}
 
@@ -1600,7 +1543,7 @@ class Import {
 			$result = self::apply( $writer, $item );
 
 			if ( ! in_array( $result, array( Product_Writer::UNCHANGED, Product_Writer::UNKNOWN ), true ) ) {
-				self::tally( $state, $result, (string) $sku );
+				++$state[ $result ];
 			}
 
 			$state['after'] = (string) $sku;
@@ -1631,11 +1574,10 @@ class Import {
 		$state['message'] = '';
 
 		foreach ( $items as $item ) {
-			$sku    = is_array( $item ) && is_string( $item['sku'] ?? null ) ? $item['sku'] : '';
 			$result = self::apply( $writer, $item );
 
 			if ( Product_Writer::UNKNOWN !== $result ) {
-				self::tally( $state, $result, $sku );
+				++$state[ $result ];
 			}
 		}
 
@@ -1924,64 +1866,11 @@ class Import {
 	/**
 	 * @param array<string, mixed> $state
 	 */
-	/**
-	 * @param array{waiting: int, downloaded: int, processed: int, linked: int, galleries: int, failed: int, rate: float, remaining: int} $media
-	 */
-	private static function media_line( array $media ): string {
-		$line = sprintf(
-			/* translators: 1: downloaded photos, 2: processed photos, 3: featured photos, 4: gallery photos, 5: photos still waiting, 6: failed photos */
-			__( 'Fotografije: preuzeto %1$s, obrađeno %2$s, naslovnih %3$s, galerija %4$s, na čekanju %5$s, neuspjelo %6$s.', 'connect-by-code' ),
-			number_format_i18n( (int) $media['downloaded'] ),
-			number_format_i18n( (int) $media['processed'] ),
-			number_format_i18n( (int) $media['linked'] ),
-			number_format_i18n( (int) $media['galleries'] ),
-			number_format_i18n( (int) $media['waiting'] ),
-			number_format_i18n( (int) $media['failed'] )
-		);
-
-		$missed = (int) ( $media['missed'] ?? 0 );
-		$format = (int) ( $media['format'] ?? 0 );
-		$plugin = (int) ( $media['plugin'] ?? 0 );
-
-		if ( $missed + $format + $plugin > 0 ) {
-			$line .= ' ' . sprintf(
-				/* translators: 1: supplier files that were not available, 2: files that were not images, 3: failures inside the plugin */
-				__( 'Nedostupno %1$s, neispravan format %2$s, greška plugina %3$s.', 'connect-by-code' ),
-				number_format_i18n( $missed ),
-				number_format_i18n( $format ),
-				number_format_i18n( $plugin )
-			);
-		}
-
-		if ( (float) ( $media['recent'] ?? 0 ) > 0 ) {
-			$line .= ' ' . sprintf(
-				/* translators: %s: newly downloaded photos per minute */
-				__( 'Novih %s/min.', 'connect-by-code' ),
-				number_format_i18n( (float) $media['recent'] * 60, 1 )
-			);
-		}
-
-		if ( (int) $media['remaining'] > 0 ) {
-			$line .= ' ' . sprintf(
-				/* translators: %s: estimated time left for photos */
-				__( 'Preostalo %s.', 'connect-by-code' ),
-				Format::duration( (int) $media['remaining'] )
-			);
-		}
-
-		if ( (float) ( $media['gap'] ?? 0 ) > 0 ) {
-			$line .= ' ' . sprintf(
-				/* translators: %s: average seconds between photo batches */
-				__( 'Čekanje između batcheva %s s.', 'connect-by-code' ),
-				number_format_i18n( (float) $media['gap'], 1 )
-			);
-		}
-
-		return $line;
-	}
-
 	private static function phase( array $state ): string {
-		$total = (int) $state['total'];
+		$total   = (int) $state['total'];
+		$done    = (int) $state['done'];
+		$catchup = ! empty( $state['catchup'] );
+		$full    = self::FULL === $state['kind'] && ! $catchup;
 
 		switch ( $state['status'] ) {
 			case self::DONE:
@@ -1991,42 +1880,84 @@ class Import {
 
 				return self::FULL === $state['kind'] ? self::summary_full( $state ) : self::summary_changes( $state );
 			case self::FAILED:
-				$message = trim( (string) $state['message'] );
-
-				return '' !== $message ? $message : __( 'Sinkronizacija je zaustavljena.', 'connect-by-code' );
+				return sprintf(
+					/* translators: %s: reason */
+					self::FULL === $state['kind'] ? __( 'Uvoz je zaustavljen: %s', 'connect-by-code' ) : __( 'Sinkronizacija je zaustavljena: %s', 'connect-by-code' ),
+					(string) $state['message']
+				);
 		}
 
 		if ( (int) $state['errors'] > 0 ) {
-			return __( 'Čekanje na sljedeći dopušteni dohvat...', 'connect-by-code' );
+			/* translators: %s: reason */
+			return sprintf( __( '%s Nastavljam za minutu.', 'connect-by-code' ), (string) $state['message'] );
 		}
 
 		if ( self::HELD === $state['phase'] ) {
-			return __( 'Priprema sinkronizacije...', 'connect-by-code' );
+			return __( 'Šaljem šifre koje trgovina vodi.', 'connect-by-code' );
 		}
 
-		if ( self::REWRITE === $state['phase'] || self::SKUS === $state['phase'] ) {
-			return __( 'Obrada podataka o proizvodima...', 'connect-by-code' );
+		if ( self::REWRITE === $state['phase'] ) {
+			if ( $total > 0 ) {
+				return sprintf(
+					/* translators: 1: rows rewritten, 2: linked products */
+					__( 'Ponovno upisujem postojeće artikle: %1$s od %2$s.', 'connect-by-code' ),
+					number_format_i18n( min( $done, $total ) ),
+					number_format_i18n( $total )
+				);
+			}
+
+			return __( 'Ponovno upisujem postojeće artikle zbog novog mapiranja.', 'connect-by-code' );
+		}
+
+		if ( self::SKUS === $state['phase'] ) {
+			return __( 'Usklađujem odabir: tražim nove artikle i one koji su ispali.', 'connect-by-code' );
 		}
 
 		if ( self::ADD === $state['phase'] ) {
-			return __( 'Sinkronizacija proizvoda...', 'connect-by-code' );
+			if ( $total > 0 ) {
+				return sprintf(
+					/* translators: 1: rows walked, 2: rows in the new categories */
+					__( 'Uvozim artikle iz novih kategorija: %1$s od %2$s.', 'connect-by-code' ),
+					number_format_i18n( min( $done, $total ) ),
+					number_format_i18n( $total )
+				);
+			}
+
+			return __( 'Uvozim artikle iz novih kategorija.', 'connect-by-code' );
 		}
 
-		if ( self::DROP === $state['phase'] || self::SWEEP === $state['phase'] ) {
-			return __( 'Završavanje sinkronizacije...', 'connect-by-code' );
+		if ( self::DROP === $state['phase'] ) {
+			return __( 'Mičem artikle iz kategorija koje više nisu u odabiru.', 'connect-by-code' );
+		}
+
+		if ( self::SWEEP === $state['phase'] ) {
+			return __( 'Provjeravam proizvode koje dobavljač više ne nudi u odabiru.', 'connect-by-code' );
 		}
 
 		if ( 0 === $total ) {
+			if ( $full ) {
+				return __( 'Uvoz se pokreće.', 'connect-by-code' );
+			}
+
 			return self::OFFERS === $state['kind']
-				? __( 'Ažuriranje cijena i zaliha...', 'connect-by-code' )
-				: __( 'Preuzimanje podataka sa servera...', 'connect-by-code' );
+				? __( 'Tražim nove cijene i zalihe.', 'connect-by-code' )
+				: __( 'Tražim izmjene na serveru.', 'connect-by-code' );
 		}
 
 		if ( self::OFFERS === $state['kind'] ) {
-			return __( 'Ažuriranje cijena i zaliha...', 'connect-by-code' );
+			$running = __( 'Upisujem cijene i zalihe: %1$s od %2$s.', 'connect-by-code' );
+		} elseif ( $full ) {
+			$running = __( 'Upisujem artikle: %1$s od %2$s.', 'connect-by-code' );
+		} else {
+			$running = __( 'Preuzimam izmjene: %1$s od %2$s.', 'connect-by-code' );
 		}
 
-		return __( 'Sinkronizacija proizvoda...', 'connect-by-code' );
+		return sprintf(
+			/* translators: 1: done, 2: total */
+			$running,
+			number_format_i18n( min( $done, $total ) ),
+			number_format_i18n( $total )
+		);
 	}
 
 	private static function label( string $kind ): string {
@@ -2048,18 +1979,32 @@ class Import {
 		$updated = (int) $state['updated'];
 
 		if ( 0 === $updated ) {
-			return __( 'Sinkronizacija uspješno završena.', 'connect-by-code' );
+			return __( 'Cijene i zalihe su već jednake onima kod dobavljača.', 'connect-by-code' );
 		}
 
 		/* translators: %s: products whose price or stock was written */
-		return sprintf( __( 'Sinkronizacija uspješno završena. Ažurirano %s proizvoda.', 'connect-by-code' ), number_format_i18n( $updated ) );
+		return sprintf( __( 'Ažurirano %s proizvoda, cijene i zalihe.', 'connect-by-code' ), number_format_i18n( $updated ) );
 	}
 
 	/**
 	 * @param array<string, mixed> $state
 	 */
 	private static function summary_full( array $state ): string {
-		return self::summary_result( (int) $state['created'], (int) $state['updated'], (int) $state['removed'] );
+		$text = sprintf(
+			/* translators: 1: products, 2: new, 3: changed, 4: unchanged */
+			__( 'Uvoz je završen: %1$s artikala, novih %2$s, izmijenjenih %3$s, bez promjene %4$s.', 'connect-by-code' ),
+			number_format_i18n( self::walked( $state ) ),
+			number_format_i18n( (int) $state['created'] ),
+			number_format_i18n( (int) $state['updated'] ),
+			number_format_i18n( (int) $state['unchanged'] )
+		);
+
+		if ( (int) $state['removed'] > 0 ) {
+			/* translators: %s: products taken out of the shop */
+			$text .= ' ' . sprintf( __( 'Uklonjenih iz ponude: %s.', 'connect-by-code' ), number_format_i18n( (int) $state['removed'] ) );
+		}
+
+		return $text;
 	}
 
 	/**
@@ -2083,35 +2028,17 @@ class Import {
 		$updated = (int) $state['updated'];
 		$removed = (int) $state['removed'];
 
-		return self::summary_result( $created, $updated, $removed );
-	}
-
-	/**
-	 * A short result. Counts appear only when something in the shop changed.
-	 */
-	private static function summary_result( int $created, int $updated, int $removed ): string {
 		if ( 0 === $created + $updated + $removed ) {
-			return __( 'Sinkronizacija uspješno završena.', 'connect-by-code' );
+			return __( 'Sinkronizacija je završena. Trgovina je usklađena sa serverom.', 'connect-by-code' );
 		}
 
-		$parts = array( __( 'Sinkronizacija uspješno završena.', 'connect-by-code' ) );
-
-		if ( $created > 0 ) {
-			/* translators: %s: new products */
-			$parts[] = sprintf( __( 'Novih proizvoda: %s.', 'connect-by-code' ), number_format_i18n( $created ) );
-		}
-
-		if ( $updated > 0 ) {
-			/* translators: %s: updated products */
-			$parts[] = sprintf( __( 'Ažurirano: %s.', 'connect-by-code' ), number_format_i18n( $updated ) );
-		}
-
-		if ( $removed > 0 ) {
-			/* translators: %s: products taken out of the shop */
-			$parts[] = sprintf( __( 'Uklonjeno iz ponude: %s.', 'connect-by-code' ), number_format_i18n( $removed ) );
-		}
-
-		return implode( ' ', $parts );
+		return sprintf(
+			/* translators: 1: new, 2: changed, 3: taken out of the shop */
+			__( 'Sinkronizacija je završena: novih %1$s, izmijenjenih %2$s, uklonjenih iz ponude %3$s.', 'connect-by-code' ),
+			number_format_i18n( $created ),
+			number_format_i18n( $updated ),
+			number_format_i18n( $removed )
+		);
 	}
 
 	private static function path( string $supplier, string $part ): string {

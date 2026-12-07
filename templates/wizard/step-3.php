@@ -60,21 +60,6 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                     </div>
                 </div>
 
-                <div class="cdc-category-source" id="cbc-category-source">
-                    <div class="cdc-category-source__copy">
-                        <h3>Izvor kategorija</h3>
-                        <p>Connect predlaže polje iz kojeg dolaze kategorije. Možeš odabrati drugo. Postojeći odabir i marže ostaju.</p>
-                    </div>
-                    <div class="cdc-category-source__row">
-                        <span class="cdc-category-source__label">Polje kategorije</span>
-                        <div class="cdc-category-source__control">
-                            <div id="cbc-category-source-field"></div>
-                            <span class="cdc-field-sample" id="cbc-category-source-sample"></span>
-                        </div>
-                    </div>
-                </div>
-                <p class="cdc-field-note" id="cbc-category-source-note" hidden></p>
-
                 <div class="cdc-categories__tools">
                     <div class="cdc-search">
                         <input type="search" id="cbc-cat-search" placeholder="Pretraži kategorije..." autocomplete="off">
@@ -124,6 +109,10 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
             include CBC_PATH . 'templates/wizard/partial-tab-footer.php';
         else :
             ?>
+        <div class="cdc-wizard-bottom-grid">
+            <?php include CBC_PATH . 'templates/wizard/partial-pricing-card.php'; ?>
+        </div>
+
         <div class="cdc-wizard-footer">
             <div class="cdc-wizard-footer__step" data-footer-step="3">
                 <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="prev">

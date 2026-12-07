@@ -1,8 +1,8 @@
 <?php
 /**
- * A pause keeps every supplier link. "Leave as is" changes nothing. A chosen draft, trash or
- * out-of-stock rule applies only to a product that supplier alone offers. Removing the supplier
- * takes its offer off shared products. Runs in steps, like the import.
+ * Products of a supplier that stops: paused, it leaves them as the settings ask, again whenever that rule
+ * changes; removed, it takes its offer off every product and leaves the ones only it offered in the shop
+ * or puts them in the trash. Runs in steps in the background, like the import.
  *
  * @package ConnectByCode
  */
@@ -68,6 +68,7 @@ class Withdrawal {
 		$mode     = (string) $mode;
 		$after    = (string) $after;
 
+		// Resumed in the meantime: the full import brings the products back.
 		if ( self::PAUSE === $mode && Slots::active( $supplier ) ) {
 			return;
 		}
@@ -87,11 +88,6 @@ class Withdrawal {
 				$more = count( $skus ) === self::BATCH;
 
 				foreach ( $skus as $sku ) {
-					if ( self::PAUSE === $mode && Slots::active( $supplier ) ) {
-						$more = false;
-						break;
-					}
-
 					if ( self::PAUSE === $mode ) {
 						$writer->remove( (string) $sku, Product_Writer::PAUSED );
 					} else {

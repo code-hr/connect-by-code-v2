@@ -31,9 +31,6 @@ class Product_Media {
 
 	private const TYPES = array( 'jpg', 'jpeg', 'png', 'gif', 'webp' );
 
-	/** @var array<string, string> */
-	private static $causes = array();
-
 	/** @var array<string, list<string>> Canonical size name => other names with the same geometry. */
 	private static array $size_aliases = array();
 
@@ -42,24 +39,22 @@ class Product_Media {
 	 *
 	 * @param mixed $entries list<{url: string, hub: bool}> from the feed.
 	 */
-	public static function queue( \WC_Product $product, $entries, bool $keep_gallery = false, bool $keep_featured = false ): ?string {
-		if ( self::merchant_owned( $product ) ) {
-			return null;
-		}
-
-		if ( $keep_featured ) {
-			if ( self::gallery_matches( $product, $entries ) ) {
-				return null;
-			}
-		} elseif ( self::matches( $product, $entries ) ) {
+	public static function queue( \WC_Product $product, $entries ): ?string {
+		if ( self::merchant_owned( $product ) || self::matches( $product, $entries ) ) {
 			return null;
 		}
 
 		$wanted = self::entries( $entries );
 
-		// An empty list means this source did not deliver photos. It is not a confirmed removal.
 		if ( array() === $wanted ) {
-			return null;
+			return (string) wp_json_encode(
+				array(
+					'stage'   => 'gallery',
+					'queued'  => time(),
+					'ids'     => array(),
+					'entries' => array(),
+				)
+			);
 		}
 
 		$list = array();
@@ -72,22 +67,14 @@ class Product_Media {
 			);
 		}
 
-		$payload = array(
-			'stage'   => $keep_featured ? 'gallery' : 'featured',
-			'queued'  => time(),
-			'ids'     => array(),
-			'entries' => $list,
+		return (string) wp_json_encode(
+			array(
+				'stage'   => 'featured',
+				'queued'  => time(),
+				'ids'     => array(),
+				'entries' => $list,
+			)
 		);
-
-		if ( $keep_gallery ) {
-			$payload['keep_gallery'] = true;
-		}
-
-		if ( $keep_featured ) {
-			$payload['keep_featured'] = true;
-		}
-
-		return (string) wp_json_encode( $payload );
 	}
 
 	/**
@@ -113,27 +100,6 @@ class Product_Media {
 
 		foreach ( self::ids( $product ) as $id ) {
 			$have[] = (string) get_post_meta( $id, self::SOURCE, true );
-		}
-
-		$want = array();
-
-		foreach ( self::entries( $entries ) as $entry ) {
-			$want[] = $entry['url'];
-		}
-
-		return $have === $want;
-	}
-
-	/**
-	 * Gallery-only work compares gallery attachments and leaves the featured image out.
-	 *
-	 * @param mixed $entries
-	 */
-	public static function gallery_matches( \WC_Product $product, $entries ): bool {
-		$have = array();
-
-		foreach ( $product->get_gallery_image_ids() as $id ) {
-			$have[] = (string) get_post_meta( (int) $id, self::SOURCE, true );
 		}
 
 		$want = array();
@@ -281,21 +247,16 @@ class Product_Media {
 		}
 
 		$files = array();
-		$began = microtime( true );
 
 		if ( array() !== $hub ) {
 			$result = Hub_Client::download_many( $hub, self::TIMEOUT, self::MAX_BYTES );
 
 			foreach ( $hub as $id => $pair ) {
-				$file  = $pair[1];
-				$error = $result[ $id ] ?? null;
+				$file = $pair[1];
 
-				if ( true === $error && self::is_image( $file ) ) {
+				if ( true === ( $result[ $id ] ?? null ) && self::is_image( $file ) ) {
 					$files[ $id ] = $file;
 				} else {
-					self::$causes[ $id ] = $error instanceof \WP_Error && self::waiting( $error )
-						? 'wait'
-						: ( is_file( $file ) && filesize( $file ) > 32 ? 'format' : 'missed' );
 					wp_delete_file( $file );
 				}
 			}
@@ -303,10 +264,6 @@ class Product_Media {
 
 		foreach ( self::fetch_public( $public ) as $id => $file ) {
 			$files[ $id ] = $file;
-		}
-
-		if ( array() !== $hub || array() !== $public ) {
-			Media_Queue::span( 'ms_download', microtime( true ) - $began );
 		}
 
 		return $files;
@@ -324,13 +281,10 @@ class Product_Media {
 			return 0;
 		}
 
-		$source = is_file( $file ) ? (int) filesize( $file ) : 0;
 		self::files();
-		self::compact( $file );
 		self::$size_aliases = array();
 		add_filter( 'intermediate_image_sizes_advanced', array( self::class, 'unique_sizes' ) );
 		add_filter( 'wp_generate_attachment_metadata', array( self::class, 'alias_sizes' ) );
-		$began = microtime( true );
 
 		try {
 			$id = media_handle_sideload(
@@ -353,8 +307,6 @@ class Product_Media {
 		}
 
 		update_post_meta( (int) $id, self::SOURCE, $url );
-		Media_Queue::span( 'ms_attach', microtime( true ) - $began );
-		self::account( (int) $id, $source );
 
 		return (int) $id;
 	}
@@ -481,13 +433,6 @@ class Product_Media {
 			);
 		} catch ( \Throwable $e ) {
 			$responses = array();
-
-			foreach ( $jobs as $id => $pair ) {
-				self::$causes[ $id ] = 'plugin';
-				wp_delete_file( $pair[1] );
-			}
-
-			return array();
 		}
 
 		$files = array();
@@ -501,7 +446,6 @@ class Product_Media {
 				continue;
 			}
 
-			self::$causes[ $id ] = self::classify( $response );
 			wp_delete_file( $file );
 		}
 
@@ -567,91 +511,6 @@ class Product_Media {
 		return false;
 	}
 
-	/**
-	 * Why the last download of this job did not become a file.
-	 * missed: the supplier did not return the file. format: the bytes are not a supported image. plugin: the download itself broke.
-	 */
-	public static function cause( string $id ): string {
-		$cause = self::$causes[ $id ] ?? '';
-
-		return in_array( $cause, array( 'missed', 'format', 'plugin', 'wait' ), true ) ? $cause : '';
-	}
-
-	/**
-	 * A later attempt can still fetch this photo. A missing file and a rejected format are not in this set.
-	 */
-	private static function waiting( \WP_Error $error ): bool {
-		if ( in_array( $error->get_error_code(), array( 'fetch_required', 'rate_limit', 'network', 'stalled', 'active', 'hub_offline' ), true ) ) {
-			return true;
-		}
-
-		$data   = $error->get_error_data();
-		$status = is_array( $data ) ? (int) ( $data['status'] ?? 0 ) : 0;
-
-		return in_array( $status, array( 403, 408, 409, 425, 429, 500, 502, 503, 504 ), true );
-	}
-
-	/**
-	 * @param mixed $response
-	 */
-	private static function classify( $response ): string {
-		$status = $response instanceof \WpOrg\Requests\Response ? (int) $response->status_code : 0;
-
-		if ( in_array( $status, array( 406, 415 ), true ) || ( $status >= 200 && $status < 300 ) ) {
-			return 'format';
-		}
-
-		return 'missed';
-	}
-
-	/**
-	 * Re-encodes a JPEG at high quality only when the result is smaller and the pixel size is unchanged.
-	 * The downloaded file is left as it is when the editor cannot beat it.
-	 */
-	private static function compact( string $file ): void {
-		if ( ! is_file( $file ) ) {
-			return;
-		}
-
-		$before = (int) filesize( $file );
-
-		if ( $before < 8192 ) {
-			return;
-		}
-
-		$head = (string) file_get_contents( $file, false, null, 0, 3 );
-
-		if ( ! str_starts_with( $head, "\xFF\xD8\xFF" ) ) {
-			return;
-		}
-
-		$editor = wp_get_image_editor( $file );
-
-		if ( is_wp_error( $editor ) ) {
-			return;
-		}
-
-		$size = $editor->get_size();
-		$editor->set_quality( 90 );
-		$saved = $editor->save( $file . '.cbc.jpg', 'image/jpeg' );
-
-		if ( is_wp_error( $saved ) || ! is_array( $saved ) || ! is_file( (string) ( $saved['path'] ?? '' ) ) ) {
-			return;
-		}
-
-		$after  = (int) filesize( (string) $saved['path'] );
-		$width  = (int) ( $saved['width'] ?? 0 );
-		$height = (int) ( $saved['height'] ?? 0 );
-		$same   = $width > 0 && $width === (int) ( $size['width'] ?? 0 ) && $height === (int) ( $size['height'] ?? 0 );
-
-		if ( $same && $after > 0 && $after < (int) ( $before * 0.9 ) ) {
-			rename( (string) $saved['path'], $file );
-			return;
-		}
-
-		wp_delete_file( (string) $saved['path'] );
-	}
-
 	private static function is_image( string $path ): bool {
 		if ( '' === $path || ! is_file( $path ) || filesize( $path ) < 32 ) {
 			return false;
@@ -660,35 +519,6 @@ class Product_Media {
 		$size = function_exists( 'wp_getimagesize' ) ? wp_getimagesize( $path ) : @getimagesize( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- local file just downloaded.
 
 		return is_array( $size ) && (int) $size[0] > 0 && (int) $size[1] > 0;
-	}
-
-	private static function account( int $id, int $source ): void {
-		$path = get_attached_file( $id );
-		$meta = wp_get_attachment_metadata( $id );
-		$original = is_string( $path ) && is_file( $path ) ? (int) filesize( $path ) : 0;
-		$sizes    = 0;
-
-		if ( is_array( $meta ) && isset( $meta['sizes'] ) && is_array( $meta['sizes'] ) && is_string( $path ) ) {
-			$dir  = dirname( $path );
-			$seen = array();
-
-			foreach ( $meta['sizes'] as $size ) {
-				if ( ! is_array( $size ) || ! isset( $size['file'] ) ) {
-					continue;
-				}
-
-				$name = (string) $size['file'];
-
-				if ( isset( $seen[ $name ] ) || ! is_file( $dir . '/' . $name ) ) {
-					continue;
-				}
-
-				$seen[ $name ] = true;
-				$sizes        += (int) filesize( $dir . '/' . $name );
-			}
-		}
-
-		Media_Queue::bytes( $source, $original, $sizes );
 	}
 
 	private static function files(): void {

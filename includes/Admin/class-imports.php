@@ -8,7 +8,6 @@
 namespace ConnectByCode\Admin;
 
 use ConnectByCode\Import\Import;
-use ConnectByCode\Import\Refresh;
 use ConnectByCode\License\License;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Suppliers\Schedule;
@@ -84,14 +83,6 @@ class Imports {
 			$buttons[ $kind ]['tip'] = $button['label'] . "\n" . $button['tip'];
 		}
 
-		$label = __( 'Osvježi katalog i sinkroniziraj', 'connect-by-code' );
-
-		$buttons[ Import::REFRESH ] = array(
-			'icon'  => 'cloud-saved',
-			'label' => $label,
-			'tip'   => $label,
-		);
-
 		return $buttons;
 	}
 
@@ -112,8 +103,6 @@ class Imports {
 		$rows   = array();
 
 		foreach ( Sources::all() as $id => $source ) {
-			Refresh::nudge( (string) $id );
-
 			if ( ! $nudged && License::is_active() ) {
 				$nudged = Import::nudge( (string) $id, self::NUDGE_BUDGET );
 			}
@@ -144,16 +133,6 @@ class Imports {
 
 		$current = Import::view( $id );
 		$posted  = isset( $_POST['kind'] ) ? sanitize_key( wp_unslash( $_POST['kind'] ) ) : Import::FULL; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in guard().
-
-		if ( Import::REFRESH === $posted ) {
-			$result = Refresh::request( $id );
-
-			if ( is_wp_error( $result ) ) {
-				wp_send_json_error( array( 'message' => $result->get_error_message() ) );
-			}
-
-			wp_send_json_success( array( 'row' => self::row( $id, $source ) ) );
-		}
 
 		if ( Import::OFFERS === $posted && Import::since( $id ) < 1 ) {
 			wp_send_json_error( array( 'message' => __( 'Cijene i zalihe možeš sinkronizirati nakon prve pune sinkronizacije.', 'connect-by-code' ) ) );

@@ -40,10 +40,10 @@ class Supplier_Page {
 		return array(
 			'overview'   => array( 'dashicons-admin-home', __( 'Pregled', 'connect-by-code' ), '', true ),
 			'connection' => array( 'dashicons-admin-network', __( 'Povezivanje', 'connect-by-code' ), '', true ),
-			'fields'     => array( 'dashicons-tag', __( 'Polja', 'connect-by-code' ), '', true ),
 			'categories' => array( 'dashicons-category', __( 'Kategorije', 'connect-by-code' ), '', true ),
 			'brands'     => array( 'dashicons-awards', __( 'Marža po brendu', 'connect-by-code' ), 'PRO', License::allows_brand_margin() ),
 			'articles'   => array( 'dashicons-products', __( 'Marža po artiklu', 'connect-by-code' ), 'BUSINESS', License::allows_article_margin() ),
+			'fields'     => array( 'dashicons-tag', __( 'Polja', 'connect-by-code' ), '', true ),
 			'pricing'    => array( 'dashicons-money-alt', __( 'Cijene', 'connect-by-code' ), '', true ),
 			'settings'   => array( 'dashicons-admin-generic', __( 'Postavke', 'connect-by-code' ), '', true ),
 		);

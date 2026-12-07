@@ -90,15 +90,10 @@ $cbc_brand_cols   = $cbc_brand_margin ? 4 : 3;
                     <span class="dashicons dashicons-arrow-left-alt"></span>
                     Nazad
                 </button>
-                <div class="cdc-wizard-footer__actions">
-                    <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="save">
-                        <span class="dashicons dashicons-saved"></span>
-                        Završi i pokreni uvoz
-                    </button>
-                    <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="save" data-skip-import="1">
-                        Završi bez uvoza
-                    </button>
-                </div>
+                <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="next">
+                    Nastavi
+                    <span class="dashicons dashicons-arrow-right-alt"></span>
+                </button>
             </div>
         </div>
         <?php endif; ?>

@@ -17,115 +17,12 @@ class Credential_Renderer {
 	 * @param array<string, mixed>  $supplier One entry from Suppliers::all().
 	 * @param array<string, string> $values   Saved fields for the supplier page. Empty in the wizard.
 	 */
-	public static function render( array $supplier, array $values = array(), array $saved = array() ): void {
-		$groups = self::groups( (string) $supplier['id'] );
-		$sole   = self::sole( $supplier['fields'] );
-
-		if ( null === $groups ) {
-			foreach ( $supplier['fields'] as $field ) {
-				self::field( (string) $supplier['id'], $field, $values, $sole, $saved );
-			}
-
-			return;
-		}
-
-		$by_name = array();
+	public static function render( array $supplier, array $values = array() ): void {
+		$sole = self::sole( $supplier['fields'] );
 
 		foreach ( $supplier['fields'] as $field ) {
-			$by_name[ (string) $field['name'] ] = $field;
+			self::field( $supplier['id'], $field, $values, $sole );
 		}
-
-		echo '<div class="cdc-sources cdc-sources--template"><div class="cdc-sources__list">';
-
-		foreach ( $groups as $group ) {
-			$stack = ! empty( $group['stack'] );
-
-			echo '<section class="cdc-source' . ( $stack ? ' cdc-source--stack' : '' ) . '">';
-			echo '<div class="cdc-source__head"><strong>' . esc_html( $group['title'] ) . '</strong>';
-
-			if ( ! empty( $group['optional'] ) ) {
-				echo '<div class="cdc-source__tools"><span class="cdc-badge cdc-badge--text">' . esc_html__( 'Neobavezno', 'connect-by-code' ) . '</span></div>';
-			}
-
-			echo '</div><div class="cdc-source__body">';
-
-			if ( '' !== $group['text'] ) {
-				echo '<p class="cdc-template-card__text">' . esc_html( $group['text'] ) . '</p>';
-			}
-
-			foreach ( $group['fields'] as $name ) {
-				if ( isset( $by_name[ $name ] ) ) {
-					self::field( (string) $supplier['id'], $by_name[ $name ], $values, $sole, $saved );
-					unset( $by_name[ $name ] );
-				}
-			}
-
-			echo '</div></section>';
-		}
-
-		echo '</div></div>';
-
-		foreach ( $by_name as $field ) {
-			if ( 'note' === $field['type'] ) {
-				continue;
-			}
-
-			self::field( (string) $supplier['id'], $field, $values, $sole, $saved );
-		}
-	}
-
-	/**
-	 * Visual groups for a quick template. Field names stay the ones the server already expects.
-	 *
-	 * @return list<array{title: string, text: string, fields: list<string>, optional?: bool, stack?: bool}>|null
-	 */
-	private static function groups( string $id ): ?array {
-		$groups = array(
-			'also'      => array(
-				array(
-					'title'  => 'XML katalog',
-					'text'   => '',
-					'fields' => array( 'access', 'link', 'customer', 'password' ),
-				),
-				array(
-					'title'    => 'SFTP',
-					'text'     => 'Točna zaliha, hrvatski nazivi kategorija, galerija i opis. Poslužitelj je već u predlošku.',
-					'fields'   => array( 'sftp_user', 'sftp_password' ),
-					'optional' => true,
-				),
-				array(
-					'title'    => 'Tehnički listovi',
-					'text'     => 'SCI broj otvara specifikacije s ALSO tehničkih listova.',
-					'fields'   => array( 'sci' ),
-					'optional' => true,
-					'stack'    => true,
-				),
-			),
-			'asbis'     => array(
-				array(
-					'title'  => 'XML katalog',
-					'text'   => 'Ista prijava pokriva katalog i cjenik.',
-					'fields' => array( 'access', 'link', 'username', 'password' ),
-				),
-			),
-			'microline' => array(
-				array(
-					'title'  => 'XML katalog',
-					'text'   => 'Ista prijava pokriva katalog, cijene, fotografije i specifikacije.',
-					'fields' => array( 'access', 'link', 'customer_key', 'password' ),
-				),
-			),
-			'msan'      => array(
-				array(
-					'title'  => 'Certifikat',
-					'text'   => 'Isti certifikat pokriva katalog, cijene, barkodove i specifikacije.',
-					'fields' => array( 'cert_mode', 'p12', 'client_file', 'key_file', 'ca_file', 'passphrase' ),
-					'stack'  => true,
-				),
-			),
-		);
-
-		return $groups[ $id ] ?? null;
 	}
 
 	/**
@@ -180,7 +77,7 @@ class Credential_Renderer {
 	 * @param array<string, string> $values
 	 * @param array<string, true>   $sole
 	 */
-	private static function field( string $slug, array $field, array $values, array $sole, array $saved = array() ): void {
+	private static function field( string $slug, array $field, array $values, array $sole ): void {
 		$name = $field['name'];
 		$type = $field['type'];
 
@@ -204,18 +101,6 @@ class Credential_Renderer {
 			$classes[] = 'is-third';
 		}
 
-		if ( in_array( $name, array( 'label', 'logo' ), true ) ) {
-			$classes[] = 'cdc-form-row--identity';
-		}
-
-		if ( in_array( $name, array( 'extra_code', 'sheets_path' ), true ) ) {
-			$classes[] = 'cdc-form-row--unused';
-		}
-
-		if ( in_array( $name, array( 'url', 'offers_url', 'catalog_path', 'offers_path' ), true ) ) {
-			$classes[] = 'cdc-source-driven';
-		}
-
 		printf(
 			'<div class="%s"%s>',
 			esc_attr( implode( ' ', $classes ) ),
@@ -233,7 +118,7 @@ class Credential_Renderer {
 
 		switch ( $type ) {
 			case 'password':
-				self::password( $input_id, $input_nm, $required, $name, $value, ! empty( $saved[ $name ] ) );
+				self::password( $input_id, $input_nm, $required, $value );
 				break;
 
 			case 'file':
@@ -286,12 +171,11 @@ class Credential_Renderer {
 		);
 	}
 
-	private static function password( string $id, string $name, bool $required, string $field, string $value, bool $saved ): void {
-		$kept = $saved || '' !== $value;
+	private static function password( string $id, string $name, bool $required, string $value ): void {
 		?>
 		<div class="cdc-form-input-wrap">
 			<input type="password" id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( $name ); ?>"
-				class="cdc-form-input" value="" autocomplete="<?php echo $kept ? 'off' : 'new-password'; ?>"<?php echo $required ? ' data-cbc-required="1"' : ''; ?><?php echo $kept ? ' data-secret-saved="1" data-secret-field="' . esc_attr( $field ) . '"' : ''; ?>>
+				class="cdc-form-input" value="<?php echo esc_attr( $value ); ?>" autocomplete="<?php echo '' !== $value ? 'off' : 'new-password'; ?>"<?php echo $required ? ' data-cbc-required="1"' : ''; ?>>
 			<button type="button" class="cdc-form-input-toggle" aria-label="<?php esc_attr_e( 'Prikaži/sakrij lozinku', 'connect-by-code' ); ?>">
 				<span class="dashicons dashicons-visibility"></span>
 			</button>

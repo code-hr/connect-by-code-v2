@@ -12,6 +12,8 @@
  */
 
 defined( 'ABSPATH' ) || exit;
+
+$cbc_help = static fn ( string $text ): string => '<button type="button" class="help dashicons dashicons-editor-help" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
 ?>
 <div class="cdc-wizard-panel step-fields<?php echo 'fields' === $cbc_supplier_tab ? ' is-active' : ''; ?>" data-step="5"
     data-tab="fields">
@@ -33,20 +35,20 @@ defined( 'ABSPATH' ) || exit;
                     <span class="dashicons dashicons-tag cdc-tab-head__icon" aria-hidden="true"></span>
                     <div>
                         <h2>Polja proizvoda</h2>
-                        <p>Lijevo je odredište u trgovini, desno polje dobavljača. SKU, naziv i nabavna cijena moraju biti
-                            odabrani prije uvoza.</p>
+                        <p>Za svako polje dobavljača odaberi WooCommerce polje koje puni. SKU, naziv i cijena uvijek se
+                            preuzimaju.</p>
                     </div>
                 </div>
 
-                <div class="cdc-fields-head">
-                    <div>
-                        <h3>Mapiranje polja</h3>
-                        <p>Prilagodi automatski predloženo mapiranje.</p>
-                    </div>
-                    <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-field-auto">
-                        <span class="dashicons dashicons-update" aria-hidden="true"></span>
-                        Automatski mapiraj
-                    </button>
+                <div class="cdc-fields-quantity" id="cbc-import-quantity" hidden>
+                    <span class="cdc-wizard-card__body-item-label">
+                        <?php echo esc_html__( 'Uvozi zalihe', 'connect-by-code' ); ?>
+                        <?php echo $cbc_help( __( 'Dobavljač šalje broj komada. Uključeno: Woo prati količinu, mimo pravila u Postavkama.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
+                    </span>
+                    <label class="cdc-toggle">
+                        <input type="checkbox" id="cbc-import-quantity-toggle">
+                        <span></span>
+                    </label>
                 </div>
 
                 <div class="cdc-table has-foot">
@@ -68,10 +70,7 @@ defined( 'ABSPATH' ) || exit;
 
                 <div class="cdc-categories__foot">
                     <span class="cdc-categories__count" id="cbc-field-count">Preuzima se 0 polja</span>
-                    <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-field-extra">
-                        <span class="dashicons dashicons-plus-alt2" aria-hidden="true"></span>
-                        Dodaj mapiranje
-                    </button>
+                    <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-field-extra">Dodaj još jedno polje</button>
                 </div>
             </div>
         </div>
@@ -88,10 +87,15 @@ defined( 'ABSPATH' ) || exit;
                     <span class="dashicons dashicons-arrow-left-alt"></span>
                     Nazad
                 </button>
-                <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="next">
-                    Nastavi
-                    <span class="dashicons dashicons-arrow-right-alt"></span>
-                </button>
+                <div class="cdc-wizard-footer__actions">
+                    <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="save">
+                        <span class="dashicons dashicons-saved"></span>
+                        Spremi dobavljača i pokreni uvoz
+                    </button>
+                    <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="save" data-skip-import="1">
+                        Spremi i preskoči uvoz
+                    </button>
+                </div>
             </div>
         </div>
         <?php endif; ?>
@@ -121,7 +125,7 @@ defined( 'ABSPATH' ) || exit;
                 <span class="dashicons dashicons-lightbulb"></span>
                 <strong>Primjer vrijednosti</strong>
             </div>
-            <p>Primjeri mogu potjecati iz različitih proizvoda. Polja koja ne preuzimaš ostaju onakva kakva su u
+            <p>Primjer je jedan stvarni artikl iz kataloga dobavljača. Polja koja ne preuzimaš ostaju onakva kakva su u
                 tvojoj trgovini.</p>
             <div class="cdc-help-box__actions" id="cbc-catalog-preview-open-wrap" hidden>
                 <button type="button" class="cdc-btn cdc-btn--ghost"

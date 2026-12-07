@@ -77,20 +77,11 @@
       );
     });
 
-    const order = [1, 5, 3, 6, 7];
-    const rank = function (value) {
-      const shown = 2 === value ? 1 : value;
-      const index = order.indexOf(shown);
-
-      return index < 0 ? 0 : index;
-    };
-    const current = rank(step);
-
     stepEls.forEach(function (el) {
-      const place = rank(parseInt(el.dataset.step, 10));
+      const num = parseInt(el.dataset.step, 10);
 
-      el.classList.toggle("is-done", place < current);
-      el.classList.toggle("is-active", place === current);
+      el.classList.toggle("is-done", num < step);
+      el.classList.toggle("is-active", num === step);
     });
 
     form.querySelectorAll("[data-footer-step]").forEach(function (el) {
@@ -209,30 +200,17 @@
     }
 
     if (3 === step) {
-      if (catalog.partial) {
-        showError(catalogError, texts.catalogWait, false);
-        return;
-      }
-
       if (!catalog.loaded || 0 === selection().products) {
         showError(catalogError, texts.noCategories, false);
         return;
       }
 
       hideNotice(catalogError);
-      goToStep(6);
+      goToStep(brandStep() ? 4 : 5);
     }
 
-    if (5 === step) {
-      if (!fieldsReady()) {
-        return;
-      }
-
-      goToStep(3);
-    }
-
-    if (6 === step) {
-      goToStep(7);
+    if (4 === step) {
+      goToStep(5);
     }
   }
 
@@ -246,7 +224,36 @@
   }
 
   function syncBrandStep() {
+    const step = document.querySelector('.cdc-wizard-step[data-step="4"]');
     const hide = settings.brandMargin && null !== customBrand && "" === customBrand;
+
+    if (step) {
+      step.classList.toggle("is-skipped", hide);
+
+      const connector = step.nextElementSibling;
+
+      if (
+        connector &&
+        connector.classList.contains("cdc-wizard-step__connector")
+      ) {
+        connector.hidden = hide;
+      }
+
+      let shown = 0;
+
+      document.querySelectorAll(".cdc-wizard-step").forEach(function (el) {
+        if (el.classList.contains("is-skipped")) {
+          return;
+        }
+
+        shown += 1;
+        const num = el.querySelector(".cdc-wizard-step__num");
+
+        if (num) {
+          num.textContent = String(shown);
+        }
+      });
+    }
 
     document
       .querySelectorAll('.navigation [data-cbc-tab="brands"]')
@@ -265,14 +272,7 @@
   }
 
   function previous(step) {
-    const order = [1, 2, 5, 3, 6, 7];
-    const index = order.indexOf(step);
-
-    if (index <= 0) {
-      return 1;
-    }
-
-    return order[index - 1];
+    return 4 === step - 1 && !brandStep() ? 3 : step - 1;
   }
 
   // ---------------------------------------------------------------------------
@@ -346,36 +346,15 @@
     }
 
     if (e.target.closest('[data-wizard="prev"]') && currentStep() > 1) {
+      if (2 === currentStep()) {
+        hideCustomKeys();
+      }
+
       goToStep(previous(currentStep()));
     }
 
     if (e.target.closest('[data-wizard="catalog-retry"]')) {
       loadCatalog(catalog.redownload);
-    }
-
-    if (e.target.closest('[data-wizard="source-continue"]')) {
-      const supplier = selectedSupplier();
-
-      if (!supplier) {
-        return;
-      }
-
-      hideSourceContinue();
-      hideNotice(errorNotice);
-      startBusy(supplier);
-
-      const body = new FormData();
-
-      body.set("action", "cbc_source_continue");
-      body.set("cbc_supplier", supplier);
-
-      post(body)
-        .then(function (result) {
-          handle(result, supplier, Date.now());
-        })
-        .catch(function () {
-          fail(texts.network);
-        });
     }
 
     const saveButton = e.target.closest('[data-wizard="save"]');
@@ -396,10 +375,16 @@
       close.closest(".cdc-notice").style.display = "none";
     }
 
-    if (e.target.closest('[data-wizard="connect"]')) {
-      clearStaleNotices();
+    if (e.target.closest('[data-wizard="custom-keys"]')) {
+      submitCustomKeys();
+      return;
+    }
 
-      if (window.cbcSyncSources && !window.cbcSyncSources()) {
+    if (e.target.closest('[data-wizard="connect"]')) {
+      const button = e.target.closest('[data-wizard="connect"]');
+
+      if (button && button.dataset.customKeys && customProbe) {
+        showCustomKeys(customProbe);
         return;
       }
 
@@ -492,11 +477,6 @@
       });
 
       block.querySelectorAll("[data-show-when]").forEach(function (row) {
-        if (row.classList.contains("cdc-source-driven")) {
-          row.hidden = true;
-          return;
-        }
-
         row.hidden = !showWhenMatches(row.dataset.showWhen, values);
       });
     });
@@ -541,25 +521,6 @@
     const reveal = "password" === input.type;
     const icon = toggle.querySelector(".dashicons");
 
-    if (reveal && "1" === input.dataset.secretSaved && "" === input.value) {
-      revealSecret(input).then(function (value) {
-        if (null === value) {
-          return;
-        }
-
-        input.value = value;
-        input.dataset.secretSaved = "0";
-        input.type = "text";
-
-        if (icon) {
-          icon.classList.toggle("dashicons-visibility", false);
-          icon.classList.toggle("dashicons-hidden", true);
-        }
-      });
-
-      return;
-    }
-
     input.type = reveal ? "text" : "password";
 
     if (icon) {
@@ -573,7 +534,7 @@
 
     block.querySelectorAll("[data-cbc-required]").forEach(function (input) {
       const row = input.closest(".cdc-form-row");
-      const empty = !(row && row.hidden) && "" === input.value.trim() && "1" !== input.dataset.secretSaved;
+      const empty = !(row && row.hidden) && "" === input.value.trim();
 
       if (row) {
         row.classList.toggle("has-error", empty);
@@ -664,17 +625,17 @@
       if (serverPct - displayPct < 0.4) {
         displayPct = serverPct;
       }
+    } else if (tracked && serverPct <= 0) {
+      const elapsed = (now - busyStart) / 1000;
+
+      displayPct += (8 * (1 - Math.exp(-elapsed / 6)) - displayPct) * 0.12;
+    } else if (!tracked) {
+      const elapsed = (now - busyStart) / 1000;
+
+      displayPct += (90 * (1 - Math.exp(-elapsed / 6)) - displayPct) * 0.12;
     }
 
-    if (serverPct > 0 || finishing) {
-      setBusyPct(displayPct);
-    } else if (busyPct) {
-      busyPct.textContent = "";
-    }
-
-    if (busyFill && serverPct <= 0 && !finishing) {
-      busyFill.style.width = "0%";
-    }
+    setBusyPct(displayPct);
 
     busyRaf = displayPct >= 100 ? 0 : requestAnimationFrame(tickBusy);
   }
@@ -684,7 +645,7 @@
     finishing = false;
     displayPct = 1;
     serverPct = 0;
-    tracked = true;
+    tracked = isCustom(supplier || "");
     busyStart = performance.now();
 
     if (busyEl) {
@@ -697,14 +658,7 @@
     }
 
     setBusyText(texts.sending);
-
-    if (busyPct) {
-      busyPct.textContent = "";
-    }
-
-    if (busyFill) {
-      busyFill.style.width = "0%";
-    }
+    setBusyPct(1);
     toggleButtons(true);
 
     if (busyRaf) {
@@ -752,6 +706,8 @@
     }
   }
 
+  let customProbe = null;
+
   function toggleButtons(disabled) {
     form
       .querySelectorAll(".cdc-wizard-panel.step-2 .cdc-wizard-footer button")
@@ -763,29 +719,6 @@
   // ---------------------------------------------------------------------------
   // Connect and follow the check
   // ---------------------------------------------------------------------------
-
-  function revealSecret(input) {
-    const field = input.dataset.secretField || "";
-    const supplierInput = form.querySelector('[name="cbc_supplier"]');
-    const supplier = supplierInput ? supplierInput.value : "";
-    const body = new FormData();
-
-    body.set("action", "cbc_reveal_secret");
-    body.set("cbc_supplier", supplier);
-    body.set("field", field);
-
-    return post(body)
-      .then(function (result) {
-        if (!result || !result.success || !result.data) {
-          return null;
-        }
-
-        return String(result.data.value || "");
-      })
-      .catch(function () {
-        return null;
-      });
-  }
 
   function post(body) {
     body.set("nonce", settings.nonce);
@@ -801,51 +734,7 @@
 
   function fail(message) {
     stopBusy(false);
-    hideSourceContinue();
     showNotice(errorNotice, message || texts.network);
-  }
-
-  function sourcesReady(connection) {
-    return !!(connection && connection.sources_ready && !connection.source_hold);
-  }
-
-  function hideSourceContinue() {
-    const button = errorNotice && errorNotice.querySelector('[data-wizard="source-continue"]');
-
-    if (button) {
-      button.hidden = true;
-    }
-  }
-
-  function showHold(message) {
-    stopBusy(false);
-
-    const button = errorNotice && errorNotice.querySelector('[data-wizard="source-continue"]');
-
-    if (button) {
-      button.hidden = false;
-    }
-
-    showNotice(errorNotice, message);
-  }
-
-  function followConnection(supplier) {
-    goToStep(2);
-    hideSourceContinue();
-    startBusy(supplier);
-
-    const body = new FormData();
-
-    body.set("action", "cbc_connection_status");
-    body.set("cbc_supplier", supplier);
-
-    post(body)
-      .then(function (result) {
-        handle(result, supplier, Date.now());
-      })
-      .catch(function () {
-        fail(texts.network);
-      });
   }
 
   function handle(result, supplier, started) {
@@ -856,64 +745,40 @@
 
     const connection = result.data;
 
-    if (connection.source_hold) {
-      showHold(connection.source_hold);
-      return;
-    }
+    if ("connected" === connection.status) {
+      stopBusy(true);
 
-    hideSourceContinue();
+      if (
+        !tabs &&
+        isCustom(supplier) &&
+        connection.probe &&
+        !connection.mapped
+      ) {
+        showCustomKeys(connection.probe);
+        return;
+      }
 
-    if ("connected" === connection.status && sourcesReady(connection)) {
-      const proceed = function () {
-        stopBusy(true);
+      if (!tabs) {
+        enterCatalog(supplier, connection.message);
+        return;
+      }
 
-        if (!tabs) {
-          enterCatalog(supplier, connection.message);
-          return;
-        }
+      showNotice(successNotice, connection.message);
 
-        showNotice(successNotice, connection.message);
+      if (!catalog.loaded) {
+        loadCatalog(false);
+      }
 
-        if (!catalog.loaded) {
-          loadCatalog(false);
-        }
-      };
-
-      const flush = window.cbcFlushSources
-        ? window.cbcFlushSources(supplier)
-        : Promise.resolve();
-
-      flush.then(proceed).catch(function (error) {
-        fail(error && error.message ? error.message : texts.network);
-      });
-
-      return;
-    }
-
-    if (
-      connection.retry_at > Math.floor(Date.now() / 1000) &&
-      ("failed" === connection.status || "checking" === connection.status)
-    ) {
-      stopBusy(false);
-      applyWait(connection.retry_at, connection.message);
-      pollTimer = window.setTimeout(function () {
-        const body = new FormData();
-
-        body.set("action", "cbc_connection_status");
-        body.set("cbc_supplier", supplier);
-
-        post(body)
-          .then(function (next) {
-            handle(next, supplier, started);
-          })
-          .catch(function () {
-            fail(texts.network);
-          });
-      }, Math.min(15000, Math.max(1000, connection.retry_at * 1000 - Date.now())));
       return;
     }
 
     if ("failed" === connection.status) {
+      if (connection.retry_at > Math.floor(Date.now() / 1000)) {
+        stopBusy(false);
+        applyWait(connection.retry_at);
+        return;
+      }
+
       fail(connection.message);
       return;
     }
@@ -928,8 +793,6 @@
     if (connection.progress > 0) {
       serverPct = connection.progress;
     }
-
-    const waited = Date.now() - started;
 
     pollTimer = window.setTimeout(
       function () {
@@ -946,7 +809,7 @@
             fail(texts.network);
           });
       },
-      waited > 5 * 60 * 1000 ? POLL_SLOW : waited < 15000 ? 400 : POLL_EVERY,
+      Date.now() - started > 5 * 60 * 1000 ? POLL_SLOW : POLL_EVERY,
     );
   }
 
@@ -954,36 +817,20 @@
     return Math.max(1, Math.ceil((waitUntil - Date.now()) / 60000));
   }
 
-  function waitClock() {
-    const left = Math.max(0, Math.ceil((waitUntil - Date.now()) / 1000));
+  function showWait() {
+    const text = (texts.alsoWait || "Pokušajte ponovo za %d min.").replace(
+      "%d",
+      String(waitMinutes()),
+    );
 
-    if (left < 60) {
-      return left + " s";
-    }
-
-    const minutes = Math.floor(left / 60);
-    const seconds = left % 60;
-
-    return seconds > 0 ? minutes + " min " + seconds + " s" : minutes + " min";
-  }
-
-  function showWait(message) {
-    const text =
-      message ||
-      (texts.alsoWait || "Pokušajte ponovo za %d min.").replace(
-        "%d",
-        String(waitMinutes()),
-      );
-    const clock = waitUntil > Date.now() ? "Sljedeći pokušaj za " + waitClock() + "." : "";
-
-    showNotice(errorNotice, clock ? text + " " + clock : text);
+    showNotice(errorNotice, text);
   }
 
   function connectButtons() {
     return form.querySelectorAll('[data-wizard="connect"]');
   }
 
-  function applyWait(until, message) {
+  function applyWait(until) {
     waitUntil = until > Math.floor(Date.now() / 1000) ? until * 1000 : 0;
 
     if (waitTimer) {
@@ -995,7 +842,8 @@
       button.disabled = waitUntil > Date.now();
     });
 
-    if (!waitUntil) {
+    if (!waitUntil || "also" !== selectedSupplier()) {
+      waitUntil = 0;
       connectButtons().forEach(function (button) {
         button.disabled = false;
       });
@@ -1003,7 +851,7 @@
       return;
     }
 
-    showWait(message);
+    showWait();
 
     waitTimer = window.setInterval(function () {
       if (Date.now() >= waitUntil) {
@@ -1019,15 +867,13 @@
       }
 
       if (errorNotice && "none" !== errorNotice.style.display) {
-        showWait(message);
+        showWait();
       }
     }, 15000);
   }
 
   function loadWait() {
-    const supplier = selectedSupplier();
-
-    if (!supplier) {
+    if ("also" !== selectedSupplier()) {
       applyWait(0);
       return;
     }
@@ -1035,28 +881,17 @@
     const body = new FormData();
 
     body.set("action", "cbc_connection_status");
-    body.set("cbc_supplier", supplier);
+    body.set("cbc_supplier", "also");
 
     post(body)
       .then(function (result) {
-        const data = result && result.success ? result.data : null;
-
         applyWait(
-          data ? data.retry_at || 0 : 0,
-          data ? data.message || "" : "",
+          result && result.success && result.data
+            ? result.data.retry_at || 0
+            : 0,
         );
       })
       .catch(function () {});
-  }
-
-  function clearStaleNotices() {
-    document.querySelectorAll(".cdc-notice--success").forEach(function (notice) {
-      if (notice.id) {
-        return;
-      }
-
-      notice.hidden = true;
-    });
   }
 
   function connect() {
@@ -1113,9 +948,10 @@
   // ---------------------------------------------------------------------------
 
   const CATALOG_POLL = 2000;
-  const CATALOG_WAIT_POLL = 2000;
+  const CATALOG_WAIT_POLL = 10000;
   const CATALOG_SLOW = 3 * 60 * 1000;
   const CATALOG_LIMIT = 45 * 60 * 1000;
+  const NONE_REFRESH = 15000;
 
   const CHEVRON =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
@@ -1151,6 +987,8 @@
   const articleCount = document.getElementById("cbc-article-count");
   const fieldRows = document.getElementById("cbc-field-rows");
   const fieldCount = document.getElementById("cbc-field-count");
+  const quantityBox = document.getElementById("cbc-import-quantity");
+  const quantityToggle = document.getElementById("cbc-import-quantity-toggle");
   const pricingCard = document.getElementById("cbc-supplier-pricing");
   const brandCols = settings.brandMargin ? 4 : 3;
 
@@ -1158,35 +996,6 @@
   const wooTargets = settings.wooTargets || [];
   const wooNames = Object.create(null);
   const wooByName = Object.create(null);
-
-  function emptyVariations() {
-    return {
-      list: "",
-      parent: "",
-      fallback: "",
-      sku: "",
-      price: "",
-      stock: "",
-      attributes: {},
-    };
-  }
-
-  function copyVariations(raw) {
-    const next = emptyVariations();
-
-    if (!raw) {
-      return next;
-    }
-
-    ["list", "parent", "fallback", "sku", "price", "stock"].forEach(function (key) {
-      next[key] = raw[key] || "";
-    });
-    Object.keys(raw.attributes || {}).forEach(function (key) {
-      next.attributes[key] = raw.attributes[key] || "";
-    });
-
-    return next;
-  }
 
   const catalog = {
     supplier: "",
@@ -1200,15 +1009,9 @@
     opened: new Set(),
     collapsed: new Set(),
     selected: new Set(),
-    excluded: new Set(),
-    followAll: false,
-    partial: false,
     woo: {},
     extraRows: [],
     catMargins: {},
-    categoryViews: {},
-    categoryToken: 0,
-    categoryWarning: "",
     brandMargins: {},
     brandCatMargins: {},
     brandOpen: new Set(),
@@ -1220,16 +1023,9 @@
     brandsKey: "",
     brandsReady: false,
     fields: [],
-    available: [],
-    suggestions: [],
-    gaps: [],
-    savedMap: null,
     needs: null,
     targets: {},
-    importStock: settings.importStock,
-    importImages: settings.importImages,
-    importGallery: settings.importGallery,
-    discovery: "kept",
+    importQuantity: !!settings.importQuantity,
     source: "",
     variations: emptyVariations(),
     locked: new Set(),
@@ -1392,33 +1188,316 @@
     );
   }
 
-  const fieldsPreview = document.getElementById("cbc-catalog-preview-open");
-
-  if (fieldsPreview) {
-    fieldsPreview.addEventListener("click", function () {
-      openCatalogPreview(
-        (catalog.fields || []).map(function (field) {
-          return { key: field.key, value: field.sample || "" };
-        }),
-        catalog.source,
-      );
-    });
+  function connectButton() {
+    return form.querySelector('[data-footer-step="2"] [data-wizard="connect"]');
   }
 
-  function syncCatalogPreview() {
-    const wrap = document.getElementById("cbc-catalog-preview-open-wrap");
+  function setConnectLabel(ready) {
+    const button = connectButton();
 
-    if (!wrap) {
+    if (!button) {
       return;
     }
 
-    wrap.hidden = !(
-      isCustom(catalog.supplier) &&
-      (catalog.source ||
-        (catalog.fields || []).some(function (field) {
-          return field.sample;
-        }))
+    if (ready) {
+      button.dataset.customKeys = "1";
+      button.innerHTML = "Ključevi";
+      return;
+    }
+
+    delete button.dataset.customKeys;
+    button.innerHTML =
+      '<span class="dashicons dashicons-admin-links"></span> Poveži';
+  }
+
+  function hideCustomKeys() {
+    const dialog = document.getElementById("cbc-custom-keys");
+
+    if (dialog && dialog.open) {
+      dialog.close();
+    }
+
+    customProbe = null;
+    setConnectLabel(false);
+  }
+
+  function closeKeyMenus() {
+    const fields = document.getElementById("cbc-custom-keys-fields");
+
+    if (!fields) {
+      return;
+    }
+
+    fields
+      .querySelectorAll("[data-key-picker].is-open")
+      .forEach(function (dropdown) {
+        if (window.cbcDropdown) {
+          window.cbcDropdown.close(dropdown);
+        } else {
+          dropdown.classList.remove("is-open");
+        }
+
+        const trigger = dropdown.querySelector(".cdc-dropdown__trigger");
+
+        if (trigger) {
+          trigger.setAttribute("aria-expanded", "false");
+        }
+      });
+  }
+
+  function keysReady() {
+    const pickers = document.querySelectorAll(
+      "#cbc-custom-keys [data-key-picker]",
     );
+
+    if (pickers.length < 3) {
+      return false;
+    }
+
+    let ready = true;
+
+    pickers.forEach(function (picker) {
+      if ("1" !== picker.dataset.picked) {
+        ready = false;
+      }
+    });
+
+    return ready;
+  }
+
+  function syncKeysContinue() {
+    const button = document.querySelector(
+      '#cbc-custom-keys [data-wizard="custom-keys"]',
+    );
+
+    if (button) {
+      button.disabled = !keysReady();
+    }
+  }
+
+  function showCustomKeys(probe) {
+    const dialog = document.getElementById("cbc-custom-keys");
+    const fields = document.getElementById("cbc-custom-keys-fields");
+    const count = document.getElementById("cbc-custom-keys-count");
+    const roles = [
+      { id: "category", label: "Kategorija" },
+      { id: "brand", label: "Brend" },
+      {
+        id: "stock",
+        label: "Zaliha",
+        help: "Nema vrijednosti znači da katalog nema zalihu. Artikl se tada vodi kao dostupan.",
+      },
+    ];
+
+    if (!dialog || !fields || typeof dialog.showModal !== "function") {
+      return;
+    }
+
+    customProbe = probe;
+
+    if (count) {
+      count.textContent =
+        "Pronađeno " +
+        (probe.count || 0) +
+        " artikala. Odaberi kljuc koji označava kategoriju, brend i zalihu za nastavak na sljedeći korak.";
+    }
+
+    const preview = document.getElementById("cbc-custom-keys-preview");
+
+    if (preview) {
+      preview.hidden = !(probe.preview || []).length && !probe.source;
+    }
+
+    fields.innerHTML = roles
+      .map(function (role) {
+        let menu =
+          '<li class="cdc-dropdown__option" role="option" data-value="" data-none="1" aria-selected="false">' +
+          '<span class="cdc-dropdown__option-label">Nema vrijednosti</span></li>';
+
+        (probe.keys || []).forEach(function (key) {
+          menu +=
+            '<li class="cdc-dropdown__option" role="option" data-value="' +
+            esc(key) +
+            '" aria-selected="false">' +
+            '<span class="cdc-dropdown__option-label">' +
+            esc(key) +
+            "</span></li>";
+        });
+
+        return (
+          '<div class="cdc-custom-keys__row">' +
+          '<span class="cdc-custom-keys__label">' +
+          esc(role.label) +
+          (role.help
+            ? ' <button type="button" class="help dashicons dashicons-editor-help" data-tooltip="' +
+              esc(role.help) +
+              '" aria-label="' +
+              esc(role.help) +
+              '"></button>'
+            : "") +
+          "</span>" +
+          '<div class="cdc-dropdown is-empty" data-key-picker data-custom-key="' +
+          role.id +
+          '">' +
+          '<button type="button" class="cdc-dropdown__trigger is-empty" aria-haspopup="listbox" aria-expanded="false">' +
+          '<span class="cdc-dropdown__trigger-text">Odaberi</span>' +
+          CHEVRON +
+          "</button>" +
+          '<ul class="cdc-dropdown__menu" role="listbox">' +
+          menu +
+          "</ul></div>" +
+          "</div>"
+        );
+      })
+      .join("");
+
+    syncKeysContinue();
+    setConnectLabel(true);
+
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+  }
+
+  function submitCustomKeys() {
+    const body = new FormData();
+
+    body.set("action", "cbc_custom_keys");
+    body.set("cbc_supplier", selectedSupplier());
+    if (!keysReady()) {
+      return;
+    }
+
+    document
+      .querySelectorAll("#cbc-custom-keys [data-key-picker]")
+      .forEach(function (picker) {
+        body.set(picker.dataset.customKey, picker.dataset.value || "");
+
+        if ("brand" === picker.dataset.customKey) {
+          rememberBrand(picker.dataset.value || "");
+        }
+      });
+
+    const dialog = document.getElementById("cbc-custom-keys");
+
+    if (dialog && dialog.open) {
+      dialog.close();
+    }
+
+    startBusy(selectedSupplier());
+
+    post(body)
+      .then(function (result) {
+        if (!result || !result.success) {
+          fail(result && result.data && result.data.message);
+          return;
+        }
+
+        stopBusy(true);
+        enterCatalog(selectedSupplier(), "Katalog se preuzima.");
+      })
+      .catch(function () {
+        fail(texts.network);
+      });
+  }
+
+  const keyRows = document.getElementById("cbc-custom-keys-fields");
+
+  if (keyRows) {
+    keyRows.addEventListener("click", function (e) {
+      const trigger = e.target.closest(".cdc-dropdown__trigger");
+      const option = e.target.closest(".cdc-dropdown__option");
+      const dropdown = e.target.closest("[data-key-picker]");
+
+      if (trigger && dropdown) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const wasOpen = dropdown.classList.contains("is-open");
+
+        closeKeyMenus();
+
+        if (!wasOpen) {
+          dropdown.classList.add("is-open");
+          dropdown.classList.remove("is-drop-up");
+          trigger.setAttribute("aria-expanded", "true");
+        }
+
+        return;
+      }
+
+      if (!option || !dropdown) {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      dropdown.dataset.picked = "1";
+      dropdown.dataset.value = option.dataset.value || "";
+      dropdown
+        .querySelectorAll(".cdc-dropdown__option")
+        .forEach(function (item) {
+          const on = item === option;
+
+          item.classList.toggle("is-selected", on);
+          item.setAttribute("aria-selected", on ? "true" : "false");
+        });
+
+      const text = dropdown.querySelector(".cdc-dropdown__trigger-text");
+
+      if (text) {
+        text.textContent = option.textContent.trim();
+      }
+
+      dropdown.classList.remove("is-empty");
+      dropdown
+        .querySelector(".cdc-dropdown__trigger")
+        .classList.remove("is-empty");
+      closeKeyMenus();
+      syncKeysContinue();
+    });
+  }
+
+  const keysDialog = document.getElementById("cbc-custom-keys");
+
+  if (keysDialog) {
+    keysDialog
+      .querySelectorAll("[data-custom-keys-close]")
+      .forEach(function (button) {
+        button.addEventListener("click", function () {
+          keysDialog.close();
+        });
+      });
+  }
+
+  function emptyVariations() {
+    return {
+      list: "",
+      parent: "",
+      fallback: "",
+      sku: "",
+      price: "",
+      stock: "",
+      attributes: {},
+    };
+  }
+
+  function copyVariations(raw) {
+    const next = emptyVariations();
+
+    if (!raw) {
+      return next;
+    }
+
+    ["list", "parent", "fallback", "sku", "price", "stock"].forEach(function (key) {
+      next[key] = raw[key] || "";
+    });
+    Object.keys(raw.attributes || {}).forEach(function (key) {
+      next.attributes[key] = raw.attributes[key] || "";
+    });
+
+    return next;
   }
 
   function highlightSource(line, kind) {
@@ -1521,15 +1600,55 @@
       });
   }
 
-  function enterCatalog(supplier, message) {
-    clearStaleNotices();
+  const keysPreview = document.getElementById("cbc-custom-keys-preview");
 
+  if (keysPreview) {
+    keysPreview.addEventListener("click", function () {
+      openCatalogPreview(
+        customProbe && customProbe.preview,
+        customProbe && customProbe.source,
+      );
+    });
+  }
+
+  const fieldsPreview = document.getElementById("cbc-catalog-preview-open");
+
+  if (fieldsPreview) {
+    fieldsPreview.addEventListener("click", function () {
+      openCatalogPreview(
+        (catalog.fields || []).map(function (field) {
+          return { key: field.key, value: field.sample || "" };
+        }),
+        catalog.source,
+      );
+    });
+  }
+
+  function syncCatalogPreview() {
+    const wrap = document.getElementById("cbc-catalog-preview-open-wrap");
+
+    if (!wrap) {
+      return;
+    }
+
+    wrap.hidden = !(
+      isCustom(catalog.supplier) &&
+      (catalog.source ||
+        (catalog.fields || []).some(function (field) {
+          return field.sample;
+        }))
+    );
+  }
+
+  function enterCatalog(supplier, message) {
     const block = fieldsBlock(supplier);
 
     if (catalog.supplier !== supplier) {
       catalog.loaded = false;
       catalog.brandsReady = false;
       catalog.brandsKey = "";
+      catalog.importQuantity =
+        supplier === settings.resume && !!settings.importQuantity;
       catalog.variations = emptyVariations();
       catalog.source = "";
     }
@@ -1538,7 +1657,7 @@
     catalog.label = block ? block.dataset.supplierLabel || supplier : supplier;
 
     rememberSupplier(supplier);
-    goToStep(5);
+    goToStep(3);
 
     if (message) {
       showNotice(catalogSuccess, message);
@@ -1598,7 +1717,7 @@
           handleCatalog(result);
         }
       })
-      .catch(function (error) {
+      .catch(function () {
         if (ticket === catalog.request) {
           catalogFailed(texts.network);
         }
@@ -1615,30 +1734,19 @@
     const state = data.catalog || {};
 
     catalog.state = state;
-    catalog.partial = !(state.refreshed_at > 0);
 
-    if (data.categories && data.categories.length) {
+    if (state.refreshed_at > 0 && data.categories) {
       if (!catalog.loaded) {
         applyCatalog(data);
-      } else {
-        mergeTree(data);
       }
 
-      if (!catalog.partial) {
-        catalog.followAll = false;
-        hideCatalogBusy();
-        syncSummary();
-        return;
-      }
+      hideCatalogBusy();
+      syncSummary();
+      return;
     }
 
     if ("failed" === state.status) {
       catalogFailed(state.message, true);
-      return;
-    }
-
-    if ("none" === state.status) {
-      hideCatalogBusy();
       return;
     }
 
@@ -1651,10 +1759,18 @@
 
     showCatalogBusy(state, waited > CATALOG_SLOW);
 
+    // The first download is queued right after the check; ask once more if it never shows up.
+    const refreshNow =
+      "none" === state.status && !catalog.refreshed && waited > NONE_REFRESH;
+
+    if (refreshNow) {
+      catalog.refreshed = true;
+    }
+
     catalog.timer = window.setTimeout(
       function () {
         catalog.timer = 0;
-        requestCatalog(false);
+        requestCatalog(refreshNow);
       },
       "waiting" === state.status ? CATALOG_WAIT_POLL : CATALOG_POLL,
     );
@@ -1675,65 +1791,20 @@
   }
 
   function showCatalogBusy(state, slow) {
-    const measured = Math.round(state.progress || 0);
-    const pct = measured > 0 ? Math.max(0, Math.min(100, measured)) : 0;
+    const pct = Math.max(2, Math.min(100, Math.round(state.progress || 0)));
 
     catalogMain.classList.add("is-loading");
     catalogBusy.hidden = false;
     catalogStatus.textContent = state.message || texts.catalogQueued;
     catalogFill.style.width = pct + "%";
-    catalogPct.textContent = pct > 0 ? pct + "%" : "";
-    catalogNote.hidden = !slow && !catalog.partial;
-    catalogNote.textContent = catalog.partial
-      ? texts.catalogPartial
-      : slow
-        ? texts.catalogSlow
-        : "";
+    catalogPct.textContent = pct + "%";
+    catalogNote.hidden = !slow;
+    catalogNote.textContent = slow ? texts.catalogSlow : "";
   }
 
   function hideCatalogBusy() {
     catalogMain.classList.remove("is-loading");
     catalogBusy.hidden = true;
-  }
-
-  function mergeTree(data) {
-    const selected = new Set(catalog.selected);
-    const woo = Object.assign({}, catalog.woo);
-
-    buildTree(data.categories || []);
-
-    if (catalog.followAll) {
-      catalog.nodes.forEach(function (node) {
-        if (!catalog.excluded.has(node.id)) {
-          selected.add(node.id);
-        }
-      });
-    }
-
-    catalog.selected = selected;
-    catalog.woo = woo;
-
-    if (data.available && data.available.length) {
-      const before = (catalog.available || []).length;
-
-      catalog.available = data.available;
-      catalog.suggestions = data.suggestions || catalog.suggestions;
-      catalog.gaps = data.gaps || [];
-      catalog.discovery = data.discovery === "ready" ? "ready" : catalog.discovery;
-
-      if (!catalog.savedMap && data.available.length !== before) {
-        catalog.featuresReady = false;
-        applyFieldTargets(null);
-      } else {
-        renderFields();
-      }
-    } else if (data.fields && data.fields.length) {
-      catalog.fields = data.fields;
-      renderFields();
-    }
-
-    renderCategories();
-    syncSummary();
   }
 
   function applyCatalog(data) {
@@ -1754,11 +1825,6 @@
     );
     catalog.woo = {};
     catalog.fields = data.fields || [];
-    catalog.available = data.available || [];
-    catalog.suggestions = data.suggestions || [];
-    catalog.gaps = data.gaps || [];
-    catalog.savedMap = saved && saved.fields && Object.keys(saved.fields).length ? saved.fields : null;
-    catalog.discovery = data.discovery === "ready" ? "ready" : "kept";
     catalog.source = data.source || "";
     catalog.needs = data.needs || null;
     catalog.expanded = new Set();
@@ -1790,13 +1856,8 @@
 
     renderCategories();
     renderFields();
+    syncQuantityToggle();
     syncCatalogPreview();
-
-    const baseline = proposedCategorySource();
-
-    if (baseline && !catalog.categoryViews[baseline]) {
-      rememberCategoryView(baseline);
-    }
 
     if ("brands" === currentTab) {
       loadBrands();
@@ -1968,17 +2029,8 @@
   pricingCard.addEventListener("input", function (e) {
     if (e.target.matches('[data-cbc-pricing="margin"]') && catalog.loaded) {
       syncMarginHints();
+      syncSummary();
     }
-
-    syncSummary();
-  });
-
-  pricingCard.addEventListener("click", function (e) {
-    if (!e.target.closest(".cdc-dropdown__option")) {
-      return;
-    }
-
-    window.setTimeout(syncSummary, 0);
   });
 
   // ---------------------------------------------------------------------------
@@ -2102,16 +2154,14 @@
       esc(node.name) +
       "</span></div></td>" +
       '<td class="cdc-data-table__products">' +
-      (catalog.partial
-        ? esc(texts.catalogCounting)
-        : count(node.total) +
-          (node.total > 0
-            ? '<span class="cdc-category-table__avail">' +
-              count(node.avail) +
-              " " +
-              esc(texts.available) +
-              "</span>"
-            : "")) +
+      count(node.total) +
+      (node.total > 0
+        ? '<span class="cdc-category-table__avail">' +
+          count(node.avail) +
+          " " +
+          esc(texts.available) +
+          "</span>"
+        : "") +
       "</td>" +
       '<td class="cdc-data-table__type"><div class="cdc-dropdown" data-woo-picker hidden>' +
       '<button type="button" class="cdc-dropdown__trigger is-empty" aria-haspopup="listbox" aria-expanded="false">' +
@@ -2148,275 +2198,11 @@
     );
   }
 
-  function categoryGuess() {
-    const suggestion = (catalog.suggestions || []).filter(function (item) {
-      return "category" === item.target && "matched" === item.status;
-    })[0];
-
-    if (suggestion) {
-      return suggestion.field;
-    }
-
-    const guess = sourceChoices().filter(function (field) {
-      return /categor|kategor|group|grupa|tree/i.test((field.key || "") + " " + (field.label || ""));
-    })[0];
-
-    return guess ? guess.key : "";
-  }
-
-  function proposedCategorySource() {
-    const current = sourceForTarget("category");
-
-    if (current) {
-      return current.stored || current.key;
-    }
-
-    return categoryGuess();
-  }
-
-  function categoryOption(field, current) {
-    const stored = current && (field.key === current.stored || foldKey(field.key) === foldKey(current.stored));
-    const value = stored ? current.stored : field.key;
-
-    return '<li class="cdc-dropdown__option' + (stored ? " is-selected" : "") + '" role="option" tabindex="-1" data-category-value="' + esc(value) + '"><span class="cdc-field-option__name">' + esc(field.label || field.key) + "</span>" + (field.sample ? '<span class="cdc-field-option__sample">' + esc(field.sample) + "</span>" : "") + "</li>";
-  }
-
-  function renderCategorySource() {
-    const mount = document.getElementById("cbc-category-source-field");
-    const sample = document.getElementById("cbc-category-source-sample");
-
-    if (!mount) {
-      return;
-    }
-
-    const current = sourceForTarget("category");
-    const selected = proposedCategorySource();
-
-    if (!current && selected && !catalog.categorySeeded) {
-      catalog.categorySeeded = true;
-      catalog.targets[selected] = "category";
-    }
-
-    const chosen = sourceForTarget("category");
-    const label = chosen ? chosen.label : "Odaberi polje";
-    let menu = '<li class="cdc-dropdown__search"><input type="search" data-category-search placeholder="Traži polje" aria-label="Traži polje"></li>';
-
-    menu += groupedFieldMenu("category", function (field) {
-      return categoryOption(field, chosen);
-    });
-
-    mount.innerHTML =
-      '<div class="cdc-dropdown' + (chosen ? "" : " is-empty") + '" data-category-picker>' +
-      '<button type="button" class="cdc-dropdown__trigger' + (chosen ? "" : " is-empty") + '" aria-haspopup="listbox" aria-expanded="false" aria-label="Izvor kategorija">' +
-      '<span class="cdc-dropdown__trigger-text">' + esc(label) + "</span>" + CHEVRON +
-      '</button><ul class="cdc-dropdown__menu" role="listbox">' + menu + "</ul></div>";
-
-    if (sample) {
-      sample.textContent = chosen && chosen.sample ? chosen.sample : "";
-    }
-
-    const empty = catalog.loaded && !catalog.order.length;
-
-    setCategoryNote(catalog.categoryWarning || (empty ? "Dobavljač nema kategorije. Svi proizvodi mogu ući u jednu WooCommerce kategoriju." : ""));
-  }
-
-  function setCategoryNote(text) {
-    const note = document.getElementById("cbc-category-source-note");
-
-    if (!note) {
-      return;
-    }
-
-    note.hidden = !text;
-    note.textContent = text || "";
-  }
-
-  function rememberCategoryView(field) {
-    if (!field) {
-      return;
-    }
-
-    const names = {};
-    const rows = [];
-
-    catalog.nodes.forEach(function (node) {
-      names[node.id] = node.name;
-      rows.push([node.id, node.parentId || "", node.name, node.own, node.ownAvail, node.ownRequested || 0]);
-    });
-
-    catalog.categoryViews[field] = {
-      rows: rows,
-      selected: Array.from(catalog.selected),
-      woo: Object.assign({}, catalog.woo),
-      margins: Object.assign({}, catalog.catMargins),
-      names: names,
-    };
-  }
-
-  function restoreCategoryView(field) {
-    const saved = catalog.categoryViews[field];
-
-    if (!saved) {
-      return;
-    }
-
-    buildTree(saved.rows || []);
-    catalog.selected = new Set((saved.selected || []).filter(function (id) {
-      return catalog.nodes.has(id);
-    }));
-    catalog.woo = Object.assign({}, saved.woo || {});
-    catalog.catMargins = Object.assign({}, saved.margins || {});
-    catalog.categoryWarning = "";
-    renderCategories();
-    syncSummary();
-  }
-
-  function showCategoryBusy() {
-    if (!catalogBusy || !catalogMain) {
-      return;
-    }
-
-    catalogMain.classList.add("is-loading");
-    catalogBusy.hidden = false;
-
-    if (catalogStatus) {
-      catalogStatus.textContent = "Pripremam kategorije…";
-    }
-
-    if (catalogFill) {
-      catalogFill.style.width = "40%";
-    }
-
-    if (catalogPct) {
-      catalogPct.textContent = "";
-    }
-  }
-
-  function adoptCategoryField(field, rows, previous) {
-    const before = catalog.categoryViews[previous] || null;
-    const byName = new Map();
-
-    buildTree(rows || []);
-    catalog.selected = new Set();
-
-    catalog.nodes.forEach(function (node) {
-      const key = normalize(node.name);
-
-      if (!byName.has(key)) {
-        byName.set(key, []);
-      }
-
-      byName.get(key).push(node);
-    });
-
-    const nextWoo = {};
-    const nextMargins = {};
-    let ambiguous = false;
-
-    function keep(from, to) {
-      catalog.selected.add(to);
-
-      if (before.woo[from]) {
-        nextWoo[to] = before.woo[from];
-      }
-
-      if (undefined !== before.margins[from] && "" !== before.margins[from]) {
-        nextMargins[to] = before.margins[from];
-      }
-    }
-
-    if (before) {
-      before.selected.forEach(function (id) {
-        if (catalog.nodes.has(id)) {
-          keep(id, id);
-          return;
-        }
-
-        const hits = byName.get(normalize(before.names[id] || "")) || [];
-
-        if (1 === hits.length) {
-          keep(id, hits[0].id);
-        } else {
-          ambiguous = true;
-        }
-      });
-    }
-
-    catalog.woo = nextWoo;
-    catalog.catMargins = nextMargins;
-    catalog.categoryWarning = ambiguous
-      ? "Nove kategorije se ne poklapaju jednoznačno s postojećim odabirom. Provjeri odabir i marže prije spremanja."
-      : "";
-    renderCategories();
-    syncSummary();
-  }
-
-  function selectCategoryField(next) {
-    const current = sourceForTarget("category");
-    const previous = current ? current.stored || current.key : "";
-
-    if (!next || next === previous) {
-      return;
-    }
-
-    rememberCategoryView(previous || proposedCategorySource());
-    applyGuidedChoice("category", next);
-
-    const token = ++catalog.categoryToken;
-
-    if (catalog.categoryViews[next] && catalog.categoryViews[next].rows) {
-      hideCatalogBusy();
-      restoreCategoryView(next);
-      return;
-    }
-
-    catalog.categoryWarning = "";
-    renderCategorySource();
-    showCategoryBusy();
-
-    const body = new FormData();
-    body.set("action", "cbc_category_field");
-    body.set("cbc_supplier", catalog.supplier);
-    body.set("field", next);
-
-    post(body).then(function (result) {
-      if (token !== catalog.categoryToken) {
-        return;
-      }
-
-      hideCatalogBusy();
-
-      if (!result || !result.success) {
-        catalog.categoryWarning = (result && result.data && result.data.message) || "Kategorije ovog polja nisu spremne.";
-        applyGuidedChoice("category", previous);
-        renderCategorySource();
-        return;
-      }
-
-      adoptCategoryField(next, result.data.categories || [], previous);
-
-      if (!catalog.order.length) {
-        catalog.categoryWarning = result.data.empty ? "" : "Kategorije ovog polja nisu spremne.";
-        renderCategorySource();
-      }
-    }).catch(function () {
-      if (token !== catalog.categoryToken) {
-        return;
-      }
-
-      hideCatalogBusy();
-      catalog.categoryWarning = "Kategorije ovog polja nisu spremne.";
-      applyGuidedChoice("category", previous);
-      renderCategorySource();
-    });
-  }
-
   function renderCategories() {
     closeWooMenu();
-    renderCategorySource();
 
     if (!catalog.order.length) {
-      catRows.innerHTML = emptyRow(5, catalog.loaded ? "Nema kategorija dobavljača. Svi proizvodi ulaze u odabranu WooCommerce kategoriju." : texts.noMatches);
+      catRows.innerHTML = emptyRow(5, texts.noMatches);
       updateCatCount();
       return;
     }
@@ -2546,26 +2332,6 @@
     applyVisibility();
   }
 
-  function trackExclusion(node, on) {
-    if (!catalog.followAll) {
-      return;
-    }
-
-    const stack = [node];
-
-    while (stack.length) {
-      const at = stack.pop();
-
-      if (on) {
-        catalog.excluded.delete(at.id);
-      } else {
-        catalog.excluded.add(at.id);
-      }
-
-      Array.prototype.push.apply(stack, at.children);
-    }
-  }
-
   function setSubtree(node, on) {
     const stack = [node];
 
@@ -2670,29 +2436,18 @@
   function updateCatCount() {
     const chosen = selection();
 
-    catCount.textContent = catalog.partial
-      ? "Odabrano: " +
-        count(chosen.categories || catalog.selected.size) +
-        " " +
-        plural(
-          catalog.selected.size,
-          "kategorija",
-          "kategorije",
-          "kategorija",
-        ) +
-        " · " +
-        texts.catalogCounting
-      : "Odabrano: " +
-        count(chosen.categories) +
-        " " +
-        plural(chosen.categories, "kategorija", "kategorije", "kategorija") +
-        " · " +
-        count(chosen.products) +
-        " " +
-        plural(chosen.products, "artikl", "artikla", "artikala") +
-        " (" +
-        stockHint(chosen.available, chosen.requested) +
-        ")";
+    catCount.textContent =
+      "Odabrano: " +
+      count(chosen.categories) +
+      " " +
+      plural(chosen.categories, "kategorija", "kategorije", "kategorija") +
+      " · " +
+      count(chosen.products) +
+      " " +
+      plural(chosen.products, "artikl", "artikla", "artikala") +
+      " (" +
+      stockHint(chosen.available, chosen.requested) +
+      ")";
   }
 
   catRows.addEventListener("click", function (e) {
@@ -2735,10 +2490,7 @@
     const node = nodeOf(e.target);
 
     if (node) {
-      const on = !fullySelected(node);
-
-      setSubtree(node, on);
-      trackExclusion(node, on);
+      setSubtree(node, !fullySelected(node));
       syncChecks();
     }
   });
@@ -2752,15 +2504,8 @@
       : catalog.roots;
     const on = !targets.every(fullySelected);
 
-    catalog.followAll = on && catalog.partial && "" === term;
-
-    if (!catalog.followAll) {
-      catalog.excluded.clear();
-    }
-
     targets.forEach(function (node) {
       setSubtree(node, on);
-      trackExclusion(node, on);
     });
 
     syncChecks();
@@ -2780,98 +2525,6 @@
       applyVisibility();
     }
   });
-
-  const categorySource = document.getElementById("cbc-category-source");
-
-  if (categorySource) {
-    categorySource.addEventListener("click", function (e) {
-      const dropdown = categorySource.querySelector("[data-category-picker]");
-      const trigger = e.target.closest(".cdc-dropdown__trigger");
-      const option = e.target.closest("[data-category-value]");
-
-      if (!dropdown) {
-        return;
-      }
-
-      if (trigger) {
-        e.preventDefault();
-        e.stopPropagation();
-        const wasOpen = dropdown.classList.contains("is-open");
-
-        closeFieldMenus();
-        closeWooMenu();
-
-        if (window.cbcDropdown) {
-          window.cbcDropdown.close(dropdown);
-        }
-
-        if (!wasOpen) {
-          dropdown.classList.add("is-open");
-          trigger.setAttribute("aria-expanded", "true");
-
-          if (window.cbcDropdown) {
-            window.cbcDropdown.place(dropdown);
-          }
-
-          const search = dropdown.querySelector("[data-category-search]");
-
-          if (search) {
-            search.focus();
-          }
-        }
-
-        return;
-      }
-
-      if (!option || option.classList.contains("is-header")) {
-        return;
-      }
-
-      e.preventDefault();
-
-      if (window.cbcDropdown) {
-        window.cbcDropdown.close(dropdown);
-      }
-
-      selectCategoryField(option.getAttribute("data-category-value") || "");
-    });
-
-    categorySource.addEventListener("input", function (e) {
-      if (!e.target.matches("[data-category-search]")) {
-        return;
-      }
-
-      const query = e.target.value.trim().toLowerCase();
-      const menu = e.target.closest(".cdc-dropdown__menu");
-
-      if (!menu) {
-        return;
-      }
-
-      menu.querySelectorAll(".cdc-dropdown__option").forEach(function (option) {
-        if (option.classList.contains("is-header")) {
-          return;
-        }
-
-        option.hidden = !!query && (option.textContent || "").toLowerCase().indexOf(query) < 0;
-      });
-
-      menu.querySelectorAll(".cdc-dropdown__option.is-header").forEach(function (header) {
-        let next = header.nextElementSibling;
-        let visible = false;
-
-        while (next && !next.classList.contains("is-header")) {
-          if (!next.hidden && next.classList.contains("cdc-dropdown__option")) {
-            visible = true;
-          }
-
-          next = next.nextElementSibling;
-        }
-
-        header.hidden = !visible;
-      });
-    });
-  }
 
   // ---------------------------------------------------------------------------
   // Step 3: one WooCommerce category menu, moved into the row that opens it
@@ -3305,58 +2958,16 @@
       closeWooMenu();
     }
 
-    if (!e.target.closest("[data-field-picker], [data-extra-source], [data-extra-target]")) {
+    if (!e.target.closest("[data-field-picker]")) {
       closeFieldMenus();
     }
 
-    if (!e.target.closest("[data-category-picker]") && window.cbcDropdown) {
-      const categoryPicker = document.querySelector("[data-category-picker].is-open");
-
-      if (categoryPicker) {
-        window.cbcDropdown.close(categoryPicker);
-      }
+    if (!e.target.closest("[data-key-picker]")) {
+      closeKeyMenus();
     }
-
   });
 
   document.addEventListener("keydown", function (e) {
-    const openMenu = fieldRows ? fieldRows.querySelector(".cdc-dropdown.is-open") : null;
-
-    if (openMenu && ("ArrowDown" === e.key || "ArrowUp" === e.key || "Enter" === e.key)) {
-      const options = Array.from(openMenu.querySelectorAll(".cdc-dropdown__option")).filter(function (option) {
-        return !option.hidden && !option.classList.contains("is-header");
-      });
-
-      if ("Enter" === e.key) {
-        const active = openMenu.querySelector(".cdc-dropdown__option.is-active");
-
-        e.preventDefault();
-
-        if (active) {
-          active.click();
-        }
-
-        return;
-      }
-
-      if (!options.length) {
-        return;
-      }
-
-      e.preventDefault();
-      let index = options.findIndex(function (option) {
-        return option.classList.contains("is-active");
-      });
-
-      index = "ArrowDown" === e.key ? Math.min(options.length - 1, index + 1) : Math.max(0, index - 1);
-      options.forEach(function (option) {
-        option.classList.remove("is-active");
-      });
-      options[index].classList.add("is-active");
-      options[index].scrollIntoView({ block: "nearest" });
-      return;
-    }
-
     if ("Escape" !== e.key) {
       return;
     }
@@ -3370,12 +2981,7 @@
     }
 
     closeFieldMenus();
-
-    const categoryPicker = document.querySelector("[data-category-picker].is-open");
-
-    if (categoryPicker && window.cbcDropdown) {
-      window.cbcDropdown.close(categoryPicker);
-    }
+    closeKeyMenus();
   });
 
   // Only chosen branches keep their WooCommerce category.
@@ -3780,9 +3386,6 @@
   }
 
   function updateBrandCount() {
-    if (!brandCount) {
-      return;
-    }
     const all = brandSelection();
 
     brandCount.textContent = catalog.brandsReady
@@ -3801,56 +3404,52 @@
     syncSummary();
   }
 
-  if (brandRows) {
-    brandRows.addEventListener("input", function (e) {
-      const row = e.target.closest("tr");
+  brandRows.addEventListener("input", function (e) {
+    const row = e.target.closest("tr");
 
-      if (e.target.matches("[data-brand-margin]")) {
-        setMargin(
-          catalog.brandMargins,
-          catalog.brands[row.dataset.brandIndex][0],
-          e.target.value,
-        );
-      } else if (e.target.matches("[data-brand-cat-margin]")) {
-        const brand = catalog.brands[row.dataset.brandOf][0];
-        const own = catalog.brandCatMargins[brand] || {};
+    if (e.target.matches("[data-brand-margin]")) {
+      setMargin(
+        catalog.brandMargins,
+        catalog.brands[row.dataset.brandIndex][0],
+        e.target.value,
+      );
+    } else if (e.target.matches("[data-brand-cat-margin]")) {
+      const brand = catalog.brands[row.dataset.brandOf][0];
+      const own = catalog.brandCatMargins[brand] || {};
 
-        setMargin(own, row.dataset.brandCat, e.target.value);
+      setMargin(own, row.dataset.brandCat, e.target.value);
 
-        if (Object.keys(own).length) {
-          catalog.brandCatMargins[brand] = own;
-        } else {
-          delete catalog.brandCatMargins[brand];
-        }
+      if (Object.keys(own).length) {
+        catalog.brandCatMargins[brand] = own;
       } else {
-        return;
+        delete catalog.brandCatMargins[brand];
       }
+    } else {
+      return;
+    }
 
-      syncBrandHints();
-      syncSummary();
-    });
+    syncBrandHints();
+    syncSummary();
+  });
 
-    brandRows.addEventListener("click", function (e) {
-      const toggle = e.target.closest("button.cdc-tree-toggle");
-      const row = toggle && toggle.closest("tr");
+  brandRows.addEventListener("click", function (e) {
+    const toggle = e.target.closest("button.cdc-tree-toggle");
+    const row = toggle && toggle.closest("tr");
 
-      if (!row) {
-        return;
-      }
+    if (!row) {
+      return;
+    }
 
-      e.preventDefault();
+    e.preventDefault();
 
-      if (undefined !== row.dataset.brandIndex) {
-        toggleBrand(row);
-      } else if (undefined !== row.dataset.brandCat) {
-        toggleBrandCategory(row);
-      }
-    });
-  }
+    if (undefined !== row.dataset.brandIndex) {
+      toggleBrand(row);
+    } else if (undefined !== row.dataset.brandCat) {
+      toggleBrandCategory(row);
+    }
+  });
 
-  if (brandSearch) {
-    brandSearch.addEventListener("input", filterBrands);
-  }
+  brandSearch.addEventListener("input", filterBrands);
 
   // ---------------------------------------------------------------------------
   // Tab Marža po artiklu (Business)
@@ -4272,17 +3871,7 @@
       }
 
       const list = Array.isArray(target) ? target : [target];
-      let primary = list.length ? String(list[0] || "") : "";
-
-      if (
-        "ready" === catalog.discovery &&
-        catalog.available &&
-        catalog.available.length &&
-        !catalog.savedMap &&
-        !choiceHas(field.key)
-      ) {
-        primary = "";
-      }
+      const primary = list.length ? String(list[0] || "") : "";
 
       catalog.targets[field.key] = valid.has(primary) ? primary : "";
 
@@ -4297,186 +3886,6 @@
           });
         }
       });
-    });
-
-    rememberSavedSources(saved, valid);
-    deriveFeatures();
-  }
-
-  // Discovered field ids are not on the legacy field list. A saved choice still has to come back,
-  // including a photo mapping kept while its toggle is off.
-  function rememberSavedSources(saved, valid) {
-    if (!saved) {
-      return;
-    }
-
-    const legacy = {};
-
-    catalog.fields.forEach(function (field) {
-      legacy[field.key] = true;
-    });
-
-    Object.keys(saved).forEach(function (key) {
-      if (legacy[key]) {
-        return;
-      }
-
-      const field = sourceChoices().filter(function (item) {
-        return item.key === key || item.id === key;
-      })[0];
-
-      if (!field) {
-        return;
-      }
-
-      const list = Array.isArray(saved[key]) ? saved[key] : [saved[key]];
-      const primary = String(list[0] || "");
-
-      if (!valid.has(primary)) {
-        return;
-      }
-
-      if ("gallery" !== primary) {
-        Object.keys(catalog.targets).forEach(function (other) {
-          if (catalog.targets[other] === primary) {
-            catalog.targets[other] = "";
-          }
-        });
-      }
-
-      catalog.targets[field.key] = primary;
-
-      list.slice(1).forEach(function (item) {
-        const extra = String(item || "");
-
-        if (extraAllowed(extra) && valid.has(extra)) {
-          catalog.extraRows.push({
-            id: "x" + ++extraSeq,
-            source: field.key,
-            target: extra,
-          });
-        }
-      });
-    });
-  }
-
-  function guided() {
-    return (catalog.available && catalog.available.length) || (catalog.suggestions && catalog.suggestions.length);
-  }
-
-  function mappedTarget(target) {
-    let found = false;
-
-    Object.keys(catalog.targets).forEach(function (key) {
-      if (catalog.targets[key] === target) {
-        found = true;
-      }
-    });
-
-    (catalog.extraRows || []).forEach(function (row) {
-      if (row.source && row.target === target) {
-        found = true;
-      }
-    });
-
-    return found;
-  }
-
-  function offersFeature(kind) {
-    if ("ready" !== catalog.discovery) {
-      return true;
-    }
-
-    if ("stock" === kind && mappedTarget("stock")) {
-      return true;
-    }
-
-    if ("images" === kind && (mappedTarget("images") || mappedTarget("gallery"))) {
-      return true;
-    }
-
-    const text = function (field) {
-      return (field.key || "") + " " + (field.label || "");
-    };
-
-    if ("stock" === kind) {
-      return sourceChoices().some(function (field) {
-        return /stock|zaloga|qty|quantity|avail|dostup|kolic/i.test(text(field));
-      });
-    }
-
-    if ("images" === kind) {
-      return sourceChoices().some(function (field) {
-        return /image|slika|photo|picture|galer/i.test(text(field));
-      });
-    }
-
-    const photos = sourceChoices().filter(function (field) {
-      return /image|slika|photo|picture|galer/i.test(text(field));
-    });
-
-    return photos.some(function (field) {
-      return field.many;
-    }) || photos.length > 1;
-  }
-
-  // wp_localize_script stringifies top-level booleans: true becomes "1", false becomes "".
-  function explicitFlag(value) {
-    if (true === value || 1 === value || "1" === value) {
-      return true;
-    }
-
-    if (false === value || 0 === value || "0" === value || "" === value) {
-      return false;
-    }
-
-    return null;
-  }
-
-  function deriveFeatures() {
-    if (catalog.featuresReady) {
-      return;
-    }
-
-    catalog.featuresReady = true;
-
-    const fresh = !mappedTarget("sku") && !mappedTarget("name") && !mappedTarget("regular_price") && !mappedTarget("images") && !mappedTarget("stock");
-    const stockFlag = explicitFlag(catalog.importStock);
-    const imageFlag = explicitFlag(catalog.importImages);
-    const galleryFlag = explicitFlag(catalog.importGallery);
-
-    if (null !== stockFlag) {
-      catalog.importStock = stockFlag;
-    } else if (fresh && "ready" === catalog.discovery) {
-      catalog.importStock = offersFeature("stock");
-    } else {
-      catalog.importStock = mappedTarget("stock");
-    }
-
-    if (null !== imageFlag) {
-      catalog.importImages = imageFlag;
-    } else if (fresh && "ready" === catalog.discovery) {
-      catalog.importImages = offersFeature("images");
-    } else {
-      catalog.importImages = mappedTarget("images") || mappedTarget("gallery");
-    }
-
-    if (null !== galleryFlag) {
-      catalog.importGallery = galleryFlag;
-    } else if (fresh && "ready" === catalog.discovery) {
-      catalog.importGallery = false;
-    } else {
-      catalog.importGallery = mappedTarget("gallery");
-    }
-
-    if (!catalog.savedMap && "ready" === catalog.discovery) {
-      autoMap(true);
-    }
-  }
-
-  function choiceHas(key) {
-    return aliasHits(key).length > 0 && aliasHits(key).every(function (field) {
-      return identifies(field, key);
     });
   }
 
@@ -4785,12 +4194,11 @@
   }
 
   function sourceLabel(key) {
-    const choices = sourceChoices();
     let i;
 
-    for (i = 0; i < choices.length; i++) {
-      if (choices[i].key === key || foldKey(choices[i].key) === foldKey(key)) {
-        return choices[i].label || key;
+    for (i = 0; i < catalog.fields.length; i++) {
+      if (catalog.fields[i].key === key) {
+        return catalog.fields[i].label || key;
       }
     }
 
@@ -4895,65 +4303,17 @@
     updateFieldCount();
   }
 
-  function fieldsReady() {
-    if (guided()) {
-      const mapped = Object.keys(catalog.targets).map(function (key) {
-        return catalog.targets[key];
-      });
-
-      if (mapped.indexOf("sku") < 0 || mapped.indexOf("name") < 0 || mapped.indexOf("regular_price") < 0) {
-        showError(saveError, texts.fieldsRequired, false);
-        return false;
-      }
-
-      if (offersFeature("stock") && !mappedTarget("stock")) {
-        showError(saveError, "Dostupnost proizvoda treba izvor.", false);
-        return false;
-      }
-
-      if (settings.availabilityHold && !catalog.availabilityConfirm) {
-        showError(saveError, "Potvrdi sinkronizaciju statusa dostupnosti. Ručno upravljane zalihe se ne mijenjaju bez toga.", false);
-        return false;
-      }
-
-      if ("codes" === availabilityState().mode) {
-        const rules = availabilityState().rules;
-        const seen = {};
-        let invalid = !rules.length;
-
-        rules.forEach(function (rule, index) {
-          const value = String(rule.value || "").trim().toLowerCase();
-
-          if (!value || ("instock" !== rule.status && "outofstock" !== rule.status) || seen[value]) {
-            invalid = true;
-          }
-
-          if (value) {
-            seen[value] = true;
-          }
-
-          if (ruleProblem(rule, index)) {
-            invalid = true;
-          }
-        });
-
-        if (invalid) {
-          showError(saveError, "Svaka oznaka treba vrijednost i odabran status. Prazna, duplicirana i nepotvrđena pravila se ne spremaju.", false);
-          return false;
-        }
-      }
-
-      if (catalog.importImages && !mappedTarget("images")) {
-        showError(saveError, "Uključena glavna fotografija treba izvor.", false);
-        return false;
-      }
-
-      if (catalog.importGallery && !validGallery()) {
-        showError(saveError, galleryHint() || "Uključena galerija treba izvor fotografija.", false);
-        return false;
-      }
+  function hasStockField() {
+    if (catalog.needs && catalog.needs.stock) {
+      return true;
     }
 
+    return catalog.fields.some(function (field) {
+      return "stock" === field.key;
+    });
+  }
+
+  function fieldsReady() {
     if (!catalog.needs) {
       return true;
     }
@@ -5341,699 +4701,18 @@
     renderFields();
   }
 
-  const guidedGroups = [
-    ["Osnovni podaci", [
-      ["sku", "SKU"],
-      ["name", "Naziv proizvoda"],
-      ["regular_price", "Nabavna cijena"],
-      ["global_unique_id", "EAN / GTIN"],
-      ["brand", "Brend"],
-      ["warranty", "Garancija"],
-    ]],
-    ["Dostupnost proizvoda", [["stock", "Dostupnost"]]],
-    ["Sadržaj proizvoda", [
-      ["short_description", "Kratki opis"],
-      ["description", "Dugi opis"],
-      ["specifications", "Tablica specifikacija"],
-    ]],
-    ["Fotografije", [
-      ["images", "Glavna fotografija"],
-      ["gallery", "Galerija fotografija"],
-    ]],
-  ];
-
-  function sourceChoices() {
-    return (catalog.available && catalog.available.length ? catalog.available : catalog.fields).filter(function (field) {
-      return field && field.key;
-    });
-  }
-
-  function foldKey(value) {
-    return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-  }
-
-  function aliasHits(stored) {
-    return sourceChoices().filter(function (field) {
-      return field.key === stored || field.id === stored || field.path === stored || field.legacy === stored;
-    });
-  }
-
-  function identifies(field, stored) {
-    if (!stored || !field) {
-      return false;
-    }
-
-    if (field.key === stored || field.id === stored) {
-      return true;
-    }
-
-    const hits = aliasHits(stored);
-
-    return 1 === hits.length && hits[0].key === field.key;
-  }
-
-  function sourceForTarget(target) {
-    const choices = sourceChoices();
-    let stored = "";
-
-    Object.keys(catalog.targets).forEach(function (key) {
-      if (catalog.targets[key] === target) {
-        stored = key;
-      }
-    });
-
-    if (!stored) {
-      return null;
-    }
-
-    const matches = choices.filter(function (field) {
-      return identifies(field, stored);
-    });
-
-    if (1 === matches.length) {
-      return {
-        key: matches[0].key,
-        label: matches[0].choice || matches[0].label || matches[0].key,
-        sample: matches[0].pending ? "" : matches[0].sample || "",
-        values: matches[0].pending ? [] : matches[0].values || [],
-        source: matches[0].source || "",
-        stored: stored,
-        pending: !!matches[0].pending,
-        note: matches[0].note || "",
-        gallery: !!matches[0].gallery,
-      };
-    }
-
-    let known = "";
-
-    catalog.fields.forEach(function (field) {
-      if (field.key === stored && field.label) {
-        known = field.label;
-      }
-    });
-
-    return {
-      key: stored,
-      label: known || stored,
-      sample: "",
-      stored: stored,
-      legacy: true,
-    };
-  }
-
-  function guidedOption(target, field, current) {
-    const stored = current && identifies(field, current.stored);
-    const value = stored ? current.stored : field.key;
-    const on = !!stored;
-
-    const hint = field.pending && field.note ? field.note : field.sample || "";
-
-    return '<li class="cdc-dropdown__option' + (on ? " is-selected" : "") + '" role="option" tabindex="-1" data-guided="' + esc(target) + '" data-value="' + esc(value) + '"><span class="cdc-field-option__name">' + esc(field.label || field.key) + "</span>" + (hint ? '<span class="cdc-field-option__sample' + (field.pending ? " is-pending" : "") + '">' + esc(hint) + "</span>" : "") + "</li>";
-  }
-
-  function fieldIdentity(field) {
-    return (field && (field.id || field.key)) || "";
-  }
-
-  function groupedFieldMenu(target, renderOption) {
-    const recommended = [];
-    const rest = [];
-    const seen = {};
-
-    sourceChoices().forEach(function (field) {
-      const id = fieldIdentity(field);
-
-      if (!id || seen[id]) {
-        return;
-      }
-
-      if (target && field.fit && field.fit.indexOf(target) !== -1) {
-        seen[id] = true;
-        recommended.push(field);
-      }
-    });
-
-    sourceChoices().forEach(function (field) {
-      const id = fieldIdentity(field);
-
-      if (!id || seen[id]) {
-        return;
-      }
-
-      seen[id] = true;
-      rest.push(field);
-    });
-
-    let menu = "";
-
-    if (recommended.length) {
-      menu += '<li class="cdc-dropdown__option is-header" role="presentation">Preporučena polja</li>';
-      recommended.forEach(function (field) {
-        menu += renderOption(field);
-      });
-    }
-
-    let last = "";
-
-    rest.forEach(function (field) {
-      const source = field.source || "";
-
-      if (source !== last) {
-        last = source;
-
-        if (source) {
-          menu += '<li class="cdc-dropdown__option is-header" role="presentation">' + esc(source) + "</li>";
-        }
-      }
-
-      menu += renderOption(field);
-    });
-
-    return menu;
-  }
-
-  function guidedMenu(target, current, required) {
-    let menu = '<li class="cdc-dropdown__search"><input type="search" data-field-search placeholder="Traži polje" aria-label="Traži polje"></li>';
-
-    if (!required) {
-      menu += '<li class="cdc-dropdown__option' + (current ? "" : " is-selected") + '" role="option" tabindex="-1" data-guided="' + esc(target) + '" data-value="">Ne preuzimaj</li>';
-    }
-
-    if (current && current.legacy) {
-      menu += '<li class="cdc-dropdown__option is-selected" role="option" tabindex="-1" data-guided="' + esc(target) + '" data-value="' + esc(current.stored) + '"><span class="cdc-field-option__name">Spremljeno: ' + esc(current.label) + "</span></li>";
-    }
-
-    menu += groupedFieldMenu(target, function (field) {
-      return guidedOption(target, field, current);
-    });
-
-    return menu;
-  }
-
-  function gallerySelections() {
-    const choices = sourceChoices();
-    const keys = [];
-
-    Object.keys(catalog.targets).forEach(function (key) {
-      if ("gallery" === catalog.targets[key]) {
-        keys.push(key);
-      }
-    });
-
-    (catalog.extraRows || []).forEach(function (row) {
-      if (row.source && "gallery" === row.target && -1 === keys.indexOf(row.source)) {
-        keys.push(row.source);
-      }
-    });
-
-    return keys.map(function (stored) {
-      const matches = choices.filter(function (field) {
-        return identifies(field, stored);
-      });
-
-      if (1 === matches.length) {
-        return {
-          stored: stored,
-          label: matches[0].label || matches[0].key,
-          sample: matches[0].pending ? "" : matches[0].sample || "",
-          pending: !!matches[0].pending,
-          note: matches[0].note || "",
-        };
-      }
-
-      return { stored: stored, label: stored, sample: "", legacy: true };
-    });
-  }
-
-  function galleryOption(field, selected) {
-    const hit = selected.filter(function (item) {
-      return identifies(field, item.stored);
-    })[0];
-    const on = !!hit;
-    const hint = field.pending && field.note ? field.note : field.sample || "";
-
-    return '<li class="cdc-dropdown__option' + (on ? " is-selected" : "") + '" role="option" tabindex="-1" data-gallery-pick="1"' + (field.photo ? ' data-gallery="1"' : "") + ' data-value="' + esc(hit ? hit.stored : field.key) + '"><span class="cdc-field-option__name">' + esc(field.label || field.key) + "</span>" + (hint ? '<span class="cdc-field-option__sample' + (field.pending ? " is-pending" : "") + '">' + esc(hint) + "</span>" : "") + "</li>";
-  }
-
-  function galleryMenu() {
-    const selected = gallerySelections();
-    let menu = '<li class="cdc-dropdown__search"><input type="search" data-field-search placeholder="Traži polje" aria-label="Traži polje"></li>';
-
-    menu += groupedFieldMenu("gallery", function (field) {
-      return galleryOption(field, selected);
-    });
-
-    selected.forEach(function (item) {
-      if (!item.legacy) {
-        return;
-      }
-
-      menu += '<li class="cdc-dropdown__option is-selected" role="option" tabindex="-1" data-gallery-pick="1" data-value="' + esc(item.stored) + '"><span class="cdc-field-option__name">Spremljeno: ' + esc(item.label) + "</span></li>";
-    });
-
-    return menu;
-  }
-
-  function toggleGallery(source) {
-    if (!source) {
+  function syncQuantityToggle() {
+    if (!quantityBox || !quantityToggle) {
       return;
     }
 
-    const selected = gallerySelections().some(function (item) {
-      return item.stored === source;
-    });
-
-    if (selected) {
-      if ("gallery" === catalog.targets[source]) {
-        delete catalog.targets[source];
-      }
-
-      catalog.extraRows = (catalog.extraRows || []).filter(function (row) {
-        return !(row.source === source && "gallery" === row.target);
-      });
-    } else if (catalog.targets[source]) {
-      catalog.extraRows.push({
-        id: "x" + ++extraSeq,
-        source: source,
-        target: "gallery",
-      });
-    } else {
-      catalog.targets[source] = "gallery";
-    }
-
-    const row = fieldRows.querySelector('[data-guided-target="gallery"]');
-    const names = gallerySelections().map(function (item) {
-      return item.legacy ? "Spremljeno: " + item.label : item.label;
-    });
-    const text = row ? row.querySelector(".cdc-dropdown__trigger-text") : null;
-
-    if (text) {
-      text.textContent = names.length ? names.join(", ") : "Odaberi polje";
-    }
-
-    if (row) {
-      row.querySelectorAll("[data-gallery-pick]").forEach(function (option) {
-        option.classList.toggle("is-selected", gallerySelections().some(function (item) {
-          return item.stored === (option.dataset.value || "");
-        }));
-      });
-
-      const sample = gallerySelections().map(function (item) {
-        return item.sample;
-      }).filter(Boolean)[0] || "";
-      let note = row.querySelector(".cdc-field-sample");
-
-      if (sample) {
-        if (!note) {
-          note = document.createElement("span");
-          note.className = "cdc-field-sample";
-          row.lastChild.appendChild(note);
-        }
-
-        note.textContent = sample;
-        note.title = sample;
-      } else if (note) {
-        note.remove();
-      }
-    }
-
-    updateFieldCount();
-  }
-
-  function guidedSwitch(label, attr, on, locked, note) {
-    return '<tr class="cdc-field-switch"><td>' + esc(label) + (note ? '<p class="cdc-field-note">' + esc(note) + "</p>" : "") + '</td><td><label class="cdc-toggle"><input type="checkbox" ' + attr + (on ? " checked" : "") + (locked ? " disabled" : "") + '><span></span></label></td></tr>';
-  }
-
-  function availabilityState() {
-    if (catalog.availability) {
-      return catalog.availability;
-    }
-
-    const saved = settings.availability;
-
-    if (saved && saved.mode) {
-      catalog.availability = {
-        mode: "codes" === saved.mode ? "codes" : "quantity",
-        minimum: Number.isFinite(Number(saved.minimum)) ? Number(saved.minimum) : 1,
-        rules: Array.isArray(saved.rules) ? saved.rules : [],
-      };
-    } else if ("msan" === catalog.supplier) {
-      catalog.availability = {
-        mode: "codes",
-        minimum: 1,
-        rules: [
-          { value: "0", status: "outofstock" },
-          { value: "1", status: "instock" },
-          { value: "2", status: "instock" },
-          { value: "3", status: "instock" },
-          { value: "4", status: "instock" },
-        ],
-      };
-    } else {
-      catalog.availability = { mode: "quantity", minimum: 1, rules: [] };
-    }
-
-    return catalog.availability;
-  }
-
-  function discoveredCodes() {
-    const found = sourceForTarget("stock");
-    const values = found && Array.isArray(found.values) ? found.values : [];
-
-    return values
-      .map(function (value) {
-        return String(value || "").trim();
-      })
-      .filter(function (value, index, all) {
-        return value && all.indexOf(value) === index;
-      });
-  }
-
-  function prepareCodeRows() {
-    const state = availabilityState();
-
-    if (state.codesPrepared) {
-      return;
-    }
-
-    state.codesPrepared = true;
-    const values = discoveredCodes();
-
-    if (!values.length || values.length > 12) {
-      return;
-    }
-
-    const seen = {};
-
-    state.rules.forEach(function (rule) {
-      seen[String(rule.value || "").trim().toLowerCase()] = true;
-    });
-
-    values.forEach(function (value) {
-      const key = value.toLowerCase();
-
-      if (seen[key]) {
-        return;
-      }
-
-      seen[key] = true;
-      state.rules.push({ value: value, status: "" });
-    });
-  }
-
-  function ruleProblem(rule, index) {
-    const value = String(rule.value || "").trim().toLowerCase();
-    const state = availabilityState();
-
-    if (!value) {
-      return "empty";
-    }
-
-    if ("instock" !== rule.status && "outofstock" !== rule.status) {
-      return "status";
-    }
-
-    return state.rules.some(function (other, otherIndex) {
-      return otherIndex !== index && String(other.value || "").trim().toLowerCase() === value;
-    })
-      ? "duplicate"
-      : "";
-  }
-
-  function availabilityHtml() {
-    const state = availabilityState();
-    const codes = "codes" === state.mode;
-    let html = "";
-
-    if (settings.availabilityHold) {
-      html += '<tr class="cdc-field-switch"><td colspan="2"><p class="cdc-field-note">Uvoz zaliha je bio isključen. Spremanjem Connect sinkronizira samo status dostupnosti i ne upisuje količinu. Ručno upravljane zalihe ostaju dok ne potvrdiš.</p><label class="cdc-field-confirm"><input type="checkbox" data-availability-confirm' + (catalog.availabilityConfirm ? " checked" : "") + "> Potvrđujem sinkronizaciju statusa dostupnosti</label></td></tr>";
-    }
-
-    html += '<tr class="cdc-field-switch"><td>Vrsta podatka</td><td><select class="cdc-form-select" data-availability-mode><option value="quantity"' + (codes ? "" : " selected") + ">Brojčana količina</option><option value=\"codes\"" + (codes ? " selected" : "") + ">Oznake dostupnosti</option></select></td></tr>";
-
-    if (!codes) {
-      html += '<tr class="cdc-field-switch"><td>Minimalna količina za dostupnost</td><td><input class="cdc-form-input" type="number" min="0" step="1" data-availability-min value="' + esc(String(state.minimum)) + '"></td></tr>';
-      return html;
-    }
-
-    prepareCodeRows();
-    html += '<tr class="cdc-field-group"><td>Vrijednost dobavljača</td><td>Status</td></tr>';
-
-    state.rules.forEach(function (rule, index) {
-      const problem = ruleProblem(rule, index);
-      const inStock = "instock" === rule.status;
-      const outStock = "outofstock" === rule.status;
-
-      html += '<tr class="cdc-availability-rule"><td><input class="cdc-form-input' + (problem === "empty" || problem === "duplicate" ? " is-invalid" : "") + '" type="text" data-availability-value data-index="' + index + '" value="' + esc(rule.value || "") + '" aria-label="Vrijednost dobavljača"></td>';
-      html += '<td><div class="cdc-availability__status"><select class="cdc-form-select' + (problem === "status" ? " is-invalid" : "") + '" data-availability-status data-index="' + index + '" aria-label="Status">';
-      html += '<option value=""' + (!inStock && !outStock ? " selected" : "") + ">Odaberi status</option>";
-      html += '<option value="instock"' + (inStock ? " selected" : "") + ">Na zalihi</option>";
-      html += '<option value="outofstock"' + (outStock ? " selected" : "") + ">Nema na zalihi</option></select>";
-      html += '<button type="button" class="cdc-field-extra__remove" data-availability-remove data-index="' + index + '" aria-label="Ukloni"><span class="dashicons dashicons-no-alt" aria-hidden="true"></span></button></div></td></tr>';
-    });
-
-    html += '<tr class="cdc-availability-add"><td colspan="2"><button type="button" class="cdc-btn cdc-btn--ghost" data-availability-add>+ Dodaj pravilo</button></td></tr>';
-
-    return html;
-  }
-
-  function gapText(target) {
-    const hit = (catalog.gaps || []).filter(function (gap) {
-      return gap.target === target;
-    })[0];
-
-    return hit ? hit.text : "";
-  }
-
-  function choiceByKey(key) {
-    return sourceChoices().filter(function (field) {
-      return identifies(field, key);
-    })[0] || null;
-  }
-
-  function galleryCompatible(field) {
-    return !!(field && (field.photo || (field.fit && field.fit.indexOf("gallery") !== -1)));
-  }
-
-  function validGallery() {
-    return gallerySelections().some(function (item) {
-      return !item.legacy && galleryCompatible(choiceByKey(item.stored));
-    });
-  }
-
-  function galleryHint() {
-    const compatible = sourceChoices().some(galleryCompatible);
-
-    if (catalog.importGallery && !validGallery()) {
-      const picked = gallerySelections().some(function (item) {
-        return !item.legacy;
-      });
-
-      if (picked) {
-        return "Odabrano polje nije izvor fotografija.";
-      }
-
-      return compatible ? "Odaberi polje galerije." : (gapText("gallery") || "Nema polja koje može biti galerija.");
-    }
-
-    if (!compatible) {
-      return gapText("gallery") || "Izvor galerije nije prepoznat.";
-    }
-
-    return "";
-  }
-
-  function renderGuidedFields() {
-    const table = document.querySelector(".cdc-field-table");
-    const head = table ? table.querySelector("thead") : null;
-
-    if (table) {
-      table.classList.add("cdc-field-table--guided");
-    }
-
-    if (head) {
-      head.innerHTML = '<tr><th class="cdc-field-table__woo">Odredišno polje</th><th class="cdc-field-table__source">Polje dobavljača</th></tr>';
-    }
-
-    let html = "";
-
-    guidedGroups.forEach(function (group) {
-      html += '<tr class="cdc-field-group"><td colspan="2">' + esc(group[0]) + "</td></tr>";
-
-      if ("Dostupnost proizvoda" === group[0] && !offersFeature("stock")) {
-        html += '<tr class="cdc-field-switch"><td colspan="2"><p class="cdc-field-note">Dobavljač ne šalje dostupnost. Novi proizvodi neće biti dostupni za kupnju dok izvor nije mapiran.</p></td></tr>';
-      }
-
-      if ("Fotografije" === group[0]) {
-        html += guidedSwitch("Uvozi glavnu fotografiju", "data-import-images", !!catalog.importImages, false, "");
-      }
-
-      group[1].forEach(function (row) {
-        if ("images" === row[0] && !catalog.importImages) {
-          html += guidedSwitch("Uvozi galeriju", "data-import-gallery", !!catalog.importGallery, false, galleryHint());
-          return;
-        }
-
-        if ("gallery" === row[0] && !catalog.importGallery) {
-          return;
-        }
-
-        const current = sourceForTarget(row[0]);
-        const required = "sku" === row[0] || "name" === row[0] || "regular_price" === row[0] || ("stock" === row[0] && offersFeature("stock")) || ("images" === row[0] && catalog.importImages) || ("gallery" === row[0] && catalog.importGallery);
-        const disabled = false;
-        const placeholder = required ? "Odaberi polje" : "Ne preuzimaj";
-        const gallery = "gallery" === row[0] ? gallerySelections() : null;
-        const label = gallery
-          ? (gallery.length ? gallery.map(function (item) { return item.legacy ? "Spremljeno: " + item.label : item.label; }).join(", ") : "Odaberi polje")
-          : (current ? (current.legacy ? "Spremljeno: " + current.label : current.label) : placeholder);
-        const pendingNote = gallery
-          ? ((gallery.filter(function (item) { return item.pending && item.note; })[0] || {}).note || "")
-          : (current && current.pending && current.note ? current.note : (!current ? gapText(row[0]) : ""));
-        const sample = pendingNote || (gallery ? ((gallery.filter(function (item) { return item.sample; })[0] || {}).sample || "") : (current && current.sample ? current.sample : ""));
-        const menu = gallery ? galleryMenu() : guidedMenu(row[0], current, required);
-
-        html += '<tr data-guided-target="' + esc(row[0]) + '"><td class="cdc-field-dest">' + esc(row[1]) + (required ? " *" : "") + '</td><td><div class="cdc-dropdown' + (disabled ? " is-disabled" : "") + '" data-field-picker><button type="button" class="cdc-dropdown__trigger' + (gallery ? (gallery.length ? "" : " is-empty") : (current ? "" : " is-empty")) + (required && !current && !(gallery && gallery.length) ? " is-invalid" : "") + '" aria-haspopup="listbox" aria-expanded="false"><span class="cdc-dropdown__trigger-text">' + esc(label) + "</span>" + CHEVRON + '</button><ul class="cdc-dropdown__menu" role="listbox">' + menu + '</ul></div><span class="cdc-field-sample' + (pendingNote ? " is-pending" : "") + '" title="' + esc(sample || "") + '">' + esc(sample || "") + "</span></td></tr>";
-
-        if ("images" === row[0]) {
-          html += guidedSwitch("Uvozi galeriju", "data-import-gallery", !!catalog.importGallery, false, galleryHint());
-        }
-
-        if ("stock" === row[0]) {
-          html += availabilityHtml();
-        }
-      });
-    });
-
-    html += '<tr class="cdc-field-group"><td colspan="2">Dodatna mapiranja</td></tr>';
-    fieldRows.innerHTML = html + guidedExtraHtml();
-  }
-
-  function guidedExtraHtml() {
-    return (catalog.extraRows || []).map(function (row) {
-      return '<tr class="cdc-field-extra" data-extra-id="' + esc(row.id) + '"><td>' + extraDropdown("target", row.target, row.target ? targetLabel(row.target) : "Odaberi odredište", extraTargetMenu(row)) + '</td><td><div class="cdc-field-extra__line">' + extraDropdown("source", row.source, row.source ? sourceLabel(row.source) : "Odaberi polje", extraSourceMenu(row)) + '<button type="button" class="cdc-field-extra__remove" data-extra-remove aria-label="Ukloni"><span class="dashicons dashicons-no-alt" aria-hidden="true"></span></button></div></td></tr>';
-    }).join("");
-  }
-
-  function applyGuidedChoice(target, source) {
-    Object.keys(catalog.targets).forEach(function (key) {
-      if (catalog.targets[key] === target) {
-        delete catalog.targets[key];
-      }
-    });
-
-    if (source) {
-      catalog.targets[source] = target;
-    }
-
-    renderFields();
-  }
-
-  function matchedSuggestion(target) {
-    return (catalog.suggestions || []).filter(function (suggestion) {
-      return suggestion && "matched" === suggestion.status && suggestion.field && suggestion.target === target;
-    })[0] || null;
-  }
-
-  function choiceForSuggestion(suggestion) {
-    if (!suggestion) {
-      return null;
-    }
-
-    return sourceChoices().filter(function (field) {
-      return field.key === suggestion.field || field.id === suggestion.field;
-    })[0] || null;
-  }
-
-  function imageChoiceIsDefault() {
-    const keys = Object.keys(catalog.targets).filter(function (key) {
-      return "images" === catalog.targets[key];
-    });
-
-    if (!keys.length) {
-      return true;
-    }
-
-    return keys.every(function (key) {
-      return !sourceChoices().some(function (field) {
-        return field.key === key;
-      });
-    });
-  }
-
-  function usePreparedImage() {
-    if (catalog.savedMap || !imageChoiceIsDefault()) {
-      return;
-    }
-
-    const field = choiceForSuggestion(matchedSuggestion("images"));
-
-    if (!field || !field.prepared) {
-      return;
-    }
-
-    Object.keys(catalog.targets).forEach(function (key) {
-      if ("images" === catalog.targets[key]) {
-        delete catalog.targets[key];
-      }
-    });
-
-    catalog.targets[field.key] = "images";
-  }
-
-  function useRecommendedGallery() {
-    if (sourceForTarget("gallery") || gallerySelections().length) {
-      return;
-    }
-
-    const field = choiceForSuggestion(matchedSuggestion("gallery"));
-
-    if (!field) {
-      return;
-    }
-
-    catalog.targets[field.key] = "gallery";
-  }
-
-  function autoMap(fillEmptyOnly) {
-    (catalog.suggestions || []).forEach(function (suggestion) {
-      if (!suggestion || suggestion.status !== "matched" || !suggestion.field || !suggestion.target) {
-        return;
-      }
-
-      if ("images" === suggestion.target && !catalog.importImages) {
-        return;
-      }
-
-      if ("gallery" === suggestion.target && !catalog.importGallery) {
-        return;
-      }
-
-      if (fillEmptyOnly && sourceForTarget(suggestion.target)) {
-        if ("images" === suggestion.target) {
-          usePreparedImage();
-        }
-
-        return;
-      }
-
-      applyGuidedChoice(suggestion.target, suggestion.field);
-    });
+    quantityBox.hidden = !hasStockField();
+    quantityToggle.checked = !!catalog.importQuantity;
   }
 
   function renderFields() {
     closeFieldMenus();
-
-    if (guided()) {
-      renderGuidedFields();
-      updateFieldCount();
-      return;
-    }
-
-    const plainTable = document.querySelector(".cdc-field-table");
-
-    if (plainTable) {
-      plainTable.classList.remove("cdc-field-table--guided");
-    }
+    syncQuantityToggle();
 
     if (!catalog.fields.length) {
       fieldRows.innerHTML = emptyRow(3, "");
@@ -6155,7 +4834,7 @@
       "</span>" +
       CHEVRON +
       "</button>" +
-      '<ul class="cdc-dropdown__menu" role="listbox"><li class="cdc-dropdown__search"><input type="search" data-field-search placeholder="Traži polje" aria-label="Traži polje"></li>' +
+      '<ul class="cdc-dropdown__menu" role="listbox">' +
       menu +
       "</ul></div>"
     );
@@ -6169,22 +4848,19 @@
       (row.source ? "false" : "true") +
       '">Odaberi polje</li>';
 
-    html += groupedFieldMenu(row.target || "", function (field) {
-      const on = field.key === row.source || foldKey(field.key) === foldKey(row.source);
+    catalog.fields.forEach(function (field) {
+      const on = field.key === row.source;
 
-      return (
+      html +=
         '<li class="cdc-dropdown__option' +
         (on ? " is-selected" : "") +
-        '" role="option" tabindex="-1" data-value="' +
-        esc(on ? row.source || field.key : field.key) +
+        '" role="option" data-value="' +
+        esc(field.key) +
         '" aria-selected="' +
         (on ? "true" : "false") +
-        '"><span class="cdc-field-option__name">' +
+        '">' +
         esc(field.label || field.key) +
-        "</span>" +
-        (field.sample ? '<span class="cdc-field-option__sample">' + esc(field.sample) + "</span>" : "") +
-        "</li>"
-      );
+        "</li>";
     });
 
     return html;
@@ -6356,102 +5032,22 @@
       out[field.key] = primary && extras.length ? [primary].concat(extras) : primary;
     });
 
-    Object.keys(catalog.targets).forEach(function (key) {
-      if (!out[key] && catalog.targets[key]) {
-        out[key] = catalog.targets[key];
-      }
-    });
-
-    (catalog.extraRows || []).forEach(function (row) {
-      if (!row.source || !row.target || !extraAllowed(row.target)) {
-        return;
-      }
-
-      const current = out[row.source];
-      const list = Array.isArray(current) ? current.slice() : current ? [current] : [];
-
-      if (-1 === list.indexOf(row.target)) {
-        list.push(row.target);
-      }
-
-      out[row.source] = list.length > 1 ? list : list[0] || "";
-    });
-
     return out;
   }
 
-  function activeMappings() {
-    const seen = {};
-    let total = 0;
-
-    function add(source, target) {
-      const id = source + "\0" + target;
-
-      if (!source || !target || seen[id]) {
-        return;
-      }
-
-      if ("images" === target && !catalog.importImages) {
-        return;
-      }
-
-      if ("gallery" === target && !catalog.importGallery) {
-        return;
-      }
-
-      seen[id] = true;
-      total += 1;
-    }
-
-    Object.keys(catalog.targets).forEach(function (key) {
-      const value = catalog.targets[key];
-
-      if (Array.isArray(value)) {
-        value.forEach(function (item) {
-          add(key, item);
-        });
-      } else {
-        add(key, value);
-      }
-    });
-    (catalog.extraRows || []).forEach(function (row) {
-      add(row.source, row.target);
-    });
-
-    return total;
-  }
-
   function updateFieldCount() {
-    const used = guided()
-      ? activeMappings()
-      : catalog.fields.filter(function (field) {
-        return !!catalog.targets[field.key] || !!variationRole(field.key);
-      }).length;
+    const used = catalog.fields.filter(function (field) {
+      return !!catalog.targets[field.key] || !!variationRole(field.key);
+    }).length;
 
-    if (fieldCount) {
-      if (guided()) {
-        fieldCount.hidden = true;
-      } else {
-        fieldCount.hidden = false;
-        fieldCount.textContent =
-          "Preuzima se " +
-          count(used) +
-          " od " +
-          count(catalog.fields.length) +
-          " " +
-          plural(catalog.fields.length, "polja", "polja", "polja");
-      }
-    }
-
+    fieldCount.textContent =
+      "Preuzima se " +
+      count(used) +
+      " od " +
+      count(catalog.fields.length) +
+      " " +
+      plural(catalog.fields.length, "polja", "polja", "polja");
     syncSummary();
-  }
-
-  const autoButton = document.getElementById("cbc-field-auto");
-
-  if (autoButton) {
-    autoButton.addEventListener("click", function () {
-      autoMap(true);
-    });
   }
 
   const extraButton = document.getElementById("cbc-field-extra");
@@ -6484,127 +5080,6 @@
       }
     });
   }
-
-  fieldRows.addEventListener("change", function (e) {
-    if (e.target.disabled) {
-      return;
-    }
-
-    if (e.target.matches("[data-availability-mode]")) {
-      availabilityState().mode = "codes" === e.target.value ? "codes" : "quantity";
-      renderFields();
-      return;
-    }
-
-    if (e.target.matches("[data-availability-min]")) {
-      availabilityState().minimum = Math.max(0, parseInt(e.target.value, 10) || 0);
-      return;
-    }
-
-    if (e.target.matches("[data-availability-value]")) {
-      const rule = availabilityState().rules[Number(e.target.dataset.index)];
-
-      if (rule) {
-        rule.value = e.target.value;
-      }
-
-      return;
-    }
-
-    if (e.target.matches("[data-availability-status]")) {
-      const rule = availabilityState().rules[Number(e.target.dataset.index)];
-
-      if (rule) {
-        rule.status = "instock" === e.target.value ? "instock" : "outofstock";
-      }
-
-      return;
-    }
-
-    if (e.target.matches("[data-availability-confirm]")) {
-      catalog.availabilityConfirm = !!e.target.checked;
-      return;
-    }
-
-    if (e.target.matches("[data-import-stock]")) {
-      catalog.importStock = !!e.target.checked;
-    } else if (e.target.matches("[data-import-images]")) {
-      catalog.importImages = !!e.target.checked;
-
-      if (catalog.importImages) {
-        usePreparedImage();
-      }
-    } else if (e.target.matches("[data-import-gallery]")) {
-      catalog.importGallery = !!e.target.checked;
-
-      if (catalog.importGallery) {
-        useRecommendedGallery();
-      }
-    } else {
-      return;
-    }
-
-    renderFields();
-  });
-
-  fieldRows.addEventListener("input", function (e) {
-    if (!e.target.matches("[data-field-search]")) {
-      return;
-    }
-
-    const query = e.target.value.trim().toLowerCase();
-    const menu = e.target.closest(".cdc-dropdown__menu");
-
-    if (!menu) {
-      return;
-    }
-
-    menu.querySelectorAll(".cdc-dropdown__option").forEach(function (option) {
-      if (option.classList.contains("is-header")) {
-        return;
-      }
-
-      option.hidden = !!query && (option.textContent || "").toLowerCase().indexOf(query) < 0;
-    });
-
-    menu.querySelectorAll(".cdc-dropdown__option.is-header").forEach(function (header) {
-      let next = header.nextElementSibling;
-      let visible = false;
-
-      while (next && !next.classList.contains("is-header")) {
-        if (!next.hidden && next.classList.contains("cdc-dropdown__option")) {
-          visible = true;
-        }
-
-        next = next.nextElementSibling;
-      }
-
-      header.hidden = !visible;
-    });
-  });
-
-  fieldRows.addEventListener("click", function (e) {
-    const addRule = e.target.closest("[data-availability-add]");
-    const removeRule = e.target.closest("[data-availability-remove]");
-
-    if (addRule) {
-      e.preventDefault();
-      availabilityState().rules.push({ value: "", status: "" });
-      renderFields();
-      return;
-    }
-
-    if (removeRule) {
-      e.preventDefault();
-      availabilityState().rules.splice(Number(removeRule.dataset.index), 1);
-      renderFields();
-      return;
-    }
-
-    if (e.target.closest(".cdc-dropdown__search")) {
-      e.stopPropagation();
-    }
-  });
 
   // One WooCommerce field takes one supplier field; picking it again moves it here.
   fieldRows.addEventListener("click", function (e) {
@@ -6642,12 +5117,6 @@
 
         if (window.cbcDropdown) {
           window.cbcDropdown.place(extra);
-        }
-
-        const extraSearch = extra.querySelector("[data-field-search]");
-
-        if (extraSearch) {
-          extraSearch.focus();
         }
       }
 
@@ -6711,12 +5180,6 @@
         if (window.cbcDropdown) {
           window.cbcDropdown.place(dropdown);
         }
-
-        const fieldSearch = dropdown.querySelector("[data-field-search]");
-
-        if (fieldSearch) {
-          fieldSearch.focus();
-        }
       }
 
       return;
@@ -6728,25 +5191,6 @@
 
     e.preventDefault();
     e.stopPropagation();
-
-    if (option.hasAttribute("data-gallery-pick")) {
-      e.preventDefault();
-      e.stopPropagation();
-
-      if (!option.closest(".cdc-dropdown.is-disabled")) {
-        toggleGallery(option.dataset.value || "");
-      }
-
-      return;
-    }
-
-    if (option.dataset.guided) {
-      e.preventDefault();
-      e.stopPropagation();
-      applyGuidedChoice(option.dataset.guided, option.dataset.value || "");
-      closeFieldMenus();
-      return;
-    }
 
     const row = option.closest("tr[data-field-key]");
     const key = row ? row.dataset.fieldKey : "";
@@ -6764,6 +5208,12 @@
     setFieldTarget(key, target);
     closeFieldMenus();
   });
+
+  if (quantityToggle) {
+    quantityToggle.addEventListener("change", function () {
+      catalog.importQuantity = !!quantityToggle.checked;
+    });
+  }
 
   const variationDialog = document.getElementById("cbc-variation-map");
 
@@ -6851,24 +5301,6 @@
   // Summary cards and save
   // ---------------------------------------------------------------------------
 
-  function sourceCount() {
-    const block = fieldsBlock(catalog.supplier);
-
-    if (!block) {
-      return "1";
-    }
-
-    const cards = block.querySelectorAll(".cdc-source");
-
-    if (cards.length) {
-      return String(cards.length);
-    }
-
-    const prepared = block.querySelectorAll(".cdc-sources__prepared li");
-
-    return prepared.length ? String(prepared.length) : "1";
-  }
-
   function setSummary(name, text) {
     form
       .querySelectorAll('[data-cbc-summary="' + name + '"]')
@@ -6883,11 +5315,9 @@
       ? selection()
       : { categories: 0, products: 0, available: 0, requested: 0 };
     const brands = brandSelection();
-    const used = guided()
-      ? activeMappings()
-      : catalog.fields.filter(function (field) {
-        return !!catalog.targets[field.key] || !!variationRole(field.key);
-      }).length;
+    const used = catalog.fields.filter(function (field) {
+      return !!catalog.targets[field.key] || !!variationRole(field.key);
+    }).length;
 
     setSummary("label", catalog.label || "—");
     setSummary(
@@ -6919,48 +5349,11 @@
         ? withStock(brands.products, brands.available, brands.requested)
         : "—",
     );
-    setSummary("fields", guided() ? count(used) + " mapiranih polja" : count(used) + " od " + count(catalog.fields.length));
-    setSummary("mapped", count(used));
-    setSummary("photos", catalog.importImages ? "Uključeno" : "Isključeno");
-    setSummary("gallery", catalog.importGallery ? "Uključeno" : "Isključeno");
-    setSummary("sources", sourceCount());
-    setSummary("connection", catalog.supplier ? (catalog.partial ? "Katalog se još priprema" : "Povezano") : "—");
-    setSummary("selectionCount", count(chosen.products));
-    setSummary("available", count(chosen.available));
-    setSummary("unavailable", count(Math.max(0, chosen.products - chosen.available - chosen.requested)));
-    setSummary("requested", count(chosen.requested));
-    form.querySelectorAll('[data-cbc-summary-row="requested"]').forEach(function (row) {
-      row.hidden = chosen.requested < 1;
-    });
+    setSummary("fields", count(used) + " od " + count(catalog.fields.length));
 
     const margin = defaultMargin();
 
     setSummary("margin", margin.value + " % (" + margin.from + ")");
-
-    if (pricingCard) {
-      const amount = function (key, suffix) {
-        const input = pricingCard.querySelector('[data-cbc-pricing="' + key + '"]');
-
-        if (!input) {
-          return "—";
-        }
-
-        const own = input.value.trim();
-
-        if ("" !== own) {
-          return own + " " + suffix;
-        }
-
-        const fallback = (input.placeholder || "").trim();
-
-        return "" !== fallback ? fallback + " " + suffix + " (Postavke)" : "—";
-      };
-      const rounding = pricingCard.querySelector(".cdc-dropdown__trigger-text");
-
-      setSummary("minProfit", amount("min_profit", "€"));
-      setSummary("vat", amount("vat", "%"));
-      setSummary("rounding", rounding ? rounding.textContent.trim() : "—");
-    }
     setSummary(
       "catMargins",
       count(
@@ -7002,7 +5395,7 @@
     });
 
     form
-      .querySelectorAll('[data-footer-step="4"] [data-wizard="prev"], [data-footer-step="3"] [data-wizard="prev"]')
+      .querySelectorAll('[data-footer-step="5"] [data-wizard="prev"]')
       .forEach(function (button) {
         button.disabled = on;
       });
@@ -7010,8 +5403,8 @@
 
   // A tab saves the whole choice, so it needs the catalog and at least one category.
   function readyToSave() {
-    if (!catalog.loaded || catalog.partial) {
-      showError(saveError, catalog.partial ? texts.catalogWait : texts.notLoaded, false);
+    if (!catalog.loaded) {
+      showError(saveError, texts.notLoaded, false);
       return false;
     }
 
@@ -7022,22 +5415,6 @@
     }
 
     return true;
-  }
-
-  function supplierName() {
-    const input = form.querySelector('[name="credentials[custom][label]"]');
-    const typed = input && input.value ? input.value.trim() : "";
-
-    if (typed && "Univerzalno povezivanje" !== typed) {
-      return typed;
-    }
-
-    const remembered =
-      catalog.label && catalog.label !== catalog.supplier
-        ? String(catalog.label).trim()
-        : "";
-
-    return remembered && "Univerzalno povezivanje" !== remembered ? remembered : "";
   }
 
   function save(skip) {
@@ -7057,12 +5434,12 @@
     body.set("action", "cbc_save_supplier");
     body.set("cbc_supplier", catalog.supplier);
 
-    if (isCustom(catalog.supplier)) {
-      const typed = supplierName();
+    const customLabel = form.querySelector(
+      '[name="credentials[custom][label]"]',
+    );
 
-      if (typed) {
-        body.set("cbc_custom_label", typed);
-      }
+    if (customLabel && isCustom(catalog.supplier)) {
+      body.set("cbc_custom_label", customLabel.value);
     }
 
     if (skip) {
@@ -7075,22 +5452,8 @@
       margins: marginsForSave(),
     };
 
-    if (guided()) {
-      payload.import_images = !!catalog.importImages;
-      payload.import_gallery = !!catalog.importGallery;
-
-      if (!tabs || document.querySelector(".step-fields.is-active")) {
-        const availability = availabilityState();
-
-        payload.availability = availability;
-        payload.availability_confirm = !!catalog.availabilityConfirm || !settings.availabilityHold;
-        payload.import_stock = payload.availability_confirm;
-        payload.features = {
-          stock: true,
-          images: !!catalog.importImages,
-          gallery: !!catalog.importGallery,
-        };
-      }
+    if (hasStockField()) {
+      payload.import_quantity = !!catalog.importQuantity;
     }
 
     if (isCustom(catalog.supplier)) {
@@ -7151,6 +5514,18 @@
       }
     }
 
+    if (settings.customKeys && settings.customKeys.probe) {
+      customProbe = settings.customKeys.probe;
+
+      const openKeys = document.getElementById("cbc-custom-keys-open");
+
+      if (openKeys) {
+        openKeys.hidden = false;
+        openKeys.addEventListener("click", function () {
+          showCustomKeys(customProbe);
+        });
+      }
+    }
   } else if (settings.resume && isCustom(settings.resume)) {
     const input = document.getElementById("cbc-custom-id");
     const radio = form.querySelector(
@@ -7174,9 +5549,13 @@
 
     if (keys && keys.confirmed) {
       rememberBrand(keys.map && keys.map.brand ? keys.map.brand : "");
+      enterCatalog(settings.resume, "");
+    } else if (keys && keys.probe) {
+      goToStep(2);
+      showCustomKeys(keys.probe);
+    } else {
+      goToStep(2);
     }
-
-    followConnection(settings.resume);
   } else if (settings.resume) {
     const radio = form.querySelector(
       'input[name="cbc_supplier"][value="' + settings.resume + '"]',
@@ -7185,7 +5564,7 @@
     if (radio) {
       radio.checked = true;
       syncSupplierFields();
-      followConnection(settings.resume);
+      enterCatalog(settings.resume, "");
     }
   }
 })();

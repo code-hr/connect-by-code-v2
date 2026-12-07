@@ -118,7 +118,7 @@ class Slots {
 			return $body;
 		}
 
-		self::update( is_array( $body['connections'] ?? null ) ? $body['connections'] : array(), true );
+		self::update( is_array( $body['connections'] ?? null ) ? $body['connections'] : array() );
 
 		return true;
 	}
@@ -136,7 +136,7 @@ class Slots {
 			return $body;
 		}
 
-		self::update( is_array( $body['connections'] ?? null ) ? $body['connections'] : array(), true );
+		self::update( is_array( $body['connections'] ?? null ) ? $body['connections'] : array() );
 
 		return true;
 	}
@@ -185,7 +185,7 @@ class Slots {
 					'asbis'     => 'ASBIS',
 					'microline' => 'Microline',
 				);
-				$label = $names[ $id ] ?? ( Custom::is( $id ) ? Custom::TYPE_LABEL : $id );
+				$label = $names[ $id ] ?? ( Custom::is( $id ) ? __( 'Prilagođeno povezivanje', 'connect-by-code' ) : $id );
 			}
 
 			$rows[] = array(
@@ -273,7 +273,6 @@ class Slots {
 		Margins::forget( $supplier );
 		Import::forget( $supplier );
 		Sources::forget( $supplier );
-		\ConnectByCode\Fetch\Store::sweep();
 
 		$paused = License::paused();
 
@@ -288,7 +287,7 @@ class Slots {
 	 *
 	 * @param array<int, mixed> $connections
 	 */
-	public static function update( array $connections, bool $follow = false ): void {
+	public static function update( array $connections ): void {
 		$after = array();
 
 		foreach ( $connections as $connection ) {
@@ -315,9 +314,7 @@ class Slots {
 			$now      = $after[ $supplier ] ?? '';
 
 			if ( '' === $now && '' !== $was ) {
-				if ( $follow ) {
-					self::resumed( $supplier );
-				}
+				self::resumed( $supplier );
 			} elseif ( '' !== $now && '' === $was ) {
 				self::stopped( $supplier, $now );
 			}
@@ -339,7 +336,7 @@ class Slots {
 	}
 
 	private static function resumed( string $supplier ): void {
-		Log::add( 'supplier.resumed', $supplier, __( 'Pauza je uklonjena. Sinkronizacija koristi posljednje spremljene podatke dok sljedeći dohvat ne uspije.', 'connect-by-code' ) );
+		Log::add( 'supplier.resumed', $supplier, __( 'Dobavljač opet radi. Puni uvoz vraća proizvode.', 'connect-by-code' ) );
 
 		Import::start( $supplier );
 	}

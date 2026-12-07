@@ -12,10 +12,9 @@ defined( 'ABSPATH' ) || exit;
 foreach ( $cbc_rows as $cbc_row ) :
 	$cbc_import = is_array( $cbc_row['import'] ) ? $cbc_row['import'] : null;
 	$cbc_busy   = null !== $cbc_import && $cbc_import['busy'];
-	$cbc_soft   = null !== $cbc_import && ! empty( $cbc_import['soft'] );
-	$cbc_pct    = null !== $cbc_import && ! $cbc_soft ? (int) $cbc_import['percent'] : 0;
+	$cbc_pct    = null !== $cbc_import ? (int) $cbc_import['percent'] : 0;
 	?>
-<div class="cdc-sync-progress<?php echo $cbc_soft ? ' is-soft' : ''; ?>" data-cbc-import="<?php echo esc_attr( $cbc_row['id'] ); ?>"<?php echo $cbc_busy ? '' : ' hidden'; ?>>
+<div class="cdc-sync-progress" data-cbc-import="<?php echo esc_attr( $cbc_row['id'] ); ?>"<?php echo $cbc_busy ? '' : ' hidden'; ?>>
 	<div class="cdc-sync-progress__head">
 		<span class="cdc-sync-progress__icon" aria-hidden="true">
 			<span class="dashicons dashicons-update"></span>
@@ -30,9 +29,9 @@ foreach ( $cbc_rows as $cbc_row ) :
 	<div class="cdc-sync-progress__bar-row">
 		<div class="cdc-sync-progress__bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
 			aria-valuenow="<?php echo esc_attr( (string) $cbc_pct ); ?>" data-cbc-import-bar>
-			<span class="cdc-sync-progress__fill" data-cbc-import-fill style="width:<?php echo esc_attr( $cbc_soft ? '100' : (string) $cbc_pct ); ?>%"></span>
+			<span class="cdc-sync-progress__fill" data-cbc-import-fill style="width:<?php echo esc_attr( (string) $cbc_pct ); ?>%"></span>
 		</div>
-		<strong class="cdc-sync-progress__pct" data-cbc-import-pct><?php echo esc_html( $cbc_soft ? '' : $cbc_pct . '%' ); ?></strong>
+		<strong class="cdc-sync-progress__pct" data-cbc-import-pct><?php echo esc_html( $cbc_pct . '%' ); ?></strong>
 	</div>
 	<div class="cdc-sync-progress__meta">
 		<span class="cdc-sync-progress__times">

@@ -111,17 +111,17 @@ class Product_Writer {
 		$path     = self::path( $item );
 		$brand    = Margins::brand( $item['brand'] ?? '' );
 		$offer    = self::hash( array( $cost, $stock ) );
-		$link     = $this->link( $sku );
-		$in_stock = $this->shown_stock( $stock, $link );
+		$in_stock = self::in_stock( $stock );
 		$content  = $item;
 
 		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'] );
 
 		$hash  = self::hash( $content );
+		$link  = $this->link( $sku );
 		$terms = array(
 			'cost'          => $cost,
 			'stock'         => self::quantity( $stock ),
-			'in_stock'      => $this->stored_stock( $stock, $link, $in_stock ),
+			'in_stock'      => null === $stock ? null : (int) $in_stock,
 			'on_request'    => null === $stock ? null : (int) self::on_request( $stock ),
 			'ean'           => $ean,
 			'category_path' => Margins::encode_path( $path ),
@@ -298,34 +298,7 @@ class Product_Writer {
 
 		if ( ! $prices_only ) {
 			$stored['hash']   = $hash;
-			$images           = $this->images_for( $item );
-			$keep_featured    = $this->keeps_featured();
-
-			if ( ! $keep_featured && (int) $product->get_image_id() > 0 && is_array( $images ) ) {
-				$current = (string) get_post_meta( (int) $product->get_image_id(), Product_Media::SOURCE, true );
-				$next    = '';
-
-				foreach ( $images as $entry ) {
-					$next = is_array( $entry ) ? (string) ( $entry['url'] ?? '' ) : '';
-					break;
-				}
-
-				if ( '' !== $current && $current === $next ) {
-					$keep_featured = true;
-					$images        = array_values(
-						array_filter(
-							$images,
-							static function ( $entry ) use ( $current ): bool {
-								$url = is_array( $entry ) ? (string) ( $entry['url'] ?? '' ) : '';
-
-								return $url !== $current;
-							}
-						)
-					);
-				}
-			}
-
-			$stored['images'] = $shown[2] ? null : Product_Media::queue( $product, $images, $this->keeps_gallery(), $keep_featured );
+			$stored['images'] = $shown[2] ? null : Product_Media::queue( $product, $item['images'] ?? null );
 
 			if ( is_string( $stored['images'] ) ) {
 				Media_Queue::poke();
@@ -403,22 +376,8 @@ class Product_Writer {
 
 		$winner = $this->crowned( $offers );
 
-		if ( null === $winner ) {
-			return false;
-		}
-
 		try {
 			$this->offer_on( $product, $winner );
-
-			if ( null === $winner->in_stock && null === $winner->stock && empty( $winner->on_request ) ) {
-				$changed = array() !== $product->get_changes();
-
-				if ( $changed ) {
-					$product->save();
-				}
-
-				return $changed;
-			}
 
 			$shown   = $this->visibility( $product, $offers[0], Offers::in_stock( $winner ), Offers::on_request( $winner ), true );
 			$changed = array() !== $product->get_changes();
@@ -472,18 +431,13 @@ class Product_Writer {
 	}
 
 	/**
-	 * The winner comes from suppliers that are working and have a positive purchase price.
-	 * A paused supplier stays out. When nobody qualifies, the product's current price and stock stay.
+	 * The winner comes from the suppliers that work; an offer of a paused one wins only when it stands alone.
 	 *
 	 * @param list<object> $offers
 	 */
-	private function crowned( array $offers ): ?object {
+	private function crowned( array $offers ): object {
 		$live   = array_values( array_filter( $offers, static fn ( object $offer ): bool => Slots::active( (string) $offer->supplier ) ) );
-		$winner = Offers::pick( $live, Offers::rule() );
-
-		if ( null === $winner ) {
-			return null;
-		}
+		$winner = Offers::pick( array() === $live ? $offers : $live, Offers::rule() );
 
 		Offers::crown( $offers, $winner );
 
@@ -494,12 +448,10 @@ class Product_Writer {
 	 * One offer's purchase price, with the margins of its own supplier, and its stock.
 	 */
 	private function offer_on( \WC_Product $product, object $offer ): void {
-		if ( is_numeric( $offer->cost ?? null ) && (float) $offer->cost > 0 ) {
+		if ( null !== $offer->cost ) {
 			$price = Calculator::price( (float) $offer->cost, Margins::pricing( (string) $offer->supplier, Margins::decode_path( (string) $offer->category_path ), (string) $offer->brand, (string) $offer->sku ) );
 
-			if ( $price > 0 ) {
-				$product->set_regular_price( wc_format_decimal( $price ) );
-			}
+			$product->set_regular_price( $price > 0 ? wc_format_decimal( $price ) : '' );
 		}
 
 		if ( null !== $offer->in_stock ) {
@@ -563,12 +515,12 @@ class Product_Writer {
 		$fields      = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
 		$stock    = is_array( $item['stock'] ?? null ) ? $item['stock'] : null;
 		$cost     = array_key_exists( 'regular_price', $fields ) ? self::cost( $fields ) : ( null === $link->cost ? null : (float) $link->cost );
-		$in_stock = $this->shown_stock( $stock, $link );
+		$in_stock = self::in_stock( $stock );
 		$terms    = array(
 			'offer_hash' => self::hash( array( $cost, $stock ) ),
 			'cost'       => $cost,
 			'stock'      => self::quantity( $stock ),
-			'in_stock'   => $this->stored_stock( $stock, $link, $in_stock ),
+			'in_stock'   => null === $stock ? null : (int) $in_stock,
 			'on_request' => null === $stock ? null : (int) self::on_request( $stock ),
 			'synced_at'  => current_time( 'mysql', true ),
 		);
@@ -624,9 +576,8 @@ class Product_Writer {
 	}
 
 	/**
-	 * A product the supplier dropped from a complete catalog, or one that left the shop's choice.
-	 * Pausing never deletes the supplier link. "Leave as is" changes nothing. A chosen draft,
-	 * trash or stock rule applies only when this supplier is the product's only offer.
+	 * A product the supplier dropped, one that left the shop's choice, or one of a paused supplier, handled
+	 * as the settings ask. When other offers stand on the product, only this offer leaves and the product stays.
 	 *
 	 * @param string $reason self::MISSING, self::EXCLUDED or self::PAUSED.
 	 */
@@ -644,35 +595,23 @@ class Product_Writer {
 			return self::UNCHANGED;
 		}
 
-		if ( self::PAUSED === $reason ) {
-			$action = (string) ( $this->settings['paused'] ?? Settings::LEAVE );
+		$action = (string) $this->settings[ self::MISSING === $reason || self::PAUSED === $reason ? $reason : 'excluded' ];
 
-			if ( Settings::LEAVE === $action || ( null !== $product && (int) $link->offers > 1 ) ) {
-				return self::UNCHANGED;
-			}
-		} else {
-			$action = (string) $this->settings[ self::MISSING === $reason ? $reason : 'excluded' ];
+		if ( null !== $product && (int) $link->offers > 1 ) {
+			return $this->remember(
+				$sku,
+				$this->guarded(
+					(string) $link->ean,
+					function () use ( $sku, $product ): string {
+						$this->forget( $sku );
 
-			if ( null !== $product && (int) $link->offers > 1 ) {
-				return $this->remember(
-					$sku,
-					$this->guarded(
-						(string) $link->ean,
-						function () use ( $sku, $product ): string {
-							$this->forget( $sku );
-
-							return $this->settle( $product->get_id() ) ? self::UPDATED : self::UNCHANGED;
-						}
-					)
-				);
-			}
+						return $this->settle( $product->get_id() ) ? self::UPDATED : self::UNCHANGED;
+					}
+				)
+			);
 		}
 
 		if ( null === $product ) {
-			if ( self::PAUSED === $reason ) {
-				return self::UNCHANGED;
-			}
-
 			$this->forget( $sku );
 			return self::UNCHANGED;
 		}
@@ -1194,15 +1133,13 @@ class Product_Writer {
 	 * @param list<string> $path Supplier category ids from the top down.
 	 */
 	private function price( \WC_Product $product, ?float $cost, array $path, string $brand, string $sku ): void {
-		if ( null === $cost || $cost <= 0 ) {
+		if ( null === $cost ) {
 			return;
 		}
 
 		$price = Calculator::price( $cost, Margins::pricing( $this->supplier, $path, $brand, $sku ) );
 
-		if ( $price > 0 ) {
-			$product->set_regular_price( wc_format_decimal( $price ) );
-		}
+		$product->set_regular_price( $price > 0 ? wc_format_decimal( $price ) : '' );
 	}
 
 	/**
@@ -1340,44 +1277,19 @@ class Product_Writer {
 
 			switch ( $target ) {
 				case 'name':
-					if ( '' !== trim( $value ) ) {
-						$product->set_name( wp_strip_all_tags( $value ) );
-					}
+					$product->set_name( wp_strip_all_tags( $value ) );
 					break;
 				case 'description':
-					if ( '' !== trim( wp_strip_all_tags( $value ) ) ) {
-						$product->set_description( wp_kses_post( $value ) );
-					}
+					$product->set_description( wp_kses_post( $value ) );
 					break;
 				case 'short_description':
-					if ( '' !== trim( wp_strip_all_tags( $value ) ) ) {
-						$product->set_short_description( wp_kses_post( $value ) );
-					}
-					break;
-				case 'warranty':
-					$this->warranty( $product, $value );
+					$product->set_short_description( wp_kses_post( $value ) );
 					break;
 				case 'global_unique_id':
 					$this->gtin( $product, $value );
 					break;
 			}
 		}
-	}
-
-	private function warranty( \WC_Product $product, string $value ): void {
-		$value = trim( wp_strip_all_tags( $value ) );
-
-		if ( '' === $value ) {
-			return;
-		}
-
-		$attributes = $product->get_attributes();
-		$attribute  = new \WC_Product_Attribute();
-		$attribute->set_name( 'Garancija' );
-		$attribute->set_options( array( $value ) );
-		$attribute->set_visible( true );
-		$attributes['garancija'] = $attribute;
-		$product->set_attributes( $attributes );
 	}
 
 	private function gtin( \WC_Product $product, string $value ): void {
@@ -1455,7 +1367,7 @@ class Product_Writer {
 
 		$created = null === $product;
 
-		if ( $created && ! $this->may_create( $sku, $item, $this->shown_stock( $stock, $link ) ) ) {
+		if ( $created && ! $this->may_create( $sku, $item, self::in_stock( $stock ) ) ) {
 			return self::SKIPPED;
 		}
 
@@ -1494,7 +1406,7 @@ class Product_Writer {
 			'offer_hash' => $offer,
 			'cost'       => $cost,
 			'stock'      => self::quantity( $stock ),
-			'in_stock'   => $this->stored_stock( $stock, $link, $this->shown_stock( $stock, $link ) ),
+			'in_stock'   => null === $stock ? null : (int) self::in_stock( $stock ),
 			'owner'      => 1,
 			'winner'     => 1,
 			'synced_at'  => current_time( 'mysql', true ),
@@ -1841,194 +1753,31 @@ class Product_Writer {
 	}
 
 	private function stock( \WC_Product $product, ?array $stock ): void {
-		if ( $this->holds_manual_stock() ) {
+		if ( null === $stock ) {
 			return;
 		}
 
-		$status = Availability::status( $stock, $this->availability_config() );
+		if ( $this->imports_on_request( self::on_request( $stock ) ) ) {
+			$status = (string) $this->settings['on_request_status'];
 
-		if ( null !== $status && $this->imports_on_request( self::on_request( $stock ) ) && 'instock' === (string) ( $this->settings['on_request_status'] ?? '' ) ) {
-			$status = Availability::IN;
-		}
-
-		$created = $product->get_id() < 1;
-
-		if ( null === $status ) {
-			$this->mark_availability( $product, 'unknown' );
-
-			if ( $created ) {
-				$product->set_manage_stock( false );
-				$product->set_backorders( 'no' );
-				$product->set_stock_status( Availability::OUT );
-			}
-
-			return;
-		}
-
-		$this->mark_availability( $product, '' );
-
-		if ( $product->get_manage_stock() ) {
 			$product->set_manage_stock( false );
-		}
-
-		if ( 'no' !== $product->get_backorders() ) {
-			$product->set_backorders( 'no' );
-		}
-
-		if ( $product->get_stock_status() !== $status ) {
-			$product->set_stock_status( $status );
-		}
-	}
-
-	/**
-	 * A supplier whose stock import was turned off keeps shop-managed stock until the merchant saves availability.
-	 */
-	private function holds_manual_stock(): bool {
-		return $this->flag_saved( 'import_stock' )
-			&& ! $this->source_flag( 'import_stock', true )
-			&& ! $this->source_flag( 'availability_confirmed', false );
-	}
-
-	/**
-	 * @return array{mode: string, minimum: int, rules: list<array{value: string, status: string}>}
-	 */
-	private function availability_config(): array {
-		$source = Sources::get( $this->supplier );
-		$saved  = is_array( $source ) && is_array( $source['availability'] ?? null ) ? $source['availability'] : array();
-
-		return Availability::config( $saved );
-	}
-
-	/**
-	 * Unknown availability keeps the last status already stored for this link.
-	 */
-	/**
-	 * Unknown stays null so a missing value is not stored as out of stock.
-	 */
-	private function stored_stock( ?array $stock, ?object $link, bool $shown ): ?int {
-		if ( null === Availability::status( $stock, $this->availability_config() ) ) {
-			return null !== $link && null !== $link->in_stock ? (int) $link->in_stock : null;
-		}
-
-		return (int) $shown;
-	}
-
-	private function shown_stock( ?array $stock, ?object $link ): bool {
-		$status = Availability::status( $stock, $this->availability_config() );
-
-		if ( null === $status ) {
-			return null !== $link && null !== $link->in_stock && (bool) (int) $link->in_stock;
-		}
-
-		if ( $this->imports_on_request( self::on_request( $stock ) ) && 'instock' === (string) ( $this->settings['on_request_status'] ?? '' ) ) {
-			return true;
-		}
-
-		return Availability::IN === $status;
-	}
-
-	private function mark_availability( \WC_Product $product, string $problem ): void {
-		$current = (string) $product->get_meta( '_cbc_availability' );
-
-		if ( '' === $problem ) {
-			if ( '' !== $current ) {
-				$product->delete_meta_data( '_cbc_availability' );
-			}
-
+			$product->set_stock_status( in_array( $status, array( 'instock', 'onbackorder' ), true ) ? $status : 'instock' );
 			return;
 		}
 
-		if ( $current !== $problem ) {
-			$product->update_meta_data( '_cbc_availability', $problem );
+		if ( $this->wants_quantity() && is_numeric( $stock['quantity'] ?? null ) ) {
+			$product->set_manage_stock( true );
+			$product->set_stock_quantity( max( 0, (int) $stock['quantity'] ) );
+			return;
 		}
+
+		$product->set_manage_stock( false );
+		$product->set_stock_status( empty( $stock['in_stock'] ) ? 'outofstock' : 'instock' );
 	}
 
 	/**
 	 * Per-supplier checkbox wins when it has been saved; otherwise the shop-wide stock_mode.
 	 */
-	/**
-	 * Photos stay on the product when the supplier toggle is off. Gallery off keeps photos already attached.
-	 *
-	 * @param array<string, mixed> $item
-	 * @return list<mixed>|null
-	 */
-	/**
-	 * @param array<string, mixed> $item
-	 * @return list<mixed>|null
-	 */
-	private function images_for( array $item ) {
-		$flags  = self::photo_flags( Sources::get( $this->supplier ) ?? array() );
-		$images = $item['images'] ?? null;
-
-		if ( ( ! $flags['featured'] && ! $flags['gallery'] ) || ! is_array( $images ) || array() === $images ) {
-			return null;
-		}
-
-		if ( $flags['featured'] && ! $flags['gallery'] ) {
-			return array_slice( $images, 0, 1 );
-		}
-
-		return $images;
-	}
-
-	/**
-	 * A missing gallery flag stays off when featured import was explicitly turned off.
-	 *
-	 * @param array<string, mixed> $source
-	 * @return array{featured: bool, gallery: bool}
-	 */
-	public static function photo_flags( array $source ): array {
-		$images_saved = array_key_exists( 'import_images', $source );
-		$gallery_saved = array_key_exists( 'import_gallery', $source );
-		$featured      = $images_saved ? ! empty( $source['import_images'] ) : true;
-
-		if ( $gallery_saved ) {
-			$gallery = ! empty( $source['import_gallery'] );
-		} else {
-			$gallery = ! ( $images_saved && empty( $source['import_images'] ) );
-		}
-
-		return array(
-			'featured' => $featured,
-			'gallery'  => $gallery,
-		);
-	}
-
-	/**
-	 * Gallery stays on the product. Only an explicit off switch stops new gallery jobs.
-	 */
-	private function keeps_gallery(): bool {
-		return ! self::photo_flags( Sources::get( $this->supplier ) ?? array() )['gallery'];
-	}
-
-	/**
-	 * Gallery-only import must not replace the current featured image.
-	 */
-	private function keeps_featured(): bool {
-		$flags = self::photo_flags( Sources::get( $this->supplier ) ?? array() );
-
-		return ! $flags['featured'] && $flags['gallery'];
-	}
-
-	private function flag_saved( string $flag ): bool {
-		$source = Sources::get( $this->supplier );
-
-		return is_array( $source ) && array_key_exists( $flag, $source );
-	}
-
-	/**
-	 * A missing flag keeps the previous behaviour.
-	 */
-	private function source_flag( string $flag, bool $fallback ): bool {
-		$source = Sources::get( $this->supplier );
-
-		if ( is_array( $source ) && array_key_exists( $flag, $source ) ) {
-			return (bool) $source[ $flag ];
-		}
-
-		return $fallback;
-	}
-
 	private function wants_quantity(): bool {
 		$source = Sources::get( $this->supplier );
 
@@ -2083,10 +1832,6 @@ class Product_Writer {
 	 * @param array<int, mixed> $specs [name, value] rows in the supplier's order.
 	 */
 	private function specs( \WC_Product $product, array $specs ): void {
-		if ( array() === $specs ) {
-			return;
-		}
-
 		$attributes = $product->get_attributes();
 		$owned      = $product->get_meta( self::SPEC_KEYS, true );
 

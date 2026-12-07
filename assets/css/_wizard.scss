@@ -6,91 +6,91 @@
 // ---------------------------------------------------------------------------
 
 .cdc-wizard-steps {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 16px;
+  margin-bottom: 20px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+
+  .cdc-wizard-step {
     display: flex;
     align-items: center;
-    gap: 0;
-    padding: 16px;
-    margin-bottom: 20px;
-    border: 1px solid #e2e4e7;
-    border-radius: 8px;
+    gap: 12px;
+    flex-shrink: 0;
 
-    .cdc-wizard-step {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        flex-shrink: 0;
-
-        &.is-skipped {
-            display: none;
-        }
-
-        .cdc-wizard-step__num {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 35px;
-            height: 35px;
-            border-radius: 50%;
-            font-size: 14px;
-            font-weight: 600;
-            flex-shrink: 0;
-            background: #e2e4e7;
-            color: $text;
-
-            .dashicons {
-                font-size: 18px;
-                width: 18px;
-                height: 18px;
-            }
-        }
-
-        .cdc-wizard-step__label {
-            strong {
-                font-size: 14px;
-                font-weight: 600;
-                color: $heading;
-                line-height: 1.2;
-            }
-        }
-
-        &.is-active {
-            .cdc-wizard-step__num {
-                background: #f84525;
-                color: #fff;
-            }
-
-            .cdc-wizard-step__label strong {
-                color: $heading;
-            }
-        }
-
-        &.is-done {
-            cursor: pointer;
-
-            .cdc-wizard-step__num {
-                background: #f84525;
-                color: #fff;
-            }
-
-            .cdc-wizard-step__label strong {
-                color: $text;
-            }
-        }
+    &.is-skipped {
+      display: none;
     }
 
-    .cdc-wizard-step__connector {
-        flex: 1;
-        height: 1px;
-        background: #e2e4e7;
-        margin: 0 12px;
-        min-width: 12px;
+    .cdc-wizard-step__num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 35px;
+      height: 35px;
+      border-radius: 50%;
+      font-size: 14px;
+      font-weight: 600;
+      flex-shrink: 0;
+      background: #e2e4e7;
+      color: $text;
+
+      .dashicons {
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+      }
     }
 
-    @media (max-width: 960px) {
-        .cdc-wizard-step:not(.is-active) .cdc-wizard-step__label {
-            display: none;
-        }
+    .cdc-wizard-step__label {
+      strong {
+        font-size: 14px;
+        font-weight: 600;
+        color: $heading;
+        line-height: 1.2;
+      }
     }
+
+    &.is-active {
+      .cdc-wizard-step__num {
+        background: #f84525;
+        color: #fff;
+      }
+
+      .cdc-wizard-step__label strong {
+        color: $heading;
+      }
+    }
+
+    &.is-done {
+      cursor: pointer;
+
+      .cdc-wizard-step__num {
+        background: #f84525;
+        color: #fff;
+      }
+
+      .cdc-wizard-step__label strong {
+        color: $text;
+      }
+    }
+  }
+
+  .cdc-wizard-step__connector {
+    flex: 1;
+    height: 1px;
+    background: #e2e4e7;
+    margin: 0 12px;
+    min-width: 12px;
+  }
+
+  @media (max-width: 960px) {
+    .cdc-wizard-step:not(.is-active) .cdc-wizard-step__label {
+      display: none;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -98,388 +98,102 @@
 // ---------------------------------------------------------------------------
 
 .cdc-wizard-panel {
-    display: none;
-    padding: 16px;
-    border: 1px solid #e2e4e7;
-    border-radius: 8px;
-    margin-bottom: 20px;
+  display: none;
+  padding: 16px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  margin-bottom: 20px;
+
+  &.is-active {
+    display: block;
+  }
+
+  // Koraci s bočnom trakom — grid layout
+  &.step-2,
+  &.step-3,
+  &.step-4,
+  &.step-brands,
+  &.step-articles,
+  &.step-fields,
+  &.step-pricing {
+    border: none;
+    padding: 0;
 
     &.is-active {
-        display: block;
+      display: grid;
+      grid-template-columns: 1fr 350px;
+      gap: 24px;
+      align-items: start;
     }
 
-    // Koraci s bočnom trakom — grid layout
-    &.step-2,
-    &.step-3,
-    &.step-4,
-    &.step-brands,
-    &.step-articles,
-    &.step-fields,
-    &.step-prices,
-    &.step-finish,
-    &.step-pricing {
-        border: none;
-        padding: 0;
+    .cdc-wizard-main {
+      position: relative;
+      padding: 16px;
+      border: 1px solid #e2e4e7;
+      border-radius: 8px;
+      min-width: 0;
+    }
+  }
 
-        &.is-active {
-            display: grid;
-            grid-template-columns: 1fr 350px;
-            gap: 24px;
-            align-items: start;
-        }
-
-        .cdc-wizard-main {
-            position: relative;
-            padding: 16px;
-            border: 1px solid #e2e4e7;
-            border-radius: 8px;
-            min-width: 0;
-        }
+  &.step-3,
+  &.step-brands,
+  &.step-articles,
+  &.step-fields,
+  &.step-pricing {
+    .cdc-wizard-main {
+      padding: 0;
+      border: 0;
+      background: transparent;
     }
 
-    &.step-3,
-    &.step-brands,
-    &.step-articles,
-    &.step-fields,
-    &.step-prices,
-    &.step-finish,
-    &.step-pricing {
-        .cdc-wizard-main {
-            padding: 0;
-            border: 0;
-            background: transparent;
-        }
+    .cdc-categories {
+      display: block;
+      margin-bottom: 24px;
+    }
+  }
 
-        .cdc-categories {
-            display: block;
-            margin-bottom: 24px;
-        }
+  &.step-4.is-active {
+    display: block;
+    grid-template-columns: none;
+
+    .cdc-fields {
+      width: 100%;
+      min-width: 0;
     }
 
-    &.step-4.is-active {
-        display: block;
-        grid-template-columns: none;
-
-        .cdc-fields {
-            width: 100%;
-            min-width: 0;
-        }
-
-        .cdc-fields__aside {
-            min-width: 0;
-        }
+    .cdc-fields__aside {
+      min-width: 0;
     }
+  }
 
-    .cdc-wizard-panel__head {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 20px;
-        margin-bottom: 20px;
-
-        h2 {
-            font-size: 16px;
-            font-weight: 600;
-            color: $heading;
-            margin-bottom: 4px;
-        }
-
-        p {
-            font-size: 13px;
-            color: $text;
-            font-weight: 300;
-        }
-    }
-}
-
-.cdc-form-row.cdc-source-driven {
-    display: none;
-}
-
-.cdc-sources {
-    margin: 8px 0 20px;
-
-    &__head {
-        margin-bottom: 12px;
-
-        h3 {
-            font-size: 15px;
-            font-weight: 600;
-            color: $heading;
-            margin-bottom: 4px;
-        }
-
-        p {
-            font-size: 13px;
-            font-weight: 300;
-            color: $text;
-        }
-    }
-
-    &__list {
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-    }
-
-    &__add.cdc-btn {
-        width: 100%;
-        height: 44px;
-        margin-top: 16px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        background: #fff;
-        color: #f84525;
-        border-color: #e2e4e7;
-
-        .dashicons {
-            color: #f84525;
-        }
-
-        &:hover,
-        &:focus,
-        &:focus-visible {
-            background: #fff;
-            color: #f84525;
-            border-color: #f84525;
-            box-shadow: none;
-
-            .dashicons {
-                color: #f84525;
-            }
-        }
-    }
-
-    &--template {
-        margin: 0;
-
-        .cdc-source__body {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-            gap: 16px 12px;
-        }
-
-        .cdc-template-card__text {
-            grid-column: 1 / -1;
-            margin: 0;
-            font-size: 13px;
-            font-weight: 300;
-            color: $text;
-        }
-
-        @media (max-width: 782px) {
-            .cdc-source__body {
-                grid-template-columns: 1fr;
-            }
-        }
-    }
-}
-
-.cdc-source {
-    border: 1px solid #e2e4e7;
-    border-radius: 8px;
-    background: #fff;
-    overflow: hidden;
-
-    &__head {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        margin: 0;
-        padding: 16px;
-        background: $surface;
-        border-bottom: 1px solid #e2e4e7;
-        box-sizing: border-box;
-        min-height: calc(34px + 32px + 1px);
-
-        strong {
-            font-size: 14px;
-            font-weight: 600;
-            color: $heading;
-        }
-    }
-
-    &__tools {
-        margin-left: auto;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-shrink: 0;
-
-        .cdc-btn {
-            height: 34px;
-        }
-    }
-
-    &__toggle {
-        width: 34px;
-        padding: 0;
-    }
-
-    &__body {
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-        padding: 16px;
-    }
-
-    &.is-collapsed &__head {
-        border-bottom: 0;
-    }
-
-    &.is-collapsed &__body {
-        display: none;
-    }
-
-    &.is-collapsed &__toggle .dashicons {
-        transform: rotate(180deg);
-    }
-
-    &__slot--auth {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        gap: 12px;
-
-        .cdc-form-row.full-width,
-        .cdc-form-row:has(.cdc-choice-group) {
-            grid-column: 1 / -1;
-        }
-
-        @media (max-width: 782px) {
-            grid-template-columns: 1fr;
-        }
-    }
-
-    .cdc-form-input,
-    .cdc-dropdown__trigger {
-        height: 44px;
-        min-height: 44px;
-        box-sizing: border-box;
-    }
-
-    .cdc-form-file {
-        min-height: 44px;
-    }
-
-    .cdc-dropdown {
-        display: block;
-        width: 100%;
-        max-width: none;
-    }
-
-    &__edit {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 12px;
-
-        > .cdc-source__name,
-        > .cdc-source__purpose-field {
-            grid-column: span 2;
-        }
-
-        > .cdc-source__locator {
-            grid-column: span 3;
-        }
-
-        > .cdc-source__format {
-            grid-column: span 1;
-        }
-
-        > .cdc-source__access,
-        > .cdc-source__profile,
-        > .cdc-source__login,
-        > .cdc-source__save {
-            grid-column: 1 / -1;
-        }
-
-        > label,
-        > div {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-            min-width: 0;
-
-            > span {
-                font-size: 12px;
-                font-weight: 600;
-                color: $heading;
-            }
-        }
-
-        @media (max-width: 782px) {
-            grid-template-columns: 1fr;
-
-            > label,
-            > div,
-            > .cdc-source__profile {
-                grid-column: auto;
-            }
-        }
-    }
-
-    &__profile,
-    &__login {
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-    }
-
-    &__fields {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        gap: 12px;
-
-        label,
-        > div {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-            min-width: 0;
-
-            span {
-                font-size: 12px;
-                font-weight: 600;
-                color: $heading;
-            }
-        }
-
-        .is-wide {
-            grid-column: 1 / -1;
-        }
-
-        @media (max-width: 782px) {
-            grid-template-columns: 1fr;
-        }
-    }
-
-    &__save {
-        grid-column: 1 / -1;
-        justify-self: start;
-    }
-
-    &__auth {
-        grid-column: 1 / -1;
-
-        p {
-            font-size: 13px;
-            font-weight: 300;
-            color: $text;
-        }
-    }
-}
-
-.cdc-summary-card--finish {
+  .cdc-wizard-panel__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
     margin-bottom: 20px;
+
+    h2 {
+      font-size: 16px;
+      font-weight: 600;
+      color: $heading;
+      margin-bottom: 4px;
+    }
+
+    p {
+      font-size: 13px;
+      color: $text;
+      font-weight: 300;
+    }
+  }
 }
 
 .cdc-wizard-section-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: $heading;
-    margin-bottom: 12px;
-    margin-top: 20px;
+  font-size: 13px;
+  font-weight: 600;
+  color: $heading;
+  margin-bottom: 12px;
+  margin-top: 20px;
 }
 
 // ---------------------------------------------------------------------------
@@ -487,62 +201,57 @@
 // ---------------------------------------------------------------------------
 
 .cdc-search {
+  display: flex;
+  position: relative;
+
+  input {
+    width: 300px;
+    padding: 0 12px 0 40px;
+    height: 34px;
+    min-height: unset;
+    border: 1px solid #e0e0e0;
+    border-radius: 8px;
+    font-size: 13 px;
+    font-weight: 300;
+    color: $heading;
+    outline: none !important;
+    box-shadow: none !important;
+
+    &:hover,
+    &:focus,
+    &:focus-visible {
+      border-color: #f84525;
+    }
+  }
+
+  .cdc-button {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    color: $text;
+    z-index: 1;
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+    margin: 0;
+    height: 100%;
+    width: 40px;
     display: flex;
-    position: relative;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
 
-    input {
-        width: 300px;
-        padding: 0 12px 0 38px;
-        height: 34px;
-        min-height: unset;
-        border: 1px solid #e0e0e0;
-        border-radius: 8px;
-        font-size: 13 px;
-        font-weight: 300;
-        color: $heading;
-        outline: none !important;
-        box-shadow: none !important;
+    svg {
+      width: 18px;
+      height: 18px;
 
-        &:hover,
-        &:focus,
-        &:focus-visible {
-            border-color: #f84525;
-        }
+      path {
+        stroke: $text;
+      }
     }
-
-    .cdc-button {
-        position: absolute;
-        left: 12px;
-        top: 0;
-        bottom: 0;
-        transform: none;
-        color: $text;
-        z-index: 1;
-        background: none;
-        border: none;
-        cursor: pointer;
-        padding: 0;
-        margin: 0;
-        height: auto;
-        width: 18px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        pointer-events: none;
-
-        svg {
-            width: 18px;
-            height: 18px;
-
-            path {
-                stroke: $text;
-            }
-        }
-    }
-}
-
-.cdc-dropdown__search .cdc-search input {
-    padding-left: 38px;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -550,129 +259,129 @@
 // ---------------------------------------------------------------------------
 
 .cdc-supplier-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 16px;
-    margin-bottom: 20px;
-    padding-bottom: 20px;
-    border-bottom: 1px solid #e2e4e7;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 20px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid #e2e4e7;
 
-    &.cdc-choice-group {
-        grid-template-columns: repeat(2, 1fr);
-        margin-bottom: 0;
-        padding-bottom: 0;
-        border-bottom: none;
+  &.cdc-choice-group {
+    grid-template-columns: repeat(2, 1fr);
+    margin-bottom: 0;
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+
+  .cdc-supplier-card {
+    position: relative;
+    cursor: pointer;
+
+    input[type="radio"] {
+      @include cdc-choice-radio;
     }
 
-    .cdc-supplier-card {
-        position: relative;
-        cursor: pointer;
-
-        input[type="radio"] {
-            @include cdc-choice-radio;
-        }
-
-        .cdc-supplier-card__inner {
-            display: flex;
-            flex-direction: column;
-            padding: 16px;
-            border: 1px solid #e2e4e7;
-            border-radius: 8px;
-            background: #fff;
-            height: 100%;
-            transition: border-color 0.15s;
-        }
-
-        &:hover .cdc-supplier-card__inner {
-            border-color: #f84525;
-        }
-
-        &.is-disabled {
-            cursor: default;
-            pointer-events: none;
-            opacity: 0.55;
-        }
-
-        &.is-added {
-            cursor: default;
-
-            .cdc-supplier-card__inner {
-                background: #f6f7f7;
-            }
-
-            &:hover .cdc-supplier-card__inner {
-                border-color: #e2e4e7;
-            }
-
-            .cdc-supplier-card__type a {
-                color: #f84525;
-                font-weight: 600;
-                text-decoration: none;
-            }
-        }
-
-        &.is-selected .cdc-supplier-card__inner,
-        input:checked ~ .cdc-supplier-card__inner {
-            border-color: #f84525;
-        }
-
-        .cdc-supplier-card__logo {
-            height: 40px;
-            display: flex;
-            align-items: center;
-            margin-bottom: 6px;
-
-            img {
-                max-height: 100%;
-                max-width: 100px;
-                object-fit: contain;
-            }
-
-            .dashicons {
-                font-size: 32px;
-                width: 32px;
-                height: 32px;
-                color: $heading;
-            }
-        }
-
-        .cdc-supplier-card__name {
-            font-size: 14px;
-            font-weight: 600;
-            color: $heading;
-        }
-
-        .cdc-supplier-card__type {
-            font-size: 12px;
-            font-weight: 300;
-            color: $text;
-        }
-
-        .cdc-supplier-card__features {
-            list-style: none;
-            margin-top: 10px;
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-
-            li {
-                display: flex;
-                align-items: center;
-                gap: 6px;
-                font-size: 12px;
-                color: $text;
-                font-weight: 300;
-
-                .dashicons {
-                    font-size: 14px;
-                    width: 14px;
-                    height: 14px;
-                    color: $heading;
-                    flex-shrink: 0;
-                }
-            }
-        }
+    .cdc-supplier-card__inner {
+      display: flex;
+      flex-direction: column;
+      padding: 16px;
+      border: 1px solid #e2e4e7;
+      border-radius: 8px;
+      background: #fff;
+      height: 100%;
+      transition: border-color 0.15s;
     }
+
+    &:hover .cdc-supplier-card__inner {
+      border-color: #f84525;
+    }
+
+    &.is-disabled {
+      cursor: default;
+      pointer-events: none;
+      opacity: 0.55;
+    }
+
+    &.is-added {
+      cursor: default;
+
+      .cdc-supplier-card__inner {
+        background: #f6f7f7;
+      }
+
+      &:hover .cdc-supplier-card__inner {
+        border-color: #e2e4e7;
+      }
+
+      .cdc-supplier-card__type a {
+        color: #f84525;
+        font-weight: 600;
+        text-decoration: none;
+      }
+    }
+
+    &.is-selected .cdc-supplier-card__inner,
+    input:checked ~ .cdc-supplier-card__inner {
+      border-color: #f84525;
+    }
+
+    .cdc-supplier-card__logo {
+      height: 40px;
+      display: flex;
+      align-items: center;
+      margin-bottom: 6px;
+
+      img {
+        max-height: 100%;
+        max-width: 100px;
+        object-fit: contain;
+      }
+
+      .dashicons {
+        font-size: 32px;
+        width: 32px;
+        height: 32px;
+        color: $heading;
+      }
+    }
+
+    .cdc-supplier-card__name {
+      font-size: 14px;
+      font-weight: 600;
+      color: $heading;
+    }
+
+    .cdc-supplier-card__type {
+      font-size: 12px;
+      font-weight: 300;
+      color: $text;
+    }
+
+    .cdc-supplier-card__features {
+      list-style: none;
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+
+      li {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: $text;
+        font-weight: 300;
+
+        .dashicons {
+          font-size: 14px;
+          width: 14px;
+          height: 14px;
+          color: $heading;
+          flex-shrink: 0;
+        }
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -681,273 +390,345 @@
 
 // Wrapper div
 .cdc-custom-connect {
-    margin-top: 8px;
+  margin-top: 8px;
 }
 
 // Label (klikabilni element)
 .cdc-custom-connect-label {
-    cursor: pointer;
+  cursor: pointer;
+  position: relative;
+  display: block;
+
+  input[type="radio"] {
+    @include cdc-choice-radio;
+  }
+
+  .cdc-custom-connect-label__inner {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 16px 30px 20px 16px;
+    border: 1px solid #e2e4e7;
+    border-radius: 8px;
+    background: #fff;
+    transition: border-color 0.15s;
     position: relative;
-    display: block;
+  }
 
-    input[type="radio"] {
-        @include cdc-choice-radio;
+  &:hover .cdc-custom-connect-label__inner {
+    border-color: #f84525;
+  }
+
+  input:checked ~ .cdc-custom-connect-label__inner {
+    border-color: #f84525;
+  }
+
+  .cdc-custom-connect__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid #f84525;
+    background: #f84525;
+    border-radius: 50%;
+    color: #fff;
+    flex-shrink: 0;
+  }
+
+  .cdc-custom-connect-label__content {
+    flex: 1;
+
+    strong {
+      font-size: 14px;
+      font-weight: 600;
+      color: $heading;
+      display: block;
+      margin-bottom: 2px;
     }
 
-    .cdc-custom-connect-label__inner {
-        display: flex;
-        align-items: center;
-        gap: 16px;
-        padding: 16px 30px 20px 16px;
-        border: 1px solid #e2e4e7;
-        border-radius: 8px;
-        background: #fff;
-        transition: border-color 0.15s;
-        position: relative;
+    p {
+      font-size: 13px;
+      font-weight: 300;
+      color: $text;
     }
 
-    &:hover .cdc-custom-connect-label__inner {
-        border-color: #f84525;
+    .cdc-custom-connect-label__sub {
+      margin-top: 8px;
+      font-size: 12px;
+      font-weight: 300;
+      color: $text;
     }
+  }
 
-    input:checked ~ .cdc-custom-connect-label__inner {
-        border-color: #f84525;
-    }
-
-    .cdc-custom-connect__icon {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 44px;
-        height: 44px;
-        border: 1px solid #f84525;
-        background: #f84525;
-        border-radius: 50%;
-        color: #fff;
-        flex-shrink: 0;
-    }
-
-    .cdc-custom-connect-label__content {
-        flex: 1;
-
-        strong {
-            font-size: 14px;
-            font-weight: 600;
-            color: $heading;
-            display: block;
-            margin-bottom: 2px;
-        }
-
-        p {
-            font-size: 13px;
-            font-weight: 300;
-            color: $text;
-        }
-
-        .cdc-custom-connect-label__sub {
-            margin-top: 8px;
-            font-size: 12px;
-            font-weight: 300;
-            color: $text;
-        }
-    }
-
-    .cdc-custom-connect-label__formats {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        align-items: center;
-        flex-shrink: 0;
-    }
+  .cdc-custom-connect-label__formats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    flex-shrink: 0;
+  }
 }
 
 .cdc-format-tag {
-    display: inline-block;
-    padding: 3px 10px;
-    border-radius: 8px;
-    border: 1px solid #e2e4e7;
-    font-size: 11px;
-    color: $heading;
-    background: #fff;
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e4e7;
+  font-size: 11px;
+  color: $heading;
+  background: #fff;
 }
 
 .cdc-wizard-creds[data-supplier-fields="custom"] #cbc_custom_label {
-    height: 44px;
+  height: 44px;
 }
 
 .cdc-wizard-creds[data-supplier-fields="custom"] .cdc-choice-group {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .cdc-wizard-creds[data-supplier-fields="custom"]
-    .cdc-choice-group[data-toggle-group="auth"],
-.cdc-wizard-creds[data-supplier-fields="custom"] .cdc-choice-group--auth {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  .cdc-choice-group[data-toggle-group="auth"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-@media (max-width: 782px) {
-    .cdc-wizard-creds[data-supplier-fields="custom"]
-        .cdc-source
-        .cdc-choice-group,
-    .cdc-wizard-creds[data-supplier-fields="custom"]
-        .cdc-source
-        .cdc-choice-group--auth {
-        grid-template-columns: 1fr;
+.cdc-confirm--keys {
+  overflow: visible;
+
+  .cdc-confirm-box {
+    overflow: visible;
+    width: min(640px, calc(100vw - 32px));
+    padding: 24px;
+  }
+
+  .cdc-confirm-text {
+    margin: 0 0 16px;
+  }
+
+  .cdc-custom-keys__fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 16px;
+    margin: 0;
+  }
+
+  .cdc-custom-keys__row {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .cdc-custom-keys__label {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: $heading;
+  }
+
+  .cdc-confirm-actions {
+    margin-top: 20px;
+
+    #cbc-custom-keys-preview {
+      margin-right: auto;
     }
+  }
+
+  .cdc-dropdown {
+    display: block;
+    width: 100%;
+    max-width: none;
+  }
+
+  .cdc-dropdown.is-open .cdc-dropdown__menu,
+  .cdc-dropdown.is-drop-up .cdc-dropdown__menu {
+    top: calc(100% + 4px);
+    bottom: auto;
+    overflow-y: auto;
+    max-height: 280px;
+  }
 }
 
+#cbc-custom-keys-open {
+  margin-top: 16px;
+}
+
+#cbc-custom-keys-preview[hidden],
 #cbc-catalog-preview-open-wrap[hidden] {
-    display: none !important;
+  display: none !important;
 }
 
 .cdc-confirm--preview {
-    overflow: hidden;
+  overflow: hidden;
 
-    .cdc-confirm-box {
-        display: flex;
-        flex-direction: column;
-        box-sizing: border-box;
-        width: min(860px, calc(100vw - 32px));
-    }
+  .cdc-confirm-box {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: min(860px, calc(100vw - 32px));
+  }
 
-    .cdc-catalog-preview__scroll {
-        overflow: auto;
-        max-height: max(160px, calc(80vh - 190px));
-        border: 1px solid #e2e4e7;
-        border-radius: 8px;
-    }
+  .cdc-catalog-preview__scroll {
+    overflow: auto;
+    max-height: max(160px, calc(80vh - 190px));
+    border: 1px solid #e2e4e7;
+    border-radius: 8px;
+  }
 
-    table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 13px;
-    }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
 
-    th,
-    td {
-        padding: 8px 12px;
-        text-align: left;
-        vertical-align: top;
-        border-bottom: 1px solid #e2e4e7;
-        word-break: break-word;
-        white-space: pre-line;
-    }
+  th,
+  td {
+    padding: 8px 12px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid #e2e4e7;
+    word-break: break-word;
+    white-space: pre-line;
+  }
 
-    thead th {
-        position: sticky;
-        top: 0;
-        background: #fff;
-        font-weight: 600;
-        color: $heading;
-    }
+  thead th {
+    position: sticky;
+    top: 0;
+    background: #fff;
+    font-weight: 600;
+    color: $heading;
+  }
 
-    tbody th {
-        width: 34%;
-        font-weight: 600;
-        color: $heading;
-    }
+  tbody th {
+    width: 34%;
+    font-weight: 600;
+    color: $heading;
+  }
 }
 
 .cdc-catalog-source {
-    margin: 0;
-    padding: 8px 0;
-    list-style: none;
-    counter-reset: cbc-line;
-    background: #f6f7f8;
-    font-family: ui-monospace, sfmono-regular, menlo, consolas, monospace;
-    font-size: 12px;
-    line-height: 1.55;
+  margin: 0;
+  padding: 8px 0;
+  list-style: none;
+  counter-reset: cbc-line;
+  background: #f6f7f8;
+  font-family: ui-monospace, sfmono-regular, menlo, consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
 
-    li {
-        display: block;
-        padding: 0 12px 0 4.2em;
-        white-space: pre;
-        position: relative;
-        min-height: 1.55em;
+  li {
+    display: block;
+    padding: 0 12px 0 4.2em;
+    white-space: pre;
+    position: relative;
+    min-height: 1.55em;
 
-        &::before {
-            counter-increment: cbc-line;
-            content: counter(cbc-line);
-            position: absolute;
-            left: 0;
-            width: 3.2em;
-            text-align: right;
-            color: #8b919a;
-        }
+    &::before {
+      counter-increment: cbc-line;
+      content: counter(cbc-line);
+      position: absolute;
+      left: 0;
+      width: 3.2em;
+      text-align: right;
+      color: #8b919a;
     }
+  }
 
-    .is-tag,
-    .is-string {
-        color: #0b6e4f;
-    }
+  .is-tag,
+  .is-string {
+    color: #0b6e4f;
+  }
 
-    .is-key {
-        color: #1d4e89;
-    }
+  .is-key {
+    color: #1d4e89;
+  }
 
-    .is-attr {
-        color: #9a3412;
-    }
+  .is-attr {
+    color: #9a3412;
+  }
 }
 
 .cdc-variation-fallback {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-top: 12px;
-    font-size: 13px;
-    white-space: normal;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 13px;
+  white-space: normal;
 }
 
 #cbc-variation-map {
+  overflow: visible;
+
+  .cdc-confirm-box {
     overflow: visible;
+  }
 
-    .cdc-confirm-box {
-        overflow: visible;
-    }
+  .cdc-variation-role {
+    white-space: normal;
+    min-width: 200px;
+  }
 
-    .cdc-variation-role {
-        white-space: normal;
-        min-width: 200px;
-    }
+  .cdc-dropdown {
+    display: block;
+    width: 100%;
+    min-width: 180px;
+  }
 
-    .cdc-dropdown {
-        display: block;
-        width: 100%;
-        min-width: 180px;
-    }
+  .cdc-dropdown__trigger {
+    height: 30px;
+    min-height: 30px;
+    font-weight: 400;
+  }
 
-    .cdc-dropdown__trigger {
-        height: 30px;
-        min-height: 30px;
-        font-weight: 400;
-    }
+  .cdc-dropdown__trigger.is-empty {
+    color: #646970;
+    font-weight: 300;
+  }
 
-    .cdc-dropdown__trigger.is-empty {
-        color: #646970;
-        font-weight: 300;
-    }
+  .cdc-dropdown.is-open {
+    z-index: 30;
+  }
 
-    .cdc-dropdown.is-open {
-        z-index: 30;
-    }
+  .cdc-dropdown__menu {
+    min-width: 180px;
+    max-height: 280px;
+    overflow-y: auto;
+    width: 100%;
+  }
 
-    .cdc-dropdown__menu {
-        min-width: 180px;
-        max-height: 280px;
-        overflow-y: auto;
-        width: 100%;
-    }
-
-    .cdc-catalog-preview__scroll:has(.cdc-dropdown.is-open) {
-        overflow: visible;
-        position: relative;
-        z-index: 5;
-    }
+  .cdc-catalog-preview__scroll:has(.cdc-dropdown.is-open) {
+    overflow: visible;
+    position: relative;
+    z-index: 5;
+  }
 }
 
 #cbc-variation-map-error {
-    color: #9a3412;
+  color: #9a3412;
+}
+
+.cdc-custom-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 20px;
+  border-top: 1px solid #e2e4e7;
+
+  &[hidden] {
+    display: none !important;
+  }
+
+  .cdc-tab-head {
+    margin-bottom: 0;
+  }
+
+  .cdc-dropdown {
+    display: block;
+    width: 100%;
+    max-width: 280px;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -955,1310 +736,69 @@
 // ---------------------------------------------------------------------------
 
 .cdc-wizard-form {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 16px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
 
-    > .cdc-sources {
-        grid-column: 1 / -1;
-        order: 1;
-        min-width: 0;
-    }
+  // display: grid nadjačava UA pravilo [hidden] { display: none }
+  &[hidden] {
+    display: none !important;
+  }
 
-    > .cdc-form-row {
-        order: 2;
-    }
-
-    > .cdc-form-row--identity {
-        order: 0;
-    }
-
-    > .cdc-form-row--unused {
-        display: none !important;
-    }
-
-    // display: grid nadjačava UA pravilo [hidden] { display: none }
-    &[hidden] {
-        display: none !important;
-    }
-
-    .cdc-form-row {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        grid-column: span 3;
-
-        &[hidden],
-        &.is-advanced {
-            display: none !important;
-        }
-
-        &.is-third {
-            grid-column: span 2;
-        }
-
-        &.cdc-form-row--inline {
-            flex-direction: row;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-
-            .cdc-form-label {
-                flex: 1;
-            }
-        }
-
-        &.full-width {
-            grid-column: 1 / -1;
-        }
-    }
-
-    .cdc-sources--template .cdc-form-row {
-        grid-column: auto;
-    }
-
-    .cdc-sources--template .cdc-form-row.full-width,
-    .cdc-sources--template .cdc-source--stack .cdc-form-row {
-        grid-column: 1 / -1;
-    }
-
-    @media (max-width: 782px) {
-        grid-template-columns: 1fr;
-
-        .cdc-form-row,
-        .cdc-form-row.is-third,
-        .cdc-form-row.full-width {
-            grid-column: auto;
-        }
-    }
-
-    .cdc-form-label {
-        font-size: 13px;
-        font-weight: 500;
-        color: $heading;
-    }
-
-    .cdc-required {
-        color: #d63638;
-    }
-
-    .cdc-form-select {
-        appearance: none;
-        -webkit-appearance: none;
-        padding: 6px 32px 6px 10px;
-        border: 1px solid #c8cace;
-        border-radius: 6px;
-        font-size: 13px;
-        color: $heading;
-        background-color: #fff;
-        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-        background-repeat: no-repeat;
-        background-position: right 10px center;
-        background-size: 14px;
-        line-height: 1.4;
-        outline: none;
-        box-shadow: none;
-        cursor: pointer;
-
-        &:hover {
-            border-color: #f84525;
-        }
-        &:focus {
-            border-color: #f84525;
-        }
-    }
-
-    .cdc-form-hint {
-        font-size: 12px;
-        color: $text;
-    }
-
-    .cdc-form-input-wrap {
-        position: relative;
-
-        .cdc-form-input {
-            padding-right: 40px;
-        }
-
-        .cdc-form-input-toggle {
-            position: absolute;
-            top: 50%;
-            right: 10px;
-            transform: translateY(-50%);
-            background: none;
-            color: $text;
-            cursor: pointer;
-            padding: 0;
-            line-height: 1;
-
-            &:hover {
-                color: $heading;
-            }
-
-            .dashicons {
-                font-size: 18px;
-                width: 18px;
-                height: 18px;
-            }
-        }
-    }
-
-    .cdc-form-input-group {
-        position: relative;
-        display: flex;
-        align-items: center;
-        width: max-content;
-        gap: 6px;
-
-        // Input unutar grupe dobiva padding da napravi mjesta za suffix
-        .cdc-form-input {
-            padding-right: 36px;
-        }
-
-        // Suffix (%, €, ...) — absolutno pozicioniran unutar inputa, border-left stil
-        .cdc-form-input-suffix {
-            position: absolute;
-            right: 22px;
-            top: 50%;
-            transform: translateY(-50%);
-            width: 30px;
-            height: 28px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-left: 1px solid #e0e0e0;
-            font-size: 13px;
-            font-weight: 600;
-            color: $text;
-            pointer-events: none;
-        }
-
-        // Suffix border postaje crvena kad je input aktivan
-        &:has(input:hover, input:focus, input:focus-visible) {
-            .cdc-form-input-suffix {
-                border-color: #f84525;
-            }
-        }
-
-        // Help button — desno od grupe, izvan inputa
-        .cdc-form-input-help {
-            font-size: 16px;
-            width: 16px;
-            height: 16px;
-            color: $text;
-            cursor: pointer;
-            background: none;
-            padding: 0;
-            flex-shrink: 0;
-
-            &:hover {
-                color: $heading;
-            }
-        }
-
-        &.min-profit {
-            .cdc-form-input-suffix {
-                right: 0;
-            }
-        }
-    }
-}
-// ---------------------------------------------------------------------------
-// Connect head (korak 2)
-// ---------------------------------------------------------------------------
-
-.cdc-wizard-connect-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 20px;
-    margin-bottom: 24px;
-    padding-bottom: 20px;
-    border-bottom: 1px solid #e2e4e7;
-
-    h2 {
-        font-size: 16px;
-        font-weight: 600;
-        color: $heading;
-        margin-bottom: 6px;
-    }
-
-    p {
-        font-size: 13px;
-        color: $text;
-        max-width: 480px;
-        font-weight: 300;
-    }
-
-    .cdc-wizard-connect-logo {
-        max-height: 32px;
-        max-width: 120px;
-        object-fit: contain;
-        flex-shrink: 0;
-
-        &[hidden] {
-            display: none !important;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Sidebar & Help Boxes
-// ---------------------------------------------------------------------------
-
-.cdc-wizard-sidebar {
+  .cdc-form-row {
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    position: sticky;
-    top: 52px;
-}
-
-.cdc-help-box {
-    padding: 16px;
-    border: 1px solid #e2e4e7;
-    border-radius: 8px;
-    background: #fff;
-    font-size: 13px;
-    color: $heading;
-
-    .cdc-help-box__head {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-bottom: 10px;
-
-        .dashicons {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 34px;
-            height: 34px;
-            border: 1px solid #dcdcde;
-            border-radius: 50%;
-            color: #333;
-            flex-shrink: 0;
-            font-size: 16px;
-        }
-
-        strong {
-            font-size: 13px;
-            font-weight: 600;
-            color: $heading;
-        }
-    }
-
-    p {
-        line-height: 1.5;
-        font-weight: 300;
-    }
-
-    .cdc-help-box__list {
-        padding-left: 16px;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        line-height: 1.5;
-
-        &[hidden] {
-            display: none;
-        }
-    }
-
-    ol.cdc-help-box__list {
-        margin: 0 0 10px;
-        list-style: decimal;
-        font-weight: 300;
-    }
-
-    .cdc-help-box__actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-top: 12px;
-        flex-wrap: wrap;
-    }
-
-    &.is-safe {
-        border-color: #b8e0c4;
-        background: #eaf8ef;
-
-        .cdc-help-box__head {
-            .dashicons {
-                color: #1fa855;
-                background-color: #fff;
-                border-color: #b8e0c4;
-            }
-        }
-
-        p {
-            color: $heading;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Summary Card (korak 3)
-// ---------------------------------------------------------------------------
-
-.cdc-summary-card {
-    padding: 16px;
-    border: 1px solid #e2e4e7;
-    border-radius: 8px;
-    background: #fff;
-    font-size: 13px;
-
-    .cdc-summary-card__head {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-bottom: 6px;
-
-        .dashicons {
-            font-size: 18px;
-            width: 18px;
-            height: 18px;
-            color: $text;
-        }
-
-        strong {
-            flex: 1;
-            font-weight: 600;
-            color: $heading;
-        }
-    }
-
-    .cdc-summary-card__sub {
-        font-size: 12px;
-        color: $text;
-        margin-bottom: 14px;
-    }
-
-    .cdc-summary-card__list {
-        display: grid;
-        grid-template-columns: auto 1fr;
-        gap: 6px 12px;
-        align-items: baseline;
-
-        dt {
-            font-size: 12px;
-            color: $text;
-            white-space: nowrap;
-        }
-
-        dd {
-            font-size: 12px;
-            color: $heading;
-            font-weight: 500;
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            min-width: 0;
-
-            img {
-                flex-shrink: 0;
-            }
-
-            &.is-truncate {
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-                display: block;
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Categories Table (korak 3)
-// ---------------------------------------------------------------------------
-
-.cdc-wizard-categories {
-    margin-bottom: 24px;
-
-    .cdc-wizard-categories__head {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 20px;
-        margin-bottom: 16px;
-
-        h2 {
-            font-size: 16px;
-            font-weight: 600;
-            color: $heading;
-            margin-bottom: 4px;
-        }
-
-        p {
-            font-size: 13px;
-            color: $text;
-        }
-    }
-}
-
-.cdc-wizard-cat-table {
-    width: 100%;
-    border-spacing: 0;
-    border: 1px solid #e2e4e7;
-    border-radius: 8px 8px 0 0;
-    overflow: hidden;
-
-    thead {
-        background: #f6f7f7;
-
-        th {
-            padding: 10px 12px;
-            text-align: left;
-            font-size: 12px;
-            font-weight: 600;
-            color: $text;
-        }
-    }
-
-    tbody {
-        tr {
-            border-top: 1px solid #f0f0f1;
-            transition: background 0.1s;
-
-            &:hover {
-                background: #f6f7f7;
-            }
-            &.is-selected {
-                background: #f0f0f0;
-            }
-
-            td {
-                padding: 10px 12px;
-                font-size: 13px;
-                color: $heading;
-                vertical-align: middle;
-            }
-        }
-    }
-}
-
-.cdc-wizard-cat-table__foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 12px;
-    border: 1px solid #e2e4e7;
-    border-top: 0;
-    border-radius: 0 0 8px 8px;
-    background-color: #fafafa;
-
-    .cdc-wizard-cat-count {
-        font-size: 12px;
-        color: $text;
-    }
-}
-
-// Toggle
-.cdc-toggle {
-    display: inline-flex;
-    align-items: center;
     gap: 6px;
-    font-size: 12px;
-    color: $text;
-    cursor: pointer;
-    white-space: nowrap;
+    grid-column: span 3;
 
-    input {
-        display: none;
+    &[hidden],
+    &.is-advanced {
+      display: none !important;
     }
 
-    span {
-        display: inline-block;
-        width: 36px;
-        height: 20px;
-        border-radius: 999px !important;
-        background: #9a9b9c !important;
-        border: none !important;
-        position: relative;
-        transition: background 0.2s;
-        flex-shrink: 0;
-
-        &::after {
-            content: "";
-            position: absolute;
-            top: 50%;
-            transform: translateY(-50%) translateX(0);
-            left: 2px;
-            width: 16px;
-            height: 16px;
-            border-radius: 50%;
-            background: #fff;
-            transition: transform 0.2s;
-        }
+    &.is-third {
+      grid-column: span 2;
     }
 
-    input:checked ~ span {
-        background: #f84525 !important;
+    &.cdc-form-row--inline {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
 
-        &::after {
-            transform: translateY(-50%) translateX(16px);
-        }
+      .cdc-form-label {
+        flex: 1;
+      }
     }
-}
 
-// ---------------------------------------------------------------------------
-// Bottom Grid — Pricing & Schedule cards (korak 3)
-// ---------------------------------------------------------------------------
+    &.full-width {
+      grid-column: 1 / -1;
+    }
+  }
 
-.cdc-wizard-bottom-grid {
-    display: grid;
+  @media (max-width: 782px) {
     grid-template-columns: 1fr;
-    gap: 16px;
 
-    @media (max-width: 1100px) {
-        grid-template-columns: 1fr 1fr;
+    .cdc-form-row,
+    .cdc-form-row.is-third,
+    .cdc-form-row.full-width {
+      grid-column: auto;
     }
-
-    @media (max-width: 782px) {
-        grid-template-columns: 1fr;
-    }
-}
-
-.cdc-wizard-card {
-    padding: 20px;
-    border: 1px solid #e2e4e7;
-    border-radius: 8px;
-    background: #fff;
-
-    .cdc-wizard-card__head {
-        display: flex;
-        gap: 12px;
-        margin-bottom: 20px;
-
-        .dashicons {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 35px;
-            height: 35px;
-            border-radius: 50%;
-            background: #f84525;
-            color: #fff;
-            flex-shrink: 0;
-
-            &:before {
-                font-size: 20px;
-            }
-        }
-
-        strong {
-            flex: 1;
-            min-width: 0;
-            font-size: 15px;
-            font-weight: 600;
-            color: $heading;
-        }
-
-        p {
-            flex: 1;
-            min-width: 0;
-            font-size: 13px;
-            color: $text;
-            font-weight: 300;
-        }
-
-        .cdc-wizard-card__title {
-            flex: 1;
-            min-width: 0;
-        }
-    }
-
-    .cdc-wizard-card__body {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-
-        .cdc-wizard-card__body-item {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            align-items: center;
-            gap: 12px;
-
-            .cdc-wizard-card__body-item-label {
-                font-size: 13px;
-                font-weight: 500;
-                color: $heading;
-                display: flex;
-                align-items: center;
-                gap: 4px;
-                overflow: visible;
-                position: relative;
-            }
-
-            .cdc-dropdown {
-                display: block;
-                width: 100%;
-            }
-
-            .cdc-notice {
-                grid-column: 1 / -1;
-                margin-bottom: 0;
-            }
-        }
-    }
-
-    .cdc-wizard-card__group {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        min-width: 0;
-    }
-
-    .cdc-wizard-card__group-title {
-        margin: 0;
-        font-size: 11px;
-        font-weight: 600;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        color: $text;
-    }
-
-    .cdc-wizard-card__body--split {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 16px 0;
-        align-items: start;
-
-        .cdc-wizard-card__group:not(.cdc-wizard-card__group--full):first-child {
-            padding-right: 24px;
-            border-right: 1px solid #e2e4e7;
-        }
-
-        .cdc-wizard-card__group:not(.cdc-wizard-card__group--full):nth-child(
-                2
-            ) {
-            padding-left: 24px;
-        }
-
-        .cdc-wizard-card__group--full {
-            grid-column: 1 / -1;
-            padding-top: 12px;
-            border-top: 1px solid #e2e4e7;
-        }
-
-        @media (max-width: 782px) {
-            grid-template-columns: 1fr;
-
-            .cdc-wizard-card__group:not(
-                    .cdc-wizard-card__group--full
-                ):first-child {
-                padding-right: 0;
-                border-right: 0;
-                padding-bottom: 12px;
-                border-bottom: 1px solid #e2e4e7;
-            }
-
-            .cdc-wizard-card__group:not(
-                    .cdc-wizard-card__group--full
-                ):nth-child(2) {
-                padding-left: 0;
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Wizard Footer (navigacija)
-// ---------------------------------------------------------------------------
-
-.cdc-wizard-footer {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 20px 0 0;
-    margin-top: 20px;
-    border-top: 1px solid #e2e4e7;
-
-    .cdc-wizard-footer__step {
-        display: none;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 12px;
-        width: 100%;
-
-        &.is-active {
-            display: flex;
-        }
-
-        .cdc-btn {
-            white-space: nowrap;
-        }
-
-        > .cdc-btn:first-child {
-            margin-right: auto;
-        }
-
-        .cdc-wizard-footer__actions {
-            display: flex;
-            flex-direction: row-reverse;
-            align-items: flex-end;
-            gap: 20px;
-            margin-left: auto;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Wizard Head (korak 4)
-// ---------------------------------------------------------------------------
-
-.cdc-wizard__head {
-    display: flex;
-    flex-direction: column;
-    margin-bottom: 16px;
-
-    h2 {
-        font-size: 16px;
-        font-weight: 600;
-        color: $heading;
-        margin-bottom: 4px;
-    }
-
-    p {
-        font-size: 13px;
-        color: $text;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Filter bar — Korak 4
-// ---------------------------------------------------------------------------
-
-.cdc-wizard-main .cdc-fields__tools {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 12px;
-    margin-bottom: 16px;
-
-    .cdc-search {
-        flex: 1;
-        min-width: 180px;
-    }
-}
-
-.cdc-wizard-main .cdc-table,
-.cdc-wizard-main .cdc-data-table {
-    overflow: visible;
-}
-
-.cdc-field-filterbar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin-bottom: 16px;
-
-    .cdc-search {
-        flex: 1;
-        min-width: 180px;
-    }
-
-    .cdc-dropdown {
-        .cdc-dropdown__trigger {
-            min-width: 130px;
-        }
-    }
-
-    .cdc-btn--sm {
-        padding: 5px 10px;
-        font-size: 12px;
-        white-space: nowrap;
-        margin-left: auto;
-
-        .dashicons {
-            font-size: 14px;
-            width: 14px;
-            height: 14px;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Badge komponent
-// ---------------------------------------------------------------------------
-
-.cdc-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 8px;
-    border-radius: 20px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.6;
-    white-space: nowrap;
-
-    // Tip polja
-    &--text {
-        background: #f0f0f1;
-        color: #646970;
-    }
-
-    &--variation {
-        background: #f0e6ff;
-        color: #7e3bd0;
-    }
-
-    // Status mapiranja
-    &--mapped {
-        background: #e6f4ea;
-        color: #1a7341;
-
-        &::before {
-            content: "";
-            display: inline-block;
-            width: 6px;
-            height: 6px;
-            border-radius: 50%;
-            background: currentColor;
-            margin-right: 5px;
-        }
-    }
-
-    &--unmapped {
-        background: #fce8e4;
-        color: #c0392b;
-
-        &::before {
-            content: "";
-            display: inline-block;
-            width: 6px;
-            height: 6px;
-            border-radius: 50%;
-            background: currentColor;
-            margin-right: 5px;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Tablica polja — kolone
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// XML Viewer (sidebar korak 4)
-// ---------------------------------------------------------------------------
-
-.cdc-xml-viewer {
-    border: 1px solid #e2e4e7;
-    border-radius: 8px;
-    background: #fff;
-    overflow: hidden;
-    min-width: 0;
-    max-width: 100%;
-
-    &__head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        padding: 0 12px 0 4px;
-        border-bottom: 1px solid #e2e4e7;
-        background: #f6f7f7;
-        gap: 8px;
-    }
-
-    &__tabs {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0;
-        min-width: 0;
-    }
-
-    &__tab {
-        padding: 10px 12px;
-        font-size: 12px;
-        font-weight: 500;
-        color: #646970;
-        background: none;
-        border: none;
-        border-bottom: 2px solid transparent;
-        cursor: pointer;
-        margin-bottom: -1px;
-        transition:
-            color 0.15s,
-            border-color 0.15s;
-
-        &:hover {
-            color: #333;
-        }
-
-        &.is-active {
-            color: #f84525;
-            border-bottom-color: #f84525;
-            font-weight: 600;
-        }
-    }
-
-    &__copy {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        padding: 4px 8px;
-        font-size: 11px;
-        font-weight: 500;
-        color: #646970;
-        background: #fff;
-        border: 1px solid #e2e4e7;
-        border-radius: 4px;
-        cursor: pointer;
-        white-space: nowrap;
-        transition:
-            color 0.15s,
-            border-color 0.15s;
-
-        &:hover {
-            color: #f84525;
-            border-color: #f84525;
-        }
-
-        .dashicons {
-            font-size: 13px;
-            width: 13px;
-            height: 13px;
-        }
-
-        &.is-copied {
-            color: #1a7341;
-            border-color: #1a7341;
-        }
-    }
-
-    button#{&}__tab,
-    button#{&}__copy {
-        box-shadow: none;
-        text-shadow: none;
-        height: auto;
-        min-height: 0;
-        line-height: 1.4;
-    }
-
-    &__body {
-        display: none;
-        overflow: auto;
-        max-height: 520px;
-        min-width: 0;
-
-        &.is-active {
-            display: block;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// XML stablo (<details>/<summary> browser-like)
-// ---------------------------------------------------------------------------
-
-.cdc-xml-tree {
-    padding: 12px 16px;
-    font-family: inherit;
-    font-size: 12px;
-    line-height: 1.7;
-    color: #1a1a1a;
-    min-width: 0;
-
-    details {
-        display: block;
-        padding-left: 18px;
-        position: relative;
-
-        // Vertikalna linija za uvlačenje
-        &::before {
-            content: "";
-            position: absolute;
-            left: 6px;
-            top: 20px;
-            bottom: 4px;
-            width: 1px;
-            background: #d0d5dd;
-        }
-
-        &:not([open])::before {
-            display: none;
-        }
-    }
-
-    summary {
-        list-style: none;
-        cursor: pointer;
-        display: flex;
-        align-items: flex-start;
-        gap: 4px;
-        padding: 1px 0;
-        user-select: none;
-        white-space: normal;
-
-        &::-webkit-details-marker {
-            display: none;
-        }
-
-        // Trokutić za expand/collapse
-        &::before {
-            content: "▶";
-            font-size: 8px;
-            color: #888;
-            transition: transform 0.15s ease;
-            flex-shrink: 0;
-            width: 12px;
-            text-align: center;
-        }
-    }
-
-    details[open] > summary::before {
-        transform: rotate(90deg);
-    }
-
-    summary:hover {
-        .cdc-xml-tag {
-            color: #a00000;
-        }
-    }
-
-    // Leaf čvor (bez djece)
-    .cdc-xml-leaf,
-    .cdc-xml-close {
-        display: block;
-        padding-left: 40px;
-        padding-top: 1px;
-        padding-bottom: 1px;
-        word-break: break-word;
-        overflow-wrap: anywhere;
-    }
-
-    .cdc-xml-tag,
-    .cdc-xml-value {
-        overflow-wrap: anywhere;
-        word-break: break-word;
-    }
-
-    .cdc-xml-close {
-        color: #c80000;
-        padding-left: 16px;
-
-        &.last-close {
-            padding-left: 0;
-        }
-    }
-
-    // Boje tagova i vrijednosti
-    .cdc-xml-tag {
-        color: #c80000;
-        font-weight: 600;
-    }
-
-    .cdc-xml-value {
-        color: #0000ee;
-        font-weight: 400;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// JSON prikaz
-// ---------------------------------------------------------------------------
-
-.cdc-xml-json {
-    margin: 0;
-    padding: 16px;
-    font-family: "Courier New", Courier, monospace;
-    font-size: 12px;
-    line-height: 1.7;
-    color: #1a1a1a;
-    background: transparent;
-    white-space: pre;
-    overflow-x: auto;
-}
-
-// ---------------------------------------------------------------------------
-// Primjer proizvoda prikaz
-// ---------------------------------------------------------------------------
-
-.cdc-xml-example {
-    padding: 16px;
-
-    &__intro {
-        font-size: 12px;
-        color: #646970;
-        margin-bottom: 12px;
-    }
-
-    &__list {
-        display: grid;
-        grid-template-columns: auto 1fr;
-        gap: 6px 12px;
-        font-size: 12px;
-
-        dt {
-            font-weight: 600;
-            color: #333;
-            white-space: nowrap;
-        }
-
-        dd {
-            color: #646970;
-            margin: 0;
-
-            small {
-                font-size: 11px;
-                color: #a7aaad;
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Generirana polja kredencijala (Credential_Renderer)
-// ---------------------------------------------------------------------------
-
-.cdc-wizard-form {
-    .cdc-form-row.has-error {
-        .cdc-form-input {
-            border-color: #d63638;
-        }
-    }
-
-    .cdc-form-note {
-        padding: 10px 12px;
-        border-left: 3px solid #f84525;
-        background: #fdf5f4;
-        border-radius: 4px;
-
-        strong {
-            display: block;
-            color: $heading;
-            font-size: 13px;
-        }
-
-        .cdc-form-hint {
-            margin: 4px 0 0;
-        }
-    }
-
-    .cdc-form-hint.is-stored {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        color: #1e7e34;
-
-        .dashicons {
-            font-size: 16px;
-            width: 16px;
-            height: 16px;
-        }
-    }
-}
-
-// Izbor načina certifikata — iste kartice kao odabir dobavljača
-
-// Prilagođeno povezivanje — stiže u sljedećoj fazi
-.cdc-custom-connect-label.is-disabled {
-    cursor: not-allowed;
-    opacity: 0.55;
-
-    .cdc-custom-connect-label__inner:hover {
-        border-color: #e2e4e7;
-    }
-}
-
-.cdc-soon-badge {
-    display: inline-block;
-    margin-left: 6px;
-    padding: 1px 7px;
-    border-radius: 10px;
-    background: #e2e4e7;
-    color: #50575e;
-    font-size: 10px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
-    vertical-align: middle;
-}
-
-.cdc-wizard-busy {
-    position: absolute;
-    inset: 0;
-    z-index: 20;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(255, 255, 255, 0.95);
-    border-radius: 8px;
-    pointer-events: auto;
-
-    &[hidden] {
-        display: none !important;
-    }
-
-    &__card {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 14px;
-        width: min(420px, calc(100% - 48px));
-        padding: 8px 12px;
-    }
-
-    &__spinner {
-        width: 32px;
-        height: 32px;
-        border: 3px solid #f0f0f1;
-        border-top-color: #f84525;
-        border-radius: 50%;
-        animation: cdc-spin 0.7s linear infinite;
-    }
-
-    &__status {
-        margin: 0;
-        font-size: 14px;
-        font-weight: 600;
-        line-height: 1.4;
-        color: $heading;
-        text-align: center;
-        max-width: 100%;
-    }
-
-    &__progress {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        gap: 10px;
-        align-items: center;
-        width: 100%;
-
-        .cdc-overview__bar {
-            height: 6px;
-            overflow: hidden;
-            border-radius: 999px;
-            background: #f0f0f1;
-        }
-
-        .cdc-overview__bar-fill {
-            display: block;
-            height: 100%;
-            border-radius: 999px;
-            background: #f84525;
-            min-width: 0;
-        }
-    }
-
-    &__pct {
-        font-size: 13px;
-        font-weight: 600;
-        color: $heading;
-        min-width: 3ch;
-        text-align: right;
-    }
-}
-
-.cdc-data-table .cdc-form-select {
+  }
+
+  .cdc-form-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: $heading;
+  }
+
+  .cdc-required {
+    color: #d63638;
+  }
+
+  .cdc-form-select {
     appearance: none;
     -webkit-appearance: none;
-    width: 100%;
-    max-width: 240px;
     padding: 6px 32px 6px 10px;
     border: 1px solid #c8cace;
     border-radius: 6px;
@@ -2274,182 +814,1370 @@
     box-shadow: none;
     cursor: pointer;
 
-    &:hover,
+    &:hover {
+      border-color: #f84525;
+    }
     &:focus {
-        border-color: #f84525;
+      border-color: #f84525;
+    }
+  }
+
+  .cdc-form-hint {
+    font-size: 12px;
+    color: $text;
+  }
+
+  .cdc-form-input-wrap {
+    position: relative;
+
+    .cdc-form-input {
+      padding-right: 40px;
     }
 
-    &.is-invalid {
-        border-color: #f84525;
+    .cdc-form-input-toggle {
+      position: absolute;
+      top: 50%;
+      right: 10px;
+      transform: translateY(-50%);
+      background: none;
+      color: $text;
+      cursor: pointer;
+      padding: 0;
+      line-height: 1;
+
+      &:hover {
+        color: $heading;
+      }
+
+      .dashicons {
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+      }
     }
+  }
+
+  .cdc-form-input-group {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: max-content;
+    gap: 6px;
+
+    // Input unutar grupe dobiva padding da napravi mjesta za suffix
+    .cdc-form-input {
+      padding-right: 36px;
+    }
+
+    // Suffix (%, €, ...) — absolutno pozicioniran unutar inputa, border-left stil
+    .cdc-form-input-suffix {
+      position: absolute;
+      right: 22px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 30px;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-left: 1px solid #e0e0e0;
+      font-size: 13px;
+      font-weight: 600;
+      color: $text;
+      pointer-events: none;
+    }
+
+    // Suffix border postaje crvena kad je input aktivan
+    &:has(input:hover, input:focus, input:focus-visible) {
+      .cdc-form-input-suffix {
+        border-color: #f84525;
+      }
+    }
+
+    // Help button — desno od grupe, izvan inputa
+    .cdc-form-input-help {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+      color: $text;
+      cursor: pointer;
+      background: none;
+      padding: 0;
+      flex-shrink: 0;
+
+      &:hover {
+        color: $heading;
+      }
+    }
+
+    &.min-profit {
+      .cdc-form-input-suffix {
+        right: 0;
+      }
+    }
+  }
+}
+// ---------------------------------------------------------------------------
+// Connect head (korak 2)
+// ---------------------------------------------------------------------------
+
+.cdc-wizard-connect-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 24px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid #e2e4e7;
+
+  h2 {
+    font-size: 16px;
+    font-weight: 600;
+    color: $heading;
+    margin-bottom: 6px;
+  }
+
+  p {
+    font-size: 13px;
+    color: $text;
+    max-width: 480px;
+    font-weight: 300;
+  }
+
+  .cdc-wizard-connect-logo {
+    max-height: 32px;
+    max-width: 120px;
+    object-fit: contain;
+    flex-shrink: 0;
+
+    &[hidden] {
+      display: none !important;
+    }
+  }
 }
 
-.step-finish [data-cbc-summary-row="requested"][hidden] {
-    display: none !important;
+// ---------------------------------------------------------------------------
+// Sidebar & Help Boxes
+// ---------------------------------------------------------------------------
+
+.cdc-wizard-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  position: sticky;
+  top: 52px;
 }
 
-.step-prices .cdc-price-table {
-    .cdc-suffix-input input {
-        height: 42px;
-        min-height: 42px;
-        box-sizing: border-box;
+.cdc-help-box {
+  padding: 16px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+  color: $heading;
+
+  .cdc-help-box__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+
+    .dashicons {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border: 1px solid #dcdcde;
+      border-radius: 50%;
+      color: #333;
+      flex-shrink: 0;
+      font-size: 16px;
     }
 
-    .cdc-dropdown {
+    strong {
+      font-size: 13px;
+      font-weight: 600;
+      color: $heading;
+    }
+  }
+
+  p {
+    line-height: 1.5;
+    font-weight: 300;
+  }
+
+  .cdc-help-box__list {
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    line-height: 1.5;
+
+    &[hidden] {
+      display: none;
+    }
+  }
+
+  .cdc-help-box__actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+
+  &.is-safe {
+    border-color: #b8e0c4;
+    background: #eaf8ef;
+
+    .cdc-help-box__head {
+      .dashicons {
+        color: #1fa855;
+        background-color: #fff;
+        border-color: #b8e0c4;
+      }
+    }
+
+    p {
+      color: $heading;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Summary Card (korak 3)
+// ---------------------------------------------------------------------------
+
+.cdc-summary-card {
+  padding: 16px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+
+  .cdc-summary-card__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+
+    .dashicons {
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+      color: $text;
+    }
+
+    strong {
+      flex: 1;
+      font-weight: 600;
+      color: $heading;
+    }
+  }
+
+  .cdc-summary-card__sub {
+    font-size: 12px;
+    color: $text;
+    margin-bottom: 14px;
+  }
+
+  .cdc-summary-card__list {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 12px;
+    align-items: baseline;
+
+    dt {
+      font-size: 12px;
+      color: $text;
+      white-space: nowrap;
+    }
+
+    dd {
+      font-size: 12px;
+      color: $heading;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+
+      img {
+        flex-shrink: 0;
+      }
+
+      &.is-truncate {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        display: block;
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Categories Table (korak 3)
+// ---------------------------------------------------------------------------
+
+.cdc-wizard-categories {
+  margin-bottom: 24px;
+
+  .cdc-wizard-categories__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    margin-bottom: 16px;
+
+    h2 {
+      font-size: 16px;
+      font-weight: 600;
+      color: $heading;
+      margin-bottom: 4px;
+    }
+
+    p {
+      font-size: 13px;
+      color: $text;
+    }
+  }
+}
+
+.cdc-wizard-cat-table {
+  width: 100%;
+  border-spacing: 0;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px 8px 0 0;
+  overflow: hidden;
+
+  thead {
+    background: #f6f7f7;
+
+    th {
+      padding: 10px 12px;
+      text-align: left;
+      font-size: 12px;
+      font-weight: 600;
+      color: $text;
+    }
+  }
+
+  tbody {
+    tr {
+      border-top: 1px solid #f0f0f1;
+      transition: background 0.1s;
+
+      &:hover {
+        background: #f6f7f7;
+      }
+      &.is-selected {
+        background: #f0f0f0;
+      }
+
+      td {
+        padding: 10px 12px;
+        font-size: 13px;
+        color: $heading;
+        vertical-align: middle;
+      }
+    }
+  }
+}
+
+.cdc-wizard-cat-table__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 1px solid #e2e4e7;
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  background-color: #fafafa;
+
+  .cdc-wizard-cat-count {
+    font-size: 12px;
+    color: $text;
+  }
+}
+
+// Toggle
+.cdc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: $text;
+  cursor: pointer;
+  white-space: nowrap;
+
+  input {
+    display: none;
+  }
+
+  span {
+    display: inline-block;
+    width: 36px;
+    height: 20px;
+    border-radius: 999px !important;
+    background: #9a9b9c !important;
+    border: none !important;
+    position: relative;
+    transition: background 0.2s;
+    flex-shrink: 0;
+
+    &::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%) translateX(0);
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.2s;
+    }
+  }
+
+  input:checked ~ span {
+    background: #f84525 !important;
+
+    &::after {
+      transform: translateY(-50%) translateX(16px);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bottom Grid — Pricing & Schedule cards (korak 3)
+// ---------------------------------------------------------------------------
+
+.cdc-wizard-bottom-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+
+  @media (max-width: 1100px) {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  @media (max-width: 782px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cdc-wizard-card {
+  padding: 20px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+
+  .cdc-wizard-card__head {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 20px;
+
+    .dashicons {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 35px;
+      height: 35px;
+      border-radius: 50%;
+      background: #f84525;
+      color: #fff;
+      flex-shrink: 0;
+
+      &:before {
+        font-size: 20px;
+      }
+    }
+
+    strong {
+      flex: 1;
+      min-width: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: $heading;
+    }
+
+    p {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      color: $text;
+      font-weight: 300;
+    }
+
+    .cdc-wizard-card__title {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  .cdc-wizard-card__body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+
+    .cdc-wizard-card__body-item {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      align-items: center;
+      gap: 12px;
+
+      .cdc-wizard-card__body-item-label {
+        font-size: 13px;
+        font-weight: 500;
+        color: $heading;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        overflow: visible;
+        position: relative;
+      }
+
+      .cdc-dropdown {
         display: block;
         width: 100%;
-        max-width: none;
+      }
+
+      .cdc-notice {
+        grid-column: 1 / -1;
+        margin-bottom: 0;
+      }
     }
+  }
+
+  .cdc-wizard-card__group {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .cdc-wizard-card__group-title {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: $text;
+  }
+
+  .cdc-wizard-card__body--split {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px 0;
+    align-items: start;
+
+    .cdc-wizard-card__group:not(.cdc-wizard-card__group--full):first-child {
+      padding-right: 24px;
+      border-right: 1px solid #e2e4e7;
+    }
+
+    .cdc-wizard-card__group:not(.cdc-wizard-card__group--full):nth-child(2) {
+      padding-left: 24px;
+    }
+
+    .cdc-wizard-card__group--full {
+      grid-column: 1 / -1;
+      padding-top: 12px;
+      border-top: 1px solid #e2e4e7;
+    }
+
+    @media (max-width: 782px) {
+      grid-template-columns: 1fr;
+
+      .cdc-wizard-card__group:not(.cdc-wizard-card__group--full):first-child {
+        padding-right: 0;
+        border-right: 0;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #e2e4e7;
+      }
+
+      .cdc-wizard-card__group:not(.cdc-wizard-card__group--full):nth-child(2) {
+        padding-left: 0;
+      }
+    }
+  }
 }
 
-.cdc-wizard-panel {
-    .cdc-categories__main.is-loading {
-        min-height: 360px;
+// ---------------------------------------------------------------------------
+// Wizard Footer (navigacija)
+// ---------------------------------------------------------------------------
+
+.cdc-wizard-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 0 0;
+  margin-top: 20px;
+  border-top: 1px solid #e2e4e7;
+
+  .cdc-wizard-footer__step {
+    display: none;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    width: 100%;
+
+    &.is-active {
+      display: flex;
     }
 
-    .cdc-categories__busy {
-        background: rgba(255, 255, 255, 0.95);
+    .cdc-btn {
+      white-space: nowrap;
     }
 
-    .cdc-categories__busy-note {
-        margin: 0;
-        font-size: 12px;
-        line-height: 1.5;
-        color: $text;
-        text-align: center;
+    > .cdc-btn:first-child {
+      margin-right: auto;
     }
 
-    .cdc-categories__tools {
-        flex-wrap: wrap;
+    .cdc-wizard-footer__actions {
+      display: flex;
+      flex-direction: row-reverse;
+      align-items: flex-end;
+      gap: 20px;
+      margin-left: auto;
+    }
+  }
+}
 
-        .cdc-search {
-            flex: 1 1 220px;
-            min-width: 0;
-            max-width: 420px;
-        }
+// ---------------------------------------------------------------------------
+// Wizard Head (korak 4)
+// ---------------------------------------------------------------------------
 
-        .cdc-toggle {
-            flex-shrink: 0;
-        }
+.cdc-wizard__head {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 16px;
+
+  h2 {
+    font-size: 16px;
+    font-weight: 600;
+    color: $heading;
+    margin-bottom: 4px;
+  }
+
+  p {
+    font-size: 13px;
+    color: $text;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Filter bar — Korak 4
+// ---------------------------------------------------------------------------
+
+.cdc-wizard-main .cdc-fields__tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-bottom: 16px;
+
+  .cdc-search {
+    flex: 1;
+    min-width: 180px;
+  }
+}
+
+.cdc-wizard-main .cdc-table,
+.cdc-wizard-main .cdc-data-table {
+  overflow: visible;
+}
+
+.cdc-field-filterbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+
+  .cdc-search {
+    flex: 1;
+    min-width: 180px;
+  }
+
+  .cdc-dropdown {
+    .cdc-dropdown__trigger {
+      min-width: 130px;
+    }
+  }
+
+  .cdc-btn--sm {
+    padding: 5px 10px;
+    font-size: 12px;
+    white-space: nowrap;
+    margin-left: auto;
+
+    .dashicons {
+      font-size: 14px;
+      width: 14px;
+      height: 14px;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Badge komponent
+// ---------------------------------------------------------------------------
+
+.cdc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+
+  // Tip polja
+  &--text {
+    background: #f0f0f1;
+    color: #646970;
+  }
+
+  &--variation {
+    background: #f0e6ff;
+    color: #7e3bd0;
+  }
+
+  // Status mapiranja
+  &--mapped {
+    background: #e6f4ea;
+    color: #1a7341;
+
+    &::before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      margin-right: 5px;
+    }
+  }
+
+  &--unmapped {
+    background: #fce8e4;
+    color: #c0392b;
+
+    &::before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      margin-right: 5px;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tablica polja — kolone
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// XML Viewer (sidebar korak 4)
+// ---------------------------------------------------------------------------
+
+.cdc-xml-viewer {
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 0 12px 0 4px;
+    border-bottom: 1px solid #e2e4e7;
+    background: #f6f7f7;
+    gap: 8px;
+  }
+
+  &__tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0;
+    min-width: 0;
+  }
+
+  &__tab {
+    padding: 10px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #646970;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    margin-bottom: -1px;
+    transition:
+      color 0.15s,
+      border-color 0.15s;
+
+    &:hover {
+      color: #333;
     }
 
-    [data-woo-picker][hidden],
-    .cdc-form-input-group[hidden] {
-        display: none !important;
+    &.is-active {
+      color: #f84525;
+      border-bottom-color: #f84525;
+      font-weight: 600;
+    }
+  }
+
+  &__copy {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    color: #646970;
+    background: #fff;
+    border: 1px solid #e2e4e7;
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      color 0.15s,
+      border-color 0.15s;
+
+    &:hover {
+      color: #f84525;
+      border-color: #f84525;
     }
 
-    .cdc-data-table.cdc-category-table {
-        thead th.cdc-data-table__name,
-        thead th.cdc-data-table__type {
-            white-space: normal;
-        }
-
-        thead th.cdc-data-table__mapping,
-        tbody tr td.cdc-data-table__mapping {
-            width: 1%;
-            padding-left: 0;
-            white-space: nowrap;
-        }
-
-        tbody tr td.cdc-data-table__mapping input {
-            width: 80px;
-        }
-
-        tbody tr td.cdc-data-table__type .cdc-dropdown {
-            min-width: 140px;
-        }
+    .dashicons {
+      font-size: 13px;
+      width: 13px;
+      height: 13px;
     }
 
-    .cdc-data-table.cdc-brand-table tbody tr.cdc-brand-table__category {
-        td {
-            background: #fafafa;
-        }
+    &.is-copied {
+      color: #1a7341;
+      border-color: #1a7341;
+    }
+  }
 
-        .cdc-tree-label {
-            font-weight: 300;
-        }
+  button#{&}__tab,
+  button#{&}__copy {
+    box-shadow: none;
+    text-shadow: none;
+    height: auto;
+    min-height: 0;
+    line-height: 1.4;
+  }
 
-        &.is-tree-branch .cdc-tree-label {
-            font-weight: 600;
-        }
+  &__body {
+    display: none;
+    overflow: auto;
+    max-height: 520px;
+    min-width: 0;
+
+    &.is-active {
+      display: block;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// XML stablo (<details>/<summary> browser-like)
+// ---------------------------------------------------------------------------
+
+.cdc-xml-tree {
+  padding: 12px 16px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #1a1a1a;
+  min-width: 0;
+
+  details {
+    display: block;
+    padding-left: 18px;
+    position: relative;
+
+    // Vertikalna linija za uvlačenje
+    &::before {
+      content: "";
+      position: absolute;
+      left: 6px;
+      top: 20px;
+      bottom: 4px;
+      width: 1px;
+      background: #d0d5dd;
     }
 
-    .cdc-category-table__avail {
-        display: block;
+    &:not([open])::before {
+      display: none;
+    }
+  }
+
+  summary {
+    list-style: none;
+    cursor: pointer;
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 1px 0;
+    user-select: none;
+    white-space: normal;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    // Trokutić za expand/collapse
+    &::before {
+      content: "▶";
+      font-size: 8px;
+      color: #888;
+      transition: transform 0.15s ease;
+      flex-shrink: 0;
+      width: 12px;
+      text-align: center;
+    }
+  }
+
+  details[open] > summary::before {
+    transform: rotate(90deg);
+  }
+
+  summary:hover {
+    .cdc-xml-tag {
+      color: #a00000;
+    }
+  }
+
+  // Leaf čvor (bez djece)
+  .cdc-xml-leaf,
+  .cdc-xml-close {
+    display: block;
+    padding-left: 40px;
+    padding-top: 1px;
+    padding-bottom: 1px;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .cdc-xml-tag,
+  .cdc-xml-value {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .cdc-xml-close {
+    color: #c80000;
+    padding-left: 16px;
+
+    &.last-close {
+      padding-left: 0;
+    }
+  }
+
+  // Boje tagova i vrijednosti
+  .cdc-xml-tag {
+    color: #c80000;
+    font-weight: 600;
+  }
+
+  .cdc-xml-value {
+    color: #0000ee;
+    font-weight: 400;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// JSON prikaz
+// ---------------------------------------------------------------------------
+
+.cdc-xml-json {
+  margin: 0;
+  padding: 16px;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #1a1a1a;
+  background: transparent;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+// ---------------------------------------------------------------------------
+// Primjer proizvoda prikaz
+// ---------------------------------------------------------------------------
+
+.cdc-xml-example {
+  padding: 16px;
+
+  &__intro {
+    font-size: 12px;
+    color: #646970;
+    margin-bottom: 12px;
+  }
+
+  &__list {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 12px;
+    font-size: 12px;
+
+    dt {
+      font-weight: 600;
+      color: #333;
+      white-space: nowrap;
+    }
+
+    dd {
+      color: #646970;
+      margin: 0;
+
+      small {
         font-size: 11px;
-        font-weight: 300;
-        color: $text;
-        white-space: nowrap;
+        color: #a7aaad;
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Generirana polja kredencijala (Credential_Renderer)
+// ---------------------------------------------------------------------------
+
+.cdc-wizard-form {
+  .cdc-form-row.has-error {
+    .cdc-form-input {
+      border-color: #d63638;
+    }
+  }
+
+  .cdc-form-note {
+    padding: 10px 12px;
+    border-left: 3px solid #f84525;
+    background: #fdf5f4;
+    border-radius: 4px;
+
+    strong {
+      display: block;
+      color: $heading;
+      font-size: 13px;
     }
 
-    .cdc-field-table {
-        .cdc-field-extra__target {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-
-            .cdc-dropdown {
-                flex: 1;
-                min-width: 160px;
-            }
-        }
-
-        .cdc-field-extra__remove {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-            width: 30px;
-            height: 30px;
-            padding: 0;
-            border: 1px solid #dcdcde;
-            border-radius: 8px;
-            background: #fff;
-            color: $text;
-            cursor: pointer;
-
-            .dashicons {
-                width: 16px;
-                height: 16px;
-                font-size: 16px;
-            }
-
-            &:hover,
-            &:focus-visible {
-                border-color: #d63638;
-                color: #d63638;
-            }
-        }
-
-        .cdc-field-table__source-name .dashicons {
-            width: 14px;
-            height: 14px;
-            font-size: 14px;
-            color: $text;
-        }
-
-        .cdc-field-table__sample {
-            display: -webkit-box;
-            -webkit-line-clamp: 2;
-            -webkit-box-orient: vertical;
-            overflow: hidden;
-            word-break: break-word;
-
-            &.is-lines {
-                display: block;
-                -webkit-line-clamp: unset;
-                overflow: visible;
-                white-space: pre-line;
-            }
-        }
-
-        .cdc-form-select {
-            max-width: 260px;
-        }
-
-        tr.is-locked .cdc-form-select {
-            opacity: 0.7;
-            cursor: not-allowed;
-        }
+    .cdc-form-hint {
+      margin: 4px 0 0;
     }
+  }
+
+  .cdc-form-hint.is-stored {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: #1e7e34;
+
+    .dashicons {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+    }
+  }
+}
+
+// Izbor načina certifikata — iste kartice kao odabir dobavljača
+
+// Prilagođeno povezivanje — stiže u sljedećoj fazi
+.cdc-custom-connect-label.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+
+  .cdc-custom-connect-label__inner:hover {
+    border-color: #e2e4e7;
+  }
+}
+
+.cdc-soon-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: #e2e4e7;
+  color: #50575e;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  vertical-align: middle;
+}
+
+.cdc-wizard-busy {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 8px;
+  pointer-events: auto;
+
+  &[hidden] {
+    display: none !important;
+  }
+
+  &__card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: min(420px, calc(100% - 48px));
+    padding: 8px 12px;
+  }
+
+  &__spinner {
+    width: 32px;
+    height: 32px;
+    border: 3px solid #f0f0f1;
+    border-top-color: #f84525;
+    border-radius: 50%;
+    animation: cdc-spin 0.7s linear infinite;
+  }
+
+  &__status {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: $heading;
+    text-align: center;
+    max-width: 100%;
+  }
+
+  &__progress {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    width: 100%;
+
+    .cdc-overview__bar {
+      height: 6px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: #f0f0f1;
+    }
+
+    .cdc-overview__bar-fill {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: #f84525;
+      min-width: 0;
+    }
+  }
+
+  &__pct {
+    font-size: 13px;
+    font-weight: 600;
+    color: $heading;
+    min-width: 3ch;
+    text-align: right;
+  }
+}
+
+.cdc-data-table .cdc-form-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  max-width: 240px;
+  padding: 6px 32px 6px 10px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  font-size: 13px;
+  color: $heading;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+
+  &:hover,
+  &:focus {
+    border-color: #f84525;
+  }
+
+  &.is-invalid {
+    border-color: #f84525;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Katalog dobavljača — koraci 3–5 (kategorije, brendovi, polja)
+// ---------------------------------------------------------------------------
+
+.cdc-wizard-panel {
+  .cdc-categories__main.is-loading {
+    min-height: 360px;
+  }
+
+  .cdc-categories__busy {
+    background: rgba(255, 255, 255, 0.95);
+  }
+
+  .cdc-categories__busy-note {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: $text;
+    text-align: center;
+  }
+
+  .cdc-categories__tools {
+    flex-wrap: wrap;
+
+    .cdc-search {
+      flex: 1 1 220px;
+      min-width: 0;
+      max-width: 420px;
+    }
+
+    .cdc-toggle {
+      flex-shrink: 0;
+    }
+  }
+
+  [data-woo-picker][hidden],
+  .cdc-form-input-group[hidden] {
+    display: none !important;
+  }
+
+  .cdc-data-table.cdc-category-table {
+    thead th.cdc-data-table__name,
+    thead th.cdc-data-table__type {
+      white-space: normal;
+    }
+
+    thead th.cdc-data-table__mapping,
+    tbody tr td.cdc-data-table__mapping {
+      width: 1%;
+      padding-left: 0;
+      white-space: nowrap;
+    }
+
+    tbody tr td.cdc-data-table__mapping input {
+      width: 80px;
+    }
+
+    tbody tr td.cdc-data-table__type .cdc-dropdown {
+      min-width: 140px;
+    }
+  }
+
+  .cdc-data-table.cdc-brand-table tbody tr.cdc-brand-table__category {
+    td {
+      background: #fafafa;
+    }
+
+    .cdc-tree-label {
+      font-weight: 300;
+    }
+
+    &.is-tree-branch .cdc-tree-label {
+      font-weight: 600;
+    }
+  }
+
+  .cdc-category-table__avail {
+    display: block;
+    font-size: 11px;
+    font-weight: 300;
+    color: $text;
+    white-space: nowrap;
+  }
+
+  .cdc-field-table {
+    .cdc-field-extra__target {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+
+      .cdc-dropdown {
+        flex: 1;
+        min-width: 160px;
+      }
+    }
+
+    .cdc-field-extra__remove {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border: 1px solid #dcdcde;
+      border-radius: 8px;
+      background: #fff;
+      color: $text;
+      cursor: pointer;
+
+      .dashicons {
+        width: 16px;
+        height: 16px;
+        font-size: 16px;
+      }
+
+      &:hover,
+      &:focus-visible {
+        border-color: #d63638;
+        color: #d63638;
+      }
+    }
+
+    .cdc-field-table__source-name .dashicons {
+      width: 14px;
+      height: 14px;
+      font-size: 14px;
+      color: $text;
+    }
+
+    .cdc-field-table__sample {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+
+      &.is-lines {
+        display: block;
+        -webkit-line-clamp: unset;
+        overflow: visible;
+        white-space: pre-line;
+      }
+    }
+
+    .cdc-form-select {
+      max-width: 260px;
+    }
+
+    tr.is-locked .cdc-form-select {
+      opacity: 0.7;
+      cursor: not-allowed;
+    }
+  }
 }
