@@ -380,8 +380,10 @@ switch ( $phase ) {
 		Wizard::render();
 		$html = (string) ob_get_clean();
 		$check( 'pet koraka', 5, substr_count( $html, 'class="cdc-wizard-panel step-' ) );
-		$check( 'FTP i certifikat prikazani kao Uskoro (ALSO, MSAN)', 2, substr_count( $html, 'cdc-supplier-card is-disabled' ) );
-		$check( 'dodani predlošci se ne mogu odabrati', count( array_intersect( array_keys( Wizard::templates() ), array_keys( Profiles::all() ) ) ), substr_count( $html, 'cdc-supplier-card is-added' ) );
+		$item = static fn( string $name ): string => '#cdc-source-others__item">(?:<img[^>]*>|<span class="cdc-monogram"[^>]*>[^<]*</span>)' . preg_quote( $name, '#' );
+		$check( 'FTP i certifikat prikazani kao Uskoro (ALSO, MSAN)', 2, preg_match_all( $item( 'ALSO (' ) . '#', $html ) + preg_match_all( $item( 'MSAN (' ) . '#', $html ) );
+		$added = array_intersect_key( Wizard::templates(), Profiles::all() );
+		$check( 'dodani predlošci se ne mogu odabrati (samo u retku "Već dodano")', count( $added ), count( array_filter( $added, static fn( $tpl, $id ) => ! str_contains( $html, 'name="template" value="' . $id . '"' ) && preg_match( $item( $tpl['name'] ) . '</span>#', $html ), ARRAY_FILTER_USE_BOTH ) ) );
 		$check( 'tajna u HTML-u čarobnjaka', 'nema', str_contains( $html, $secret ) ? 'postoji' : 'nema' );
 		break;
 

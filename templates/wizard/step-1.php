@@ -1,6 +1,7 @@
 <?php
 /**
- * Korak 1: izvor. Gotov predložak iz profiles/ ili vlastiti URL (XML, CSV, JSON).
+ * Korak 1: izvor. Najprije izbor "Gotov predložak" ili "Vlastiti feed (URL)", zatim samo odabrana
+ * varijanta. Dodani i još nepodržani predlošci su sažeti u jedan redak ispod.
  *
  * @var array<string, array> $cbc_templates
  * @var string               $cbc_list_url
@@ -13,12 +14,26 @@ use ConnectByCode\Profile\Profiles;
 
 defined( 'ABSPATH' ) || exit;
 
-$cbc_added = Profiles::all();
-$cbc_soon  = array(
+$cbc_added_ids = Profiles::all();
+$cbc_open      = array_diff_key( $cbc_templates, $cbc_added_ids );
+$cbc_added     = array_intersect_key( $cbc_templates, $cbc_added_ids );
+$cbc_soon      = array(
 	'also' => array( 'ALSO', __( 'Treba SFTP za slike i opise', 'connect-by-code' ) ),
 	'msan' => array( 'MSAN', __( 'Treba klijentski certifikat', 'connect-by-code' ) ),
 );
-$cbc_row   = static function ( string $form, string $name, string $label, bool $secret, bool $required, string $hint = '' ): void {
+$cbc_mark      = static function ( string $id, string $name ): string {
+	$logo = Supplier_List::logo( $id );
+
+	if ( '' !== $logo ) {
+		return '<img src="' . esc_url( $logo ) . '" alt="">';
+	}
+
+	$words    = preg_split( '/\s+/', trim( $name ) ) ?: array( $name );
+	$initials = count( $words ) > 1 ? mb_substr( $words[0], 0, 1 ) . mb_substr( $words[1], 0, 1 ) : mb_substr( $name, 0, mb_strlen( $name ) <= 3 ? 3 : 2 );
+
+	return '<span class="cdc-monogram" aria-hidden="true">' . esc_html( mb_strtoupper( $initials ) ) . '</span>';
+};
+$cbc_row       = static function ( string $form, string $name, string $label, bool $secret, bool $required, string $hint = '' ): void {
 	$id = 'cbc-' . $form . '-' . $name;
 	?>
 	<div class="cdc-form-row full-width">
@@ -40,45 +55,29 @@ $cbc_row   = static function ( string $form, string $name, string $label, bool $
 			</div>
 		</div>
 
-		<h3 class="cdc-wizard-section-title"><?php echo esc_html__( 'Gotovi predlošci', 'connect-by-code' ); ?></h3>
-		<div class="cdc-supplier-grid">
-			<?php foreach ( $cbc_templates as $cbc_id => $cbc_tpl ) : ?>
-				<?php $cbc_is_added = isset( $cbc_added[ $cbc_id ] ); ?>
-			<label class="cdc-supplier-card<?php echo $cbc_is_added ? ' is-added' : ''; ?>">
-				<input type="radio" name="template" value="<?php echo esc_attr( $cbc_id ); ?>" <?php disabled( $cbc_is_added ); ?>>
+		<div class="cdc-supplier-grid cdc-choice-group cdc-source-mode">
+			<label class="cdc-supplier-card<?php echo $cbc_open ? '' : ' is-disabled'; ?>">
+				<input type="radio" name="cbc_source_mode" value="template" <?php disabled( ! $cbc_open ); ?>>
 				<div class="cdc-supplier-card__inner">
-					<div class="cdc-supplier-card__logo">
-						<?php if ( '' !== Supplier_List::logo( $cbc_id ) ) : ?>
-						<img src="<?php echo esc_url( Supplier_List::logo( $cbc_id ) ); ?>" alt="">
-						<?php endif; ?>
-					</div>
-					<strong class="cdc-supplier-card__name"><?php echo esc_html( (string) $cbc_tpl['name'] ); ?></strong>
-					<span class="cdc-supplier-card__type"><?php echo esc_html( $cbc_is_added ? __( 'Već je dodan', 'connect-by-code' ) : __( 'Gotov predložak', 'connect-by-code' ) ); ?></span>
+					<div class="cdc-supplier-card__logo"><span class="dashicons dashicons-screenoptions"></span></div>
+					<strong class="cdc-supplier-card__name"><?php echo esc_html__( 'Gotov predložak', 'connect-by-code' ); ?></strong>
+					<span class="cdc-supplier-card__type">
+						<?php
+						echo esc_html(
+							$cbc_open
+								? sprintf( /* translators: %d: number of templates that can still be added */ _n( '%d predložak spreman za dodavanje; struktura feeda je već poznata.', '%d predloška spremna za dodavanje; struktura feeda je već poznata.', count( $cbc_open ), 'connect-by-code' ), count( $cbc_open ) )
+								: __( 'Svi gotovi predlošci su već dodani.', 'connect-by-code' )
+						);
+						?>
+					</span>
 				</div>
 			</label>
-			<?php endforeach; ?>
-			<?php foreach ( $cbc_soon as $cbc_id => $cbc_info ) : ?>
-			<label class="cdc-supplier-card is-disabled" title="<?php echo esc_attr( $cbc_info[1] ); ?>">
-				<input type="radio" disabled>
+			<label class="cdc-supplier-card">
+				<input type="radio" name="cbc_source_mode" value="custom">
 				<div class="cdc-supplier-card__inner">
-					<div class="cdc-supplier-card__logo"><img src="<?php echo esc_url( Supplier_List::logo( $cbc_id ) ); ?>" alt=""></div>
-					<strong class="cdc-supplier-card__name"><?php echo esc_html( $cbc_info[0] ); ?></strong>
-					<span class="cdc-supplier-card__type"><span class="cdc-soon-badge"><?php echo esc_html__( 'Uskoro', 'connect-by-code' ); ?></span> <?php echo esc_html( $cbc_info[1] ); ?></span>
-				</div>
-			</label>
-			<?php endforeach; ?>
-		</div>
-
-		<div class="cdc-custom-connect">
-			<h3 class="cdc-wizard-section-title"><?php echo esc_html__( 'Vlastiti izvor', 'connect-by-code' ); ?></h3>
-			<label class="cdc-custom-connect-label">
-				<input type="radio" name="template" value="custom">
-				<div class="cdc-custom-connect-label__inner">
-					<div class="cdc-custom-connect__icon dashicons dashicons-admin-settings"></div>
-					<div class="cdc-custom-connect-label__content">
-						<strong><?php echo esc_html__( 'Feed na URL-u', 'connect-by-code' ); ?></strong>
-						<p><?php echo esc_html__( 'Adresa kataloga u XML, CSV ili JSON obliku, preko HTTPS-a.', 'connect-by-code' ); ?></p>
-					</div>
+					<div class="cdc-supplier-card__logo"><span class="dashicons dashicons-admin-settings"></span></div>
+					<strong class="cdc-supplier-card__name"><?php echo esc_html__( 'Vlastiti feed (URL)', 'connect-by-code' ); ?></strong>
+					<span class="cdc-supplier-card__type"><?php echo esc_html__( 'Adresa kataloga u XML, CSV ili JSON obliku, preko HTTPS-a.', 'connect-by-code' ); ?></span>
 					<div class="cdc-custom-connect-label__formats">
 						<span class="cdc-format-tag">XML</span>
 						<span class="cdc-format-tag">CSV</span>
@@ -91,7 +90,33 @@ $cbc_row   = static function ( string $form, string $name, string $label, bool $
 			</label>
 		</div>
 
-		<?php foreach ( $cbc_templates as $cbc_id => $cbc_tpl ) : ?>
+		<div data-cbc-panel="template" hidden>
+			<h3 class="cdc-wizard-section-title"><?php echo esc_html__( 'Gotovi predlošci', 'connect-by-code' ); ?></h3>
+			<div class="cdc-supplier-grid cdc-template-grid">
+				<?php foreach ( $cbc_open as $cbc_id => $cbc_tpl ) : ?>
+					<?php
+					$cbc_sources = (array) ( $cbc_tpl['sources'] ?? array() );
+					$cbc_formats = implode( ' / ', array_unique( array_map( static fn( $s ) => strtoupper( (string) ( $s['format'] ?? '' ) ), $cbc_sources ) ) );
+					$cbc_needs   = count( (array) ( $cbc_tpl['vars'] ?? array() ) );
+					?>
+				<label class="cdc-supplier-card">
+					<input type="radio" name="template" value="<?php echo esc_attr( $cbc_id ); ?>">
+					<div class="cdc-supplier-card__inner">
+						<div class="cdc-supplier-card__logo"><?php echo $cbc_mark( $cbc_id, (string) $cbc_tpl['name'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?></div>
+						<strong class="cdc-supplier-card__name"><?php echo esc_html( (string) $cbc_tpl['name'] ); ?></strong>
+						<span class="cdc-supplier-card__type"><?php echo esc_html( sprintf( /* translators: 1: feed formats, 2: number of sources */ _n( '%1$s, %2$d izvor', '%1$s, %2$d izvora', count( $cbc_sources ), 'connect-by-code' ), $cbc_formats, count( $cbc_sources ) ) ); ?></span>
+						<span class="cdc-supplier-card__type"><?php echo esc_html( 1 === $cbc_needs ? __( 'Treba: adresu feeda s pristupnim podacima', 'connect-by-code' ) : sprintf( /* translators: %d: number of feed addresses to enter */ _n( 'Treba: %d adresu s pristupnim podacima', 'Treba: %d adrese s pristupnim podacima', $cbc_needs, 'connect-by-code' ), $cbc_needs ) ); ?></span>
+					</div>
+				</label>
+				<?php endforeach; ?>
+			</div>
+		</div>
+
+		<div data-cbc-panel="custom" hidden>
+			<input type="radio" name="template" value="custom" hidden>
+		</div>
+
+		<?php foreach ( $cbc_open as $cbc_id => $cbc_tpl ) : ?>
 		<fieldset class="cdc-wizard-form cdc-wizard-creds" data-form="<?php echo esc_attr( $cbc_id ); ?>" hidden disabled>
 			<?php
 			foreach ( (array) ( $cbc_tpl['vars'] ?? array() ) as $cbc_var => $cbc_def ) {
@@ -121,17 +146,36 @@ $cbc_row   = static function ( string $form, string $name, string $label, bool $
 			?>
 		</fieldset>
 
-		<div class="cdc-help-box is-safe">
-			<div class="cdc-help-box__head">
-				<span class="dashicons dashicons-shield"></span>
-				<strong><?php echo esc_html__( 'Pristupni podaci', 'connect-by-code' ); ?></strong>
-			</div>
-			<p><?php echo esc_html__( 'Ostaju u tvojoj trgovini, spremljeni šifrirano, i služe samo za dohvat feeda dobavljača. Ne prikazuju se ponovno ni u logovima.', 'connect-by-code' ); ?></p>
+		<p class="cdc-source-note" data-cbc-note hidden>
+			<span class="dashicons dashicons-lock"></span>
+			<span><strong><?php echo esc_html__( 'Pristupni podaci', 'connect-by-code' ); ?>:</strong>
+			<?php echo esc_html__( 'Ostaju u tvojoj trgovini, spremljeni šifrirano, i služe samo za dohvat feeda dobavljača. Ne prikazuju se ponovno ni u logovima.', 'connect-by-code' ); ?></span>
+		</p>
+
+		<?php if ( $cbc_added || $cbc_soon ) : ?>
+		<div class="cdc-source-others">
+			<?php if ( $cbc_added ) : ?>
+			<span class="cdc-source-others__group">
+				<strong><?php echo esc_html__( 'Već dodano:', 'connect-by-code' ); ?></strong>
+				<?php foreach ( $cbc_added as $cbc_id => $cbc_tpl ) : ?>
+				<span class="cdc-source-others__item"><?php echo $cbc_mark( $cbc_id, (string) $cbc_tpl['name'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?><?php echo esc_html( (string) $cbc_tpl['name'] ); ?></span>
+				<?php endforeach; ?>
+			</span>
+			<?php endif; ?>
+			<span class="cdc-source-others__group">
+				<strong><?php echo esc_html__( 'Uskoro:', 'connect-by-code' ); ?></strong>
+				<?php foreach ( $cbc_soon as $cbc_id => $cbc_info ) : ?>
+				<span class="cdc-source-others__item"><?php echo $cbc_mark( $cbc_id, $cbc_info[0] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?><?php echo esc_html( $cbc_info[0] . ' (' . mb_strtolower( mb_substr( $cbc_info[1], 0, 1 ) ) . mb_substr( $cbc_info[1], 1 ) . ')' ); ?></span>
+				<?php endforeach; ?>
+			</span>
 		</div>
+		<?php endif; ?>
+
 		<div class="cdc-wizard-footer">
 			<div class="cdc-wizard-footer__step is-active">
 				<a href="<?php echo esc_url( $cbc_list_url ); ?>" class="cdc-btn cdc-btn--ghost"><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></a>
-				<button type="button" class="cdc-btn cdc-btn--primary" data-wizard="start">
+				<span class="cdc-form-hint" id="cbc-start-hint"><?php echo esc_html__( 'Odaberi predložak ili vlastiti izvor.', 'connect-by-code' ); ?></span>
+				<button type="button" class="cdc-btn cdc-btn--primary" data-wizard="start" disabled>
 					<?php echo esc_html__( 'Testiraj izvor', 'connect-by-code' ); ?>
 					<span class="dashicons dashicons-arrow-right-alt"></span>
 				</button>

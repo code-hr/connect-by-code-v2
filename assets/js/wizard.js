@@ -53,19 +53,64 @@
 		button.classList.toggle( 'is-loading', on );
 	}
 
-	/* Step 1: a card opens its credentials. */
-	form.addEventListener( 'change', ( event ) => {
-		if ( 'template' !== event.target.name ) {
-			return;
-		}
-
+	/* Step 1: the mode opens its panel, a card opens its credentials, the test waits for a valid pick. */
+	function creds( value ) {
 		form.querySelectorAll( '.cdc-wizard-creds' ).forEach( ( set ) => {
-			const on = set.dataset.form === event.target.value;
+			const on = set.dataset.form === value;
 
 			set.hidden = ! on;
 			set.disabled = ! on;
 		} );
+		$( '[data-cbc-note]' ).hidden = ! value;
+	}
+
+	function validUrl( value ) {
+		try {
+			return /^https?:$/.test( new URL( value ).protocol );
+		} catch ( e ) {
+			return false;
+		}
+	}
+
+	function ready() {
+		const mode = $( 'input[name="cbc_source_mode"]:checked' );
+		const pick = $( 'input[name="template"]:checked' );
+		const hint = document.getElementById( 'cbc-start-hint' );
+		let message = '';
+
+		if ( ! pick ) {
+			message = mode && 'template' === mode.value ? text.pickTemplate : text.pick;
+		} else if ( 'custom' === pick.value && ! ( $( '#cbc-custom-name' ).value.trim() && validUrl( $( '#cbc-custom-url' ).value.trim() ) ) ) {
+			message = text.needUrl;
+		}
+
+		$( '[data-wizard="start"]' ).disabled = !! message;
+		hint.textContent = message;
+		hint.hidden = ! message;
+	}
+
+	form.addEventListener( 'change', ( event ) => {
+		if ( 'cbc_source_mode' === event.target.name ) {
+			const custom = 'custom' === event.target.value;
+			const pick = $( 'input[name="template"]:checked' );
+
+			form.querySelectorAll( '[data-cbc-panel]' ).forEach( ( panel ) => ( panel.hidden = panel.dataset.cbcPanel !== event.target.value ) );
+
+			if ( custom ) {
+				$( 'input[name="template"][value="custom"]' ).checked = true;
+			} else if ( pick && 'custom' === pick.value ) {
+				pick.checked = false;
+			}
+
+			creds( custom ? 'custom' : '' );
+		} else if ( 'template' === event.target.name ) {
+			creds( event.target.value );
+		}
+
+		ready();
 	} );
+	form.addEventListener( 'input', ( event ) => event.target.closest( '[data-form="custom"]' ) && ready() );
+	ready();
 
 	function start( button ) {
 		const pick = form.querySelector( 'input[name="template"]:checked' );
