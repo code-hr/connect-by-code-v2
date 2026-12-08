@@ -1,0 +1,237 @@
+<?php
+/**
+ * The fast path for price and stock: a batch of products is written with a few SQL statements,
+ * without loading or saving WC_Product. Postmeta, the product lookup table, the out-of-stock
+ * visibility term and the caches WooCommerce reads are all kept in step.
+ *
+ * WooCommerce hooks (woocommerce_product_set_stock and the like) do not fire on this path.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Import;
+
+defined( 'ABSPATH' ) || exit;
+
+class Offer_Writer {
+
+	/** @var array<int, array{price: ?float, stock: ?int, in_stock: ?bool}> Queued by product id. */
+	private array $queue = array();
+
+	/**
+	 * @param int        $product_id Shop product.
+	 * @param float|null $price      Regular price; null leaves the price alone.
+	 * @param int|null   $stock      Quantity; null means not known, so stock is not managed.
+	 * @param bool|null  $in_stock   Stock status; null derives it from the quantity.
+	 */
+	public function add( int $product_id, ?float $price, ?int $stock, ?bool $in_stock ): void {
+		$this->queue[ $product_id ] = array(
+			'price'    => $price,
+			'stock'    => $stock,
+			'in_stock' => $in_stock,
+		);
+	}
+
+	/**
+	 * @return int Products written.
+	 */
+	public function flush(): int {
+		global $wpdb;
+
+		if ( ! $this->queue ) {
+			return 0;
+		}
+
+		$ids     = array_keys( $this->queue );
+		$list    = implode( ',', array_map( 'intval', $ids ) );
+		$current = $this->current( $list );
+		$meta    = array();
+		$lookup  = array();
+		$out     = array();
+		$back    = array();
+
+		foreach ( $this->queue as $id => $offer ) {
+			$was    = $current[ $id ] ?? array();
+			$status = null === $offer['in_stock'] ? ( null === $offer['stock'] ? null : ( $offer['stock'] > 0 ) ) : $offer['in_stock'];
+
+			if ( null !== $offer['price'] ) {
+				$price                         = wc_format_decimal( $offer['price'] );
+				$meta['_regular_price'][ $id ] = $price;
+
+				// A running sale on an adopted product keeps its sale price as the price.
+				if ( ! self::on_sale( $was ) ) {
+					$meta['_price'][ $id ]          = $price;
+					$lookup['min_price'][ $id ]     = $price;
+					$lookup['max_price'][ $id ]     = $price;
+				}
+			}
+
+			$meta['_manage_stock'][ $id ] = null === $offer['stock'] ? 'no' : 'yes';
+
+			if ( null !== $offer['stock'] ) {
+				$meta['_stock'][ $id ]            = (string) $offer['stock'];
+				$lookup['stock_quantity'][ $id ] = (string) $offer['stock'];
+			}
+
+			if ( null !== $status ) {
+				$value                          = $status ? 'instock' : 'outofstock';
+				$meta['_stock_status'][ $id ]   = $value;
+				$lookup['stock_status'][ $id ]  = $value;
+
+				if ( ( $was['_stock_status'] ?? '' ) !== $value ) {
+					if ( $status ) {
+						$back[] = $id;
+					} else {
+						$out[] = $id;
+					}
+				}
+			}
+		}
+
+		foreach ( $meta as $key => $values ) {
+			$this->write_meta( $key, $values, $current );
+		}
+
+		foreach ( $lookup as $column => $values ) {
+			$this->write_lookup( $column, $values );
+		}
+
+		$this->visibility( $out, $back );
+
+		foreach ( $ids as $id ) {
+			clean_post_cache( $id );
+			wc_delete_product_transients( $id );
+		}
+
+		\WC_Cache_Helper::get_transient_version( 'product', true );
+
+		$count       = count( $ids );
+		$this->queue = array();
+
+		return $count;
+	}
+
+	/**
+	 * Present meta of the batch: which keys exist, and the values the sale check needs.
+	 *
+	 * @return array<int, array<string, string>>
+	 */
+	private function current( string $list ): array {
+		global $wpdb;
+
+		$keys = "'_regular_price','_price','_sale_price','_sale_price_dates_from','_sale_price_dates_to','_stock','_stock_status','_manage_stock'";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- ids are integers.
+		$rows    = $wpdb->get_results( "SELECT post_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id IN ({$list}) AND meta_key IN ({$keys})", ARRAY_A );
+		$current = array();
+
+		foreach ( (array) $rows as $row ) {
+			$current[ (int) $row['post_id'] ][ $row['meta_key'] ] = (string) $row['meta_value'];
+		}
+
+		return $current;
+	}
+
+	private static function on_sale( array $meta ): bool {
+		if ( '' === ( $meta['_sale_price'] ?? '' ) ) {
+			return false;
+		}
+
+		$now  = time();
+		$from = (int) ( $meta['_sale_price_dates_from'] ?? 0 );
+		$to   = (int) ( $meta['_sale_price_dates_to'] ?? 0 );
+
+		return ( ! $from || $from <= $now ) && ( ! $to || $to >= $now );
+	}
+
+	/**
+	 * One UPDATE … CASE for the products that have the key, one INSERT for those that do not.
+	 *
+	 * @param string                $key     Meta key.
+	 * @param array<int, string>    $values  New values by product id.
+	 * @param array<int, array>     $current Present meta.
+	 */
+	private function write_meta( string $key, array $values, array $current ): void {
+		global $wpdb;
+
+		$update = array();
+		$insert = array();
+
+		foreach ( $values as $id => $value ) {
+			if ( array_key_exists( $key, $current[ $id ] ?? array() ) ) {
+				$update[] = $wpdb->prepare( 'WHEN %d THEN %s', $id, $value );
+			} else {
+				$insert[] = $wpdb->prepare( '(%d, %s, %s)', $id, $key, $value );
+			}
+		}
+
+		if ( $update ) {
+			$ids = implode( ',', array_map( 'intval', array_keys( array_filter( $values, static fn( $v, $id ) => array_key_exists( $key, $current[ $id ] ?? array() ), ARRAY_FILTER_USE_BOTH ) ) ) );
+
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- parts prepared above.
+			$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = CASE post_id " . implode( ' ', $update ) . " END WHERE meta_key = %s AND post_id IN ({$ids})", $key ) );
+		}
+
+		if ( $insert ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- parts prepared above.
+			$wpdb->query( "INSERT INTO {$wpdb->postmeta} (post_id, meta_key, meta_value) VALUES " . implode( ',', $insert ) );
+		}
+	}
+
+	/**
+	 * @param string             $column Lookup table column.
+	 * @param array<int, string> $values New values by product id.
+	 */
+	private function write_lookup( string $column, array $values ): void {
+		global $wpdb;
+
+		$table = $wpdb->prefix . 'wc_product_meta_lookup';
+		$cases = array();
+
+		foreach ( $values as $id => $value ) {
+			$cases[] = $wpdb->prepare( 'WHEN %d THEN %s', $id, $value );
+		}
+
+		$ids = implode( ',', array_map( 'intval', array_keys( $values ) ) );
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- column is one of ours, parts prepared above.
+		$wpdb->query( "UPDATE {$table} SET `{$column}` = CASE product_id " . implode( ' ', $cases ) . " END WHERE product_id IN ({$ids})" );
+	}
+
+	/**
+	 * The product_visibility term "outofstock" hides sold-out products from catalog queries.
+	 *
+	 * @param int[] $out  Products that went out of stock.
+	 * @param int[] $back Products back in stock.
+	 */
+	private function visibility( array $out, array $back ): void {
+		global $wpdb;
+
+		if ( ! $out && ! $back ) {
+			return;
+		}
+
+		$term = get_term_by( 'name', 'outofstock', 'product_visibility' );
+
+		if ( ! $term ) {
+			return;
+		}
+
+		$tt = (int) $term->term_taxonomy_id;
+
+		if ( $out ) {
+			$rows = implode( ',', array_map( static fn( $id ) => '(' . (int) $id . ',' . $tt . ')', $out ) );
+			$wpdb->query( "INSERT IGNORE INTO {$wpdb->term_relationships} (object_id, term_taxonomy_id) VALUES {$rows}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integers.
+		}
+
+		if ( $back ) {
+			$wpdb->query( "DELETE FROM {$wpdb->term_relationships} WHERE term_taxonomy_id = {$tt} AND object_id IN (" . implode( ',', array_map( 'intval', $back ) ) . ')' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integers.
+		}
+
+		foreach ( array_merge( $out, $back ) as $id ) {
+			wp_cache_delete( $id, 'product_visibility_relationships' );
+		}
+
+		wp_update_term_count_now( array( $tt ), 'product_visibility' );
+	}
+}

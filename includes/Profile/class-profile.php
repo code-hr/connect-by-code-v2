@@ -38,6 +38,15 @@ class Profile {
 	/** @var string[] Sources a row must have come from before step 3 may create a product. */
 	public array $require_sources;
 
+	/** Margin as a share (0.2 = 20 %), until step 4 brings margins per category. Null: none set. */
+	public ?float $default_margin;
+
+	/** Link shop products that already have the SKU or EAN, and update only their price and stock. */
+	public bool $adopt_existing;
+
+	/** Create only products that are in stock. */
+	public bool $only_in_stock;
+
 	/** @var array<string, string> Variable values. */
 	private array $values;
 
@@ -97,6 +106,16 @@ class Profile {
 
 		// Catalog sources run first: they decide the run and create rows that price sources update.
 		usort( $sources, static fn( $a, $b ) => array_search( $a['role'], self::ROLES, true ) <=> array_search( $b['role'], self::ROLES, true ) );
+
+		$margin = $data['default_margin'] ?? null;
+
+		if ( null !== $margin && ( ! is_numeric( $margin ) || (float) $margin < 0 || (float) $margin >= 10 ) ) {
+			self::fail( __( 'default_margin mora biti udio između 0 i 10 (npr. 0.2 za 20 %).', 'connect-by-code' ) );
+		}
+
+		$profile->default_margin = null === $margin ? null : (float) $margin;
+		$profile->adopt_existing = ! empty( $data['adopt_existing'] );
+		$profile->only_in_stock  = ! empty( $data['only_in_stock'] );
 
 		$profile->sources         = $sources;
 		$profile->require_sources = array_values( array_map( 'sanitize_key', (array) ( $data['require_sources'] ?? array() ) ) );
@@ -207,6 +226,13 @@ class Profile {
 		}
 
 		return ! array_diff( $this->require_sources, (array) ( $data['_sources'] ?? array() ) );
+	}
+
+	/**
+	 * @return string[] Ids of catalog sources: a row they no longer list has left the feed.
+	 */
+	public function catalog_sources(): array {
+		return array_column( array_filter( $this->sources, static fn( $s ) => 'catalog' === $s['role'] ), 'id' );
 	}
 
 	public function source_by_id( string $id ): ?array {
