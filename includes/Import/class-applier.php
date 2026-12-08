@@ -6,6 +6,10 @@
  *   content_hash changed → content through WC_Product, only for products this supplier created
  *   new row              → product created, or an existing one linked (adopt_existing)
  *   left the catalog     → stock 0 and out of stock; nothing is ever deleted
+ *   rules changed        → Repricer pass over the supplier's products (prices, categories)
+ *
+ * Prices come from Rules (article > brand > category > default margin); a price changed in the
+ * shop by hand is kept (manual) unless --force. Categories are set only on products we created.
  *
  * Every row is marked applied right after its write, so a run that stops halfway continues
  * without duplicates and a second run right after the first changes nothing.
@@ -35,23 +39,33 @@ class Applier {
 
 	private array $counts;
 
+	private Rules $rules;
+	private Categories $categories;
+	private Repricer $repricer;
+
 	/**
-	 * @param Profile $profile The supplier.
-	 * @param int     $seconds Time budget; 0 runs until done (WP-CLI).
+	 * @param Profile    $profile The supplier.
+	 * @param int        $seconds Time budget; 0 runs until done (WP-CLI).
+	 * @param bool       $force   Full recalculation pass; prices changed by hand are overwritten.
+	 * @param Rules|null $rules   The supplier's rules (tests pass their own license levels).
 	 * @return array Counts, skip reasons, done, error, seconds, memory.
 	 */
-	public function run( Profile $profile, int $seconds = 0 ): array {
+	public function run( Profile $profile, int $seconds = 0, bool $force = false, ?Rules $rules = null ): array {
 		$started      = microtime( true );
 		$this->counts = array(
-			'created' => 0,
-			'linked'  => 0,
-			'offer'   => 0,
-			'content' => 0,
-			'gone'    => 0,
-			'failed'  => 0,
-			'skipped' => array(),
-			'done'    => false,
-			'error'   => '',
+			'created'       => 0,
+			'linked'        => 0,
+			'offer'         => 0,
+			'content'       => 0,
+			'gone'          => 0,
+			'failed'        => 0,
+			'categorized'   => 0,
+			'repriced'      => 0,
+			'overwritten'   => 0,
+			'terms_created' => 0,
+			'skipped'       => array(),
+			'done'          => false,
+			'error'         => '',
 		);
 
 		$error = $this->refuse( $profile );
@@ -68,6 +82,12 @@ class Applier {
 		$offers  = new Offer_Writer();
 		$catalog = $profile->catalog_sources();
 		$limit   = wp_convert_hr_to_bytes( (string) ini_get( 'memory_limit' ) );
+		$over    = static fn(): bool => ( $seconds > 0 && microtime( true ) - $started >= $seconds ) || ( $limit > 0 && memory_get_usage( true ) > $limit * self::MEMORY_SHARE );
+
+		$offers->force    = $force;
+		$this->rules      = $rules ?? Rules::for( $profile );
+		$this->categories = new Categories( $this->rules );
+		$this->repricer   = new Repricer( $profile, $this->rules, $this->categories, $offers );
 
 		wp_defer_term_counting( true );
 
@@ -89,26 +109,32 @@ class Applier {
 			}
 
 			// Content saves above come first, so their lookup table update cannot overwrite these prices.
-			$offers->flush();
+			$this->repricer->commit();
 			$this->mark( array_filter( $applied ) );
 
 			if ( function_exists( 'wp_cache_flush_runtime' ) ) {
 				wp_cache_flush_runtime();
 			}
 
-			$over_time   = $seconds > 0 && microtime( true ) - $started >= $seconds;
-			$over_memory = $limit > 0 && memory_get_usage( true ) > $limit * self::MEMORY_SHARE;
-
-			if ( $over_time || $over_memory ) {
+			if ( $over() ) {
 				break;
 			}
 		}
 
-		wp_defer_term_counting( false );
-
 		$state                 = Profiles::state( $profile->id );
 		$state['apply_cursor'] = $cursor;
 		Profiles::save_state( $profile->id, $state );
+
+		if ( $this->counts['done'] && $this->repricer->due() ) {
+			$this->counts['done'] = $this->repricer->run( $over );
+		}
+
+		wp_defer_term_counting( false );
+
+		$this->counts                       = array_merge( $this->counts, $this->repricer->counts, array( 'terms_created' => $this->categories->created ) );
+		$this->counts['skipped']['manual'] = $this->counts['manual'];
+		$this->counts['skipped']           = array_filter( $this->counts['skipped'] );
+		unset( $this->counts['manual'] );
 
 		$this->summary( $profile );
 
@@ -209,16 +235,18 @@ class Applier {
 				++$this->counts['content'];
 			}
 
-			if ( $row['offer_hash'] !== $row['offer_applied'] ) {
-				$price = Pricing::price( $cost, $profile );
+			$this->repricer->category( $id, $link, $data );
 
-				if ( null === $price && null === $profile->default_margin ) {
+			if ( $row['offer_hash'] !== $row['offer_applied'] ) {
+				$price = Pricing::price( $cost, $this->rules, $data );
+
+				if ( null === $price && null !== $cost && $cost > 0 ) {
 					$this->skip( 'no_margin' );
 
 					return array( $row['content_hash'], $row['offer_applied'] );
 				}
 
-				$offers->add( $id, $price, $stock, $data['in_stock'] ?? null );
+				$offers->add( $id, $price, $stock, $data['in_stock'] ?? null, null === $link['price'] ? null : (float) $link['price'] );
 				Links::save( $profile->id, $sku, $id, $ean, $cost, $stock );
 				++$this->counts['offer'];
 			}
@@ -249,19 +277,24 @@ class Applier {
 			return null;
 		}
 
-		$price = Pricing::price( $cost, $profile );
+		$price = Pricing::price( $cost, $this->rules, $data );
 
 		if ( $id ) {
 			// Ours from an interrupted run, or adopted: link it, write price and stock, keep content.
+			$owner = '' !== $creator;
+
 			$offers->add( $id, $price, $stock, $data['in_stock'] ?? null );
-			Links::save( $profile->id, $sku, $id, $ean, $cost, $stock );
+			Links::save( $profile->id, $sku, $id, $ean, $cost, $stock, $owner );
+			$this->repricer->category( $id, array( 'owner' => $owner, 'term_id' => 0 ), $data );
 			++$this->counts['linked'];
 
 			return $done;
 		}
 
+		$term = $this->categories->resolve( (array) ( $data['category_path'] ?? array() ) );
+
 		try {
-			$id = $writer->create( $data, $price );
+			$id = $writer->create( $data, $price, $term );
 		} catch ( \Exception $e ) {
 			++$this->counts['failed'];
 			/* translators: 1: sku, 2: error */
@@ -270,7 +303,8 @@ class Applier {
 			return null;
 		}
 
-		Links::save( $profile->id, $sku, $id, $ean, $cost, $stock );
+		Links::save( $profile->id, $sku, $id, $ean, $cost, $stock, true );
+		Links::applied( $profile->id, null === $price ? array() : array( $id => $price ), array( $id => $term ) );
 		++$this->counts['created'];
 
 		return $done;
@@ -292,7 +326,7 @@ class Applier {
 			return 'no_cost';
 		}
 
-		if ( null === $profile->default_margin ) {
+		if ( null === Pricing::price( $cost, $this->rules, $data ) ) {
 			return 'no_margin';
 		}
 
@@ -342,17 +376,18 @@ class Applier {
 
 		if ( ! empty( $c['skipped']['no_margin'] ) ) {
 			/* translators: %d: number of rows */
-			Log::warning( $profile->id, 'no_margin', sprintf( __( 'Bez marže: %d zapisa preskočeno. Postavite default_margin u profilu.', 'connect-by-code' ), $c['skipped']['no_margin'] ) );
+			Log::warning( $profile->id, 'no_margin', sprintf( __( 'Bez marže: %d zapisa preskočeno. Postavite maržu (wp cbc margin set).', 'connect-by-code' ), $c['skipped']['no_margin'] ) );
 		}
 
 		Log::info(
 			$profile->id,
 			'applied',
-			/* translators: 1: created, 2: linked, 3: price/stock, 4: content, 5: left the feed, 6: skipped */
-			sprintf( __( 'Kreirano %1$d, povezano %2$d, cijena/zaliha %3$d, sadržaj %4$d, nestalo iz feeda %5$d, preskočeno %6$d.', 'connect-by-code' ), $c['created'], $c['linked'], $c['offer'], $c['content'], $c['gone'], array_sum( $c['skipped'] ) ),
+			/* translators: 1: created, 2: linked, 3: price/stock, 4: content, 5: left the feed, 6: categorized, 7: repriced, 8: new categories, 9: skipped */
+			sprintf( __( 'Kreirano %1$d, povezano %2$d, cijena/zaliha %3$d, sadržaj %4$d, nestalo iz feeda %5$d, kategorizirano %6$d, cijena preračunata %7$d, novih kategorija %8$d, preskočeno %9$d.', 'connect-by-code' ), $c['created'], $c['linked'], $c['offer'], $c['content'], $c['gone'], $c['categorized'], $c['repriced'], $c['terms_created'], array_sum( $c['skipped'] ) ),
 			array(
-				'skipped' => $c['skipped'],
-				'failed'  => $c['failed'],
+				'skipped'     => $c['skipped'],
+				'failed'      => $c['failed'],
+				'overwritten' => $c['overwritten'],
 				'done'    => $c['done'],
 			)
 		);

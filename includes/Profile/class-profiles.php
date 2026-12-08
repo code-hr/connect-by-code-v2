@@ -7,6 +7,7 @@
 
 namespace ConnectByCode\Profile;
 
+use ConnectByCode\Import\Rules;
 use ConnectByCode\Support\Crypto;
 
 defined( 'ABSPATH' ) || exit;
@@ -85,6 +86,7 @@ class Profiles {
 
 		update_option( self::PROFILES, $profiles, false );
 		delete_option( self::STATE . $id );
+		Rules::delete( $id );
 	}
 
 	/**

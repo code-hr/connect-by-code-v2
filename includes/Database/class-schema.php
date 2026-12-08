@@ -14,7 +14,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	public const VERSION = 2;
+	public const VERSION = 3;
 
 	/** Separate from the legacy cbc_db_version, which went up to 10. */
 	public const OPTION = 'cbc_schema_version';
@@ -113,6 +113,8 @@ class Schema {
 				ean varchar(32) NOT NULL DEFAULT '',
 				cost decimal(19,4) DEFAULT NULL,
 				stock int(11) DEFAULT NULL,
+				price decimal(19,4) DEFAULT NULL,
+				term_id bigint(20) unsigned NOT NULL DEFAULT 0,
 				winner tinyint(1) NOT NULL DEFAULT 0,
 				owner tinyint(1) NOT NULL DEFAULT 0,
 				hidden tinyint(1) NOT NULL DEFAULT 0,
@@ -152,6 +154,21 @@ class Schema {
 				$wpdb->query( "ALTER TABLE `{$feed}` DROP COLUMN `{$column}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- fixed names.
 			}
 		}
+	}
+
+	/**
+	 * v3: links remember the price and the category the plugin last wrote, and whether this supplier
+	 * created the product. Prices step 3 wrote are taken as applied, so they are not seen as manual.
+	 */
+	public static function migrate_to_3(): void {
+		global $wpdb;
+
+		$links = self::links();
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- table names are ours.
+		$wpdb->query( "UPDATE {$links} l JOIN {$wpdb->postmeta} pm ON pm.post_id = l.product_id AND pm.meta_key = '_regular_price' AND pm.meta_value <> '' SET l.price = CAST(pm.meta_value AS DECIMAL(19,4)) WHERE l.price IS NULL" );
+		$wpdb->query( "UPDATE {$links} l JOIN {$wpdb->postmeta} pm ON pm.post_id = l.product_id AND pm.meta_key = '_cbc_supplier' AND pm.meta_value = l.supplier SET l.owner = 1" );
+		// phpcs:enable
 	}
 
 	/**

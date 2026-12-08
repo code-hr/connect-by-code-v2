@@ -24,6 +24,26 @@ class Command {
 	public static function register(): void {
 		WP_CLI::add_command( 'cbc', self::class );
 		WP_CLI::add_command( 'cbc profile', Profile_Command::class );
+		WP_CLI::add_command( 'cbc categories', Category_Command::class );
+		WP_CLI::add_command( 'cbc margin', Margin_Command::class );
+	}
+
+	/**
+	 * The profile, or the command stops with an error.
+	 */
+	public static function profile( string $id ): \ConnectByCode\Profile\Profile {
+		try {
+			$profile = Profiles::get( $id );
+		} catch ( \InvalidArgumentException $e ) {
+			WP_CLI::error( $e->getMessage() );
+		}
+
+		if ( ! $profile ) {
+			/* translators: %s: profile id */
+			WP_CLI::error( sprintf( __( 'Profil "%s" ne postoji.', 'connect-by-code' ), $id ) );
+		}
+
+		return $profile;
 	}
 
 	/**
@@ -198,6 +218,9 @@ class Command {
 	 * default: 0
 	 * ---
 	 *
+	 * [--force]
+	 * : Recalculate every product's price and category, overwriting prices changed in the shop by hand.
+	 *
 	 * ## EXAMPLES
 	 *
 	 *     wp cbc apply muk
@@ -206,18 +229,8 @@ class Command {
 	 * @param array $assoc_args Options.
 	 */
 	public function apply( array $args, array $assoc_args ): void {
-		try {
-			$profile = Profiles::get( $args[0] );
-		} catch ( \InvalidArgumentException $e ) {
-			WP_CLI::error( $e->getMessage() );
-		}
-
-		if ( ! $profile ) {
-			/* translators: %s: profile id */
-			WP_CLI::error( sprintf( __( 'Profil "%s" ne postoji.', 'connect-by-code' ), $args[0] ) );
-		}
-
-		$r = ( new Applier() )->run( $profile, max( 0, (int) $assoc_args['seconds'] ) );
+		$profile = self::profile( $args[0] );
+		$r       = ( new Applier() )->run( $profile, max( 0, (int) $assoc_args['seconds'] ), isset( $assoc_args['force'] ) );
 
 		if ( '' !== $r['error'] ) {
 			WP_CLI::error( $r['error'] );
@@ -227,18 +240,21 @@ class Command {
 			'table',
 			array(
 				array(
-					'kreirano'       => $r['created'],
-					'povezano'       => $r['linked'],
-					'cijena/zaliha'  => $r['offer'],
-					'sadržaj'        => $r['content'],
-					'nestalo'        => $r['gone'],
-					'greške'         => $r['failed'],
-					'preskočeno'     => array_sum( $r['skipped'] ),
-					'trajanje'       => $r['seconds'] . ' s',
-					'vršna memorija' => size_format( $r['memory'], 1 ),
+					'kreirano'           => $r['created'],
+					'povezano'           => $r['linked'],
+					'cijena/zaliha'      => $r['offer'],
+					'sadržaj'            => $r['content'],
+					'nestalo'            => $r['gone'],
+					'kategorizirano'     => $r['categorized'],
+					'cijena preračunata' => $r['repriced'],
+					'nove kategorije'    => $r['terms_created'],
+					'greške'             => $r['failed'],
+					'preskočeno'         => array_sum( $r['skipped'] ),
+					'trajanje'           => $r['seconds'] . ' s',
+					'vršna memorija'     => size_format( $r['memory'], 1 ),
 				),
 			),
-			array( 'kreirano', 'povezano', 'cijena/zaliha', 'sadržaj', 'nestalo', 'greške', 'preskočeno', 'trajanje', 'vršna memorija' )
+			array( 'kreirano', 'povezano', 'cijena/zaliha', 'sadržaj', 'nestalo', 'kategorizirano', 'cijena preračunata', 'nove kategorije', 'greške', 'preskočeno', 'trajanje', 'vršna memorija' )
 		);
 
 		$labels = array(
@@ -250,14 +266,20 @@ class Command {
 			'exists'          => __( 'već postoji u shopu (adopt_existing isključen)', 'connect-by-code' ),
 			'other_supplier'  => __( 'isti SKU/EAN već ima proizvod drugog dobavljača (korak 5)', 'connect-by-code' ),
 			'deleted_in_shop' => __( 'obrisan u shopu', 'connect-by-code' ),
+			'manual'          => __( 'cijena ručno promijenjena u shopu (--force je prepisuje)', 'connect-by-code' ),
 		);
 
 		foreach ( $r['skipped'] as $reason => $count ) {
 			WP_CLI::line( sprintf( '%s: %d zapisa preskočeno', $labels[ $reason ] ?? $reason, $count ) );
 		}
 
+		if ( isset( $assoc_args['force'] ) ) {
+			/* translators: %d: number of products */
+			WP_CLI::line( sprintf( __( 'Prepisano ručnih cijena: %d', 'connect-by-code' ), $r['overwritten'] ) );
+		}
+
 		if ( ! empty( $r['skipped']['no_margin'] ) ) {
-			WP_CLI::warning( __( 'Dobavljač nema default_margin: proizvodi se ne kreiraju i cijene se ne mijenjaju.', 'connect-by-code' ) );
+			WP_CLI::warning( __( 'Za dio zapisa nema marže: ti se proizvodi ne kreiraju i cijene im se ne mijenjaju (wp cbc margin set).', 'connect-by-code' ) );
 		}
 
 		if ( ! $r['done'] ) {

@@ -1,14 +1,12 @@
 <?php
 /**
- * The shop price from the supplier's cost. One small function on purpose: step 4 replaces the
- * profile's default_margin with margins per category, brand and article.
+ * The shop price from the supplier's cost and the margin Rules picks for the item
+ * (article > brand > category > default).
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Import;
-
-use ConnectByCode\Profile\Profile;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -23,16 +21,23 @@ class Pricing {
 	/**
 	 * cost × (1 + margin), × (1 + VAT) when the shop enters prices with tax, rounded to cents.
 	 *
-	 * @param float|null $cost    Cost without VAT.
-	 * @param Profile    $profile For the margin.
+	 * @param float|null $cost  Cost without VAT.
+	 * @param Rules      $rules The supplier's margins.
+	 * @param array      $item  Staged row: sku, brand and category_path pick the margin.
 	 * @return float|null Null without a cost or a margin: then no price is written.
 	 */
-	public static function price( ?float $cost, Profile $profile ): ?float {
-		if ( null === $cost || $cost <= 0 || null === $profile->default_margin ) {
+	public static function price( ?float $cost, Rules $rules, array $item ): ?float {
+		if ( null === $cost || $cost <= 0 ) {
 			return null;
 		}
 
-		$price = $cost * ( 1 + $profile->default_margin );
+		$margin = $rules->margin( (string) ( $item['sku'] ?? '' ), (string) ( $item['brand'] ?? '' ), (array) ( $item['category_path'] ?? array() ) )['margin'];
+
+		if ( null === $margin ) {
+			return null;
+		}
+
+		$price = $cost * ( 1 + $margin );
 
 		if ( 'yes' === get_option( 'woocommerce_prices_include_tax' ) ) {
 			$price *= 1 + self::vat() / 100;

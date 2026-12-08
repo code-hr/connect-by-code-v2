@@ -15,7 +15,10 @@ defined( 'ABSPATH' ) || exit;
 
 class Offer_Writer {
 
-	/** @var array<int, array{price: ?float, stock: ?int, in_stock: ?bool}> Queued by product id. */
+	/** Write prices that were changed in the shop since the plugin last wrote them. */
+	public bool $force = false;
+
+	/** @var array<int, array{price: ?float, stock: ?int, in_stock: ?bool, expected: ?float, keep_stock: bool}> Queued by product id. */
 	private array $queue = array();
 
 	/**
@@ -23,23 +26,46 @@ class Offer_Writer {
 	 * @param float|null $price      Regular price; null leaves the price alone.
 	 * @param int|null   $stock      Quantity; null means not known, so stock is not managed.
 	 * @param bool|null  $in_stock   Stock status; null derives it from the quantity.
+	 * @param float|null $expected   The price the plugin wrote last; null when it never did.
 	 */
-	public function add( int $product_id, ?float $price, ?int $stock, ?bool $in_stock ): void {
+	public function add( int $product_id, ?float $price, ?int $stock, ?bool $in_stock, ?float $expected = null ): void {
 		$this->queue[ $product_id ] = array(
-			'price'    => $price,
-			'stock'    => $stock,
-			'in_stock' => $in_stock,
+			'price'      => $price,
+			'stock'      => $stock,
+			'in_stock'   => $in_stock,
+			'expected'   => $expected,
+			'keep_stock' => false,
 		);
 	}
 
 	/**
-	 * @return int Products written.
+	 * Price only; stock stays as it is.
 	 */
-	public function flush(): int {
+	public function price( int $product_id, float $price, ?float $expected ): void {
+		$this->add( $product_id, $price, null, null, $expected );
+
+		$this->queue[ $product_id ]['keep_stock'] = true;
+	}
+
+	/**
+	 * A regular price in the shop that differs from the one the plugin wrote last was set by hand:
+	 * it is kept (manual) unless force is on (overwritten). A price already equal is not written.
+	 *
+	 * @return array{prices: array<int, float>, changed: int[], manual: int[], overwritten: int[]}
+	 *         prices: what each product's regular price now is, as the plugin decided it.
+	 */
+	public function flush(): array {
 		global $wpdb;
 
+		$result = array(
+			'prices'      => array(),
+			'changed'     => array(),
+			'manual'      => array(),
+			'overwritten' => array(),
+		);
+
 		if ( ! $this->queue ) {
-			return 0;
+			return $result;
 		}
 
 		$ids     = array_keys( $this->queue );
@@ -55,6 +81,33 @@ class Offer_Writer {
 			$status = null === $offer['in_stock'] ? ( null === $offer['stock'] ? null : ( $offer['stock'] > 0 ) ) : $offer['in_stock'];
 
 			if ( null !== $offer['price'] ) {
+				$now = $was['_regular_price'] ?? '';
+
+				if ( null !== $offer['expected'] && '' !== $now && ! self::same( $now, $offer['expected'] ) ) {
+					if ( ! $this->force ) {
+						$result['manual'][] = $id;
+						$offer['price']     = null;
+					} else {
+						$result['overwritten'][] = $id;
+					}
+				}
+			}
+
+			if ( null !== $offer['price'] ) {
+				$result['prices'][ $id ] = $offer['price'];
+
+				if ( '' !== ( $was['_regular_price'] ?? '' ) && self::same( $was['_regular_price'], $offer['price'] ) ) {
+					$offer['price'] = null;
+				} else {
+					$result['changed'][] = $id;
+				}
+			}
+
+			if ( $offer['keep_stock'] ) {
+				$status = null;
+			}
+
+			if ( null !== $offer['price'] ) {
 				$price                         = wc_format_decimal( $offer['price'] );
 				$meta['_regular_price'][ $id ] = $price;
 
@@ -66,7 +119,9 @@ class Offer_Writer {
 				}
 			}
 
-			$meta['_manage_stock'][ $id ] = null === $offer['stock'] ? 'no' : 'yes';
+			if ( ! $offer['keep_stock'] ) {
+				$meta['_manage_stock'][ $id ] = null === $offer['stock'] ? 'no' : 'yes';
+			}
 
 			if ( null !== $offer['stock'] ) {
 				$meta['_stock'][ $id ]            = (string) $offer['stock'];
@@ -88,7 +143,7 @@ class Offer_Writer {
 			}
 		}
 
-		foreach ( $meta as $key => $values ) {
+		foreach ( array_filter( $meta ) as $key => $values ) {
 			$this->write_meta( $key, $values, $current );
 		}
 
@@ -105,10 +160,13 @@ class Offer_Writer {
 
 		\WC_Cache_Helper::get_transient_version( 'product', true );
 
-		$count       = count( $ids );
 		$this->queue = array();
 
-		return $count;
+		return $result;
+	}
+
+	private static function same( $a, $b ): bool {
+		return abs( (float) $a - (float) $b ) < 0.005;
 	}
 
 	/**
