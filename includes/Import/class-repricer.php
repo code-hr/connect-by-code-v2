@@ -5,6 +5,8 @@
  * apply runs with --force. Walks cbc_links in batches from a cursor and writes only products whose
  * price or category differs from what the plugin wrote last.
  *
+ * A product several suppliers share is decided again by Offers instead (the winner's price).
+ *
  * Also ends every apply batch (commit): prices through Offer_Writer, categories through
  * Categories::assign(), and what was written back into cbc_links.
  *
@@ -34,7 +36,7 @@ class Repricer {
 	/** @var array<int, array{0: int, 1: int}> Category changes of the batch: old, new by product. */
 	private array $terms = array();
 
-	public function __construct( private Profile $profile, private Rules $rules, private Categories $categories, private Offer_Writer $offers ) {}
+	public function __construct( private Profile $profile, private Rules $rules, private Categories $categories, private Offer_Writer $offers, private Offers $winners ) {}
 
 	/**
 	 * Whether a recalculation pass is due: rules changed, or a pass stopped halfway.
@@ -111,13 +113,17 @@ class Repricer {
 				$last   = null === $row['price'] ? null : (float) $row['price'];
 				$price  = Pricing::price( isset( $data['cost'] ) ? (float) $data['cost'] : null, $this->rules, $data );
 
-				if ( null !== $price && ( $this->offers->force || null === $last || abs( $price - $last ) >= 0.005 ) ) {
+				if ( (int) $row['shared'] > 1 ) {
+					// Several suppliers: the winner's price, with the winner's margins.
+					$this->winners->touch( $id );
+				} elseif ( null !== $price && ( $this->offers->force || null === $last || abs( $price - $last ) >= 0.005 ) ) {
 					$this->offers->price( $id, $price, $last );
 				}
 
 				$this->category( $id, $row, $data );
 			}
 
+			$this->winners->settle();
 			$this->counts['repriced'] += count( $this->commit()['changed'] );
 
 			if ( function_exists( 'wp_cache_flush_runtime' ) ) {
@@ -148,6 +154,6 @@ class Repricer {
 		$feed  = Schema::feed();
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names are ours.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT l.id, l.product_id, l.price, l.term_id, l.owner, f.data FROM {$links} l JOIN {$feed} f ON f.supplier = l.supplier AND f.sku = l.sku JOIN {$wpdb->posts} p ON p.ID = l.product_id AND p.post_status IN ('publish','private','draft','pending','future') WHERE l.supplier = %s AND l.id > %d ORDER BY l.id LIMIT %d", $this->profile->id, $cursor, self::BATCH ), ARRAY_A );
+		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT l.id, l.product_id, l.price, l.term_id, l.owner, f.data, ( SELECT COUNT(*) FROM {$links} o WHERE o.product_id = l.product_id ) AS shared FROM {$links} l JOIN {$feed} f ON f.supplier = l.supplier AND f.sku = l.sku JOIN {$wpdb->posts} p ON p.ID = l.product_id AND p.post_status IN ('publish','private','draft','pending','future') WHERE l.supplier = %s AND l.id > %d ORDER BY l.id LIMIT %d", $this->profile->id, $cursor, self::BATCH ), ARRAY_A );
 	}
 }

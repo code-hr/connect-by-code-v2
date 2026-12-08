@@ -1,15 +1,19 @@
 <?php
 /**
- * WP-CLI: detect a feed's structure and fetch a supplier into staging.
+ * WP-CLI: detect a feed's structure, fetch a supplier into staging, apply it, show a product's offers.
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Cli;
 
+use ConnectByCode\Database\Schema;
 use ConnectByCode\Import\Applier;
 use ConnectByCode\Import\Detector;
 use ConnectByCode\Import\Fetcher;
+use ConnectByCode\Import\Normalizer;
+use ConnectByCode\Import\Offer_Writer;
+use ConnectByCode\Import\Offers;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Source\File;
 use ConnectByCode\Source\Http;
@@ -242,6 +246,8 @@ class Command {
 				array(
 					'kreirano'           => $r['created'],
 					'povezano'           => $r['linked'],
+					'povezano s drugim dobavljačem' => $r['shared'],
+					'promijenjen pobjednik' => $r['winner'],
 					'cijena/zaliha'      => $r['offer'],
 					'sadržaj'            => $r['content'],
 					'nestalo'            => $r['gone'],
@@ -254,7 +260,7 @@ class Command {
 					'vršna memorija'     => size_format( $r['memory'], 1 ),
 				),
 			),
-			array( 'kreirano', 'povezano', 'cijena/zaliha', 'sadržaj', 'nestalo', 'kategorizirano', 'cijena preračunata', 'nove kategorije', 'greške', 'preskočeno', 'trajanje', 'vršna memorija' )
+			array( 'kreirano', 'povezano', 'povezano s drugim dobavljačem', 'promijenjen pobjednik', 'cijena/zaliha', 'sadržaj', 'nestalo', 'kategorizirano', 'cijena preračunata', 'nove kategorije', 'greške', 'preskočeno', 'trajanje', 'vršna memorija' )
 		);
 
 		$labels = array(
@@ -264,7 +270,8 @@ class Command {
 			'no_margin'       => __( 'bez marže', 'connect-by-code' ),
 			'out_of_stock'    => __( 'nije na zalihi (only_in_stock)', 'connect-by-code' ),
 			'exists'          => __( 'već postoji u shopu (adopt_existing isključen)', 'connect-by-code' ),
-			'other_supplier'  => __( 'isti SKU/EAN već ima proizvod drugog dobavljača (korak 5)', 'connect-by-code' ),
+			'other_supplier'  => __( 'isti SKU/EAN već ima proizvod drugog dobavljača, a plan licence ne dopušta dijeljenje', 'connect-by-code' ),
+			'sku_taken'       => __( 'istu šifru (SKU) u shopu već ima drugi proizvod drugog dobavljača', 'connect-by-code' ),
 			'deleted_in_shop' => __( 'obrisan u shopu', 'connect-by-code' ),
 			'manual'          => __( 'cijena ručno promijenjena u shopu (--force je prepisuje)', 'connect-by-code' ),
 		);
@@ -282,8 +289,67 @@ class Command {
 			WP_CLI::warning( __( 'Za dio zapisa nema marže: ti se proizvodi ne kreiraju i cijene im se ne mijenjaju (wp cbc margin set).', 'connect-by-code' ) );
 		}
 
+		if ( $r['duplicate_ean'] ) {
+			/* translators: %d: number of EANs */
+			WP_CLI::warning( sprintf( __( 'Isti EAN kod više šifri ovog dobavljača: %d (prva dijeli proizvod, ostale su zasebni proizvodi; detalji u cbc_log).', 'connect-by-code' ), count( $r['duplicate_ean'] ) ) );
+		}
+
 		if ( ! $r['done'] ) {
 			WP_CLI::line( __( 'Vremenski ili memorijski budžet je potrošen; ponovno pokretanje nastavlja od kursora.', 'connect-by-code' ) );
+		}
+	}
+
+	/**
+	 * Shows every supplier offer of a product, which one is in the shop, and why.
+	 *
+	 * ## OPTIONS
+	 *
+	 * <id>
+	 * : EAN, supplier SKU or product id.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp cbc offers 3838782040434
+	 *
+	 * @param array $args Positional arguments.
+	 */
+	public function offers( array $args ): void {
+		global $wpdb;
+
+		$value = trim( (string) $args[0] );
+		$links = Schema::links();
+		$key   = Normalizer::gtin( $value );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
+		$ids = '' !== $key ? $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT product_id FROM {$links} WHERE match_key = %s OR ean = %s", $key, $value ) ) : array();
+		$ids = $ids ? $ids : $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT product_id FROM {$links} WHERE sku = %s OR match_key = %s OR ( product_id = %d AND %d > 0 )", $value, 'sku:' . strtoupper( $value ), (int) $value, (int) ctype_digit( $value ) ) );
+		// phpcs:enable
+
+		if ( ! $ids ) {
+			WP_CLI::error( __( 'Nijedan dobavljač ne nudi taj proizvod.', 'connect-by-code' ) );
+		}
+
+		$offers = new Offers( new Offer_Writer() );
+
+		foreach ( array_map( 'intval', $ids ) as $id ) {
+			/* translators: 1: product id, 2: product name */
+			WP_CLI::line( sprintf( __( 'Proizvod %1$d: %2$s', 'connect-by-code' ), $id, get_the_title( $id ) ) );
+
+			$rows = array_map(
+				static fn( $o ) => array(
+					'dobavljač' => $o['supplier'],
+					'šifra'     => $o['sku'],
+					'nabavna'   => $o['cost'] ?? '—',
+					'zaliha'    => ( $o['stock'] ?? '—' ) . ( $o['_stock'] ? '' : ' (nema)' ),
+					'cijena'    => $o['_price'] ?? '—',
+					'prioritet' => $o['_priority'],
+					'uloga'     => trim( ( (int) $o['winner'] ? 'winner ' : '' ) . ( (int) $o['owner'] ? 'owner' : '' ) ),
+					'razlog'    => $o['_reason'],
+				),
+				$offers->explain( $id )
+			);
+
+			Utils\format_items( 'table', $rows, array_keys( $rows[0] ) );
 		}
 	}
 

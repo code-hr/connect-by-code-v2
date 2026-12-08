@@ -121,6 +121,28 @@ class Normalizer {
 	}
 
 	/**
+	 * EAN/UPC/GTIN as a match key: 8/12/13/14 digits, not all zeros, valid check digit; '' otherwise.
+	 * UPC-12, EAN-13 and GTIN-14 with a leading zero give one 13-digit key; a real GTIN-14 stays 14.
+	 */
+	public static function gtin( string $value ): string {
+		$digits = (string) preg_replace( '/\D/', '', $value );
+
+		if ( ! in_array( strlen( $digits ), array( 8, 12, 13, 14 ), true ) || '' === trim( $digits, '0' ) ) {
+			return '';
+		}
+
+		$full = str_pad( $digits, 14, '0', STR_PAD_LEFT );
+		for ( $i = 0, $sum = 0; $i < 13; $i++ ) {
+			$sum += (int) $full[ $i ] * ( 0 === $i % 2 ? 3 : 1 );
+		}
+
+		if ( ( 10 - $sum % 10 ) % 10 !== (int) $full[13] ) {
+			return '';
+		}
+		return '0' === $full[0] ? substr( $full, 1 ) : $full;
+	}
+
+	/**
 	 * Values of a spec after map, unknown, prefix, template and split.
 	 *
 	 * @param mixed $spec A field spec.

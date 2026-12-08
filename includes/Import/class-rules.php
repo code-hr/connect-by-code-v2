@@ -27,7 +27,10 @@ class Rules {
 	/** Separator of path levels in CLI input and output. */
 	public const SEPARATOR = ' > ';
 
-	/** @var array{unmapped: string, default_margin: ?float, categories: array, brands: array, skus: array, mirrored: array} */
+	/** Rules for the offer that goes on a product several suppliers share (Offers). */
+	public const WINNER_RULES = array( 'price', 'priority' );
+
+	/** @var array{unmapped: string, default_margin: ?float, categories: array, brands: array, skus: array, mirrored: array, winner_rule: string, priority: int} */
 	public array $data;
 
 	private function __construct( public string $supplier, private ?float $fallback, public bool $brand_level, public bool $article_level ) {
@@ -40,6 +43,8 @@ class Rules {
 				'brands'         => array(),
 				'skus'           => array(),
 				'mirrored'       => array(),
+				'winner_rule'    => 'price',
+				'priority'       => 0,
 			),
 			is_array( $stored ) ? $stored : array()
 		);
@@ -231,17 +236,20 @@ class Rules {
 		ksort( $brands );
 		ksort( $skus );
 
-		return md5(
-			(string) wp_json_encode(
-				array(
-					$this->data['unmapped'],
-					$this->default_margin(),
-					$categories,
-					$this->brand_level ? $brands : null,
-					$this->article_level ? $skus : null,
-					$taxed ? Pricing::vat() : null,
-				)
-			)
+		$parts = array(
+			$this->data['unmapped'],
+			$this->default_margin(),
+			$categories,
+			$this->brand_level ? $brands : null,
+			$this->article_level ? $skus : null,
+			$taxed ? Pricing::vat() : null,
 		);
+
+		// Only when set, so the hash of rules saved before step 5 stays the same.
+		if ( 'price' !== $this->data['winner_rule'] || 0 !== (int) $this->data['priority'] ) {
+			$parts[] = array( $this->data['winner_rule'], (int) $this->data['priority'] );
+		}
+
+		return md5( (string) wp_json_encode( $parts ) );
 	}
 }

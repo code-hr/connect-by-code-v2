@@ -47,6 +47,12 @@ class Profile {
 	/** Create only products that are in stock. */
 	public bool $only_in_stock;
 
+	/** What matches this supplier's rows to other suppliers' products: ean (default) or sku. */
+	public string $match_key;
+
+	/** ISO code of the supplier's prices; '' means the shop's currency. Apply refuses another one. */
+	public string $currency;
+
 	/** @var array<string, string> Variable values. */
 	private array $values;
 
@@ -116,6 +122,16 @@ class Profile {
 		$profile->default_margin = null === $margin ? null : (float) $margin;
 		$profile->adopt_existing = ! empty( $data['adopt_existing'] );
 		$profile->only_in_stock  = ! empty( $data['only_in_stock'] );
+		$profile->match_key      = (string) ( $data['match_key'] ?? 'ean' );
+		$profile->currency       = strtoupper( (string) ( $data['currency'] ?? '' ) );
+
+		if ( ! in_array( $profile->match_key, array( 'ean', 'sku' ), true ) ) {
+			self::fail( __( 'match_key mora biti ean ili sku.', 'connect-by-code' ) );
+		}
+
+		if ( '' !== $profile->currency && ! preg_match( '/^[A-Z]{3}$/', $profile->currency ) ) {
+			self::fail( __( 'currency mora biti troslovna oznaka valute (npr. EUR).', 'connect-by-code' ) );
+		}
 
 		$profile->sources         = $sources;
 		$profile->require_sources = array_values( array_map( 'sanitize_key', (array) ( $data['require_sources'] ?? array() ) ) );
