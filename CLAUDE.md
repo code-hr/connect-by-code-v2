@@ -1,0 +1,76 @@
+# Connect by CODE. — pravila rada i plan prepisivanja
+
+Ovaj file čita Claude Code na početku svake sesije. Drži ga kratkim i ažurnim.
+
+## Cilj
+
+WooCommerce plugin koji povezuje webshop s dobavljačima (XML/CSV/JSON preko URL-a, FTP, HTTPS s p12/pem certifikatom, SOAP), uvozi njihove proizvode i automatski ih ažurira. Plugin se prodaje trgovinama; licenca se kupuje na connect.code.hr i vrijedi za jednu domenu.
+
+## Odluke (ne mijenjaju se bez dogovora)
+
+1. **Sva logika radi lokalno na hostingu webshopa.** Svaki webshop je potpuno neovisan o ostalima.
+2. **Hub je postojeća marketinška WordPress stranica** (tema `connect-by-code`, LocalWP site "Website Connect by CODE. V2"; kasnije domena connect-by-code.hr). Služi samo za licencu (`License`) i ažuriranje plugina (`Updater`). Hub nikad ne dohvaća feedove, ne čuva pristupne podatke dobavljača, ne zove trgovinu i ne servira slike. Naplata: Stripe, računi: Parra (oboje već rade u temi).
+2a. **Licenca je trajno vezana uz domenu upisanu pri kupnji.** Nema deactivate; domenu mijenja samo admin (unbind). Potpis je Ed25519; plugin ima ugrađen javni ključ i provjerava svakih 12 h; dev ključ/localhost samo kad `wp_get_environment_type() !== 'production'`.
+2b. **Lokalni razvoj:** `CBC_HUB_URL` u `wp-config.php` shopa pokazuje na LocalWP website site (HTTP dopušten samo za .local/localhost).
+3. **Stara logika se briše i piše ispočetka**, kratko i jasno. Stari kod ostaje samo na git grani `legacy` kao referenca (npr. za marže i pravila pobjednika). Ne kopiraj ga slijepo.
+4. **Brzina:** cijene i zalihe pišu se bulk SQL-om u serijama; `WC_Product::save()` samo za nove proizvode i promjene sadržaja. Obrađuju se samo promijenjeni redovi (hash).
+5. **Cilj veličine:** oko 3000–4000 linija PHP-a. Nijedna klasa preko ~400 linija.
+
+## Što ostaje (ne diraj bez razloga)
+
+- `assets/` (SCSS, CSS, slike, logotipi) i `templates/` kao izgled; ponašanje se ponovno spaja ekran po ekran.
+- `includes/License/class-license.php`, `includes/Update/class-updater.php`, `includes/class-autoloader.php`, `includes/Support/class-crypto.php`, uninstall kostur.
+
+## Arhitektura
+
+```
+Profil dobavljača (JSON) → Izvor → Čitač → Normalizacija → Staging → Diff → Pisanje u Woo
+```
+
+- **Profil** je podatak, ne kod: izvori (više URL-ova), putanja do zapisa, mapiranje polja, ključ spajanja. Wizard samo piše taj JSON. Poznati dobavljači (Asbis, Also, Microline, MSAN) dolaze kao gotovi profili.
+- **Izvor** (transport): `Http`, `Ftp`, `Cert`, `Soap`. Isto sučelje: dohvati u privremenu datoteku.
+- **Čitač** (format): `Xml` (streaming, `XMLReader`, nikad simplexml), `Csv`, `Json`. Daje zapise jedan po jedan.
+- **Normalizacija:** `sku, ean, name, description, brand, category_path, cost, stock, in_stock, images[], attributes[]`.
+- **Staging** `cbc_feed` s hashom retka; diff daje samo promijenjeno.
+- **Više dobavljača:** isti EAN (ili SKU) = jedan Woo proizvod; pobjednik po pravilu (najniža cijena uz zalihu / prioritet).
+- **Raspored:** Action Scheduler, jitter po shopu, zaključavanje po dobavljaču, adaptivna veličina serije (vremenski i memorijski budžet). Cijene/zalihe često, sadržaj rijetko, slike zasebno i u pozadini.
+- **Slike:** zaseban red, izravno s dobavljača, bez ponovnog preuzimanja već uvezenih.
+
+### Tablice (samo tri)
+
+- `cbc_feed` — staging (supplier, sku, hash, normalizirani podaci, run)
+- `cbc_links` — veza supplier+sku → product_id (+ cost, stock, ean, winner, owner, hidden, last)
+- `cbc_log` — događaji po dobavljaču
+
+Migracija iz stare `cbc_products` samo ako postoje aktivni shopovi (provjeriti s vlasnikom).
+
+## Redoslijed rada (jedan korak = nešto što se može pokrenuti i provjeriti)
+
+0. Grana `legacy`; ukloniti staru logiku; plugin se diže prazan (kostur + licenca + izgled), bez grešaka.
+1. Baza: tri tablice, migracije s verzijom sheme.
+2. Profil + `Http` izvor + `Xml` čitač + normalizacija + staging; testira se WP-CLI naredbom (`wp cbc fetch <supplier>`), bez sučelja.
+3. Diff + pisanje: prvo brzi put za cijene i zalihe, zatim kreiranje i ažuriranje proizvoda.
+4. Kategorije i marže (po kategoriji; brend i artikl prema planu licence).
+5. Više dobavljača: pobjednik po EAN-u/SKU-u.
+6. Raspored, zaključavanje, logovi, upozorenja.
+7. Sučelje po ekranima: popis dobavljača → wizard (kraći) → stranica dobavljača → logovi.
+8. Izvori: FTP, certifikat (p12/pem), SOAP.
+9. Slike, zatim čvrstoća i testovi.
+
+## Pravila koda
+
+- PHP 8.0+, WordPress Coding Standards, namespace `ConnectByCode`, prefiks `cbc_`, autoloader već postoji.
+- Sigurnost: nonce + `current_user_can` na svakoj akciji, sanitizacija ulaza, escaping izlaza, `$wpdb->prepare`. Pristupni podaci dobavljača samo šifrirani (`Crypto`), certifikati izvan javnog web direktorija. Provjera SSRF kod korisničkih URL-ova.
+- Velike datoteke nikad cijele u memoriju. Svaka dugotrajna radnja je Action Scheduler zadatak s kursorom.
+- Zaštita: ako broj proizvoda u feedu naglo padne (npr. više od 50%), uvoz staje s upozorenjem i ne briše katalog.
+- UI tekstovi na hrvatskom i kroz `__()` s text domainom `connect-by-code`. Kod, komentari i nazivi na engleskom.
+- Ograničenja po planu licence (`License::suppliers_limit()`, `allows_*`) ostaju i primjenjuju se u novoj logici.
+- Ne dodavati funkcije koje nisu na popisu koraka. Ne dodavati ovisnosti bez dogovora.
+
+## Testiranje
+
+LocalWP site `webshop-for-connect-by-code-v2` s WooCommerceom. WP-CLI kroz Local "Site shell". Za svaki korak navesti kako ga pokrenuti i što očekivati. Ne označavati korak gotovim dok se ne pokrene bez PHP upozorenja u `debug.log`.
+
+## Format rada
+
+Radi korak po korak. Na kraju svakog koraka: što je napravljeno (2–3 rečenice), kako provjeriti, što je sljedeće. Kratko, bez prepričavanja koda.
