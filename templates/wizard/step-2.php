@@ -30,11 +30,11 @@ defined( 'ABSPATH' ) || exit;
 	</div>
 
 	<aside class="wizard__aside">
-		<div class="wizard__tip wizard__tip--search">
+		<div class="tip tip--search">
 			<h3><?php echo esc_html__( 'Što provjerava proba', 'connect-by-code' ); ?></h3>
 			<p><?php echo esc_html__( 'Dohvaća feed jednom, pronalazi zapise i polja i prebrojava proizvode. Veliki feed se čita do 50 MB, pa broj tada piše kao najmanje toliko.', 'connect-by-code' ); ?></p>
 		</div>
-		<div class="wizard__tip wizard__tip--shield">
+		<div class="tip tip--shield">
 			<h3><?php echo esc_html__( 'Ništa se ne uvozi', 'connect-by-code' ); ?></h3>
 			<p><?php echo esc_html__( 'Proba ne mijenja proizvode, kategorije ni cijene u trgovini. Uvoz kreće tek na zadnjem koraku, kad ga pokreneš.', 'connect-by-code' ); ?></p>
 		</div>

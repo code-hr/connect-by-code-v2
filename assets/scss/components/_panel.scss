@@ -61,6 +61,11 @@
                     color: $heading;
                     font-size: 13px;
                     font-weight: 500;
+
+                    // The mark of a required field.
+                    span {
+                        color: $danger;
+                    }
                 }
 
                 > p {
@@ -71,6 +76,14 @@
                 }
             }
         }
+    }
+
+    .panel--chart .panel__head::before {
+        content: $glyph-chart;
+    }
+
+    .panel--spreadsheet .panel__head::before {
+        content: $glyph-spreadsheet;
     }
 
     .panel--clock .panel__head::before {

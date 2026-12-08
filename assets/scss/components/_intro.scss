@@ -39,6 +39,10 @@
         }
     }
 
+    .intro--tag::before {
+        content: $glyph-tag;
+    }
+
     .intro--category::before {
         content: $glyph-category;
     }

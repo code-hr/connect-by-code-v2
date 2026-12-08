@@ -82,7 +82,7 @@ class Admin {
 
 		wp_localize_script(
 			'cbc-confirm',
-			'cdcConfirm',
+			'cbcConfirm',
 			array(
 				'title'  => __( 'Potvrdi radnju', 'connect-by-code' ),
 				'cancel' => __( 'Odustani', 'connect-by-code' ),

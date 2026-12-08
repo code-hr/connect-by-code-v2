@@ -199,11 +199,11 @@
 		out.replaceChildren( ...Object.keys( probe.sources ).map( ( id ) => {
 			const scan = probe.sources[ id ];
 
-			return el( 'div', { class: 'wizard__card' }, [
-				el( 'div', { class: 'wizard__card-head wizard__card-head--spreadsheet' }, [
+			return el( 'div', { class: 'panel panel--spreadsheet' }, [
+				el( 'div', { class: 'panel__head' }, [
 					el( 'div', {}, [ el( 'strong', {}, text.source + ' ' + id + ' ' ), el( 'span', { class: 'wizard__tag' }, String( scan.format ).toUpperCase() ) ] ),
 				] ),
-				el( 'div', { class: 'wizard__card-body' }, [ count( scan ), sampleTable( scan ) ] ),
+				el( 'div', { class: 'panel__body' }, [ count( scan ), sampleTable( scan ) ] ),
 			] );
 		} ) );
 	}

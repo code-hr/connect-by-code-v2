@@ -257,7 +257,7 @@ async function state( label, url, act ) {
 	}
 }
 
-const dropdown = [ '[data-cbc-dropdown] [data-cbc-dropdown-trigger]', '.cdc-dropdown .cdc-dropdown__trigger' ];
+const dropdown = [ '[data-cbc-dropdown] [data-cbc-dropdown-trigger]' ];
 
 if ( wanted.includes( 'suppliers' ) ) {
 	const url = admin( 'page=connect-by-code' );
@@ -302,9 +302,9 @@ if ( wanted.includes( 'supplier' ) ) {
 		const label = 'overview' === tab ? 'summary' : tab;
 		await state( `supplier ${ label }`, admin( `page=connect-by-code-supplier&supplier=${ id }&tab=${ tab }` ) );
 	}
-	await state( 'supplier settings dijalog', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=settings` ), async () => page.click( '[data-cdc-confirm-title]' ) );
+	await state( 'supplier settings dijalog', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=settings` ), async () => page.click( '[data-cbc-confirm-title]' ) );
 	await state( 'supplier connection spremljeno', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection&cbc_saved=1` ) );
-	await state( 'supplier connection prikaz', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection` ), async () => page.locator( '[data-cbc-reveal], [data-supplier-reveal]' ).first().click() );
+	await state( 'supplier connection prikaz', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection` ), async () => page.locator( '[data-supplier-reveal]' ).first().click() );
 	await state( 'supplier categories prazna pretraga', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=categories` ), async () => page.fill( 'input[type="search"]', 'zzzz-nema' ) );
 	await state( 'supplier categories pretraga', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=categories` ), async () => page.fill( 'input[type="search"]', 'mon' ) );
 }

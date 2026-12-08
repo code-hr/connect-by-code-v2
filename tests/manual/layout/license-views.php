@@ -24,6 +24,6 @@ foreach ( array( 'active' => false, 'expired' => true ) as $cbc_name => $cbc_exp
 		'new_key_url'        => '#',
 	);
 	ob_start();
-	include CBC_PATH . 'templates/' . ( is_readable( CBC_PATH . 'templates/license.php' ) ? 'license.php' : 'page-license.php' );
+	include CBC_PATH . 'templates/license.php';
 	file_put_contents( getenv( 'CBC_OUT' ) . "/license-{$cbc_name}.html", ob_get_clean() );
 }

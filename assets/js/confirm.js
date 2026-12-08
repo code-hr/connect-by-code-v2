@@ -1,5 +1,5 @@
 (function () {
-	const strings = window.cdcConfirm || {};
+	const strings = window.cbcConfirm || {};
 	let dialog;
 	let titleEl;
 	let textEl;
@@ -24,13 +24,13 @@
 
 		dialog = document.createElement('dialog');
 		dialog.className = 'confirm';
-		dialog.setAttribute('aria-labelledby', 'cdc-confirm-title');
+		dialog.setAttribute('aria-labelledby', 'cbc-confirm-title');
 		dialog.innerHTML =
 			'<form method="dialog" class="confirm__box">' +
 			'<button class="confirm__close" type="submit" value="cancel" aria-label=""></button>' +
 			'<div class="confirm__head">' +
 			'<span class="confirm__icon" aria-hidden="true" data-confirm-icon></span>' +
-			'<h1 id="cdc-confirm-title"></h1>' +
+			'<h1 id="cbc-confirm-title"></h1>' +
 			'</div>' +
 			'<p data-confirm-text></p>' +
 			'<div class="confirm__actions">' +
@@ -44,7 +44,7 @@
 		// Inside the plugin root, so its styles reach the dialog and nothing outside it.
 		(document.querySelector('[data-cbc-root]') || document.body).appendChild(dialog);
 
-		titleEl = dialog.querySelector('#cdc-confirm-title');
+		titleEl = dialog.querySelector('#cbc-confirm-title');
 		textEl = dialog.querySelector('[data-confirm-text]');
 		iconEl = dialog.querySelector('[data-confirm-icon]');
 		okBtn = dialog.querySelector('[data-confirm-ok]');
@@ -107,7 +107,7 @@
 			return;
 		}
 
-		trigger.setAttribute('data-cdc-confirmed', '1');
+		trigger.setAttribute('data-cbc-confirmed', '1');
 
 		if (typeof form.requestSubmit === 'function') {
 			form.requestSubmit(trigger);
@@ -120,9 +120,9 @@
 	document.addEventListener(
 		'click',
 		(event) => {
-			const trigger = event.target.closest('[data-cdc-confirm]');
+			const trigger = event.target.closest('[data-cbc-confirm]');
 
-			if (!trigger || trigger.getAttribute('data-cdc-confirmed') === '1') {
+			if (!trigger || trigger.getAttribute('data-cbc-confirmed') === '1') {
 				return;
 			}
 
@@ -130,16 +130,16 @@
 			event.stopPropagation();
 
 			open({
-				title: trigger.getAttribute('data-cdc-confirm-title') || '',
-				message: trigger.getAttribute('data-cdc-confirm') || '',
-				confirm: trigger.getAttribute('data-cdc-confirm-ok') || '',
-				danger: trigger.hasAttribute('data-cdc-confirm-danger'),
+				title: trigger.getAttribute('data-cbc-confirm-title') || '',
+				message: trigger.getAttribute('data-cbc-confirm') || '',
+				confirm: trigger.getAttribute('data-cbc-confirm-ok') || '',
+				danger: trigger.hasAttribute('data-cbc-confirm-danger'),
 				onConfirm: () => proceed(trigger),
 			});
 		},
 		true
 	);
 
-	window.cdcConfirm = strings;
-	window.cdcConfirm.open = open;
+	window.cbcConfirm = strings;
+	window.cbcConfirm.open = open;
 })();

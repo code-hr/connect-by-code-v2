@@ -10,7 +10,7 @@ defined( 'ABSPATH' ) || exit;
 <section class="wizard__panel wizard__panel--aside" data-step="3" data-wizard-panel>
 	<div class="wizard__main">
 		<div class="wizard__box">
-			<div class="wizard__intro">
+			<div class="intro intro--tag">
 				<div>
 					<h2><?php echo esc_html__( 'Mapiranje polja', 'connect-by-code' ); ?></h2>
 					<p><?php echo esc_html__( 'Za svako polje iz feeda odaberi što puni u trgovini. Prijedlog je složen prema nazivima polja. Obavezno: šifra, naziv, nabavna cijena i zaliha ili dostupnost.', 'connect-by-code' ); ?></p>
@@ -43,11 +43,11 @@ defined( 'ABSPATH' ) || exit;
 	</div>
 
 	<aside class="wizard__aside">
-		<div class="wizard__tip wizard__tip--lightbulb">
+		<div class="tip">
 			<h3><?php echo esc_html__( 'Prijedlog mapiranja', 'connect-by-code' ); ?></h3>
 			<p><?php echo esc_html__( 'Polja su povezana prema nazivima i primjerima vrijednosti. Provjeri prijedlog u pregledu ispod tablice i promijeni ono što ne odgovara.', 'connect-by-code' ); ?></p>
 		</div>
-		<div class="wizard__tip wizard__tip--yes">
+		<div class="tip tip--yes">
 			<h3><?php echo esc_html__( 'Obavezna polja', 'connect-by-code' ); ?></h3>
 			<p><?php echo esc_html__( 'Šifra, naziv i nabavna cijena, te zaliha u komadima ili dostupnost (da/ne). Ostala polja su neobavezna; slike i opisi stižu s uvozom sadržaja.', 'connect-by-code' ); ?></p>
 		</div>

@@ -232,15 +232,6 @@
 
 		notice.classList.toggle( 'alert--success', ok );
 		notice.classList.toggle( 'alert--error', ! ok );
-
-		// The supplier page still has the old markup until it is rebuilt.
-		const icon = notice.querySelector( '[data-cbc-alert-icon]' );
-
-		if ( icon ) {
-			notice.classList.toggle( 'cdc-notice--success', ok );
-			notice.classList.toggle( 'cdc-notice--error', ! ok );
-			icon.className = 'cdc-notice__icon dashicons dashicons-' + ( ok ? 'yes' : 'warning' );
-		}
 		notice.querySelector( '[data-cbc-progress-text]' ).textContent = text;
 		notice.hidden = false;
 	}

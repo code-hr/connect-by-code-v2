@@ -44,6 +44,14 @@
         }
     }
 
+    .tip--search h3::before {
+        content: $glyph-search;
+    }
+
+    .tip--yes h3::before {
+        content: $glyph-yes-alt;
+    }
+
     .tip--shield h3::before {
         content: $glyph-shield;
     }

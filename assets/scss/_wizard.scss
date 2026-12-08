@@ -157,41 +157,6 @@
                                 }
                             }
 
-                            .wizard__intro {
-                                display: flex;
-                                align-items: flex-start;
-                                justify-content: space-between;
-                                gap: 12px;
-                                margin-bottom: 24px;
-                                padding-bottom: 20px;
-                                border-bottom: 1px solid $border;
-
-                                &::before {
-                                    @include badge($glyph-tag, 22px, 44px);
-                                    border: 1px solid $brand;
-                                    background: $brand;
-                                    color: $white;
-                                }
-
-                                div {
-                                    flex: 1 1 0%;
-                                    min-width: 0;
-
-                                    h2 {
-                                        margin-bottom: 6px;
-                                        color: $heading;
-                                        font-size: 16px;
-                                        font-weight: 600;
-                                    }
-
-                                    p {
-                                        color: $text;
-                                        font-size: 13px;
-                                        font-weight: 300;
-                                    }
-                                }
-                            }
-
                             .wizard__modes {
                                 display: grid;
                                 grid-template-columns: 1fr;
@@ -494,131 +459,6 @@
                                 }
                             }
 
-                            .wizard__card {
-                                padding: 20px;
-                                border: 1px solid $border;
-                                border-radius: $radius;
-                                background: $white;
-
-                                .wizard__card-head {
-                                    display: flex;
-                                    gap: 12px;
-                                    margin-bottom: 20px;
-
-                                    &::before {
-                                        @include badge(
-                                            $glyph-chart,
-                                            20px,
-                                            35px
-                                        );
-                                        background: $brand;
-                                        color: $white;
-                                    }
-
-                                    div {
-                                        flex: 1 1 0%;
-                                        min-width: 0;
-
-                                        strong {
-                                            color: $heading;
-                                            font-size: 15px;
-                                            font-weight: 600;
-                                        }
-
-                                        p {
-                                            color: $text;
-                                            font-size: 13px;
-                                            font-weight: 300;
-                                        }
-                                    }
-                                }
-
-                                .wizard__card-head--chart::before {
-
-                                    content: $glyph-chart;
-
-                                }
-
-
-                                .wizard__card-head--spreadsheet::before {
-                                    content: $glyph-spreadsheet;
-                                }
-
-                                .wizard__card-body {
-                                    display: flex;
-                                    flex-direction: column;
-                                    gap: 12px;
-
-                                    .wizard__setting {
-                                        display: grid;
-                                        grid-template-columns: 1fr 1fr;
-                                        align-items: center;
-                                        gap: 12px;
-
-                                        label {
-                                            position: relative;
-                                            display: flex;
-                                            align-items: center;
-                                            gap: 4px;
-                                            overflow: visible;
-                                            color: $heading;
-                                            font-size: 13px;
-                                            font-weight: 500;
-
-                                            span {
-                                                color: $danger;
-                                            }
-                                        }
-
-                                        .wizard__suffix {
-                                            position: relative;
-                                            display: flex;
-                                            align-items: center;
-                                            gap: 6px;
-                                            width: 100%;
-
-                                            &:has(
-                                                input:hover,
-                                                input:focus,
-                                                input:focus-visible
-                                            ) {
-                                                span {
-                                                    border-color: $brand;
-                                                }
-                                            }
-
-                                            input {
-                                                padding-right: 36px;
-
-                                                &::-webkit-outer-spin-button,
-                                                &::-webkit-inner-spin-button {
-                                                    display: none;
-                                                }
-                                            }
-
-                                            span {
-                                                position: absolute;
-                                                top: 50%;
-                                                right: 0;
-                                                display: flex;
-                                                align-items: center;
-                                                justify-content: center;
-                                                width: 34px;
-                                                height: 30px;
-                                                padding-right: 3px;
-                                                border-left: 1px solid
-                                                    $border-input;
-                                                color: $heading;
-                                                font-size: 13px;
-                                                font-weight: 600;
-                                                transform: translateY(-50%);
-                                                pointer-events: none;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
                             // The old wizard had no reset: the cells kept the browser's box model and the
                             // headers its middle alignment; the column widths depend on both.
                             .table {
@@ -681,56 +521,13 @@
                                 }
                             }
 
+                            // The shared switch, as a row of its own under the settings.
                             .wizard__toggle {
                                 display: flex;
-                                align-items: center;
-                                gap: 6px;
                                 margin: 16px 0 12px;
-                                color: $text;
-                                font-size: 12px;
-                                white-space: nowrap;
-                                cursor: pointer;
 
                                 &[hidden] {
                                     display: none;
-                                }
-
-                                input {
-                                    display: none;
-
-                                    &:checked ~ span {
-                                        background: $brand;
-
-                                        &::after {
-                                            transform: translateY(-50%)
-                                                translateX(16px);
-                                        }
-                                    }
-                                }
-
-                                span {
-                                    position: relative;
-                                    display: inline-block;
-                                    flex-shrink: 0;
-                                    width: 36px;
-                                    height: 20px;
-                                    border-radius: 999px;
-                                    background: $switch-off;
-                                    transition: background 0.2s;
-
-                                    &::after {
-                                        content: "";
-                                        position: absolute;
-                                        top: 50%;
-                                        left: 2px;
-                                        width: 16px;
-                                        height: 16px;
-                                        border-radius: 50%;
-                                        background: $white;
-                                        transform: translateY(-50%)
-                                            translateX(0);
-                                        transition: transform 0.2s;
-                                    }
                                 }
                             }
 
@@ -882,63 +679,6 @@
                             display: flex;
                             flex-direction: column;
                             gap: 16px;
-
-                            .wizard__tip {
-                                padding: 16px;
-                                border: 1px solid $border;
-                                border-radius: $radius;
-                                background: $white;
-                                color: $heading;
-                                font-size: 13px;
-
-                                h3 {
-                                    display: flex;
-                                    align-items: center;
-                                    gap: 8px;
-                                    margin-bottom: 10px;
-                                    color: $heading;
-                                    font-size: 13px;
-                                    font-weight: 600;
-
-                                    &::before {
-                                        @include badge(
-                                            $glyph-search,
-                                            16px,
-                                            34px
-                                        );
-                                        border: 1px solid $border-button;
-                                        color: $heading;
-                                    }
-                                }
-
-                                p {
-                                    font-weight: 300;
-                                    line-height: 1.5;
-                                }
-                            }
-
-                            .wizard__tip--search h3::before {
-
-                                content: $glyph-search;
-
-                            }
-
-
-                            .wizard__tip--shield h3::before {
-                                content: $glyph-shield;
-                            }
-
-                            .wizard__tip--lightbulb h3::before {
-                                content: $glyph-lightbulb;
-                            }
-
-                            .wizard__tip--yes h3::before {
-                                content: $glyph-yes-alt;
-                            }
-
-                            .wizard__tip--chart h3::before {
-                                content: $glyph-chart;
-                            }
                         }
                     }
 

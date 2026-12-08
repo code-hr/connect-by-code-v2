@@ -74,9 +74,9 @@ $cbc_pause   = $cbc_row['enabled'] && 'is-error' !== $cbc_row['status']['class']
 				</fieldset>
 			</div>
 			<button type="submit" class="btn btn--danger btn--trash"
-				data-cdc-confirm-title="<?php echo esc_attr( sprintf( /* translators: %s: supplier name */ __( 'Obrisati dobavljača %s?', 'connect-by-code' ), $cbc_row['label'] ) ); ?>"
-				data-cdc-confirm="<?php echo esc_attr__( 'Dobavljač se uklanja u pozadini. Ovo se ne može poništiti; ponovno ga dodaješ kroz čarobnjak.', 'connect-by-code' ); ?>"
-				data-cdc-confirm-ok="<?php echo esc_attr__( 'Obriši', 'connect-by-code' ); ?>"><?php echo esc_html__( 'Obriši dobavljača', 'connect-by-code' ); ?></button>
+				data-cbc-confirm-title="<?php echo esc_attr( sprintf( /* translators: %s: supplier name */ __( 'Obrisati dobavljača %s?', 'connect-by-code' ), $cbc_row['label'] ) ); ?>"
+				data-cbc-confirm="<?php echo esc_attr__( 'Dobavljač se uklanja u pozadini. Ovo se ne može poništiti; ponovno ga dodaješ kroz čarobnjak.', 'connect-by-code' ); ?>"
+				data-cbc-confirm-ok="<?php echo esc_attr__( 'Obriši', 'connect-by-code' ); ?>"><?php echo esc_html__( 'Obriši dobavljača', 'connect-by-code' ); ?></button>
 		</form>
 	</section>
 </div>

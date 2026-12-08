@@ -177,10 +177,10 @@ if ( ! empty( $cbc_license['show_activate_form'] ) ) {
 								<input type="hidden" name="action" value="cbc_license_deactivate">
 								<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
 								<button class="btn btn--link" type="submit"
-									data-cdc-confirm-title="<?php echo esc_attr__( 'Ukloni licencu', 'connect-by-code' ); ?>"
-									data-cdc-confirm="<?php echo esc_attr__( 'Licenca će se ukloniti s ovog shopa. Sinkronizacija se gasi dok ponovno ne uneseš ključ.', 'connect-by-code' ); ?>"
-									data-cdc-confirm-ok="<?php echo esc_attr__( 'Ukloni', 'connect-by-code' ); ?>"
-									data-cdc-confirm-danger><?php echo esc_html__( 'Ukloni licencu', 'connect-by-code' ); ?></button>
+									data-cbc-confirm-title="<?php echo esc_attr__( 'Ukloni licencu', 'connect-by-code' ); ?>"
+									data-cbc-confirm="<?php echo esc_attr__( 'Licenca će se ukloniti s ovog shopa. Sinkronizacija se gasi dok ponovno ne uneseš ključ.', 'connect-by-code' ); ?>"
+									data-cbc-confirm-ok="<?php echo esc_attr__( 'Ukloni', 'connect-by-code' ); ?>"
+									data-cbc-confirm-danger><?php echo esc_html__( 'Ukloni licencu', 'connect-by-code' ); ?></button>
 							</form>
 						</div>
 					</section>

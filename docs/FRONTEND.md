@@ -19,7 +19,6 @@ assets/scss/
                    _stats _panel _tip _intro _toggle _suffix
   _suppliers.scss  _logs.scss  _wizard.scss  _license.scss …   jedan blok = jedna datoteka
   _supplier.scss   ljuska i tabovi stranice dobavljača; svaki tab u supplier/_summary, _connection, _categories, _settings
-  legacy/          stari stilovi dok se svi ekrani ne prepišu (briše se u koraku 7)
 assets/css/admin.css   izlaz; ne uređuje se ručno
 ```
 
@@ -64,7 +63,7 @@ Build: `npx sass assets/scss/admin.scss assets/css/admin.css` (bez novih ovisnos
 ## Komponente kartica
 
 - `stats` — brojke u karticama (Pregled dobavljača, Licenca). `stats__foot--ok/--error/--info` dodaju oznaku ispred teksta.
-- `panel` — bijela kartica s glavom (`panel__head`: ikona, `strong`, `p`) i tijelom (`panel__body`); postavka je `panel__row` (oznaka lijevo, polje desno, napomena `p` ispod polja). Stil oznake dobiva samo `label[for]`, pa prekidač (`toggle`) u retku ostaje svoj.
+- `panel` — bijela kartica (Pregled, Raspored, Ponuda, Postavke, Kategorije; čarobnjak korak 2 i 4) s glavom (`panel__head`: ikona, `strong`, `p`) i tijelom (`panel__body`); postavka je `panel__row` (oznaka lijevo, polje desno, napomena `p` ispod polja). Stil oznake dobiva samo `label[for]`, pa prekidač (`toggle`) u retku ostaje svoj; `span` u oznaci je oznaka obaveznog polja (crvena *).
 - `tip` — pomoć uz formu (`h3` + `p`), `tip--safe` zelena. `intro` — glava forme s velikom ikonom i crtom ispod.
 - `toggle` (prekidač), `suffix` (polje s jedinicom, npr. %), `pick` (izbor karticama; `is-disabled` za opciju izvan paketa).
 
@@ -81,7 +80,7 @@ Build: `npx sass assets/scss/admin.scss assets/css/admin.css` (bez novih ovisnos
 ## JS kuke
 
 - JS se veže samo na `data-*` atribute, nikad na stilske klase. Klase smije samo mijenjati (stanja `is-*`, modifikatori).
-- Zajedničke kuke (`admin.js`): `data-cbc-dropdown`, `data-cbc-dropdown-trigger`, `data-cbc-dropdown-label` (opcije su `[role="option"]` s `data-value`, emitira `cbc-select`), `data-cbc-alert-close`, `data-cbc-dialog-close`, `data-cbc-autosubmit`, `data-cbc-progress*`, `data-cbc-run`, `tr[data-href]`, `data-cbc-root` (u njega `confirm.js` dodaje dijalog).
+- Zajedničke kuke (`admin.js`): `data-cbc-dropdown`, `data-cbc-dropdown-trigger`, `data-cbc-dropdown-label` (opcije su `[role="option"]` s `data-value`, emitira `cbc-select`), `data-cbc-alert-close`, `data-cbc-dialog-close`, `data-cbc-autosubmit`, `data-cbc-progress*`, `data-cbc-run`, `tr[data-href]`, `data-cbc-root` (u njega `confirm.js` dodaje dijalog), `data-cbc-reload` (stranica se osvježi kad ručni uvoz završi). Potvrda prije radnje: `data-cbc-confirm` (tekst), `data-cbc-confirm-title`, `data-cbc-confirm-ok`, `data-cbc-confirm-danger`; iz JS-a `cbcConfirm.open()`.
 - Kuke ekrana imaju prefiks ekrana: `data-supplier-tools`, `data-supplier-table`, `data-supplier-check`, `data-log-supplier`… Stranica dobavljača: `data-supplier-tab` (aktivni ima `aria-current="page"`), `data-supplier-reveal` (oko uz tajno polje, stanje u `aria-pressed`), `data-supplier-categories`, `data-supplier-shop-cats`, `data-supplier-json`, `data-supplier-default`, `data-supplier-search`, `data-supplier-empty`, `data-supplier-count`, a u retku kategorije `tr[data-key]` s `data-term` i `data-margin`. Licenca: ključ se otkriva skrivenim checkboxom `#cbc-license-key-reveal` i njegovim `label` (samo CSS, `:has(:checked)`).
 - Testovi (`tests/manual/korak-*.sh`) traže markup po `data-*` atributima, ne po klasama.
 
