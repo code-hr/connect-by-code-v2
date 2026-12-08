@@ -51,8 +51,11 @@ class Offer_Writer {
 	 * A regular price in the shop that differs from the one the plugin wrote last was set by hand:
 	 * it is kept (manual) unless force is on (overwritten). A price already equal is not written.
 	 *
-	 * @return array{prices: array<int, float>, changed: int[], manual: int[], overwritten: int[]}
-	 *         prices: what each product's regular price now is, as the plugin decided it.
+	 * Products whose values are all already in the shop are not touched at all.
+	 *
+	 * @return array{prices: array<int, float>, changed: int[], manual: int[], overwritten: int[], written: int[]}
+	 *         prices: what each product's regular price now is, as the plugin decided it;
+	 *         written: products that had at least one value written.
 	 */
 	public function flush(): array {
 		global $wpdb;
@@ -62,6 +65,7 @@ class Offer_Writer {
 			'changed'     => array(),
 			'manual'      => array(),
 			'overwritten' => array(),
+			'written'     => array(),
 		);
 
 		if ( ! $this->queue ) {
@@ -103,43 +107,53 @@ class Offer_Writer {
 				}
 			}
 
-			if ( $offer['keep_stock'] ) {
-				$status = null;
-			}
+			$set = array();
 
 			if ( null !== $offer['price'] ) {
-				$price                         = wc_format_decimal( $offer['price'] );
-				$meta['_regular_price'][ $id ] = $price;
+				$price                  = wc_format_decimal( $offer['price'] );
+				$set['_regular_price'] = $price;
 
 				// A running sale on an adopted product keeps its sale price as the price.
 				if ( ! self::on_sale( $was ) ) {
-					$meta['_price'][ $id ]          = $price;
-					$lookup['min_price'][ $id ]     = $price;
-					$lookup['max_price'][ $id ]     = $price;
+					$set['_price']               = $price;
+					$lookup['min_price'][ $id ] = $price;
+					$lookup['max_price'][ $id ] = $price;
 				}
 			}
 
 			if ( ! $offer['keep_stock'] ) {
-				$meta['_manage_stock'][ $id ] = null === $offer['stock'] ? 'no' : 'yes';
-			}
+				$set['_manage_stock'] = null === $offer['stock'] ? 'no' : 'yes';
 
-			if ( null !== $offer['stock'] ) {
-				$meta['_stock'][ $id ]            = (string) $offer['stock'];
-				$lookup['stock_quantity'][ $id ] = (string) $offer['stock'];
-			}
+				if ( null !== $offer['stock'] && ( ! isset( $was['_stock'] ) || (float) $was['_stock'] !== (float) $offer['stock'] ) ) {
+					$set['_stock']                     = (string) $offer['stock'];
+					$lookup['stock_quantity'][ $id ] = (string) $offer['stock'];
+				}
 
-			if ( null !== $status ) {
-				$value                          = $status ? 'instock' : 'outofstock';
-				$meta['_stock_status'][ $id ]   = $value;
-				$lookup['stock_status'][ $id ]  = $value;
+				if ( null !== $status ) {
+					$value = $status ? 'instock' : 'outofstock';
 
-				if ( ( $was['_stock_status'] ?? '' ) !== $value ) {
-					if ( $status ) {
-						$back[] = $id;
-					} else {
-						$out[] = $id;
+					if ( ( $was['_stock_status'] ?? '' ) !== $value ) {
+						$set['_stock_status']           = $value;
+						$lookup['stock_status'][ $id ] = $value;
+
+						if ( $status ) {
+							$back[] = $id;
+						} else {
+							$out[] = $id;
+						}
 					}
 				}
+			}
+
+			// Values already in the shop are not written again.
+			$set = array_filter( $set, static fn( $value, $key ) => ! array_key_exists( $key, $was ) || ( '_price' === $key ? ! self::same( $was[ $key ], $value ) : $was[ $key ] !== $value ), ARRAY_FILTER_USE_BOTH );
+
+			foreach ( $set as $key => $value ) {
+				$meta[ $key ][ $id ] = $value;
+			}
+
+			if ( $set ) {
+				$result['written'][] = $id;
 			}
 		}
 
@@ -153,12 +167,14 @@ class Offer_Writer {
 
 		$this->visibility( $out, $back );
 
-		foreach ( $ids as $id ) {
+		foreach ( $result['written'] as $id ) {
 			clean_post_cache( $id );
 			wc_delete_product_transients( $id );
 		}
 
-		\WC_Cache_Helper::get_transient_version( 'product', true );
+		if ( $result['written'] ) {
+			\WC_Cache_Helper::get_transient_version( 'product', true );
+		}
 
 		$this->queue = array();
 

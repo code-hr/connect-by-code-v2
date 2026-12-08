@@ -80,19 +80,23 @@ class Product_Writer {
 	}
 
 	/**
-	 * A shop product with this SKU, or with this EAN when it is not one of ours (two skus of one
-	 * supplier sharing an EAN stay two products).
+	 * The shop product with this SKU and the supplier that created it ('' for one the shop made).
 	 *
-	 * @return array{0: int, 1: string} Product id (0: none) and the supplier that created it ('' for
-	 *                                   a product the shop made itself).
+	 * @return array{0: int, 1: string} Product id (0: none) and creator.
 	 */
-	public function find( string $sku, string $ean ): array {
+	public function find_sku( string $sku ): array {
 		$id = (int) wc_get_product_id_by_sku( $sku );
 
-		if ( $id ) {
-			return array( $id, self::creator( $id ) );
-		}
+		return array( $id, $id ? self::creator( $id ) : '' );
+	}
 
+	/**
+	 * A shop product with this EAN that is not one of ours (two skus of one supplier sharing an EAN
+	 * stay two products).
+	 *
+	 * @return array{0: int, 1: string} Product id (0: none) and creator.
+	 */
+	public function find_ean( string $ean ): array {
 		if ( '' === $ean ) {
 			return array( 0, '' );
 		}

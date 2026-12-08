@@ -2,10 +2,12 @@
 /**
  * Step 3: applies what changed in cbc_feed to the shop, in batches from a cursor.
  *
- *   offer_hash changed   → price and stock through the fast path (Offer_Writer, no save())
+ *   offer_hash changed   → the link's offer is updated and Offers decides the product again: the
+ *                          winner's price and stock go through the fast path (Offer_Writer, no save())
  *   content_hash changed → content through WC_Product, only for products this supplier created
- *   new row              → product created, or an existing one linked (adopt_existing)
- *   left the catalog     → stock 0 and out of stock; nothing is ever deleted
+ *   new row              → linked to another supplier's product with the same key (EAN, or sku when
+ *                          the profile says so), linked to an existing one (adopt_existing), or created
+ *   left the catalog     → the offer leaves; with no offer left, stock 0. Nothing is ever deleted
  *   rules changed        → Repricer pass over the supplier's products (prices, categories)
  *
  * Prices come from Rules (article > brand > category > default margin); a price changed in the
@@ -42,6 +44,10 @@ class Applier {
 	private Rules $rules;
 	private Categories $categories;
 	private Repricer $repricer;
+	private Offers $offers;
+
+	/** Suppliers may share products; null asks the license (tests set it). */
+	public ?bool $sharing = null;
 
 	/**
 	 * @param Profile    $profile The supplier.
@@ -63,31 +69,45 @@ class Applier {
 			'repriced'      => 0,
 			'overwritten'   => 0,
 			'terms_created' => 0,
+			'shared'        => 0,
+			'winner'        => 0,
+			'written'       => 0,
 			'skipped'       => array(),
 			'done'          => false,
 			'error'         => '',
 		);
 
-		$error = $this->refuse( $profile );
+		$error   = Profiles::refuse( $profile );
+		$offers  = new Offer_Writer();
+		$state   = Profiles::state( $profile->id );
+		$this->rules  = $rules ?? Rules::for( $profile );
+		$this->offers = new Offers( $offers, $this->rules );
+
+		$this->offers->sharing = $this->sharing ?? $this->offers->sharing;
 
 		if ( '' !== $error ) {
 			Log::error( $profile->id, 'apply_refused', $error );
 
+			// Its offers leave the products it wins until it may be applied again.
+			$state['released'] = $this->offers->release( $profile->id ) > 0 || ! empty( $state['released'] );
+			Profiles::save_state( $profile->id, $state );
+
 			return array_merge( $this->counts, array( 'error' => $error ) );
 		}
 
-		$state   = Profiles::state( $profile->id );
+		if ( ! License::is_active() ) {
+			Log::warning( $profile->id, 'no_license', __( 'Licenca nije aktivna; primjena je dopuštena samo izvan produkcije.', 'connect-by-code' ) );
+		}
+
 		$cursor  = (int) ( $state['apply_cursor'] ?? 0 );
 		$writer  = new Product_Writer( $profile );
-		$offers  = new Offer_Writer();
 		$catalog = $profile->catalog_sources();
 		$limit   = wp_convert_hr_to_bytes( (string) ini_get( 'memory_limit' ) );
 		$over    = static fn(): bool => ( $seconds > 0 && microtime( true ) - $started >= $seconds ) || ( $limit > 0 && memory_get_usage( true ) > $limit * self::MEMORY_SHARE );
 
 		$offers->force    = $force;
-		$this->rules      = $rules ?? Rules::for( $profile );
 		$this->categories = new Categories( $this->rules );
-		$this->repricer   = new Repricer( $profile, $this->rules, $this->categories, $offers );
+		$this->repricer   = new Repricer( $profile, $this->rules, $this->categories, $offers, $this->offers );
 
 		wp_defer_term_counting( true );
 
@@ -104,12 +124,12 @@ class Applier {
 			$applied = array();
 
 			foreach ( $rows as $row ) {
-				$applied[ (int) $row['id'] ] = $this->row( $profile, $row, $links[ $row['sku'] ] ?? null, $writer, $offers, $catalog, (int) $state['good_run'] );
+				$applied[ (int) $row['id'] ] = $this->row( $profile, $row, $links[ $row['sku'] ] ?? null, $writer, $catalog, (int) $state['good_run'] );
 				$cursor                      = (int) $row['id'];
 			}
 
 			// Content saves above come first, so their lookup table update cannot overwrite these prices.
-			$this->repricer->commit();
+			$this->commit();
 			$this->mark( array_filter( $applied ) );
 
 			if ( function_exists( 'wp_cache_flush_runtime' ) ) {
@@ -123,6 +143,13 @@ class Applier {
 
 		$state                 = Profiles::state( $profile->id );
 		$state['apply_cursor'] = $cursor;
+
+		if ( $this->counts['done'] && ! empty( $state['released'] ) ) {
+			$this->offers->rejoin( $profile->id );
+			$this->commit();
+			$state['released'] = false;
+		}
+
 		Profiles::save_state( $profile->id, $state );
 
 		if ( $this->counts['done'] && $this->repricer->due() ) {
@@ -131,7 +158,7 @@ class Applier {
 
 		wp_defer_term_counting( false );
 
-		$this->counts                       = array_merge( $this->counts, $this->repricer->counts, array( 'terms_created' => $this->categories->created ) );
+		$this->counts                       = array_merge( $this->counts, $this->repricer->counts, array( 'terms_created' => $this->categories->created, 'winner' => $this->offers->changed, 'duplicate_ean' => $this->offers->duplicates ) );
 		$this->counts['skipped']['manual'] = $this->counts['manual'];
 		$this->counts['skipped']           = array_filter( $this->counts['skipped'] );
 		unset( $this->counts['manual'] );
@@ -148,40 +175,11 @@ class Applier {
 	}
 
 	/**
-	 * Why the supplier may not be applied now, or an empty string.
+	 * Ends a batch: winners of the touched products, then everything queued is written.
 	 */
-	private function refuse( Profile $profile ): string {
-		$state = Profiles::state( $profile->id );
-
-		foreach ( $state['sources'] as $id => $source ) {
-			if ( ! empty( $source['blocked'] ) ) {
-				/* translators: 1: source id, 2: reason */
-				return sprintf( __( 'Izvor %1$s je blokiran (%2$s). Katalog se ne mijenja dok sljedeći dohvat ne uspije.', 'connect-by-code' ), $id, $source['blocked'] );
-			}
-		}
-
-		if ( (int) $state['good_run'] < 1 && $profile->catalog_sources() ) {
-			return __( 'Dobavljač još nema uspješan dohvat kataloga (wp cbc fetch).', 'connect-by-code' );
-		}
-
-		if ( ! License::is_active() ) {
-			if ( 'production' === wp_get_environment_type() ) {
-				return __( 'Licenca nije aktivna.', 'connect-by-code' );
-			}
-
-			Log::warning( $profile->id, 'no_license', __( 'Licenca nije aktivna; primjena je dopuštena samo izvan produkcije.', 'connect-by-code' ) );
-
-			return '';
-		}
-
-		$position = array_search( $profile->id, array_keys( Profiles::all() ), true );
-
-		if ( false === $position || $position >= License::suppliers_limit() ) {
-			/* translators: %d: number of suppliers */
-			return sprintf( __( 'Plan licence dopušta %d dobavljača; ovaj je izvan ograničenja.', 'connect-by-code' ), License::suppliers_limit() );
-		}
-
-		return '';
+	private function commit(): void {
+		$this->offers->settle();
+		$this->counts['written'] += count( $this->repricer->commit()['written'] );
 	}
 
 	private function candidates( string $supplier, int $cursor, int $good_run ): array {
@@ -198,12 +196,10 @@ class Applier {
 	 *
 	 * @return array|null New content_applied and offer_applied, or null to leave the row for later.
 	 */
-	private function row( Profile $profile, array $row, ?array $link, Product_Writer $writer, Offer_Writer $offers, array $catalog, int $good_run ): ?array {
+	private function row( Profile $profile, array $row, ?array $link, Product_Writer $writer, array $catalog, int $good_run ): ?array {
 		$data   = (array) json_decode( (string) $row['data'], true );
 		$sku    = (string) $row['sku'];
-		$ean    = (string) ( $data['ean'] ?? '' );
 		$cost   = isset( $data['cost'] ) ? (float) $data['cost'] : null;
-		$stock  = isset( $data['stock'] ) ? (int) $data['stock'] : null;
 		$listed = (int) $row['run'] >= $good_run || ! array_intersect( $catalog, (array) ( $data['_sources'] ?? array() ) );
 
 		if ( ! $listed ) {
@@ -211,8 +207,9 @@ class Applier {
 				return null;
 			}
 
-			$offers->add( (int) $link['product_id'], null, 0, false );
-			Links::save( $profile->id, $sku, (int) $link['product_id'], $ean, $cost, 0 );
+			// The offer leaves; with nobody else offering the product, it goes out of stock.
+			Links::save( $profile->id, $sku, (int) $link['product_id'], array_merge( $data, array( 'stock' => 0, 'in_stock' => false ) ), null, false, (string) $link['match_key'] );
+			$this->offers->touch( (int) $link['product_id'] );
 			++$this->counts['gone'];
 
 			return array( $row['content_applied'], self::GONE );
@@ -238,18 +235,17 @@ class Applier {
 			$this->repricer->category( $id, $link, $data );
 
 			if ( $row['offer_hash'] !== $row['offer_applied'] ) {
-				$price = Pricing::price( $cost, $this->rules, $data );
-
-				if ( null === $price && null !== $cost && $cost > 0 ) {
+				if ( null === Pricing::price( $cost, $this->rules, $data ) && null !== $cost && $cost > 0 ) {
 					$this->skip( 'no_margin' );
 
 					return array( $row['content_hash'], $row['offer_applied'] );
 				}
 
-				$offers->add( $id, $price, $stock, $data['in_stock'] ?? null, null === $link['price'] ? null : (float) $link['price'] );
-				Links::save( $profile->id, $sku, $id, $ean, $cost, $stock );
+				$this->offers->touch( $id );
 				++$this->counts['offer'];
 			}
+
+			Links::save( $profile->id, $sku, $id, $data, $cost, false, $this->offers->key( $profile, $data ) );
 
 			return $done;
 		}
@@ -262,36 +258,28 @@ class Applier {
 			return null;
 		}
 
-		[ $id, $creator ] = $writer->find( $sku, $ean );
+		$key   = $this->offers->key( $profile, $data );
+		$place = $this->offers->place( $profile, $data, $writer, $key );
 
-		// Another supplier's product: sharing one product between suppliers is step 5 (winner by EAN).
-		if ( $id && '' !== $creator && $profile->id !== $creator ) {
-			$this->skip( 'other_supplier' );
-
-			return null;
-		}
-
-		if ( $id && '' === $creator && ! $profile->adopt_existing ) {
-			$this->skip( 'exists' );
+		if ( isset( $place['skip'] ) ) {
+			$this->skip( $place['skip'] );
 
 			return null;
 		}
 
-		$price = Pricing::price( $cost, $this->rules, $data );
+		if ( isset( $place['id'] ) ) {
+			$cost = isset( $data['cost'] ) ? (float) $data['cost'] : null;
 
-		if ( $id ) {
-			// Ours from an interrupted run, or adopted: link it, write price and stock, keep content.
-			$owner = '' !== $creator;
-
-			$offers->add( $id, $price, $stock, $data['in_stock'] ?? null );
-			Links::save( $profile->id, $sku, $id, $ean, $cost, $stock, $owner );
-			$this->repricer->category( $id, array( 'owner' => $owner, 'term_id' => 0 ), $data );
-			++$this->counts['linked'];
+			Links::save( $profile->id, $sku, $place['id'], $data, $cost, $place['owner'], $key );
+			$this->repricer->category( $place['id'], array( 'owner' => $place['owner'], 'term_id' => 0 ), $data );
+			$this->offers->touch( $place['id'] );
+			++$this->counts[ $place['as'] ];
 
 			return $done;
 		}
 
-		$term = $this->categories->resolve( (array) ( $data['category_path'] ?? array() ) );
+		$price = Pricing::price( $cost, $this->rules, $data );
+		$term  = $this->categories->resolve( (array) ( $data['category_path'] ?? array() ) );
 
 		try {
 			$id = $writer->create( $data, $price, $term );
@@ -303,7 +291,7 @@ class Applier {
 			return null;
 		}
 
-		Links::save( $profile->id, $sku, $id, $ean, $cost, $stock, true );
+		Links::save( $profile->id, $sku, $id, $data, $cost, true, $key );
 		Links::applied( $profile->id, null === $price ? array() : array( $id => $price ), array( $id => $term ) );
 		++$this->counts['created'];
 
@@ -374,6 +362,12 @@ class Applier {
 			Log::warning( $profile->id, 'vat_fallback', sprintf( __( 'Trgovina nema standardnu poreznu stopu; za cijene s PDV-om korišteno je %s %%.', 'connect-by-code' ), Pricing::FALLBACK_VAT ) );
 		}
 
+		if ( $c['duplicate_ean'] ) {
+			$examples = array_map( static fn( $k, $s ) => $k . ': ' . implode( ', ', $s ), array_keys( $c['duplicate_ean'] ), $c['duplicate_ean'] );
+			/* translators: 1: number of keys, 2: examples */
+			Log::warning( $profile->id, 'duplicate_ean', sprintf( __( 'Isti EAN kod više šifri ovog dobavljača: %1$d. Prva šifra dijeli proizvod s drugim dobavljačima, ostale su zasebni proizvodi. Npr. %2$s', 'connect-by-code' ), count( $c['duplicate_ean'] ), implode( '; ', array_slice( $examples, 0, 5 ) ) ) );
+		}
+
 		if ( ! empty( $c['skipped']['no_margin'] ) ) {
 			/* translators: %d: number of rows */
 			Log::warning( $profile->id, 'no_margin', sprintf( __( 'Bez marže: %d zapisa preskočeno. Postavite maržu (wp cbc margin set).', 'connect-by-code' ), $c['skipped']['no_margin'] ) );
@@ -382,13 +376,14 @@ class Applier {
 		Log::info(
 			$profile->id,
 			'applied',
-			/* translators: 1: created, 2: linked, 3: price/stock, 4: content, 5: left the feed, 6: categorized, 7: repriced, 8: new categories, 9: skipped */
-			sprintf( __( 'Kreirano %1$d, povezano %2$d, cijena/zaliha %3$d, sadržaj %4$d, nestalo iz feeda %5$d, kategorizirano %6$d, cijena preračunata %7$d, novih kategorija %8$d, preskočeno %9$d.', 'connect-by-code' ), $c['created'], $c['linked'], $c['offer'], $c['content'], $c['gone'], $c['categorized'], $c['repriced'], $c['terms_created'], array_sum( $c['skipped'] ) ),
+			/* translators: 1: created, 2: linked, 3: linked to another supplier's product, 4: winner changed, 5: price/stock, 6: content, 7: left the feed, 8: categorized, 9: repriced, 10: new categories, 11: skipped */
+			sprintf( __( 'Kreirano %1$d, povezano %2$d, povezano s drugim dobavljačem %3$d, promijenjen pobjednik %4$d, cijena/zaliha %5$d, sadržaj %6$d, nestalo iz feeda %7$d, kategorizirano %8$d, cijena preračunata %9$d, novih kategorija %10$d, preskočeno %11$d.', 'connect-by-code' ), $c['created'], $c['linked'], $c['shared'], $c['winner'], $c['offer'], $c['content'], $c['gone'], $c['categorized'], $c['repriced'], $c['terms_created'], array_sum( $c['skipped'] ) ),
 			array(
 				'skipped'     => $c['skipped'],
 				'failed'      => $c['failed'],
 				'overwritten' => $c['overwritten'],
-				'done'    => $c['done'],
+				'written'     => $c['written'],
+				'done'        => $c['done'],
 			)
 		);
 	}

@@ -1,12 +1,14 @@
 <?php
 /**
- * Checks of steps 2–4, without extra dependencies:
+ * Checks of steps 2–5, without extra dependencies:
  *
  *     wp eval-file wp-content/plugins/connect-by-code/tests/run.php
  *
- * Uses tests/fixtures/ (not in git); a missing fixture skips its checks. Writes only under
- * supplier ids starting with test- and shop categories named cbc-test / CBC test, and removes
- * them at the end.
+ * Uses tests/fixtures/ (not in git) only to read and stage feeds; a missing fixture skips its
+ * checks. Whatever reaches the shop uses the tests' own data: skus starting with CBC-TEST and EANs
+ * from GS1 prefix 2. Writes only under supplier ids starting with test- and shop categories named
+ * cbc-test / CBC test, removes them at the end, and checks that the real suppliers' products and
+ * links are exactly as before. A thrown error ends with a summary too.
  *
  * @package ConnectByCode
  */
@@ -54,6 +56,16 @@ $fixture = static function ( string $name ) use ( $cbc_fx ): ?string {
 	return null;
 };
 
+// Test EANs come from GS1 prefix 2 (restricted circulation, never on a real product): base + check digit.
+$cbc_ean = static function ( string $base ): string {
+	$full = str_pad( $base, 13, '0', STR_PAD_LEFT );
+	for ( $i = 0, $sum = 0; $i < 13; $i++ ) {
+		$sum += (int) $full[ $i ] * ( 0 === $i % 2 ? 3 : 1 );
+	}
+
+	return $base . ( ( 10 - $sum % 10 ) % 10 );
+};
+
 $temp = static function ( string $content ) use ( &$cbc_tmp ): string {
 	$file      = wp_tempnam( 'cbc-test' );
 	$cbc_tmp[] = $file;
@@ -90,7 +102,8 @@ $cleanup = static function (): void {
 		}
 	}
 
-	foreach ( $wpdb->get_col( 'SELECT product_id FROM ' . Schema::links() . " WHERE supplier LIKE 'test-%'" ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	// Only products a test supplier created and no other supplier offers: never a real supplier's product.
+	foreach ( $wpdb->get_col( 'SELECT product_id FROM ' . Schema::links() . " WHERE supplier LIKE 'test-%' AND owner = 1 AND product_id NOT IN ( SELECT product_id FROM " . Schema::links() . " WHERE supplier NOT LIKE 'test-%' )" ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		wp_delete_post( (int) $id, true );
 	}
 
@@ -120,641 +133,930 @@ $cleanup = static function (): void {
 	}
 };
 
+// What the shop's real suppliers have: the suite must leave it exactly as it found it.
+$real_state = static function (): array {
+	global $wpdb;
+
+	$rows = $wpdb->get_results( 'SELECT supplier, product_id, winner, owner, cost, stock, price FROM ' . Schema::links() . " WHERE supplier NOT LIKE 'test-%' ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$count = array_count_values( array_column( $rows, 'supplier' ) );
+
+	ksort( $count );
+
+	return array(
+		'products' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'product'" ),
+		'links'    => $count,
+		'hash'     => md5( serialize( $rows ) ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+	);
+};
+
+// A fatal error (not a Throwable: memory, time) still ends with a summary and cleanup.
+$cbc_done = false;
+register_shutdown_function(
+	static function () use ( &$cbc_done, &$cbc_passed, &$cbc_failed, $cleanup ): void {
+		if ( $cbc_done ) {
+			return;
+		}
+
+		$error = error_get_last();
+		fwrite( STDERR, sprintf( "FATAL: testovi prekinuti%s. Prošlo %d, palo %d. Čišćenje testnih podataka...\n", $error ? ': ' . $error['message'] . ' (' . $error['file'] . ':' . $error['line'] . ')' : '', $cbc_passed, $cbc_failed ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+		$cleanup();
+	}
+);
+
 $cleanup();
 
-WP_CLI::line( 'Decimali' );
-
-$dummy = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a' ) ) ) ) );
-$norm  = new Normalizer( $dummy->sources[0], $dummy );
-
-foreach ( array( '398,66' => 398.66, '1.234,56' => 1234.56, '1,234.56' => 1234.56, '1.234.567' => 1234567.0, '125.0' => 125.0, '€ 12,5' => 12.5, 'abc' => null ) as $in => $out ) {
-	$check( $norm->decimal( (string) $in, 'cost' ) === $out, "auto {$in} → " . var_export( $out, true ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export
-}
-
-$check( 1.234 === $norm->decimal( '1,234', 'cost' ) && 1 === ( $norm->ambiguous['cost']['count'] ?? 0 ), 'auto 1,234 je dvosmisleno: decimala + zapis' );
-
-$comma = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'decimal' => 'comma', 'fields' => array( 'sku' => 'a' ) ) ) ) );
-$check( 1234.0 === ( new Normalizer( $comma->sources[0], $comma ) )->decimal( '1.234' ), 'comma: 1.234 → 1234' );
-
-WP_CLI::line( 'Maskiranje tajni' );
-
-Log::secret( 'TajniToken99' );
-
-$masked = Log::mask( 'GET https://b2b.example.com/x?USERNAME=kupac&PASSWORD=Lozinka1&_auth=abc123&page=2 i https://ivo:pass1@h.hr/ i TajniToken99' );
-$check( ! str_contains( $masked, 'Lozinka1' ) && ! str_contains( $masked, 'abc123' ) && ! str_contains( $masked, 'pass1' ) && ! str_contains( $masked, 'TajniToken99' ) && str_contains( $masked, 'page=2' ), 'lozinke, tokeni i registrirane vrijednosti skriveni', $masked );
-
-WP_CLI::line( 'Čitači' );
-
-$muk = $fixture( 'muk.xml' );
-
-if ( $muk ) {
-	foreach ( ( new Xml() )->records( $muk, array( 'record' => '/podjetje/izdelki/izdelek' ) ) as $node ) {
-		$check( 'BK650G2I/HR' === ( $node->values( 'izdelekID' )[0] ?? '' ), 'XML: prvi zapis, element' );
-		$check( str_starts_with( $node->values( 'opis[@id=longDescription]' )[0] ?? '', 'Main Input Voltage' ), 'XML: opis[@id=longDescription], CDATA' );
-		$check( 1 === count( $node->values( 'dodatneSlike/dodatnaSlika*' ) ), 'XML: numerirani elementi u listu' );
-		$check( array( 'Fiscalization 2.0 Article' => 'G46.50.22' ) === $node->pairs( 'dodatneLastnosti/lastnost', '@naziv' ), 'XML: parovi lastnost[@naziv]' );
-		break;
-	}
-
-	$check( '/podjetje/izdelki/izdelek' === ( new Xml() )->guess_record( $muk ), 'XML: pronalazi ponavljajući element' );
-}
-
-$check( '/r/p' === ( new Xml() )->guess_record( $temp( '<r a="1"><p k="1"><x>1</x><y>2</y></p><p k="2"><x>3</x><y>4</y></p></r>' ) ), 'XML: mali dokument, zapis s atributom' );
-
-$broken = $temp( '<r><p><x>1</x></p><p><x>2</p></r>' );
+$real_before = $real_state();
 
 try {
-	foreach ( ( new Xml() )->records( $broken, array( 'record' => '/r/p' ) ) as $node ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
-	}
-	$check( false, 'XML: neispravan XML baca grešku' );
-} catch ( \RuntimeException $e ) {
-	$check( str_contains( $e->getMessage(), 'Neispravan XML' ), 'XML: neispravan XML baca grešku s retkom', $e->getMessage() );
-}
+	WP_CLI::line( 'Decimali' );
 
-$cp1250 = $temp( iconv( 'UTF-8', 'Windows-1250', "šifra;naziv;cijena\n1;Čaj od kamilice;1,50\n2;Šalica;\"3,20\"\n" ) );
+	$dummy = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a' ) ) ) ) );
+	$norm  = new Normalizer( $dummy->sources[0], $dummy );
 
-[ $delimiter, $encoding ] = Csv::sniff( $cp1250 );
-$check( ';' === $delimiter && 'Windows-1250' === $encoding, 'CSV: separator ; i kodiranje Windows-1250', array( $delimiter, $encoding ) );
-
-$names = array();
-foreach ( ( new Csv() )->records( $cp1250, array() ) as $node ) {
-	$names[] = $node->values( 'naziv' )[0] ?? '';
-}
-$check( array( 'Čaj od kamilice', 'Šalica' ) === $names, 'CSV: vrijednosti pretvorene u UTF-8', $names );
-
-$northwind = $fixture( 'northwind.csv' );
-if ( $northwind ) {
-	$check( ',' === Csv::sniff( $northwind )[0], 'CSV: separator , (northwind)' );
-}
-
-$dummyjson = $fixture( 'dummyjson.json' );
-if ( $dummyjson ) {
-	$check( 'products' === ( new Json() )->guess_record( $dummyjson ), 'JSON: pronalazi products u objektu' );
-}
-
-$fakestore = $fixture( 'fakestore.json' );
-if ( $fakestore ) {
-	$check( '' === ( new Json() )->guess_record( $fakestore ), 'JSON: popis na vrhu' );
-}
-
-$big       = wp_tempnam( 'cbc-test' );
-$cbc_tmp[] = $big;
-$handle    = fopen( $big, 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
-ftruncate( $handle, Json::MAX_BYTES + 1 );
-fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-
-try {
-	foreach ( ( new Json() )->records( $big, array() ) as $node ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
-	}
-	$check( false, 'JSON: preko 50 MB odbijen' );
-} catch ( \RuntimeException $e ) {
-	$check( str_contains( $e->getMessage(), '50 MB' ), 'JSON: preko 50 MB odbijen s jasnom porukom', $e->getMessage() );
-}
-
-WP_CLI::line( 'Zaliha kao tekst' );
-
-$stock_profile = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a', 'stock' => 'q' ) ) ) ) );
-$stock_norm    = new Normalizer( $stock_profile->sources[0], $stock_profile );
-
-foreach ( array( '12' => 12, '>100' => 100, '&gt;50' => 50, '20+' => 20, '-1' => null, '-7' => 0, '<5' => null, 'Na upit' => null, '3,0' => 3 ) as $in => $out ) {
-	$res = $stock_norm->normalize( new ConnectByCode\Reader\Array_Node( array( 'a' => 'x', 'q' => (string) $in ) ) );
-	$check( $out === $res['stock'], "stock \"{$in}\" → " . var_export( $out, true ), $res['stock'] ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export
-}
-
-$msrp_profile = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a', 'msrp' => 'm' ) ) ) ) );
-$msrp_norm    = new Normalizer( $msrp_profile->sources[0], $msrp_profile );
-$msrp_row     = $msrp_norm->normalize( new ConnectByCode\Reader\Array_Node( array( 'a' => 'x', 'm' => '125' ) ) );
-$check( null === $msrp_row['msrp'] && $msrp_norm->msrp_vat_unknown, 'msrp bez msrp_vat_included: ne sprema se, javlja se' );
-
-WP_CLI::line( 'Nevaljan UTF-8 u XML-u' );
-
-$mixed  = $temp( '<?xml version="1.0" encoding="UTF-8"?><r><p><n>Čaj ok</n></p><p><n>' . iconv( 'UTF-8', 'Windows-1250', 'Šalica' ) . '</n></p></r>' );
-$xml    = new Xml();
-$names  = array();
-foreach ( $xml->records( $mixed, array( 'record' => '/r/p' ) ) as $node ) {
-	$names[] = $node->values( 'n' )[0] ?? '';
-}
-$check( array( 'Čaj ok', 'Šalica' ) === $names && $xml->converted, 'neispravni dijelovi ponovno pročitani kao Windows-1250, ispravni ostaju', $names );
-
-WP_CLI::line( 'Detekcija' );
-
-if ( $muk ) {
-	$suggestion = ( new Detector() )->detect( $muk )['suggestion'];
-	$expected   = array(
-		'ean'         => 'bar',
-		'name'        => 'izdelekIme',
-		'description' => 'opis[@id=longDescription]',
-		'brand'       => 'blagovnaZnamka',
-		'cost'        => 'nabavnaCena',
-		'msrp'        => 'PPC',
-		'stock'       => 'zaloga',
-		'images'      => array( 'slikaVelika', 'dodatneSlike/dodatnaSlika*' ),
-		'attributes'  => array(
-			'path'  => 'dodatneLastnosti/lastnost',
-			'name'  => '@naziv',
-			'value' => '.',
-		),
-	);
-	$check( array_intersect_key( $suggestion, $expected ) == $expected, 'MUK: prijedlog mapiranja (sl. nazivi)', $suggestion ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual
-}
-
-if ( $northwind ) {
-	$suggestion = ( new Detector() )->detect( $northwind )['suggestion'];
-	$check( 'unitsInStock' === ( $suggestion['stock'] ?? '' ) && 'unitPrice' === ( $suggestion['cost'] ?? '' ), 'CSV: prijedlog zaliha/cijena', $suggestion );
-}
-
-WP_CLI::line( 'Dohvat u staging (MUK)' );
-
-if ( $muk ) {
-	$profile = $template( 'profiles/muk.json', 'test-muk' );
-	$first   = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $muk ) )[0];
-	$check( 'ok' === $first['status'] && 644 === $first['new'], 'prvi dohvat: 644 novih', $first );
-
-	$again = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $muk ) )[0];
-	$check( 644 === $again['unchanged'] && 0 === $again['new'] + $again['content'] + $again['offer'], 'drugi dohvat: 644 nepromijenjenih', $again );
-
-	$item = $row( 'test-muk', 'BK650G2I/HR' );
-	$check( 125.0 === (float) $item['cost'] && 0 === $item['stock'] && false === $item['in_stock'] && 2 === count( $item['images'] ) && '731304792062' === $item['ean'], 'normalizirani redak: cijena, zaliha, slike, EAN', $item );
-	$check( 339.0 === (float) $item['msrp'], 'MUK msrp_vat_included false: PPC kako jest', $item['msrp'] );
-	$check( ! isset( $item['_sources'] ) || array( 'feed' ) === $item['_sources'], 'redak pamti izvor (_sources)' );
-
-	// Guard: the first 30 records only.
-	$xml   = (string) file_get_contents( $muk ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-	$parts = explode( '</izdelek>', $xml );
-	$cut   = $temp( implode( '</izdelek>', array_slice( $parts, 0, 30 ) ) . '</izdelek></izdelki></podjetje>' );
-	$drop  = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $cut ) )[0];
-	$state = Profiles::state( 'test-muk' );
-	$check( 'failed' === $drop['status'] && 'count_drop' === $state['sources']['feed']['blocked'], 'pad 644 → 30: zaustavljeno i blokirano', $drop );
-	$check( 644 === $rows( 'test-muk' ), 'pad: nijedan redak nije obrisan' );
-
-	$empty = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $temp( '<podjetje><izdelki></izdelki></podjetje>' ) ) )[0];
-	$check( 'failed' === $empty['status'] && 644 === $rows( 'test-muk' ), 'prazan feed: zaustavljeno, redci ostaju', $empty );
-
-	$back = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $muk ) )[0];
-	$check( 'ok' === $back['status'] && '' === Profiles::state( 'test-muk' )['sources']['feed']['blocked'], 'oporavak feeda skida blokadu', $back );
-
-	$skip = ( new Fetcher() )->run( Profiles::get( 'test-muk' ), '', false )[0];
-	$check( 'skipped' === $skip['status'], 'min_interval poštovan bez --force', $skip );
-}
-
-WP_CLI::line( 'Spajanje dvaju izvora (Microline, ASBIS)' );
-
-$ml_catalog = $fixture( 'microline-catalog.xml' );
-$ml_prices  = $fixture( 'microline-price-full.xml' );
-
-if ( $ml_catalog && $ml_prices ) {
-	$profile = $template( 'profiles/microline.json', 'test-microline' );
-	$results = ( new Fetcher() )->run(
-		$profile,
-		'',
-		true,
-		array(
-			'catalog' => $ml_catalog,
-			'prices'  => $ml_prices,
-		)
-	);
-	global $wpdb;
-	$check( 5755 === $results[0]['new'] && 19 === $results[1]['new'], 'katalog 5755 + 19 kitova samo u cjeniku', $results );
-
-	$item = $row( 'test-microline', 'acr-dq.brdex.008' );
-	$check( 'Acer' === ( $item['brand'] ?? '' ) && array( 'Računala' ) === ( $item['category_path'] ?? null ) && 1108.31 === ( $item['cost'] ?? null ) && str_starts_with( $item['images'][0] ?? '', 'http://www.microline.hr/' ), 'brend i grupa iz cjenika, relativna slika + bazni URL', $item );
-	$kit = $row( 'test-microline', 'cen-innova-3k-2ebm#kit' );
-	$check( array() !== $kit, 'kit ima vlastiti ključ (#kit)' );
-	$check( $profile->creatable( $item ) && ! $profile->creatable( $kit ), 'require_sources: redak samo iz cjenika ostaje, ali se ne kreira', $kit['_sources'] ?? null );
-
-	$late = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = 'test-microline' AND data LIKE '%\"in_stock\":true%' AND data LIKE '%\"stock\":0%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	$check( 0 === $late, 'Microline: "Nije na putu" / "Po narudžbi" nikad in_stock', $late );
-
-	$unknown = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = 'test-microline' AND data LIKE '%\"stock\":null%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	$check( 118 === $unknown, 'quantityAvailable -1 → stock null (118)', $unknown );
-}
-
-$as_prices = $fixture( 'asbis-PriceAvail.xml' );
-
-if ( $as_prices ) {
-	// The catalog (48 MB) is measured with wp cbc fetch; here the price list joins a two-product catalog.
-	$catalog = $temp( '<?xml version="1.0"?><ProductCatalog><Product><ProductCode>ZS-330RR (SUEDE)</ProductCode><Vendor>SIMAGIC</Vendor><ProductCategory>Igre</ProductCategory><ProductType>Gaming - Wheels</ProductType><ProductDescription>Rim</ProductDescription><Images><Image>https://e.com/1.jpg</Image></Images><AttrList><element Name="Boja" Value="Crna"/></AttrList></Product><Product><ProductCode>X</ProductCode><ProductDescription>X</ProductDescription><Images/><Image>https://e.com/x</Image></Product></ProductCatalog>' );
-	$profile = $template( 'profiles/asbis.json', 'test-asbis' );
-	( new Fetcher() )->run(
-		$profile,
-		'',
-		true,
-		array(
-			'catalog' => $catalog,
-			'prices'  => $as_prices,
-		)
-	);
-
-	$item = $row( 'test-asbis', 'ZS-330RR (SUEDE)' );
-	$check( 'Rim' === ( $item['name'] ?? '' ) && 79.0 === (float) ( $item['cost'] ?? 0 ) && '6975472779676' === ( $item['ean'] ?? '' ) && array( 'Igre', 'Gaming', 'Wheels' ) === ( $item['category_path'] ?? null ) && array( 'Boja' => 'Crna' ) === ( $item['attributes'] ?? null ), 'ProductCode ↔ WIC spojeni u jedan redak', $item );
-	$check( array( 'https://e.com/x' ) === ( $row( 'test-asbis', 'X' )['images'] ?? null ), 'prazan Images → zamjenska slika Image' );
-	$check( 87.92 === (float) ( $item['msrp'] ?? 0 ), 'ASBIS msrp_vat_included true: 109,90 / 1,25', $item['msrp'] ?? null );
-}
-
-WP_CLI::line( 'Javni JSON/CSV feedovi' );
-
-foreach ( array( 'fakestore' => 20, 'dummyjson' => 194, 'yeatru' => 675, 'northwind' => 77 ) as $name => $count ) {
-	$file = $fixture( 'northwind' === $name ? 'northwind.csv' : "{$name}.json" );
-
-	if ( ! $file ) {
-		continue;
+	foreach ( array( '398,66' => 398.66, '1.234,56' => 1234.56, '1,234.56' => 1234.56, '1.234.567' => 1234567.0, '125.0' => 125.0, '€ 12,5' => 12.5, 'abc' => null ) as $in => $out ) {
+		$check( $norm->decimal( (string) $in, 'cost' ) === $out, "auto {$in} → " . var_export( $out, true ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export
 	}
 
-	$profile = $template( "tests/profiles/{$name}.json", "test-{$name}" );
-	$result  = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $file ) )[0];
-	$check( 'ok' === $result['status'] && $count === $result['new'], "{$name}: {$count} novih", $result );
-}
+	$check( 1.234 === $norm->decimal( '1,234', 'cost' ) && 1 === ( $norm->ambiguous['cost']['count'] ?? 0 ), 'auto 1,234 je dvosmisleno: decimala + zapis' );
 
-$item = $row( 'test-dummyjson', 'BEA-ESS-ESS-001' );
-if ( $item ) {
-	$check( isset( $item['attributes']['width'] ) && true === $item['in_stock'] && 99 === $item['stock'], 'dummyjson: atributi iz objekta, in_stock iz teksta' );
-}
+	$comma = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'decimal' => 'comma', 'fields' => array( 'sku' => 'a' ) ) ) ) );
+	$check( 1234.0 === ( new Normalizer( $comma->sources[0], $comma ) )->decimal( '1.234' ), 'comma: 1.234 → 1234' );
 
-$item = $row( 'test-yeatru', 'YCS-ACC-001' );
-if ( $item ) {
-	$check( array( 'Beauty & Personal Care', 'Hair Accessories' ) === $item['category_path'], 'yeatru: dvije razine kategorije iz dva polja' );
-}
+	WP_CLI::line( 'Maskiranje tajni' );
 
-WP_CLI::line( 'Cijena' );
+	Log::secret( 'TajniToken99' );
 
-$margin_profile = Profile::from_array(
-	array(
-		'id'             => 'test-x',
-		'default_margin' => 0.2,
-		'sources'        => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a' ) ) ),
-	)
-);
-$tax_option     = get_option( 'woocommerce_prices_include_tax' );
+	$masked = Log::mask( 'GET https://b2b.example.com/x?USERNAME=kupac&PASSWORD=Lozinka1&_auth=abc123&page=2 i https://ivo:pass1@h.hr/ i TajniToken99' );
+	$check( ! str_contains( $masked, 'Lozinka1' ) && ! str_contains( $masked, 'abc123' ) && ! str_contains( $masked, 'pass1' ) && ! str_contains( $masked, 'TajniToken99' ) && str_contains( $masked, 'page=2' ), 'lozinke, tokeni i registrirane vrijednosti skriveni', $masked );
 
-$margin_rules   = Rules::for( $margin_profile, false, false );
+	WP_CLI::line( 'Čitači' );
 
-update_option( 'woocommerce_prices_include_tax', 'no' );
-$check( 150.0 === Pricing::price( 125.0, $margin_rules, array() ), 'bez PDV-a: 125 × 1,2 = 150' );
-$check( 11.01 === Pricing::price( 9.175, $margin_rules, array() ), 'zaokruživanje: 9,175 × 1,2 = 11,01' );
-$check( null === Pricing::price( 0.0, $margin_rules, array() ) && null === Pricing::price( null, $margin_rules, array() ), 'cost 0 ili bez cijene: nema cijene' );
+	$muk = $fixture( 'muk.xml' );
 
-update_option( 'woocommerce_prices_include_tax', 'yes' );
-$check( round( 125 * 1.2 * ( 1 + Pricing::vat() / 100 ), 2 ) === Pricing::price( 125.0, $margin_rules, array() ), 'cijene s PDV-om: × (1 + PDV)', Pricing::price( 125.0, $margin_rules, array() ) );
-update_option( 'woocommerce_prices_include_tax', $tax_option );
-
-$check( null === Pricing::price( 125.0, Rules::for( $dummy, false, false ), array() ), 'bez default_margin: nema cijene' );
-
-WP_CLI::line( 'Primjena u WooCommerce (korak 3)' );
-
-if ( $muk ) {
-	// Other suppliers' products may already be in the shop: the checks look only at what test-apply
-	// itself links, and measure counts before and after instead of assuming absolute numbers.
-	global $wpdb;
-
-	$muk_xml = (string) file_get_contents( $muk ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-	$subset  = static function ( int $n ) use ( $muk_xml, $temp ): string {
-		return $temp( implode( '</izdelek>', array_slice( explode( '</izdelek>', $muk_xml ), 0, $n ) ) . '</izdelek></izdelki></podjetje>' );
-	};
-	$product = static function ( string $supplier, string $sku ): ?WC_Product {
-		global $wpdb;
-		$id = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT product_id FROM ' . Schema::links() . ' WHERE supplier = %s AND sku = %s', $supplier, $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-
-		return $id ? wc_get_product( $id ) : null;
-	};
-	$linked  = static fn( string $supplier ): array => $wpdb->get_col( $wpdb->prepare( 'SELECT sku FROM ' . Schema::links() . ' WHERE supplier = %s', $supplier ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	$tag     = static fn( string $chunk, string $name ): string => preg_match( "#<{$name}>(.*?)</{$name}>#s", $chunk, $m ) ? trim( $m[1] ) : '';
-	$zero    = static fn( array $r ): bool => 0 === $r['created'] + $r['linked'] + $r['offer'] + $r['content'] + $r['gone'] + $r['failed'] + $r['categorized'] + $r['repriced'] + $r['terms_created'] + ( $r['skipped']['manual'] ?? 0 );
-	$file30  = $subset( 30 );
-	$chunks  = array_slice( explode( '</izdelek>', $muk_xml ), 0, 30 );
-	$costed  = static fn( string $chunk ): bool => (float) $tag( $chunk, 'nabavnaCena' ) > 0;
-	$create  = count( array_filter( $chunks, $costed ) );
-
-	$data       = json_decode( (string) file_get_contents( $cbc_dir . 'profiles/muk.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-	$data['id'] = 'test-apply';
-	$profile    = Profiles::save( $data );
-	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $file30 ) );
-
-	$none = ( new Applier() )->run( $profile );
-	$check( 0 === $none['created'] && $create === ( $none['skipped']['no_margin'] ?? 0 ), "bez marže: ništa se ne kreira, {$create} preskočeno (no_margin)", $none );
-
-	$data['default_margin'] = 0.2;
-	$profile                = Profiles::save( $data );
-
-	$first  = ( new Applier() )->run( $profile );
-	$shared = $first['skipped']['other_supplier'] ?? 0;
-	$check( $create === $first['created'] + $shared && 30 - $create === ( $first['skipped']['no_cost'] ?? 0 ) && $first['done'], "prvi apply: kreirano + tuđi dobavljač = {$create} (tuđih {$shared}), ostali bez cijene", $first );
-
-	$mine = $linked( 'test-apply' );
-	$check( count( $mine ) === $first['created'], 'veze: točno onoliko koliko je kreirano' );
-
-	// The first linked record with a price is the one the next checks change.
-	$pick = '';
-	foreach ( $chunks as $chunk ) {
-		if ( in_array( $tag( $chunk, 'izdelekID' ), $mine, true ) ) {
-			$pick = $chunk;
+	if ( $muk ) {
+		foreach ( ( new Xml() )->records( $muk, array( 'record' => '/podjetje/izdelki/izdelek' ) ) as $node ) {
+			$check( 'BK650G2I/HR' === ( $node->values( 'izdelekID' )[0] ?? '' ), 'XML: prvi zapis, element' );
+			$check( str_starts_with( $node->values( 'opis[@id=longDescription]' )[0] ?? '', 'Main Input Voltage' ), 'XML: opis[@id=longDescription], CDATA' );
+			$check( 1 === count( $node->values( 'dodatneSlike/dodatnaSlika*' ) ), 'XML: numerirani elementi u listu' );
+			$check( array( 'Fiscalization 2.0 Article' => 'G46.50.22' ) === $node->pairs( 'dodatneLastnosti/lastnost', '@naziv' ), 'XML: parovi lastnost[@naziv]' );
 			break;
 		}
+
+		$check( '/podjetje/izdelki/izdelek' === ( new Xml() )->guess_record( $muk ), 'XML: pronalazi ponavljajući element' );
 	}
 
-	$sku   = $tag( $pick, 'izdelekID' );
-	$name  = $tag( $pick, 'izdelekIme' );
-	$stock = (int) $tag( $pick, 'zaloga' );
-	$item  = $product( 'test-apply', $sku );
-	$check( $item && (string) round( (float) $tag( $pick, 'nabavnaCena' ) * 1.2, 2 ) === $item->get_regular_price() && $name === $item->get_name() && $tag( $pick, 'bar' ) === $item->get_global_unique_id() && $stock === $item->get_stock_quantity() && ( $stock > 0 ? 'instock' : 'outofstock' ) === $item->get_stock_status(), "proizvod {$sku}: cijena cost × 1,2, naziv, GTIN, zaliha", $item ? $item->get_data() : null );
-	$check( $item && count( array_unique( preg_match_all( '#<lastnost naziv="([^"]+)"#', $pick, $m ) ? $m[1] : array() ) ) === count( $item->get_attributes() ), 'proizvod: atributi' );
+	$check( '/r/p' === ( new Xml() )->guess_record( $temp( '<r a="1"><p k="1"><x>1</x><y>2</y></p><p k="2"><x>3</x><y>4</y></p></r>' ) ), 'XML: mali dokument, zapis s atributom' );
 
-	$check( $zero( ( new Applier() )->run( $profile ) ), 'drugi apply: 0 promjena (idempotentno)' );
+	$broken = $temp( '<r><p><x>1</x></p><p><x>2</p></r>' );
 
-	// Offer-only change: one cost in staging.
-	$feed_row        = $wpdb->get_row( $wpdb->prepare( 'SELECT id, data FROM ' . Schema::feed() . " WHERE supplier = 'test-apply' AND sku = %s", $sku ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	$changed         = json_decode( $feed_row['data'], true );
-	$changed['cost'] = 100;
-	[ $ch, $oh ]     = Staging::hashes( $changed );
-	$wpdb->update( Schema::feed(), array( 'data' => Staging::encode( $changed ), 'content_hash' => $ch, 'offer_hash' => $oh ), array( 'id' => $feed_row['id'] ) );
-	$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => '2000-01-01 00:00:00' ), array( 'ID' => $item->get_id() ) );
-	clean_post_cache( $item->get_id() );
-
-	$offer = ( new Applier() )->run( $profile );
-	$after = wc_get_product( $item->get_id() );
-	$check( 1 === $offer['offer'] && 0 === $offer['content'] + $offer['created'], 'izmjena jedne cijene: točno 1 ažuriranje', $offer );
-	$check( '120' === $after->get_price() && '2000-01-01 00:00:00' === get_post_field( 'post_modified_gmt', $item->get_id() ), 'brzi put: cijena 120, bez save() (post_modified isti)' );
-	$check( 120.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT min_price FROM {$wpdb->prefix}wc_product_meta_lookup WHERE product_id = %d", $item->get_id() ) ), 'lookup tablica ažurirana' );
-	$check( $name === $after->get_name(), 'promjena ponude ne dira sadržaj' );
-
-	// Content change.
-	$changed['name'] = $name . ' novi';
-	[ $ch, $oh ]     = Staging::hashes( $changed );
-	$wpdb->update( Schema::feed(), array( 'data' => Staging::encode( $changed ), 'content_hash' => $ch, 'offer_hash' => $oh ), array( 'id' => $feed_row['id'] ) );
-	$content = ( new Applier() )->run( $profile );
-	$check( 1 === $content['content'] && 0 === $content['offer'] && $name . ' novi' === wc_get_product( $item->get_id() )->get_name() && '120' === wc_get_product( $item->get_id() )->get_price(), 'promjena sadržaja: naziv preko WC_Product, cijena ista', $content );
-
-	// Left the feed: the last 5 of 30 (above the 50 % guard). Only what test-apply linked can go.
-	$tail     = array_values( array_filter( array_map( static fn( $c ) => $tag( $c, 'izdelekID' ), array_slice( $chunks, 25, 5 ) ), static fn( $s ) => in_array( $s, $mine, true ) ) );
-	$in_stock = '';
-	foreach ( array_slice( $chunks, 25, 5 ) as $chunk ) {
-		if ( in_array( $tag( $chunk, 'izdelekID' ), $tail, true ) && (int) $tag( $chunk, 'zaloga' ) > 0 ) {
-			$in_stock = $tag( $chunk, 'izdelekID' );
+	try {
+		foreach ( ( new Xml() )->records( $broken, array( 'record' => '/r/p' ) ) as $node ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
 		}
+		$check( false, 'XML: neispravan XML baca grešku' );
+	} catch ( \RuntimeException $e ) {
+		$check( str_contains( $e->getMessage(), 'Neispravan XML' ), 'XML: neispravan XML baca grešku s retkom', $e->getMessage() );
 	}
 
-	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $subset( 25 ) ) );
-	$gone = ( new Applier() )->run( $profile );
-	$lost = '' !== $in_stock ? $product( 'test-apply', $in_stock ) : null;
-	$check( count( $tail ) === $gone['gone'] && ( '' === $in_stock || ( 0 === $lost->get_stock_quantity() && 'outofstock' === $lost->get_stock_status() && 'publish' === $lost->get_status() ) ), 'nestalo iz feeda: zaliha 0, nema na zalihi, proizvod ostaje', $gone );
-	$check( $zero( ( new Applier() )->run( $profile ) ), 'nestali: drugi apply ništa ne radi' );
+	$cp1250 = $temp( iconv( 'UTF-8', 'Windows-1250', "šifra;naziv;cijena\n1;Čaj od kamilice;1,50\n2;Šalica;\"3,20\"\n" ) );
 
-	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $file30 ) );
-	$back = ( new Applier() )->run( $profile );
-	$lost = '' !== $in_stock ? $product( 'test-apply', $in_stock ) : null;
-	$check( count( $tail ) === $back['offer'] && ( '' === $in_stock || ( $lost->get_stock_quantity() > 0 && 'instock' === $lost->get_stock_status() ) ), 'povratak u feed: zaliha vraćena', $back );
+	[ $delimiter, $encoding ] = Csv::sniff( $cp1250 );
+	$check( ';' === $delimiter && 'Windows-1250' === $encoding, 'CSV: separator ; i kodiranje Windows-1250', array( $delimiter, $encoding ) );
 
-	// Guard: a blocked source stops apply and changes nothing.
-	$links_before = count( $linked( 'test-apply' ) );
-	$price_before = wc_get_product( $item->get_id() )->get_price();
-	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $subset( 5 ) ) );
-	$blocked = ( new Applier() )->run( $profile );
-	$check( '' !== $blocked['error'] && count( $linked( 'test-apply' ) ) === $links_before && wc_get_product( $item->get_id() )->get_price() === $price_before, 'blokiran izvor (pad 30 → 5): apply odbijen, ništa se ne mijenja', $blocked['error'] );
+	$names = array();
+	foreach ( ( new Csv() )->records( $cp1250, array() ) as $node ) {
+		$names[] = $node->values( 'naziv' )[0] ?? '';
+	}
+	$check( array( 'Čaj od kamilice', 'Šalica' ) === $names, 'CSV: vrijednosti pretvorene u UTF-8', $names );
 
-	// adopt_existing on SKUs only the test uses, so no real product can be touched.
-	$own = new WC_Product_Simple();
-	$own->set_name( 'CBC test vlastiti proizvod' );
-	$own->set_sku( 'CBC-TEST-ADOPT-1' );
-	$own->set_regular_price( '1' );
-	$own_id = $own->save();
-
-	$adopt       = $data;
-	$adopt['id'] = 'test-adopt';
-	$profile     = Profiles::save( $adopt );
-	$pair        = $temp( '<podjetje><izdelki><izdelek><izdelekID>CBC-TEST-ADOPT-1</izdelekID><izdelekIme>CBC test adopt 1</izdelekIme><kategorija>cbc-test Adopt</kategorija><nabavnaCena>10.0</nabavnaCena><zaloga>3</zaloga></izdelek><izdelek><izdelekID>CBC-TEST-ADOPT-2</izdelekID><izdelekIme>CBC test adopt 2</izdelekIme><kategorija>cbc-test Adopt</kategorija><nabavnaCena>20.0</nabavnaCena><zaloga>1</zaloga></izdelek></izdelki></podjetje>' );
-	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $pair ) );
-
-	$off = ( new Applier() )->run( $profile );
-	$check( 1 === ( $off['skipped']['exists'] ?? 0 ) && 1 === $off['created'] && '1' === wc_get_product( $own_id )->get_regular_price(), 'adopt_existing isključen: postojeći se preskače i ne dira', $off );
-
-	$adopt['adopt_existing'] = true;
-	$profile                 = Profiles::save( $adopt );
-	$on                      = ( new Applier() )->run( $profile );
-	$own                     = wc_get_product( $own_id );
-	$check( 1 === $on['linked'] && '12' === $own->get_regular_price() && 3 === $own->get_stock_quantity() && 'CBC test vlastiti proizvod' === $own->get_name(), 'adopt_existing uključen: povezan, cijena 10 × 1,2, zaliha, naziv ostaje', array( $on, $own->get_regular_price() ) );
-	$check( $zero( ( new Applier() )->run( $profile ) ), 'preuzeti: drugi apply 0 promjena' );
-
-	// Mirror on: our product gets the category, the adopted one keeps its own.
-	$own_cats = wp_get_object_terms( $own_id, 'product_cat', array( 'fields' => 'ids' ) );
-	$adopt_r  = Rules::for( $profile );
-	$adopt_r->set_unmapped( 'mirror' );
-	$adopt_r->save();
-
-	$mirror = ( new Applier() )->run( $profile );
-	$theirs = wp_get_object_terms( $product( 'test-adopt', 'CBC-TEST-ADOPT-2' )->get_id(), 'product_cat' );
-	$check( 1 === $mirror['categorized'] && $own_cats === wp_get_object_terms( $own_id, 'product_cat', array( 'fields' => 'ids' ) ) && 'cbc-test Adopt' === ( $theirs[0]->name ?? '' ), 'preuzeti proizvod: kategorije netaknute; vlastiti dobiva kategoriju', $mirror );
-}
-
-WP_CLI::line( 'Kategorije i marže (korak 4)' );
-
-$rp   = Profile::from_array( array( 'id' => 'test-rules', 'default_margin' => 0.2, 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a' ) ) ) ) );
-$all  = Rules::for( $rp, true, true );
-$lap  = array( 'cbc-test Računala', 'Laptopi' );
-$game = array( 'cbc-test Računala', 'Laptopi', 'Gaming' );
-
-$all->set_category( array( 'cbc-test Računala' ), array( 'margin' => 0.3 ) );
-$all->set_category( $game, array( 'margin' => 0.5 ) );
-$all->set_brand( 'CbcBrandA', 0.4 );
-$all->set_sku( 'CBC-CAT-3', 0.1 );
-
-$check( array( 'margin' => 0.1, 'level' => 'sku' ) === $all->margin( 'CBC-CAT-3', 'CbcBrandA', $lap ), 'prioritet: artikl > brend' );
-$check( array( 'margin' => 0.4, 'level' => 'brand' ) === $all->margin( 'X', 'cbcbranda', $game ), 'prioritet: brend > kategorija (naziv brenda bez razlike u slovima)' );
-$check( array( 'margin' => 0.5, 'level' => 'category' ) === $all->margin( 'X', 'B', array( 'CBC-TEST racunala', 'laptopi', 'GAMING' ) ), 'kategorija: vlastita marža djeteta, putanja bez dijakritika/velikih slova' );
-$check( array( 'margin' => 0.3, 'level' => 'category' ) === $all->margin( 'X', 'B', $lap ), 'nasljeđivanje: Laptopi bez marže uzima maržu roditelja' );
-$check( array( 'margin' => 0.2, 'level' => 'default' ) === $all->margin( 'X', 'B', array( 'cbc-test Mreža' ) ), 'bez pravila: default_margin' );
-
-$plain       = Rules::for( $rp, false, false );
-$plain->data = $all->data;
-$brand       = Rules::for( $rp, true, false );
-$brand->data = $all->data;
-$check( 0.3 === $plain->margin( 'CBC-CAT-3', 'CbcBrandA', $lap )['margin'] && 0.4 === $brand->margin( 'CBC-CAT-3', 'CbcBrandA', $lap )['margin'], 'licenca: bez razina brend/artikl vrijedi kategorija; s brendom bez artikla vrijedi brend' );
-
-$all->set_category( array( 'cbc-test Računala' ), array( 'term' => 101 ) );
-$inherited = $all->category( $game );
-$all->set_category( $lap, array( 'term' => 202 ) );
-$check( 101 === $inherited['term'] && Rules::key( array( 'cbc-test Računala' ) ) === $inherited['term_from'] && 202 === $all->category( $game )['term'], 'preslikavanje: dijete nasljeđuje, najdulji prefiks pobjeđuje' );
-
-$hash = $all->hash();
-$all->remember_mirror( 'x', 1 );
-$same = $hash === $all->hash();
-$all->set_category( $game, array( 'margin' => 0.6 ) );
-$check( $same && $hash !== $all->hash(), 'hash pravila: mijenja ga marža, ne memorija mirror-a' );
-
-// Apply: a small feed with categories only the test uses.
-$cat_feed = static function ( array $items ) use ( $temp ): string {
-	$xml = '';
-
-	foreach ( $items as [ $sku, $cat, $cost ] ) {
-		$xml .= "<p><sku>{$sku}</sku><name>CBC test {$sku}</name><brand>CbcBrandB</brand><cat>{$cat}</cat><cost>{$cost}</cost><stock>5</stock></p>";
+	$northwind = $fixture( 'northwind.csv' );
+	if ( $northwind ) {
+		$check( ',' === Csv::sniff( $northwind )[0], 'CSV: separator , (northwind)' );
 	}
 
-	return $temp( "<r>{$xml}</r>" );
-};
-$items    = array(
-	array( 'CBC-CAT-1', 'cbc-test Računala > Laptopi', 100 ),
-	array( 'CBC-CAT-2', 'cbc-test Računala > Laptopi > Gaming', 200 ),
-	array( 'CBC-CAT-3', 'cbc-test Računala > Monitori', 50 ),
-	array( 'CBC-CAT-4', 'cbc-test Mreža', 10 ),
-	array( 'CBC-CAT-5', '', 20 ),
-);
-$cat_data = array(
-	'id'             => 'test-cat',
-	'default_margin' => 0.2,
-	'sources'        => array(
-		array(
-			'id'        => 'feed',
-			'transport' => 'file',
-			'format'    => 'xml',
-			'record'    => '/r/p',
-			'decimal'   => 'dot',
-			'fields'    => array(
-				'sku'           => 'sku',
-				'name'          => 'name',
-				'brand'         => 'brand',
-				'cost'          => 'cost',
-				'stock'         => 'stock',
-				'category_path' => array( 'path' => 'cat', 'split' => ' > ' ),
+	$dummyjson = $fixture( 'dummyjson.json' );
+	if ( $dummyjson ) {
+		$check( 'products' === ( new Json() )->guess_record( $dummyjson ), 'JSON: pronalazi products u objektu' );
+	}
+
+	$fakestore = $fixture( 'fakestore.json' );
+	if ( $fakestore ) {
+		$check( '' === ( new Json() )->guess_record( $fakestore ), 'JSON: popis na vrhu' );
+	}
+
+	$big       = wp_tempnam( 'cbc-test' );
+	$cbc_tmp[] = $big;
+	$handle    = fopen( $big, 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+	ftruncate( $handle, Json::MAX_BYTES + 1 );
+	fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+
+	try {
+		foreach ( ( new Json() )->records( $big, array() ) as $node ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
+		}
+		$check( false, 'JSON: preko 50 MB odbijen' );
+	} catch ( \RuntimeException $e ) {
+		$check( str_contains( $e->getMessage(), '50 MB' ), 'JSON: preko 50 MB odbijen s jasnom porukom', $e->getMessage() );
+	}
+
+	WP_CLI::line( 'Zaliha kao tekst' );
+
+	$stock_profile = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a', 'stock' => 'q' ) ) ) ) );
+	$stock_norm    = new Normalizer( $stock_profile->sources[0], $stock_profile );
+
+	foreach ( array( '12' => 12, '>100' => 100, '&gt;50' => 50, '20+' => 20, '-1' => null, '-7' => 0, '<5' => null, 'Na upit' => null, '3,0' => 3 ) as $in => $out ) {
+		$res = $stock_norm->normalize( new ConnectByCode\Reader\Array_Node( array( 'a' => 'x', 'q' => (string) $in ) ) );
+		$check( $out === $res['stock'], "stock \"{$in}\" → " . var_export( $out, true ), $res['stock'] ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export
+	}
+
+	$msrp_profile = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a', 'msrp' => 'm' ) ) ) ) );
+	$msrp_norm    = new Normalizer( $msrp_profile->sources[0], $msrp_profile );
+	$msrp_row     = $msrp_norm->normalize( new ConnectByCode\Reader\Array_Node( array( 'a' => 'x', 'm' => '125' ) ) );
+	$check( null === $msrp_row['msrp'] && $msrp_norm->msrp_vat_unknown, 'msrp bez msrp_vat_included: ne sprema se, javlja se' );
+
+	WP_CLI::line( 'Nevaljan UTF-8 u XML-u' );
+
+	$mixed  = $temp( '<?xml version="1.0" encoding="UTF-8"?><r><p><n>Čaj ok</n></p><p><n>' . iconv( 'UTF-8', 'Windows-1250', 'Šalica' ) . '</n></p></r>' );
+	$xml    = new Xml();
+	$names  = array();
+	foreach ( $xml->records( $mixed, array( 'record' => '/r/p' ) ) as $node ) {
+		$names[] = $node->values( 'n' )[0] ?? '';
+	}
+	$check( array( 'Čaj ok', 'Šalica' ) === $names && $xml->converted, 'neispravni dijelovi ponovno pročitani kao Windows-1250, ispravni ostaju', $names );
+
+	WP_CLI::line( 'Detekcija' );
+
+	if ( $muk ) {
+		$suggestion = ( new Detector() )->detect( $muk )['suggestion'];
+		$expected   = array(
+			'ean'         => 'bar',
+			'name'        => 'izdelekIme',
+			'description' => 'opis[@id=longDescription]',
+			'brand'       => 'blagovnaZnamka',
+			'cost'        => 'nabavnaCena',
+			'msrp'        => 'PPC',
+			'stock'       => 'zaloga',
+			'images'      => array( 'slikaVelika', 'dodatneSlike/dodatnaSlika*' ),
+			'attributes'  => array(
+				'path'  => 'dodatneLastnosti/lastnost',
+				'name'  => '@naziv',
+				'value' => '.',
 			),
-		),
-	),
-);
+		);
+		$check( array_intersect_key( $suggestion, $expected ) == $expected, 'MUK: prijedlog mapiranja (sl. nazivi)', $suggestion ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual
+	}
 
-global $wpdb;
+	if ( $northwind ) {
+		$suggestion = ( new Detector() )->detect( $northwind )['suggestion'];
+		$check( 'unitsInStock' === ( $suggestion['stock'] ?? '' ) && 'unitPrice' === ( $suggestion['cost'] ?? '' ), 'CSV: prijedlog zaliha/cijena', $suggestion );
+	}
 
-$cat_profile = Profiles::save( $cat_data );
-( new Fetcher() )->run( $cat_profile, '', true, array( 'feed' => $cat_feed( $items ) ) );
+	WP_CLI::line( 'Dohvat u staging (MUK)' );
 
-$racunala = (int) wp_insert_term( 'CBC-TEST Racunala', 'product_cat' )['term_id'];
-$default  = (int) get_option( 'default_product_cat' );
-$rules    = static fn(): Rules => Rules::for( Profiles::get( 'test-cat' ), false, false );
-$run      = static fn( bool $force = false ): array => ( new Applier() )->run( Profiles::get( 'test-cat' ), 0, $force, Rules::for( Profiles::get( 'test-cat' ), false, false ) );
-$cat_link = static fn( string $sku ): array => (array) $wpdb->get_row( $wpdb->prepare( 'SELECT product_id, price, term_id, owner FROM ' . Schema::links() . " WHERE supplier = 'test-cat' AND sku = %s", $sku ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-$cats     = static function ( string $sku ) use ( $cat_link ): array {
-	$ids = array_map( 'intval', wp_get_object_terms( (int) $cat_link( $sku )['product_id'], 'product_cat', array( 'fields' => 'ids' ) ) );
-	sort( $ids );
+	if ( $muk ) {
+		$profile = $template( 'profiles/muk.json', 'test-muk' );
+		$first   = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $muk ) )[0];
+		$check( 'ok' === $first['status'] && 644 === $first['new'], 'prvi dohvat: 644 novih', $first );
 
-	return $ids;
-};
-$price    = static fn( string $sku ): float => (float) get_post_meta( (int) $cat_link( $sku )['product_id'], '_regular_price', true );
-$nothing  = static fn( array $r ): bool => 0 === $r['created'] + $r['offer'] + $r['categorized'] + $r['repriced'] + $r['terms_created'] + ( $r['skipped']['manual'] ?? 0 );
+		$again = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $muk ) )[0];
+		$check( 644 === $again['unchanged'] && 0 === $again['new'] + $again['content'] + $again['offer'], 'drugi dohvat: 644 nepromijenjenih', $again );
 
-$r = $run();
-$check( 5 === $r['created'] && 0 === $r['terms_created'] && array( $default ) === $cats( 'CBC-CAT-2' ) && 0 === (int) $cat_link( 'CBC-CAT-2' )['term_id'], 'unmapped skip (zadano): proizvodi bez kategorije plugina', $r );
+		$item = $row( 'test-muk', 'BK650G2I/HR' );
+		$check( 125.0 === (float) $item['cost'] && 0 === $item['stock'] && false === $item['in_stock'] && 2 === count( $item['images'] ) && '731304792062' === $item['ean'], 'normalizirani redak: cijena, zaliha, slike, EAN', $item );
+		$check( 339.0 === (float) $item['msrp'], 'MUK msrp_vat_included false: PPC kako jest', $item['msrp'] );
+		$check( ! isset( $item['_sources'] ) || array( 'feed' ) === $item['_sources'], 'redak pamti izvor (_sources)' );
 
-$set = $rules();
-$set->set_unmapped( 'mirror' );
-$set->save();
+		// Guard: the first 30 records only.
+		$xml   = (string) file_get_contents( $muk ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$parts = explode( '</izdelek>', $xml );
+		$cut   = $temp( implode( '</izdelek>', array_slice( $parts, 0, 30 ) ) . '</izdelek></izdelki></podjetje>' );
+		$drop  = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $cut ) )[0];
+		$state = Profiles::state( 'test-muk' );
+		$check( 'failed' === $drop['status'] && 'count_drop' === $state['sources']['feed']['blocked'], 'pad 644 → 30: zaustavljeno i blokirano', $drop );
+		$check( 644 === $rows( 'test-muk' ), 'pad: nijedan redak nije obrisan' );
 
-$r      = $run();
-$gaming = (int) $cat_link( 'CBC-CAT-2' )['term_id'];
-$laptop = (int) get_term( $gaming, 'product_cat' )->parent;
-$check( 4 === $r['terms_created'] && 4 === $r['categorized'] && 0 === $r['repriced'], 'mirror: 4 nove kategorije (Računala postoji), 4 proizvoda kategorizirana', $r );
-$check( 'Gaming' === get_term( $gaming )->name && $racunala === (int) get_term( $laptop )->parent && array( $gaming ) === $cats( 'CBC-CAT-2' ), 'mirror: hijerarhija pod postojećom "CBC-TEST Racunala" (bez duplikata), zadana kategorija maknuta' );
-$check( array( $default ) === $cats( 'CBC-CAT-5' ), 'proizvod bez putanje ostaje u zadanoj kategoriji' );
-$check( $nothing( $run() ), 'mirror: drugi apply 0 promjena' );
+		$empty = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $temp( '<podjetje><izdelki></izdelki></podjetje>' ) ) )[0];
+		$check( 'failed' === $empty['status'] && 644 === $rows( 'test-muk' ), 'prazan feed: zaustavljeno, redci ostaju', $empty );
 
-$target = (int) wp_insert_term( 'CBC test Ciljna', 'product_cat' )['term_id'];
-$set    = $rules();
-$set->set_category( $lap, array( 'term' => $target ) );
-$set->save();
+		$back = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $muk ) )[0];
+		$check( 'ok' === $back['status'] && '' === Profiles::state( 'test-muk' )['sources']['feed']['blocked'], 'oporavak feeda skida blokadu', $back );
 
-$monitor = $cats( 'CBC-CAT-3' );
-$r       = $run();
-$check( 2 === $r['categorized'] && array( $target ) === $cats( 'CBC-CAT-1' ) && array( $target ) === $cats( 'CBC-CAT-2' ) && $monitor === $cats( 'CBC-CAT-3' ), 'preslikavanje Laptopi → Ciljna: Laptopi i Gaming (dijete) premješteni, ostali ne', $r );
+		$skip = ( new Fetcher() )->run( Profiles::get( 'test-muk' ), '', false )[0];
+		$check( 'skipped' === $skip['status'], 'min_interval poštovan bez --force', $skip );
+	}
 
-$manual_cat = (int) wp_insert_term( 'CBC test Ručna', 'product_cat' )['term_id'];
-wp_set_object_terms( (int) $cat_link( 'CBC-CAT-1' )['product_id'], array( $manual_cat ), 'product_cat', true );
+	WP_CLI::line( 'Spajanje dvaju izvora (Microline, ASBIS)' );
 
-$set = $rules();
-$set->set_category( $lap, array( 'term' => null ) );
-$set->save();
+	$ml_catalog = $fixture( 'microline-catalog.xml' );
+	$ml_prices  = $fixture( 'microline-price-full.xml' );
 
-$r        = $run();
-$expected = array( $laptop, $manual_cat );
-sort( $expected );
-$check( 2 === $r['categorized'] && $expected === $cats( 'CBC-CAT-1' ) && array( $gaming ) === $cats( 'CBC-CAT-2' ), 'ručno dodana kategorija ostaje; plugin mijenja samo svoju', $cats( 'CBC-CAT-1' ) );
-
-// Margin of one branch: only that branch, through the fast path.
-foreach ( array( 1, 2, 3, 4, 5 ) as $n ) {
-	$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => '2000-01-01 00:00:00' ), array( 'ID' => (int) $cat_link( "CBC-CAT-{$n}" )['product_id'] ) );
-	clean_post_cache( (int) $cat_link( "CBC-CAT-{$n}" )['product_id'] );
-}
-
-$set = $rules();
-$set->set_category( array( 'cbc-test Računala', 'Monitori' ), array( 'margin' => 0.3 ) );
-$set->save();
-
-$r        = $run();
-$modified = $wpdb->get_col( 'SELECT DISTINCT p.post_modified_gmt FROM ' . Schema::links() . " l JOIN {$wpdb->posts} p ON p.ID = l.product_id WHERE l.supplier = 'test-cat'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-$check( 1 === $r['repriced'] && 65.0 === $price( 'CBC-CAT-3' ) && 120.0 === $price( 'CBC-CAT-1' ) && 240.0 === $price( 'CBC-CAT-2' ) && 12.0 === $price( 'CBC-CAT-4' ), 'marža Monitori 0.3: preračunat samo taj proizvod (50 → 65)', $r );
-$check( array( '2000-01-01 00:00:00' ) === $modified, 'preračun bez save() (post_modified isti)', $modified );
-$check( $nothing( $run() ), 'nakon preračuna: drugi apply 0 promjena' );
-
-$set = $rules();
-$set->set_default( 0.25 );
-$set->save();
-
-$r = $run();
-$check( 4 === $r['repriced'] && 125.0 === $price( 'CBC-CAT-1' ) && 65.0 === $price( 'CBC-CAT-3' ) && 0.25 === $rules()->default_margin(), 'default_margin u pravilima: preračunati svi bez vlastite marže (4)', $r );
-
-// A price changed by hand is kept, and --force overwrites it.
-update_post_meta( (int) $cat_link( 'CBC-CAT-4' )['product_id'], '_regular_price', '99' );
-
-$set = $rules();
-$set->set_default( 0.3 );
-$set->save();
-
-$r = $run();
-$check( 1 === ( $r['skipped']['manual'] ?? 0 ) && 3 === $r['repriced'] && 99.0 === $price( 'CBC-CAT-4' ) && 26.0 === $price( 'CBC-CAT-5' ), 'ručna cijena preskočena (manual), ostali preračunati', $r );
-$check( $nothing( $run() ), 'nakon manual: drugi apply 0 promjena' );
-
-$r = $run( true );
-$check( 1 === $r['overwritten'] && 1 === $r['repriced'] && 13.0 === $price( 'CBC-CAT-4' ), '--force: ručna cijena prepisana (10 × 1,3 = 13)', $r );
-$check( $nothing( $run() ), 'nakon --force: drugi apply 0 promjena' );
-
-// A new product gets its category when it is created.
-$items[] = array( 'CBC-CAT-6', 'cbc-test Mreža', 30 );
-( new Fetcher() )->run( $cat_profile, '', true, array( 'feed' => $cat_feed( $items ) ) );
-
-$r = $run();
-$check( 1 === $r['created'] && 0 === $r['categorized'] && (int) $cat_link( 'CBC-CAT-4' )['term_id'] === (int) $cat_link( 'CBC-CAT-6' )['term_id'] && array( (int) $cat_link( 'CBC-CAT-6' )['term_id'] ) === $cats( 'CBC-CAT-6' ), 'novi proizvod dobiva kategoriju pri kreiranju', $r );
-
-// Migration v3 on the test's own links.
-$wpdb->query( 'UPDATE ' . Schema::links() . " SET price = NULL, owner = 0 WHERE supplier = 'test-cat'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-Schema::migrate_to_3();
-$check( 39.0 === (float) $cat_link( 'CBC-CAT-6' )['price'] && 13.0 === (float) $cat_link( 'CBC-CAT-4' )['price'] && 1 === (int) $cat_link( 'CBC-CAT-1' )['owner'], 'migracija v3: price iz _regular_price, owner iz _cbc_supplier' );
-
-WP_CLI::line( 'Greške dohvata i tajne u logu' );
-
-$secret = Profiles::save(
-	array(
-		'id'      => 'test-secret',
-		'vars'    => array( 'token' => array( 'secret' => true ) ),
-		'sources' => array(
+	if ( $ml_catalog && $ml_prices ) {
+		$profile = $template( 'profiles/microline.json', 'test-microline' );
+		$results = ( new Fetcher() )->run(
+			$profile,
+			'',
+			true,
 			array(
-				'id'     => 'feed',
-				'url'    => 'https://127.0.0.1/feed.xml?token={token}',
-				'fields' => array( 'sku' => 'id' ),
+				'catalog' => $ml_catalog,
+				'prices'  => $ml_prices,
+			)
+		);
+		global $wpdb;
+		$check( 5755 === $results[0]['new'] && 19 === $results[1]['new'], 'katalog 5755 + 19 kitova samo u cjeniku', $results );
+
+		$item = $row( 'test-microline', 'acr-dq.brdex.008' );
+		$check( 'Acer' === ( $item['brand'] ?? '' ) && array( 'Računala' ) === ( $item['category_path'] ?? null ) && 1108.31 === ( $item['cost'] ?? null ) && str_starts_with( $item['images'][0] ?? '', 'http://www.microline.hr/' ), 'brend i grupa iz cjenika, relativna slika + bazni URL', $item );
+		$kit = $row( 'test-microline', 'cen-innova-3k-2ebm#kit' );
+		$check( array() !== $kit, 'kit ima vlastiti ključ (#kit)' );
+		$check( $profile->creatable( $item ) && ! $profile->creatable( $kit ), 'require_sources: redak samo iz cjenika ostaje, ali se ne kreira', $kit['_sources'] ?? null );
+
+		$late = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = 'test-microline' AND data LIKE '%\"in_stock\":true%' AND data LIKE '%\"stock\":0%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$check( 0 === $late, 'Microline: "Nije na putu" / "Po narudžbi" nikad in_stock', $late );
+
+		$unknown = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = 'test-microline' AND data LIKE '%\"stock\":null%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$check( 118 === $unknown, 'quantityAvailable -1 → stock null (118)', $unknown );
+	}
+
+	$as_prices = $fixture( 'asbis-PriceAvail.xml' );
+
+	if ( $as_prices ) {
+		// The catalog (48 MB) is measured with wp cbc fetch; here the price list joins a two-product catalog.
+		$catalog = $temp( '<?xml version="1.0"?><ProductCatalog><Product><ProductCode>ZS-330RR (SUEDE)</ProductCode><Vendor>SIMAGIC</Vendor><ProductCategory>Igre</ProductCategory><ProductType>Gaming - Wheels</ProductType><ProductDescription>Rim</ProductDescription><Images><Image>https://e.com/1.jpg</Image></Images><AttrList><element Name="Boja" Value="Crna"/></AttrList></Product><Product><ProductCode>X</ProductCode><ProductDescription>X</ProductDescription><Images/><Image>https://e.com/x</Image></Product></ProductCatalog>' );
+		$profile = $template( 'profiles/asbis.json', 'test-asbis' );
+		( new Fetcher() )->run(
+			$profile,
+			'',
+			true,
+			array(
+				'catalog' => $catalog,
+				'prices'  => $as_prices,
+			)
+		);
+
+		$item = $row( 'test-asbis', 'ZS-330RR (SUEDE)' );
+		$check( 'Rim' === ( $item['name'] ?? '' ) && 79.0 === (float) ( $item['cost'] ?? 0 ) && '6975472779676' === ( $item['ean'] ?? '' ) && array( 'Igre', 'Gaming', 'Wheels' ) === ( $item['category_path'] ?? null ) && array( 'Boja' => 'Crna' ) === ( $item['attributes'] ?? null ), 'ProductCode ↔ WIC spojeni u jedan redak', $item );
+		$check( array( 'https://e.com/x' ) === ( $row( 'test-asbis', 'X' )['images'] ?? null ), 'prazan Images → zamjenska slika Image' );
+		$check( 87.92 === (float) ( $item['msrp'] ?? 0 ), 'ASBIS msrp_vat_included true: 109,90 / 1,25', $item['msrp'] ?? null );
+	}
+
+	$staged_only = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::links() . " WHERE supplier IN ( 'test-muk', 'test-microline', 'test-asbis' )" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$check( 0 === $staged_only, 'podaci iz fixtura samo u stagingu: ništa nije povezano sa shopom', $staged_only );
+
+	WP_CLI::line( 'Javni JSON/CSV feedovi' );
+
+	foreach ( array( 'fakestore' => 20, 'dummyjson' => 194, 'yeatru' => 675, 'northwind' => 77 ) as $name => $count ) {
+		$file = $fixture( 'northwind' === $name ? 'northwind.csv' : "{$name}.json" );
+
+		if ( ! $file ) {
+			continue;
+		}
+
+		$profile = $template( "tests/profiles/{$name}.json", "test-{$name}" );
+		$result  = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $file ) )[0];
+		$check( 'ok' === $result['status'] && $count === $result['new'], "{$name}: {$count} novih", $result );
+	}
+
+	$item = $row( 'test-dummyjson', 'BEA-ESS-ESS-001' );
+	if ( $item ) {
+		$check( isset( $item['attributes']['width'] ) && true === $item['in_stock'] && 99 === $item['stock'], 'dummyjson: atributi iz objekta, in_stock iz teksta' );
+	}
+
+	$item = $row( 'test-yeatru', 'YCS-ACC-001' );
+	if ( $item ) {
+		$check( array( 'Beauty & Personal Care', 'Hair Accessories' ) === $item['category_path'], 'yeatru: dvije razine kategorije iz dva polja' );
+	}
+
+	WP_CLI::line( 'Cijena' );
+
+	$margin_profile = Profile::from_array(
+		array(
+			'id'             => 'test-x',
+			'default_margin' => 0.2,
+			'sources'        => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a' ) ) ),
+		)
+	);
+	$tax_option     = get_option( 'woocommerce_prices_include_tax' );
+
+	$margin_rules   = Rules::for( $margin_profile, false, false );
+
+	update_option( 'woocommerce_prices_include_tax', 'no' );
+	$check( 150.0 === Pricing::price( 125.0, $margin_rules, array() ), 'bez PDV-a: 125 × 1,2 = 150' );
+	$check( 11.01 === Pricing::price( 9.175, $margin_rules, array() ), 'zaokruživanje: 9,175 × 1,2 = 11,01' );
+	$check( null === Pricing::price( 0.0, $margin_rules, array() ) && null === Pricing::price( null, $margin_rules, array() ), 'cost 0 ili bez cijene: nema cijene' );
+
+	update_option( 'woocommerce_prices_include_tax', 'yes' );
+	$check( round( 125 * 1.2 * ( 1 + Pricing::vat() / 100 ), 2 ) === Pricing::price( 125.0, $margin_rules, array() ), 'cijene s PDV-om: × (1 + PDV)', Pricing::price( 125.0, $margin_rules, array() ) );
+	update_option( 'woocommerce_prices_include_tax', $tax_option );
+
+	$check( null === Pricing::price( 125.0, Rules::for( $dummy, false, false ), array() ), 'bez default_margin: nema cijene' );
+
+	WP_CLI::line( 'Primjena u WooCommerce (korak 3)' );
+
+	// Step 3 checks are about one supplier: sharing stays off even though the data is the tests' own.
+	$solo = static function ( Profile $profile ): array {
+		$applier          = new Applier();
+		$applier->sharing = false;
+
+		return $applier->run( $profile );
+	};
+
+	{
+		// A feed in MUK's format with the tests' own skus and EANs: 30 records, the last 4 without a cost.
+		global $wpdb;
+
+		$muk_xml = '<?xml version="1.0" encoding="UTF-8"?><podjetje><izdelki>';
+		for ( $n = 1; $n <= 30; $n++ ) {
+			$muk_xml .= sprintf( '<izdelek><izdelekID>CBC-TEST-MUK-%1$02d</izdelekID><bar>%2$s</bar><izdelekIme>CBC test MUK %1$02d</izdelekIme><opis id="longDescription"><![CDATA[<p>Opis %1$02d</p>]]></opis><blagovnaZnamka id="1">CBC test brend</blagovnaZnamka><kategorija id="1">cbc-test MUK</kategorija><nabavnaCena>%3$s</nabavnaCena><PPC>%4$s</PPC><zaloga>%5$d</zaloga><dodatneLastnosti><lastnost naziv="Boja">Crna</lastnost><lastnost naziv="Masa">%6$d g</lastnost></dodatneLastnosti></izdelek>', $n, $cbc_ean( sprintf( '2990001000%02d', $n ) ), $n <= 26 ? sprintf( '%d.50', 10 + $n ) : '0', sprintf( '%d.00', 20 + $n ), 0 === $n % 4 ? 0 : $n, 10 * $n );
+		}
+		$muk_xml .= '</izdelki></podjetje>';
+
+		$subset  = static function ( int $n ) use ( $muk_xml, $temp ): string {
+			return $temp( implode( '</izdelek>', array_slice( explode( '</izdelek>', $muk_xml ), 0, $n ) ) . '</izdelek></izdelki></podjetje>' );
+		};
+		$product = static function ( string $supplier, string $sku ): ?WC_Product {
+			global $wpdb;
+			$id = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT product_id FROM ' . Schema::links() . ' WHERE supplier = %s AND sku = %s', $supplier, $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+			return $id ? wc_get_product( $id ) : null;
+		};
+		$linked  = static fn( string $supplier ): array => $wpdb->get_col( $wpdb->prepare( 'SELECT sku FROM ' . Schema::links() . ' WHERE supplier = %s', $supplier ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$tag     = static fn( string $chunk, string $name ): string => preg_match( "#<{$name}>(.*?)</{$name}>#s", $chunk, $m ) ? trim( $m[1] ) : '';
+		$zero    = static fn( array $r ): bool => 0 === $r['created'] + $r['linked'] + $r['offer'] + $r['content'] + $r['gone'] + $r['failed'] + $r['categorized'] + $r['repriced'] + $r['terms_created'] + ( $r['skipped']['manual'] ?? 0 );
+		$file30  = $subset( 30 );
+		$chunks  = array_slice( explode( '</izdelek>', $muk_xml ), 0, 30 );
+		$costed  = static fn( string $chunk ): bool => (float) $tag( $chunk, 'nabavnaCena' ) > 0;
+		$create  = count( array_filter( $chunks, $costed ) );
+
+		$data       = json_decode( (string) file_get_contents( $cbc_dir . 'profiles/muk.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$data['id'] = 'test-apply';
+		$profile    = Profiles::save( $data );
+		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $file30 ) );
+
+		$none = $solo( $profile );
+		$check( 0 === $none['created'] && $create === ( $none['skipped']['no_margin'] ?? 0 ), "bez marže: ništa se ne kreira, {$create} preskočeno (no_margin)", $none );
+
+		$data['default_margin'] = 0.2;
+		$profile                = Profiles::save( $data );
+
+		$first = $solo( $profile );
+		$check( 26 === $create && $create === $first['created'] && 30 - $create === ( $first['skipped']['no_cost'] ?? 0 ) && $first['done'], "prvi apply: kreirano {$create}, ostali bez cijene", $first );
+
+		$mine = $linked( 'test-apply' );
+		$check( count( $mine ) === $first['created'], 'veze: točno onoliko koliko je kreirano' );
+
+		// The first linked record with a price is the one the next checks change.
+		$pick = '';
+		foreach ( $chunks as $chunk ) {
+			if ( in_array( $tag( $chunk, 'izdelekID' ), $mine, true ) ) {
+				$pick = $chunk;
+				break;
+			}
+		}
+
+		$sku   = $tag( $pick, 'izdelekID' );
+		$name  = $tag( $pick, 'izdelekIme' );
+		$stock = (int) $tag( $pick, 'zaloga' );
+		$item  = $product( 'test-apply', $sku );
+		$check( $item && (string) round( (float) $tag( $pick, 'nabavnaCena' ) * 1.2, 2 ) === $item->get_regular_price() && $name === $item->get_name() && $tag( $pick, 'bar' ) === $item->get_global_unique_id() && $stock === $item->get_stock_quantity() && ( $stock > 0 ? 'instock' : 'outofstock' ) === $item->get_stock_status(), "proizvod {$sku}: cijena cost × 1,2, naziv, GTIN, zaliha", $item ? $item->get_data() : null );
+		$check( $item && count( array_unique( preg_match_all( '#<lastnost naziv="([^"]+)"#', $pick, $m ) ? $m[1] : array() ) ) === count( $item->get_attributes() ), 'proizvod: atributi' );
+
+		$check( $zero( $solo( $profile ) ), 'drugi apply: 0 promjena (idempotentno)' );
+
+		// Offer-only change: one cost in staging.
+		$feed_row        = $wpdb->get_row( $wpdb->prepare( 'SELECT id, data FROM ' . Schema::feed() . " WHERE supplier = 'test-apply' AND sku = %s", $sku ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$changed         = json_decode( $feed_row['data'], true );
+		$changed['cost'] = 100;
+		[ $ch, $oh ]     = Staging::hashes( $changed );
+		$wpdb->update( Schema::feed(), array( 'data' => Staging::encode( $changed ), 'content_hash' => $ch, 'offer_hash' => $oh ), array( 'id' => $feed_row['id'] ) );
+		$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => '2000-01-01 00:00:00' ), array( 'ID' => $item->get_id() ) );
+		clean_post_cache( $item->get_id() );
+
+		$offer = $solo( $profile );
+		$after = wc_get_product( $item->get_id() );
+		$check( 1 === $offer['offer'] && 0 === $offer['content'] + $offer['created'], 'izmjena jedne cijene: točno 1 ažuriranje', $offer );
+		$check( '120' === $after->get_price() && '2000-01-01 00:00:00' === get_post_field( 'post_modified_gmt', $item->get_id() ), 'brzi put: cijena 120, bez save() (post_modified isti)' );
+		$check( 120.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT min_price FROM {$wpdb->prefix}wc_product_meta_lookup WHERE product_id = %d", $item->get_id() ) ), 'lookup tablica ažurirana' );
+		$check( $name === $after->get_name(), 'promjena ponude ne dira sadržaj' );
+
+		// Content change.
+		$changed['name'] = $name . ' novi';
+		[ $ch, $oh ]     = Staging::hashes( $changed );
+		$wpdb->update( Schema::feed(), array( 'data' => Staging::encode( $changed ), 'content_hash' => $ch, 'offer_hash' => $oh ), array( 'id' => $feed_row['id'] ) );
+		$content = $solo( $profile );
+		$check( 1 === $content['content'] && 0 === $content['offer'] && $name . ' novi' === wc_get_product( $item->get_id() )->get_name() && '120' === wc_get_product( $item->get_id() )->get_price(), 'promjena sadržaja: naziv preko WC_Product, cijena ista', $content );
+
+		// Left the feed: the last 5 of 30 (above the 50 % guard). Only what test-apply linked can go.
+		$tail     = array_values( array_filter( array_map( static fn( $c ) => $tag( $c, 'izdelekID' ), array_slice( $chunks, 25, 5 ) ), static fn( $s ) => in_array( $s, $mine, true ) ) );
+		$in_stock = '';
+		foreach ( array_slice( $chunks, 25, 5 ) as $chunk ) {
+			if ( in_array( $tag( $chunk, 'izdelekID' ), $tail, true ) && (int) $tag( $chunk, 'zaloga' ) > 0 ) {
+				$in_stock = $tag( $chunk, 'izdelekID' );
+			}
+		}
+
+		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $subset( 25 ) ) );
+		$gone = $solo( $profile );
+		$lost = '' !== $in_stock ? $product( 'test-apply', $in_stock ) : null;
+		$check( count( $tail ) === $gone['gone'] && ( '' === $in_stock || ( 0 === $lost->get_stock_quantity() && 'outofstock' === $lost->get_stock_status() && 'publish' === $lost->get_status() ) ), 'nestalo iz feeda: zaliha 0, nema na zalihi, proizvod ostaje', $gone );
+		$check( $zero( $solo( $profile ) ), 'nestali: drugi apply ništa ne radi' );
+
+		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $file30 ) );
+		$back = $solo( $profile );
+		$lost = '' !== $in_stock ? $product( 'test-apply', $in_stock ) : null;
+		$check( count( $tail ) === $back['offer'] && ( '' === $in_stock || ( $lost->get_stock_quantity() > 0 && 'instock' === $lost->get_stock_status() ) ), 'povratak u feed: zaliha vraćena', $back );
+
+		// Guard: a blocked source stops apply and changes nothing.
+		$links_before = count( $linked( 'test-apply' ) );
+		$price_before = wc_get_product( $item->get_id() )->get_price();
+		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $subset( 5 ) ) );
+		$blocked = $solo( $profile );
+		$check( '' !== $blocked['error'] && count( $linked( 'test-apply' ) ) === $links_before && wc_get_product( $item->get_id() )->get_price() === $price_before, 'blokiran izvor (pad 30 → 5): apply odbijen, ništa se ne mijenja', $blocked['error'] );
+
+		// adopt_existing on SKUs only the test uses, so no real product can be touched.
+		$own = new WC_Product_Simple();
+		$own->set_name( 'CBC test vlastiti proizvod' );
+		$own->set_sku( 'CBC-TEST-ADOPT-1' );
+		$own->set_regular_price( '1' );
+		$own_id = $own->save();
+
+		$adopt       = $data;
+		$adopt['id'] = 'test-adopt';
+		$profile     = Profiles::save( $adopt );
+		$pair        = $temp( '<podjetje><izdelki><izdelek><izdelekID>CBC-TEST-ADOPT-1</izdelekID><izdelekIme>CBC test adopt 1</izdelekIme><kategorija>cbc-test Adopt</kategorija><nabavnaCena>10.0</nabavnaCena><zaloga>3</zaloga></izdelek><izdelek><izdelekID>CBC-TEST-ADOPT-2</izdelekID><izdelekIme>CBC test adopt 2</izdelekIme><kategorija>cbc-test Adopt</kategorija><nabavnaCena>20.0</nabavnaCena><zaloga>1</zaloga></izdelek></izdelki></podjetje>' );
+		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $pair ) );
+
+		$off = $solo( $profile );
+		$check( 1 === ( $off['skipped']['exists'] ?? 0 ) && 1 === $off['created'] && '1' === wc_get_product( $own_id )->get_regular_price(), 'adopt_existing isključen: postojeći se preskače i ne dira', $off );
+
+		$adopt['adopt_existing'] = true;
+		$profile                 = Profiles::save( $adopt );
+		$on                      = $solo( $profile );
+		$own                     = wc_get_product( $own_id );
+		$check( 1 === $on['linked'] && '12' === $own->get_regular_price() && 3 === $own->get_stock_quantity() && 'CBC test vlastiti proizvod' === $own->get_name(), 'adopt_existing uključen: povezan, cijena 10 × 1,2, zaliha, naziv ostaje', array( $on, $own->get_regular_price() ) );
+		$check( $zero( $solo( $profile ) ), 'preuzeti: drugi apply 0 promjena' );
+
+		// Mirror on: our product gets the category, the adopted one keeps its own.
+		$own_cats = wp_get_object_terms( $own_id, 'product_cat', array( 'fields' => 'ids' ) );
+		$adopt_r  = Rules::for( $profile );
+		$adopt_r->set_unmapped( 'mirror' );
+		$adopt_r->save();
+
+		$mirror = $solo( $profile );
+		$theirs = wp_get_object_terms( $product( 'test-adopt', 'CBC-TEST-ADOPT-2' )->get_id(), 'product_cat' );
+		$check( 1 === $mirror['categorized'] && $own_cats === wp_get_object_terms( $own_id, 'product_cat', array( 'fields' => 'ids' ) ) && 'cbc-test Adopt' === ( $theirs[0]->name ?? '' ), 'preuzeti proizvod: kategorije netaknute; vlastiti dobiva kategoriju', $mirror );
+	}
+
+	WP_CLI::line( 'Kategorije i marže (korak 4)' );
+
+	$rp   = Profile::from_array( array( 'id' => 'test-rules', 'default_margin' => 0.2, 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a' ) ) ) ) );
+	$all  = Rules::for( $rp, true, true );
+	$lap  = array( 'cbc-test Računala', 'Laptopi' );
+	$game = array( 'cbc-test Računala', 'Laptopi', 'Gaming' );
+
+	$all->set_category( array( 'cbc-test Računala' ), array( 'margin' => 0.3 ) );
+	$all->set_category( $game, array( 'margin' => 0.5 ) );
+	$all->set_brand( 'CbcBrandA', 0.4 );
+	$all->set_sku( 'CBC-CAT-3', 0.1 );
+
+	$check( array( 'margin' => 0.1, 'level' => 'sku' ) === $all->margin( 'CBC-CAT-3', 'CbcBrandA', $lap ), 'prioritet: artikl > brend' );
+	$check( array( 'margin' => 0.4, 'level' => 'brand' ) === $all->margin( 'X', 'cbcbranda', $game ), 'prioritet: brend > kategorija (naziv brenda bez razlike u slovima)' );
+	$check( array( 'margin' => 0.5, 'level' => 'category' ) === $all->margin( 'X', 'B', array( 'CBC-TEST racunala', 'laptopi', 'GAMING' ) ), 'kategorija: vlastita marža djeteta, putanja bez dijakritika/velikih slova' );
+	$check( array( 'margin' => 0.3, 'level' => 'category' ) === $all->margin( 'X', 'B', $lap ), 'nasljeđivanje: Laptopi bez marže uzima maržu roditelja' );
+	$check( array( 'margin' => 0.2, 'level' => 'default' ) === $all->margin( 'X', 'B', array( 'cbc-test Mreža' ) ), 'bez pravila: default_margin' );
+
+	$plain       = Rules::for( $rp, false, false );
+	$plain->data = $all->data;
+	$brand       = Rules::for( $rp, true, false );
+	$brand->data = $all->data;
+	$check( 0.3 === $plain->margin( 'CBC-CAT-3', 'CbcBrandA', $lap )['margin'] && 0.4 === $brand->margin( 'CBC-CAT-3', 'CbcBrandA', $lap )['margin'], 'licenca: bez razina brend/artikl vrijedi kategorija; s brendom bez artikla vrijedi brend' );
+
+	$all->set_category( array( 'cbc-test Računala' ), array( 'term' => 101 ) );
+	$inherited = $all->category( $game );
+	$all->set_category( $lap, array( 'term' => 202 ) );
+	$check( 101 === $inherited['term'] && Rules::key( array( 'cbc-test Računala' ) ) === $inherited['term_from'] && 202 === $all->category( $game )['term'], 'preslikavanje: dijete nasljeđuje, najdulji prefiks pobjeđuje' );
+
+	$hash = $all->hash();
+	$all->remember_mirror( 'x', 1 );
+	$same = $hash === $all->hash();
+	$all->set_category( $game, array( 'margin' => 0.6 ) );
+	$check( $same && $hash !== $all->hash(), 'hash pravila: mijenja ga marža, ne memorija mirror-a' );
+
+	// Apply: a small feed with categories only the test uses.
+	$cat_feed = static function ( array $items ) use ( $temp ): string {
+		$xml = '';
+
+		foreach ( $items as [ $sku, $cat, $cost ] ) {
+			$xml .= "<p><sku>{$sku}</sku><name>CBC test {$sku}</name><brand>CbcBrandB</brand><cat>{$cat}</cat><cost>{$cost}</cost><stock>5</stock></p>";
+		}
+
+		return $temp( "<r>{$xml}</r>" );
+	};
+	$items    = array(
+		array( 'CBC-CAT-1', 'cbc-test Računala > Laptopi', 100 ),
+		array( 'CBC-CAT-2', 'cbc-test Računala > Laptopi > Gaming', 200 ),
+		array( 'CBC-CAT-3', 'cbc-test Računala > Monitori', 50 ),
+		array( 'CBC-CAT-4', 'cbc-test Mreža', 10 ),
+		array( 'CBC-CAT-5', '', 20 ),
+	);
+	$cat_data = array(
+		'id'             => 'test-cat',
+		'default_margin' => 0.2,
+		'sources'        => array(
+			array(
+				'id'        => 'feed',
+				'transport' => 'file',
+				'format'    => 'xml',
+				'record'    => '/r/p',
+				'decimal'   => 'dot',
+				'fields'    => array(
+					'sku'           => 'sku',
+					'name'          => 'name',
+					'brand'         => 'brand',
+					'cost'          => 'cost',
+					'stock'         => 'stock',
+					'category_path' => array( 'path' => 'cat', 'split' => ' > ' ),
+				),
 			),
 		),
-	),
-	array( 'token' => 'S3cr3tValue' )
-);
+	);
 
-$fail = ( new Fetcher() )->run( $secret, '', true )[0];
+	global $wpdb;
 
-global $wpdb;
-$logged = (string) $wpdb->get_var( 'SELECT GROUP_CONCAT(message) FROM ' . Schema::log() . " WHERE supplier = 'test-secret'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-$check( 'failed' === $fail['status'] && '' !== $logged, 'lokalna adresa odbijena (SSRF) i zapisana', $fail );
-$check( ! str_contains( $logged . $fail['message'], 'S3cr3tValue' ), 'token nije u logu ni u poruci', $logged );
+	$cat_profile = Profiles::save( $cat_data );
+	( new Fetcher() )->run( $cat_profile, '', true, array( 'feed' => $cat_feed( $items ) ) );
 
-$stored = get_option( 'cbc_profile_vars' );
-$check( ! str_contains( (string) wp_json_encode( $stored ), 'S3cr3tValue' ), 'varijable spremljene šifrirano' );
+	$racunala = (int) wp_insert_term( 'CBC-TEST Racunala', 'product_cat' )['term_id'];
+	$default  = (int) get_option( 'default_product_cat' );
+	$rules    = static fn(): Rules => Rules::for( Profiles::get( 'test-cat' ), false, false );
+	$run      = static fn( bool $force = false ): array => ( new Applier() )->run( Profiles::get( 'test-cat' ), 0, $force, Rules::for( Profiles::get( 'test-cat' ), false, false ) );
+	$cat_link = static fn( string $sku ): array => (array) $wpdb->get_row( $wpdb->prepare( 'SELECT product_id, price, term_id, owner FROM ' . Schema::links() . " WHERE supplier = 'test-cat' AND sku = %s", $sku ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$cats     = static function ( string $sku ) use ( $cat_link ): array {
+		$ids = array_map( 'intval', wp_get_object_terms( (int) $cat_link( $sku )['product_id'], 'product_cat', array( 'fields' => 'ids' ) ) );
+		sort( $ids );
 
-$cleanup();
+		return $ids;
+	};
+	$price    = static fn( string $sku ): float => (float) get_post_meta( (int) $cat_link( $sku )['product_id'], '_regular_price', true );
+	$nothing  = static fn( array $r ): bool => 0 === $r['created'] + $r['offer'] + $r['categorized'] + $r['repriced'] + $r['terms_created'] + ( $r['skipped']['manual'] ?? 0 );
 
-foreach ( $cbc_tmp as $file ) {
-	wp_delete_file( $file );
+	$r = $run();
+	$check( 5 === $r['created'] && 0 === $r['terms_created'] && array( $default ) === $cats( 'CBC-CAT-2' ) && 0 === (int) $cat_link( 'CBC-CAT-2' )['term_id'], 'unmapped skip (zadano): proizvodi bez kategorije plugina', $r );
+
+	$set = $rules();
+	$set->set_unmapped( 'mirror' );
+	$set->save();
+
+	$r      = $run();
+	$gaming = (int) $cat_link( 'CBC-CAT-2' )['term_id'];
+	$laptop = (int) get_term( $gaming, 'product_cat' )->parent;
+	$check( 4 === $r['terms_created'] && 4 === $r['categorized'] && 0 === $r['repriced'], 'mirror: 4 nove kategorije (Računala postoji), 4 proizvoda kategorizirana', $r );
+	$check( 'Gaming' === get_term( $gaming )->name && $racunala === (int) get_term( $laptop )->parent && array( $gaming ) === $cats( 'CBC-CAT-2' ), 'mirror: hijerarhija pod postojećom "CBC-TEST Racunala" (bez duplikata), zadana kategorija maknuta' );
+	$check( array( $default ) === $cats( 'CBC-CAT-5' ), 'proizvod bez putanje ostaje u zadanoj kategoriji' );
+	$check( $nothing( $run() ), 'mirror: drugi apply 0 promjena' );
+
+	$target = (int) wp_insert_term( 'CBC test Ciljna', 'product_cat' )['term_id'];
+	$set    = $rules();
+	$set->set_category( $lap, array( 'term' => $target ) );
+	$set->save();
+
+	$monitor = $cats( 'CBC-CAT-3' );
+	$r       = $run();
+	$check( 2 === $r['categorized'] && array( $target ) === $cats( 'CBC-CAT-1' ) && array( $target ) === $cats( 'CBC-CAT-2' ) && $monitor === $cats( 'CBC-CAT-3' ), 'preslikavanje Laptopi → Ciljna: Laptopi i Gaming (dijete) premješteni, ostali ne', $r );
+
+	$manual_cat = (int) wp_insert_term( 'CBC test Ručna', 'product_cat' )['term_id'];
+	wp_set_object_terms( (int) $cat_link( 'CBC-CAT-1' )['product_id'], array( $manual_cat ), 'product_cat', true );
+
+	$set = $rules();
+	$set->set_category( $lap, array( 'term' => null ) );
+	$set->save();
+
+	$r        = $run();
+	$expected = array( $laptop, $manual_cat );
+	sort( $expected );
+	$check( 2 === $r['categorized'] && $expected === $cats( 'CBC-CAT-1' ) && array( $gaming ) === $cats( 'CBC-CAT-2' ), 'ručno dodana kategorija ostaje; plugin mijenja samo svoju', $cats( 'CBC-CAT-1' ) );
+
+	// Margin of one branch: only that branch, through the fast path.
+	foreach ( array( 1, 2, 3, 4, 5 ) as $n ) {
+		$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => '2000-01-01 00:00:00' ), array( 'ID' => (int) $cat_link( "CBC-CAT-{$n}" )['product_id'] ) );
+		clean_post_cache( (int) $cat_link( "CBC-CAT-{$n}" )['product_id'] );
+	}
+
+	$set = $rules();
+	$set->set_category( array( 'cbc-test Računala', 'Monitori' ), array( 'margin' => 0.3 ) );
+	$set->save();
+
+	$r        = $run();
+	$modified = $wpdb->get_col( 'SELECT DISTINCT p.post_modified_gmt FROM ' . Schema::links() . " l JOIN {$wpdb->posts} p ON p.ID = l.product_id WHERE l.supplier = 'test-cat'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$check( 1 === $r['repriced'] && 65.0 === $price( 'CBC-CAT-3' ) && 120.0 === $price( 'CBC-CAT-1' ) && 240.0 === $price( 'CBC-CAT-2' ) && 12.0 === $price( 'CBC-CAT-4' ), 'marža Monitori 0.3: preračunat samo taj proizvod (50 → 65)', $r );
+	$check( array( '2000-01-01 00:00:00' ) === $modified, 'preračun bez save() (post_modified isti)', $modified );
+	$check( $nothing( $run() ), 'nakon preračuna: drugi apply 0 promjena' );
+
+	$set = $rules();
+	$set->set_default( 0.25 );
+	$set->save();
+
+	$r = $run();
+	$check( 4 === $r['repriced'] && 125.0 === $price( 'CBC-CAT-1' ) && 65.0 === $price( 'CBC-CAT-3' ) && 0.25 === $rules()->default_margin(), 'default_margin u pravilima: preračunati svi bez vlastite marže (4)', $r );
+
+	// A price changed by hand is kept, and --force overwrites it.
+	update_post_meta( (int) $cat_link( 'CBC-CAT-4' )['product_id'], '_regular_price', '99' );
+
+	$set = $rules();
+	$set->set_default( 0.3 );
+	$set->save();
+
+	$r = $run();
+	$check( 1 === ( $r['skipped']['manual'] ?? 0 ) && 3 === $r['repriced'] && 99.0 === $price( 'CBC-CAT-4' ) && 26.0 === $price( 'CBC-CAT-5' ), 'ručna cijena preskočena (manual), ostali preračunati', $r );
+	$check( $nothing( $run() ), 'nakon manual: drugi apply 0 promjena' );
+
+	$r = $run( true );
+	$check( 1 === $r['overwritten'] && 1 === $r['repriced'] && 13.0 === $price( 'CBC-CAT-4' ), '--force: ručna cijena prepisana (10 × 1,3 = 13)', $r );
+	$check( $nothing( $run() ), 'nakon --force: drugi apply 0 promjena' );
+
+	// A new product gets its category when it is created.
+	$items[] = array( 'CBC-CAT-6', 'cbc-test Mreža', 30 );
+	( new Fetcher() )->run( $cat_profile, '', true, array( 'feed' => $cat_feed( $items ) ) );
+
+	$r = $run();
+	$check( 1 === $r['created'] && 0 === $r['categorized'] && (int) $cat_link( 'CBC-CAT-4' )['term_id'] === (int) $cat_link( 'CBC-CAT-6' )['term_id'] && array( (int) $cat_link( 'CBC-CAT-6' )['term_id'] ) === $cats( 'CBC-CAT-6' ), 'novi proizvod dobiva kategoriju pri kreiranju', $r );
+
+	// Migration v3 on the test's own links.
+	$wpdb->query( 'UPDATE ' . Schema::links() . " SET price = NULL, owner = 0 WHERE supplier = 'test-cat'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	Schema::migrate_to_3();
+	$check( 39.0 === (float) $cat_link( 'CBC-CAT-6' )['price'] && 13.0 === (float) $cat_link( 'CBC-CAT-4' )['price'] && 1 === (int) $cat_link( 'CBC-CAT-1' )['owner'], 'migracija v3: price iz _regular_price, owner iz _cbc_supplier' );
+
+	WP_CLI::line( 'Više dobavljača (korak 5)' );
+
+	$check( '0036000291452' === Normalizer::gtin( '036000291452' ) && Normalizer::gtin( '036000291452' ) === Normalizer::gtin( '0036000291452' ) && Normalizer::gtin( '036000291452' ) === Normalizer::gtin( '00036000291452' ), 'EAN: UPC-12 = EAN-13 s vodećom nulom = GTIN-14 s nulom' );
+	$check( '4006381333931' === Normalizer::gtin( '400-6381-333931' ) && '0000096385074' === Normalizer::gtin( '96385074' ) && '10012345678902' === Normalizer::gtin( '10012345678902' ), 'EAN: EAN-13, EAN-8 i pravi GTIN-14' );
+	$check( '' === Normalizer::gtin( 'N/A' ) . Normalizer::gtin( '0000000000000' ) . Normalizer::gtin( '12345' ) . Normalizer::gtin( '4006381333932' ) . Normalizer::gtin( '' ), 'EAN: N/A, sve nule, kriva duljina i kriva kontrolna znamenka se odbacuju' );
+
+	$gtin = $cbc_ean;
+	$e1  = $gtin( '299000000001' );
+	$e2  = $gtin( '299000000002' );
+	$e3  = $gtin( '299000000003' );
+	$e4  = $gtin( '299000000004' );
+	$upc = $gtin( '29900000005' );
+	$e6  = $gtin( '299000000006' );
+	$check( '' !== Normalizer::gtin( $e1 ) && '' !== Normalizer::gtin( $upc ) && Normalizer::gtin( $upc ) === Normalizer::gtin( '0' . $upc ), 'testni EAN-ovi imaju ispravnu kontrolnu znamenku', array( $e1, $upc ) );
+
+	$s5_items = array(
+		'test-s1' => array(
+			'A1' => array( $e1, 100, 5 ),
+			'A2' => array( $e2, 100, 5 ),
+			'A3' => array( $e3, 50, 5 ),
+			'A4' => array( $e4, 10, 1 ),
+			'A5' => array( '0' . $upc, 70, 2 ),
+		),
+		'test-s2' => array(
+			'B1' => array( $e1, 90, 3 ),
+			'B2' => array( $e2, 120, 4 ),
+			'B5' => array( $upc, 60, 1 ),
+			'B6' => array( $e6, 10, 1 ),
+		),
+		'test-s3' => array(
+			'C1' => array( $e3, 40, 2 ),
+			'C2' => array( $e3, 45, 2 ),
+			'C3' => array( $e2, 130, 1 ),
+		),
+	);
+	$s5_base  = array(
+		'default_margin' => 0.2,
+		'sources'        => array(
+			array(
+				'id'        => 'feed',
+				'transport' => 'file',
+				'format'    => 'xml',
+				'record'    => '/r/p',
+				'decimal'   => 'dot',
+				'fields'    => array(
+					'sku'   => 'sku',
+					'ean'   => 'ean',
+					'name'  => 'name',
+					'cost'  => 'cost',
+					'stock' => 'stock',
+				),
+			),
+		),
+	);
+	// Fetches a supplier's items (changes applied on top) into staging.
+	$s5_fetch = static function ( string $id, array $change = array(), array $extra = array() ) use ( &$s5_items, $s5_base, $temp ): void {
+		foreach ( $change as $sku => $item ) {
+			if ( null === $item ) {
+				unset( $s5_items[ $id ][ $sku ] );
+			} else {
+				$s5_items[ $id ][ $sku ] = $item;
+			}
+		}
+
+		$xml = '';
+		foreach ( $s5_items[ $id ] as $sku => [ $ean, $cost, $stock ] ) {
+			$xml .= "<p><sku>CBC-TEST-{$sku}</sku><ean>{$ean}</ean><name>CBC test S5 {$id} {$sku}</name><cost>{$cost}</cost><stock>{$stock}</stock></p>";
+		}
+
+		$profile = Profiles::save( array_merge( $s5_base, array( 'id' => $id ), $extra ) );
+		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $temp( "<r>{$xml}</r>" ) ) );
+	};
+	$s5_apply = static function ( string $id, ?bool $sharing = null ): array {
+		$applier = new Applier();
+
+		if ( null !== $sharing ) {
+			$applier->sharing = $sharing;
+		}
+
+		return $applier->run( Profiles::get( $id ) );
+	};
+	$s5_pid    = static fn( string $supplier, string $sku ): int => (int) $wpdb->get_var( $wpdb->prepare( 'SELECT product_id FROM ' . Schema::links() . ' WHERE supplier = %s AND sku = %s', $supplier, 'CBC-TEST-' . $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$s5_winner = static fn( int $id ): string => (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GROUP_CONCAT(supplier) FROM ' . Schema::links() . ' WHERE product_id = %d AND winner = 1', $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$s5_price  = static fn( int $id ): string => (string) wc_get_product( $id )->get_regular_price();
+	$s5_zero   = static fn( array $r ): bool => '' === $r['error'] && 0 === $r['created'] + $r['linked'] + $r['shared'] + $r['offer'] + $r['content'] + $r['gone'] + $r['winner'] + $r['written'] + $r['repriced'];
+	$s5_rules  = static function ( string $id, string $rule, int $priority ): void {
+		$rules                      = Rules::for( Profiles::get( $id ) );
+		$rules->data['winner_rule'] = $rule;
+		$rules->data['priority']    = $priority;
+		$rules->save();
+	};
+
+	$s5_fetch( 'test-s1' );
+	$r = $s5_apply( 'test-s1' );
+	$check( 5 === $r['created'] && 0 === $r['shared'], 'prvi dobavljač: 5 kreirano', $r );
+
+	$p1 = $s5_pid( 'test-s1', 'A1' );
+	$p2 = $s5_pid( 'test-s1', 'A2' );
+	$p3 = $s5_pid( 'test-s1', 'A3' );
+	$p5 = $s5_pid( 'test-s1', 'A5' );
+
+	$s5_fetch( 'test-s2' );
+	$r = $s5_apply( 'test-s2' );
+	$check( 3 === $r['shared'] && 1 === $r['created'] && 2 === $r['winner'], 'drugi dobavljač: 3 povezana s postojećim, 1 kreiran, 2 promijenjena pobjednika', $r );
+	$check( $p1 === $s5_pid( 'test-s2', 'B1' ) && 'test-s2' === $s5_winner( $p1 ) && '108' === $s5_price( $p1 ) && 3 === wc_get_product( $p1 )->get_stock_quantity(), 'pobjednik po cijeni uz zalihu: niža nabavna (90 × 1,2), njegova zaliha', array( $s5_winner( $p1 ), $s5_price( $p1 ) ) );
+	$check( $p5 === $s5_pid( 'test-s2', 'B5' ) && '72' === $s5_price( $p5 ), 'UPC-12 i EAN-13 s vodećom nulom: isti proizvod', $s5_price( $p5 ) );
+	$check( 'test-s1' === $s5_winner( $p2 ) && '120' === $s5_price( $p2 ), 'skuplji drugi dobavljač ne mijenja proizvod', $s5_price( $p2 ) );
+	$check( 'CBC test S5 test-s1 A1' === wc_get_product( $p1 )->get_name(), 'sadržaj ostaje od owner-a' );
+	$check( $s5_zero( $s5_apply( 'test-s2' ) ) && $s5_zero( $s5_apply( 'test-s1' ) ), 'drugi apply oba dobavljača: 0 promjena' );
+
+	$modified = get_post_field( 'post_modified', $p2 );
+	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 125, 4 ) ) );
+	$r = $s5_apply( 'test-s2' );
+	$check( 1 === $r['offer'] && 0 === $r['written'] + $r['winner'] && '120' === $s5_price( $p2 ) && get_post_field( 'post_modified', $p2 ) === $modified, 'izmjena cijene gubitnika: 0 zapisa u Woo', $r );
+
+	$modified = get_post_field( 'post_modified', $p1 );
+	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 80, 3 ) ) );
+	$r = $s5_apply( 'test-s2' );
+	$check( 1 === $r['written'] && '96' === $s5_price( $p1 ) && get_post_field( 'post_modified', $p1 ) === $modified, 'izmjena cijene pobjednika: točno 1 zapis, post_modified isti', $r );
+
+	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 130, 4 ) ) );
+	$s5_apply( 'test-s2' );
+	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 125, 4 ) ) );
+	$s5_apply( 'test-s2' );
+	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 130, 4 ) ) );
+	$s5_apply( 'test-s2' );
+	$check( 'test-s1' === $s5_winner( $p2 ), 'bez njihanja: promjene gubitnika ne mijenjaju pobjednika' );
+
+	$s5_fetch( 'test-s1', array( 'A2' => array( $e2, 100, 0 ) ) );
+	$r = $s5_apply( 'test-s1' );
+	$check( 'test-s2' === $s5_winner( $p2 ) && '156' === $s5_price( $p2 ) && 4 === wc_get_product( $p2 )->get_stock_quantity(), 'jeftiniji bez zalihe gubi od skupljeg sa zalihom', array( $r, $s5_price( $p2 ) ) );
+
+	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 130, 0 ) ) );
+	$s5_apply( 'test-s2' );
+	$check( 'test-s1' === $s5_winner( $p2 ) && '120' === $s5_price( $p2 ) && 'outofstock' === wc_get_product( $p2 )->get_stock_status(), 'nitko nema zalihu: najniža cijena, proizvod nema na zalihi', $s5_price( $p2 ) );
+
+	$s5_fetch( 'test-s1', array( 'A2' => array( $e2, 100, 5 ) ) );
+	$s5_apply( 'test-s1' );
+	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 100, 3 ), 'B2' => array( $e2, 130, 4 ) ) );
+	$r       = $s5_apply( 'test-s2' );
+	$explain = ( new ConnectByCode\Import\Offers( new ConnectByCode\Import\Offer_Writer() ) )->explain( $p1 );
+	$check( 'test-s1' === $s5_winner( $p1 ) && '120' === $s5_price( $p1 ) && 'test-s1' === $explain[0]['supplier'] && str_contains( $explain[0]['_reason'], 'ranije dodan' ), 'neodlučeno (ista cijena i zaliha): ranije dodan dobavljač', array( $s5_winner( $p1 ), $explain[0]['_reason'] ?? '' ) );
+
+	$s5_rules( 'test-s2', 'price', 5 );
+	$r       = $s5_apply( 'test-s2' );
+	$explain = ( new ConnectByCode\Import\Offers( new ConnectByCode\Import\Offer_Writer() ) )->explain( $p1 );
+	$check( 'test-s2' === $s5_winner( $p1 ) && str_contains( $explain[0]['_reason'], 'viši prioritet' ), 'neodlučeno: viši priority pobjeđuje (promjena pravila ponovno bira)', array( $r, $explain[0]['_reason'] ?? '' ) );
+
+	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 110, 3 ) ) );
+	$s5_apply( 'test-s2' );
+	$check( 'test-s1' === $s5_winner( $p1 ), 'pravilo price: niža cijena prije prioriteta' );
+	$s5_rules( 'test-s1', 'priority', 0 );
+	$s5_apply( 'test-s1' );
+	$check( 'test-s2' === $s5_winner( $p1 ) && '132' === $s5_price( $p1 ), 'pravilo priority (owner-ovo): viši prioritet uz zalihu pobjeđuje skupljeg', $s5_price( $p1 ) );
+	$s5_rules( 'test-s1', 'price', 0 );
+	$s5_rules( 'test-s2', 'price', 0 );
+	$s5_apply( 'test-s1' );
+	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 80, 3 ) ) );
+	$s5_apply( 'test-s2' );
+	$check( 'test-s2' === $s5_winner( $p1 ) && '96' === $s5_price( $p1 ), 'zadana pravila vraćena: niža cijena pobjeđuje', $s5_price( $p1 ) );
+
+	$s5_fetch( 'test-s2', array( 'B1' => null ) );
+	$r = $s5_apply( 'test-s2' );
+	$check( 1 === $r['gone'] && 1 === $r['winner'] && 'test-s1' === $s5_winner( $p1 ) && '120' === $s5_price( $p1 ) && 5 === wc_get_product( $p1 )->get_stock_quantity(), 'nestanak pobjednika: prelazi na sljedećeg', $r );
+	$check( $s5_zero( $s5_apply( 'test-s2' ) ), 'nestali: drugi apply 0 promjena' );
+
+	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 80, 3 ) ) );
+	$r = $s5_apply( 'test-s2' );
+	$check( 'test-s2' === $s5_winner( $p1 ) && '96' === $s5_price( $p1 ), 'povratak: ponovno pobjeđuje', $r );
+
+	$state                              = Profiles::state( 'test-s2' );
+	$state['sources']['feed']['blocked'] = 'test';
+	Profiles::save_state( 'test-s2', $state );
+	$r = $s5_apply( 'test-s2' );
+	$check( '' !== $r['error'] && 'test-s1' === $s5_winner( $p1 ) && '120' === $s5_price( $p1 ) && 'test-s2' === $s5_winner( $s5_pid( 'test-s2', 'B6' ) ), 'blokiran dobavljač: njegovi dijeljeni proizvodi prelaze na drugog, vlastiti ostaju', $r['error'] );
+	$state                              = Profiles::state( 'test-s2' );
+	$state['sources']['feed']['blocked'] = '';
+	$check( ! empty( $state['released'] ), 'blokiran dobavljač: oznaka released u stanju' );
+	Profiles::save_state( 'test-s2', $state );
+	$r = $s5_apply( 'test-s2' );
+	$check( 'test-s2' === $s5_winner( $p1 ) && '96' === $s5_price( $p1 ), 'oporavak: ponovno sudjeluje i pobjeđuje', $r );
+
+	$manual = wc_get_product( $p1 );
+	$manual->set_regular_price( '999' );
+	$manual->save();
+	$s5_fetch( 'test-s2', array( 'B1' => null ) );
+	$r = $s5_apply( 'test-s2' );
+	$check( '999' === $s5_price( $p1 ) && 1 === ( $r['skipped']['manual'] ?? 0 ) && 'test-s1' === $s5_winner( $p1 ), 'ručna cijena ostaje i kad se pobjednik promijeni', $r );
+
+	$s5_fetch( 'test-s3' );
+	$r = $s5_apply( 'test-s3', false );
+	$check( 3 === ( $r['skipped']['other_supplier'] ?? 0 ) && 0 === $r['created'] + $r['shared'] && 'test-s1' === $s5_winner( $p3 ), 'bez dozvole za dijeljenje: preskočeno kao other_supplier (kao danas)', $r );
+
+	$r = $s5_apply( 'test-s3' );
+	$check( 2 === $r['shared'] && 1 === $r['created'] && 1 === count( $r['duplicate_ean'] ), 'ranije preskočeni sami se povežu; dvostruki EAN: prvi dijeli, drugi zaseban proizvod', $r );
+	$check( $p3 === $s5_pid( 'test-s3', 'C1' ) && $p3 !== $s5_pid( 'test-s3', 'C2' ) && 'test-s3' === $s5_winner( $p3 ) && '48' === $s5_price( $p3 ) && 'CBC test S5 test-s1 A3' === wc_get_product( $p3 )->get_name(), 'vezan na postojeći proizvod: pobjeđuje niža cijena, sadržaj ostaje od owner-a', $s5_price( $p3 ) );
+	$logged = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::log() . " WHERE supplier = 'test-s3' AND event = 'duplicate_ean'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$check( 1 === $logged && $s5_zero( $s5_apply( 'test-s3' ) ), 'duplicate_ean u logu; drugi apply 0 promjena', $logged );
+
+	$wpdb->query( $wpdb->prepare( 'UPDATE ' . Schema::feed() . " SET data = REPLACE(data, 'S5 test-s3 C1', 'S5 test-s3 C1 novo'), content_hash = %s WHERE supplier = 'test-s3' AND sku = 'CBC-TEST-C1'", md5( 'x' ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$r = $s5_apply( 'test-s3' );
+	$check( 0 === $r['content'] && 'CBC test S5 test-s1 A3' === wc_get_product( $p3 )->get_name(), 'promjena sadržaja ne-owner-a ne dira proizvod', $r );
+
+	$sku_base = array_merge( $s5_base, array( 'match_key' => 'sku' ) );
+	foreach ( array( 'test-k1' => 'CBC-TEST-MPN-1', 'test-k2' => 'cbc-test-mpn-1 ' ) as $k => $mpn ) {
+		$profile = Profiles::save( array_merge( $sku_base, array( 'id' => $k ) ) );
+		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $temp( "<r><p><sku>{$mpn}</sku><name>CBC test S5 {$k}</name><cost>10</cost><stock>1</stock></p></r>" ) ) );
+	}
+	$k1 = $s5_apply( 'test-k1' );
+	$k2 = $s5_apply( 'test-k2' );
+	$check( 1 === $k1['created'] && 1 === $k2['shared'] && $s5_pid( 'test-k1', 'MPN-1' ) === (int) $wpdb->get_var( "SELECT product_id FROM " . Schema::links() . " WHERE supplier = 'test-k2'" ), 'match_key: sku spaja dobavljače po šifri', array( $k1, $k2 ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+	$profile = Profiles::save( array_merge( $s5_base, array( 'id' => 'test-k3' ) ) );
+	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $temp( '<r><p><sku>cbc-test-mpn-1 </sku><name>CBC test S5 k3</name><cost>10</cost><stock>1</stock></p></r>' ) ) );
+	$k3 = $s5_apply( 'test-k3' );
+	$check( 1 === ( $k3['skipped']['sku_taken'] ?? 0 ) && 0 === $k3['created'] + $k3['shared'], 'ista šifra kod dobavljača s match_key ean: sku_taken', $k3 );
+
+	Profiles::save( array_merge( $s5_base, array( 'id' => 'test-k3', 'currency' => 'XXX' ) ) );
+	$k3 = $s5_apply( 'test-k3' );
+	$check( str_contains( $k3['error'], 'XXX' ), 'druga valuta od trgovine: apply odbijen', $k3['error'] );
+
+	// Migration v4 on links of its own, inside a transaction that is rolled back: the shop's links stay as they are.
+	foreach ( array( 'CBC-TEST-M1' => '0' . $upc, 'CBC-TEST-M2' => $upc, 'CBC-TEST-M3' => 'N/A' ) as $sku => $ean ) {
+		$wpdb->insert( Schema::links(), array( 'supplier' => 'test-mig', 'sku' => $sku, 'product_id' => 1, 'ean' => $ean, 'winner' => 0 ) );
+	}
+	$wpdb->query( 'START TRANSACTION' );
+	Schema::migrate_to_4();
+	$mig = $wpdb->get_results( 'SELECT sku, match_key, winner FROM ' . Schema::links() . " WHERE supplier = 'test-mig' ORDER BY sku", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$wpdb->query( 'ROLLBACK' );
+	$check( array( Normalizer::gtin( $upc ), '', '' ) === array_column( $mig, 'match_key' ) && array( '1', '1', '1' ) === array_column( $mig, 'winner' ), 'migracija v4: ključ iz EAN-a, drugi isti ključ i nevaljan EAN prazni, svi winner', $mig );
+
+	WP_CLI::line( 'Greške dohvata i tajne u logu' );
+
+	$secret = Profiles::save(
+		array(
+			'id'      => 'test-secret',
+			'vars'    => array( 'token' => array( 'secret' => true ) ),
+			'sources' => array(
+				array(
+					'id'     => 'feed',
+					'url'    => 'https://127.0.0.1/feed.xml?token={token}',
+					'fields' => array( 'sku' => 'id' ),
+				),
+			),
+		),
+		array( 'token' => 'S3cr3tValue' )
+	);
+
+	$fail = ( new Fetcher() )->run( $secret, '', true )[0];
+
+	global $wpdb;
+	$logged = (string) $wpdb->get_var( 'SELECT GROUP_CONCAT(message) FROM ' . Schema::log() . " WHERE supplier = 'test-secret'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$check( 'failed' === $fail['status'] && '' !== $logged, 'lokalna adresa odbijena (SSRF) i zapisana', $fail );
+	$check( ! str_contains( $logged . $fail['message'], 'S3cr3tValue' ), 'token nije u logu ni u poruci', $logged );
+
+	$stored = get_option( 'cbc_profile_vars' );
+	$check( ! str_contains( (string) wp_json_encode( $stored ), 'S3cr3tValue' ), 'varijable spremljene šifrirano' );
+
+} catch ( \Throwable $e ) {
+	++$cbc_failed;
+	WP_CLI::line( sprintf( '  FAIL  izuzetak, ostatak testova preskočen: %s: %s (%s:%d)', get_class( $e ), $e->getMessage(), basename( $e->getFile() ), $e->getLine() ) );
+} finally {
+	$cleanup();
+
+	foreach ( $cbc_tmp as $file ) {
+		wp_delete_file( $file );
+	}
 }
+
+WP_CLI::line( 'Pravi dobavljači nakon testova' );
+$real_after = $real_state();
+$check( $real_before === $real_after, sprintf( 'broj proizvoda (%d) i veze pravih dobavljača (%s) nepromijenjeni', $real_before['products'], (string) wp_json_encode( $real_before['links'] ) ), array( $real_before, $real_after ) );
+
+$cbc_done = true;
 
 WP_CLI::line( '' );
 
