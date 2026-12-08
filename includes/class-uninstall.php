@@ -1,48 +1,35 @@
 <?php
 /**
- * Deleting the plugin in Dodaci. When the shop asked for it in Postavke, everything the plugin kept goes
- * along: the shop on the server with its connections and catalogs, the plugin's tables, options and
- * background jobs, the image copies, and the image and specification marks on products. Products stay.
+ * Deleting the plugin in Dodaci. When the shop asked for it in Postavke, the plugin's options,
+ * transients, background jobs and tables (new and legacy) go along. Products stay.
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode;
 
-use ConnectByCode\Hub\Hub_Client;
-use ConnectByCode\Images\Product_Media;
-use ConnectByCode\Import\Import;
-use ConnectByCode\Import\Product_Writer;
-use ConnectByCode\Import\Schema;
-use ConnectByCode\License\License;
-use ConnectByCode\Settings\Settings;
+use ConnectByCode\Database\Schema;
 
 defined( 'ABSPATH' ) || exit;
 
 class Uninstall {
 
+	public const GROUP = 'connect-by-code';
+
 	public static function run(): void {
-		if ( ! Settings::get()['erase'] ) {
+		$settings = get_option( 'cbc_settings' );
+
+		if ( ! is_array( $settings ) || empty( $settings['erase'] ) ) {
 			return;
 		}
 
 		global $wpdb;
 
-		// The shop's own data goes even when the server does not answer.
-		if ( License::has_license() ) {
-			Hub_Client::request( 'POST', '/v1/site/disconnect', array(), 10 );
-		}
-
 		if ( function_exists( 'as_unschedule_all_actions' ) ) {
-			as_unschedule_all_actions( '', array(), Import::GROUP );
+			as_unschedule_all_actions( '', array(), self::GROUP );
 		}
 
-		foreach ( array( Schema::products(), Schema::terms(), Schema::logs() ) as $table ) {
-			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- table names from Schema.
-		}
-
-		Product_Media::erase();
-		delete_post_meta_by_key( Product_Writer::SPEC_KEYS );
+		Schema::drop();
 
 		$wpdb->query(
 			$wpdb->prepare(

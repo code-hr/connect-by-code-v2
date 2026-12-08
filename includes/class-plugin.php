@@ -8,17 +8,8 @@
 namespace ConnectByCode;
 
 use ConnectByCode\Admin\Admin;
-use ConnectByCode\Images\Media_Queue;
-use ConnectByCode\Import\Import;
-use ConnectByCode\Import\Offers;
-use ConnectByCode\Import\Prior;
-use ConnectByCode\Import\Restock;
-use ConnectByCode\Import\Schema;
-use ConnectByCode\Import\Sync;
-use ConnectByCode\Import\Withdrawal;
+use ConnectByCode\Database\Schema;
 use ConnectByCode\License\License;
-use ConnectByCode\Pricing\Repricer;
-use ConnectByCode\Settings\Settings;
 use ConnectByCode\Update\Updater;
 
 defined( 'ABSPATH' ) || exit;
@@ -26,19 +17,14 @@ defined( 'ABSPATH' ) || exit;
 class Plugin {
 
 	public static function boot(): void {
-		Schema::install();
-		Schema::forget_image_copies();
-		Media_Queue::boot();
-		Settings::register();
+		// Activation does not run when files are replaced by an update, so the version is checked on every load.
+		Schema::maybe_upgrade();
 		Updater::register();
-		Import::boot();
-		Sync::boot();
-		Offers::boot();
-		Repricer::boot();
-		Restock::boot();
-		Withdrawal::boot();
-		Prior::boot();
 		License::register();
+
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			Cli\Command::register();
+		}
 
 		if ( is_admin() ) {
 			( new Admin() )->register();
