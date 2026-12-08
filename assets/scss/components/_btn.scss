@@ -1,4 +1,4 @@
-// Buttons: <a> or <button> with .btn and one look (--ghost, --primary, --danger, --link). An icon
+// Buttons: <a> or <button> with .btn and one look (--ghost, --primary, --danger, --link), --block for full width. An icon
 // is a modifier (--plus, --edit…) that draws a Dashicons glyph in ::before (--next: after the text, in ::after).
 @use "../variables" as *;
 @use "../mixins" as *;
@@ -108,6 +108,11 @@
         }
     }
 
+    // Full width of its column.
+    .btn--block {
+        width: 100%;
+    }
+
     .btn--plus::before {
         @include glyph($glyph-plus, 16px);
     }
@@ -150,5 +155,9 @@
 
     .btn--saved::before {
         @include glyph($glyph-saved, 16px);
+    }
+
+    .btn--calendar::before {
+        @include glyph($glyph-calendar, 16px);
     }
 }

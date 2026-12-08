@@ -35,6 +35,16 @@
         border-color: $brand;
       }
 
+      // An option the plan does not allow yet.
+      &.is-disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+
+        &:hover {
+          border-color: $border;
+        }
+      }
+
       input {
         @include corner-radio;
       }

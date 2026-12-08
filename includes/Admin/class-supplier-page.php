@@ -1,6 +1,6 @@
 <?php
 /**
- * Screen Dobavljač: tabs for one supplier. Overview (numbers, cycles, warnings, recent log, run
+ * Screen Dobavljač: tabs for one supplier. Summary (numbers, cycles, warnings, recent log, run
  * now), connection (variables; secrets are never printed), schedule, categories and margins
  * (brands and articles when the plan allows them), offer rule, and pause or delete. Every form
  * posts to cbc_supplier_save, which passes Admin::guard() and changes only what its section owns.
@@ -22,7 +22,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Supplier_Page {
 
-	public const TABS = array( 'overview', 'connection', 'schedule', 'categories', 'offer', 'settings' );
+	public const TABS = array( 'summary', 'connection', 'schedule', 'categories', 'offer', 'settings' );
 
 	/** Intervals offered for a schedule, in seconds; those below a source's min_interval are refused. */
 	public const INTERVALS = array( 600, 900, 1800, 3600, 7200, 21600, 43200, 86400, 604800 );
@@ -34,21 +34,21 @@ class Supplier_Page {
 		add_action( 'admin_post_cbc_supplier_save', array( self::class, 'save' ) );
 	}
 
-	public static function url( string $id, string $tab = 'overview', array $args = array() ): string {
+	public static function url( string $id, string $tab = 'summary', array $args = array() ): string {
 		return Admin::url( Admin::SUPPLIER_PAGE, array( 'supplier' => $id, 'tab' => $tab ) + $args );
 	}
 
-	/** @return array<string, array{0: string, 1: string}> Tab => dashicon, label. */
+	/** @return array<string, string> Tab => label; the template draws each tab's icon from its name. */
 	public static function tabs(): array {
 		return array_combine(
 			self::TABS,
 			array(
-				array( 'dashicons-dashboard', __( 'Pregled', 'connect-by-code' ) ),
-				array( 'dashicons-admin-links', __( 'Povezivanje', 'connect-by-code' ) ),
-				array( 'dashicons-clock', __( 'Raspored', 'connect-by-code' ) ),
-				array( 'dashicons-category', __( 'Kategorije i marže', 'connect-by-code' ) ),
-				array( 'dashicons-randomize', __( 'Ponuda', 'connect-by-code' ) ),
-				array( 'dashicons-admin-generic', __( 'Postavke', 'connect-by-code' ) ),
+				__( 'Pregled', 'connect-by-code' ),
+				__( 'Povezivanje', 'connect-by-code' ),
+				__( 'Raspored', 'connect-by-code' ),
+				__( 'Kategorije i marže', 'connect-by-code' ),
+				__( 'Ponuda', 'connect-by-code' ),
+				__( 'Postavke', 'connect-by-code' ),
 			)
 		);
 	}
@@ -60,11 +60,11 @@ class Supplier_Page {
 
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- display only.
 		$cbc_supplier_id  = sanitize_key( wp_unslash( $_GET['supplier'] ?? '' ) );
-		$cbc_supplier_tab = sanitize_key( wp_unslash( $_GET['tab'] ?? 'overview' ) );
+		$cbc_supplier_tab = sanitize_key( wp_unslash( $_GET['tab'] ?? 'summary' ) );
 		$cbc_saved        = isset( $_GET['cbc_saved'] );
 		// phpcs:enable
 
-		$cbc_supplier_tab = in_array( $cbc_supplier_tab, self::TABS, true ) ? $cbc_supplier_tab : 'overview';
+		$cbc_supplier_tab = in_array( $cbc_supplier_tab, self::TABS, true ) ? $cbc_supplier_tab : 'summary';
 		$cbc_rows         = array_values( array_filter( Supplier_List::rows(), static fn( $r ) => $r['id'] === $cbc_supplier_id ) );
 
 		if ( ! $cbc_rows ) {
@@ -77,7 +77,7 @@ class Supplier_Page {
 
 		delete_transient( self::ERROR . get_current_user_id() );
 
-		include CBC_PATH . 'templates/page-supplier.php';
+		include CBC_PATH . 'templates/single-supplier.php';
 	}
 
 	/**

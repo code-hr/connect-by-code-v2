@@ -1,0 +1,58 @@
+// A help box beside a form (<div class="tip tip--{icon}"><h3>…</h3><p>…</p></div>); --safe is green.
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+    .tip {
+        padding: 16px;
+        border: 1px solid $border;
+        border-radius: $radius;
+        background: $white;
+        color: $heading;
+        font-size: 13px;
+
+        h3 {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
+            color: $heading;
+            font-size: 13px;
+            font-weight: 600;
+
+            &::before {
+                @include badge($glyph-lightbulb, 16px, 34px);
+                border: 1px solid $border-button;
+                color: $heading;
+            }
+        }
+
+        p {
+            font-weight: 300;
+            line-height: 1.5;
+        }
+    }
+
+    .tip--safe {
+        border-color: $success-line;
+        background: $success-soft;
+
+        h3::before {
+            border-color: $success-line;
+            background: $white;
+            color: $success;
+        }
+    }
+
+    .tip--shield h3::before {
+        content: $glyph-shield;
+    }
+
+    .tip--clock h3::before {
+        content: $glyph-clock;
+    }
+
+    .tip--chart h3::before {
+        content: $glyph-chart;
+    }
+}

@@ -128,7 +128,7 @@ class Admin {
 
 		$cbc_license = License::view( $flags );
 
-		include CBC_PATH . 'templates/page-license.php';
+		include CBC_PATH . 'templates/license.php';
 	}
 
 	public function activate_license(): void {

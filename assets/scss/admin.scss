@@ -17,7 +17,15 @@
 @use "components/pick";
 @use "components/hint";
 @use "components/table";
+@use "components/stats";
+@use "components/panel";
+@use "components/tip";
+@use "components/intro";
+@use "components/toggle";
+@use "components/suffix";
 
 @use "suppliers";
 @use "logs";
 @use "wizard";
+@use "supplier";
+@use "license";

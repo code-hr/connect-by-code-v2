@@ -35,6 +35,18 @@
     -webkit-mask: $icon center / contain no-repeat;
 }
 
+// A round icon: a Dashicons glyph centred in a circle of $size (content-box, as before).
+@mixin badge($code, $glyph-size, $size) {
+    @include glyph($code, $glyph-size);
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: $size;
+    height: $size;
+    border-radius: 50%;
+}
+
 // The flex column chain of a page shell (.block > .container > .block__inner): the footer sits at
 // the bottom of a short page. .container is reset because another plugin may style it globally.
 @mixin shell {

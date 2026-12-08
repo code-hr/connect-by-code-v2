@@ -414,9 +414,9 @@ switch ( $phase ) {
 		echo "== Tabovi\n";
 		foreach ( Supplier_Page::TABS as $tab ) {
 			$out = $html( $tab );
-			$check( "tab {$tab}", 'prikazan, bez tajne', ( str_contains( $out, 'class="navigation__item active"' ) ? 'prikazan' : 'nije prikazan' ) . ', ' . ( str_contains( $out, $secret ) ? 's tajnom' : 'bez tajne' ) );
+			$check( "tab {$tab}", 'prikazan, bez tajne', ( str_contains( $out, 'data-supplier-tab="' . $tab . '" aria-current="page"' ) ? 'prikazan' : 'nije prikazan' ) . ', ' . ( str_contains( $out, $secret ) ? 's tajnom' : 'bez tajne' ) );
 		}
-		$check( 'pregled: zadnji događaji iz loga', 'da', str_contains( $html( 'overview' ), '<code>created</code>' ) ? 'da' : 'ne' );
+		$check( 'pregled: zadnji događaji iz loga', 'da', str_contains( $html( 'summary' ), '<code>created</code>' ) ? 'da' : 'ne' );
 		$check( 'kategorije: obje kategorije uzorka', 2, substr_count( $html( 'categories' ), '<tr data-key=' ) );
 
 		echo "== Povezivanje\n";
@@ -502,7 +502,7 @@ switch ( $phase ) {
 		$check( 'pretraga i straničenje: 50 + 5 zapisa', '50/5/stranica 2', $rows( $out ) . '/' . $rows( $last ) . '/' . ( str_contains( $out, 'paged=2' ) ? 'stranica 2' : 'bez stranice 2' ) );
 		$out = $logs( array( 'level' => 'x', 'supplier' => '../nepostoji' ) );
 		$check( 'nepoznata razina i dobavljač se zanemaruju', number_format_i18n( Log::count() ), preg_match( '#od ([\d.,]+) zapisa#', $out, $m ) ? $m[1] : '?' );
-		$check( 'pregled dobavljača vodi na njegove logove', 'da', str_contains( $html( 'overview' ), 'page=connect-by-code-logs&#038;supplier=' . $id ) ? 'da' : 'ne' );
+		$check( 'pregled dobavljača vodi na njegove logove', 'da', str_contains( $html( 'summary' ), 'page=connect-by-code-logs&#038;supplier=' . $id ) ? 'da' : 'ne' );
 		break;
 
 	case 'cleanup':

@@ -6,16 +6,19 @@ Pravila za admin ekrane plugina. Vrijede za svaki novi ili prepravljeni ekran.
 
 ```
 templates/
-  suppliers.php  logs.php  wizard.php (+ wizard/step-1…5.php)  (single-supplier.php  license.php)
+  suppliers.php  logs.php  wizard.php (+ wizard/step-1…5.php)  license.php
+  single-supplier.php (+ single-supplier/summary, connection, schedule, categories, offer, settings.php)
   partials/        header.php footer.php alert.php progress.php …   samo dijelovi koje koristi više ekrana
 assets/scss/
   admin.scss       entry, samo @use
   _variables.scss  boje, razmaci, ikone ($icon-*, $glyph-*), breakpointi
-  _mixins.scss     glyph, mask, shell, section…, tooltip, check, corner-radio, select
+  _mixins.scss     glyph, mask, badge, shell, section…, tooltip, check, corner-radio, select
   _page.scss       WP okvir (#wpwrap, #wpcontent, #wpfooter) samo na našim stranicama
   _root.scss       korijen .cbc: reset, polja, poveznice, @keyframes cbc-spin
   components/      _btn _header _footer _alert _progress _dropdown _search _confirm _pick _hint _table
-  _suppliers.scss  _logs.scss  _wizard.scss …   jedan blok = jedna datoteka
+                   _stats _panel _tip _intro _toggle _suffix
+  _suppliers.scss  _logs.scss  _wizard.scss  _license.scss …   jedan blok = jedna datoteka
+  _supplier.scss   ljuska i tabovi stranice dobavljača; svaki tab u supplier/_summary, _connection, _categories, _settings
   legacy/          stari stilovi dok se svi ekrani ne prepišu (briše se u koraku 7)
 assets/css/admin.css   izlaz; ne uređuje se ručno
 ```
@@ -54,8 +57,16 @@ Build: `npx sass assets/scss/admin.scss assets/css/admin.css` (bez novih ovisnos
 - Nema `<span class="dashicons …">` ni inline SVG-a u predlošku. Ikona je `::before` ili `::after` na elementu koji je nosi, a boja je uvijek `currentColor`, pa prati tekst u svakom stanju.
 - Dashicons glif: `@include glyph($glyph-plus, 16px)`. Kodovi glifova su u `_variables.scss`.
 - SVG kao maska: `@include mask($icon-search, 18px)`. Datoteke su u `assets/img/` ili su data-URI u `_variables.scss` (lupa, strelica, kvačica).
-- Ikona na gumbu je modifikator: `btn--plus`, `btn--edit`, `btn--update`… (`btn--next` crta strelicu iza teksta).
-- Reset `box-sizing: border-box` ne vrijedi za `::before`/`::after`: veličina ikone u krugu s rubom je veličina sadržaja (34 px + rub = 36 px).
+- Ikona na gumbu je modifikator: `btn--plus`, `btn--edit`, `btn--update`, `btn--calendar`… (`btn--next` crta strelicu iza teksta). `btn--block` je gumb pune širine.
+- Okrugla ikona (glif u krugu): `@include badge($glyph, 20px, 35px)`. Komponente biraju glif modifikatorom: `stats__card--money`, `panel--clock`, `tip--shield`, `intro--category`, `supplier__tab--schedule`…
+- Reset `box-sizing: border-box` ne vrijedi za `::before`/`::after`: veličina ikone u krugu s rubom je veličina sadržaja (34 px + rub = 36 px). Iznimka su `stats` (44 px s rubom) i oznaka u dnu kartice (18 px), koje same postavljaju `box-sizing: border-box`.
+
+## Komponente kartica
+
+- `stats` — brojke u karticama (Pregled dobavljača, Licenca). `stats__foot--ok/--error/--info` dodaju oznaku ispred teksta.
+- `panel` — bijela kartica s glavom (`panel__head`: ikona, `strong`, `p`) i tijelom (`panel__body`); postavka je `panel__row` (oznaka lijevo, polje desno, napomena `p` ispod polja). Stil oznake dobiva samo `label[for]`, pa prekidač (`toggle`) u retku ostaje svoj.
+- `tip` — pomoć uz formu (`h3` + `p`), `tip--safe` zelena. `intro` — glava forme s velikom ikonom i crtom ispod.
+- `toggle` (prekidač), `suffix` (polje s jedinicom, npr. %), `pick` (izbor karticama; `is-disabled` za opciju izvan paketa).
 
 ## SCSS
 
@@ -71,7 +82,7 @@ Build: `npx sass assets/scss/admin.scss assets/css/admin.css` (bez novih ovisnos
 
 - JS se veže samo na `data-*` atribute, nikad na stilske klase. Klase smije samo mijenjati (stanja `is-*`, modifikatori).
 - Zajedničke kuke (`admin.js`): `data-cbc-dropdown`, `data-cbc-dropdown-trigger`, `data-cbc-dropdown-label` (opcije su `[role="option"]` s `data-value`, emitira `cbc-select`), `data-cbc-alert-close`, `data-cbc-dialog-close`, `data-cbc-autosubmit`, `data-cbc-progress*`, `data-cbc-run`, `tr[data-href]`, `data-cbc-root` (u njega `confirm.js` dodaje dijalog).
-- Kuke ekrana imaju prefiks ekrana: `data-supplier-tools`, `data-supplier-table`, `data-supplier-check`, `data-log-supplier`…
+- Kuke ekrana imaju prefiks ekrana: `data-supplier-tools`, `data-supplier-table`, `data-supplier-check`, `data-log-supplier`… Stranica dobavljača: `data-supplier-tab` (aktivni ima `aria-current="page"`), `data-supplier-reveal` (oko uz tajno polje, stanje u `aria-pressed`), `data-supplier-categories`, `data-supplier-shop-cats`, `data-supplier-json`, `data-supplier-default`, `data-supplier-search`, `data-supplier-empty`, `data-supplier-count`, a u retku kategorije `tr[data-key]` s `data-term` i `data-margin`. Licenca: ključ se otkriva skrivenim checkboxom `#cbc-license-key-reveal` i njegovim `label` (samo CSS, `:has(:checked)`).
 - Testovi (`tests/manual/korak-*.sh`) traže markup po `data-*` atributima, ne po klasama.
 
 ## Provjera bez snimki zaslona

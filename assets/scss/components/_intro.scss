@@ -1,0 +1,45 @@
+// The head of a form: a round brand icon, a title and a line of text, over a rule
+// (<div class="intro intro--{icon}"><div><h2>…</h2><p>…</p></div></div>).
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+    .intro {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 24px;
+        padding-bottom: 20px;
+        border-bottom: 1px solid $border;
+
+        &::before {
+            @include badge($glyph-links, 22px, 44px);
+            border: 1px solid $brand;
+            background: $brand;
+            color: $white;
+        }
+
+        div {
+            flex: 1 1 0%;
+            min-width: 0;
+
+            h2 {
+                margin-bottom: 6px;
+                color: $heading;
+                font-size: 16px;
+                font-weight: 600;
+            }
+
+            p {
+                color: $text;
+                font-size: 13px;
+                font-weight: 300;
+            }
+        }
+    }
+
+    .intro--category::before {
+        content: $glyph-category;
+    }
+}

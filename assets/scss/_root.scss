@@ -3,8 +3,8 @@
 // any class rule of a screen still wins, as before.
 @use "variables" as *;
 
-// Box model reset. Until the supplier page is rebuilt, only on the pages that had it and the wizard.
-:where(body.toplevel_page_connect-by-code .cbc, body[class*="connect-by-code_page_"] .cbc, body.admin_page_connect-by-code-new .cbc) {
+// Box model reset on every plugin page.
+:where(body.toplevel_page_connect-by-code .cbc, body[class*="connect-by-code_page_"] .cbc, body[class*="admin_page_connect-by-code"] .cbc) {
   *,
   & {
     box-sizing: border-box;

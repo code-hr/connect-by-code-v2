@@ -279,6 +279,21 @@ if ( wanted.includes( 'logs' ) ) {
 
 if ( wanted.includes( 'license' ) ) {
 	await state( 'license', admin( 'page=connect-by-code-license' ) );
+	await state( 'license greška', admin( 'page=connect-by-code-license&cbc_new_key=1&cbc_error=invalid' ) );
+	// An active and an expired license, rendered from made-up data (license-views.php).
+	for ( const view of [ 'active', 'expired' ] ) {
+		const html = fs.readFileSync( path.join( OUT, `license-${ view }.html` ), 'utf8' );
+		const inject = async () => page.evaluate( ( h ) => {
+			document.querySelector( '[data-cbc-root]' ).outerHTML = h;
+		}, html );
+		await state( `license ${ view }`, admin( 'page=connect-by-code-license' ), inject );
+		if ( 'active' === view ) {
+			await state( 'license ključ prikazan', admin( 'page=connect-by-code-license' ), async () => {
+				await inject();
+				await page.click( 'label[for$="key-reveal"]' );
+			} );
+		}
+	}
 }
 
 if ( wanted.includes( 'supplier' ) ) {
@@ -288,6 +303,9 @@ if ( wanted.includes( 'supplier' ) ) {
 		await state( `supplier ${ label }`, admin( `page=connect-by-code-supplier&supplier=${ id }&tab=${ tab }` ) );
 	}
 	await state( 'supplier settings dijalog', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=settings` ), async () => page.click( '[data-cdc-confirm-title]' ) );
+	await state( 'supplier connection spremljeno', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection&cbc_saved=1` ) );
+	await state( 'supplier connection prikaz', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection` ), async () => page.locator( '[data-cbc-reveal], [data-supplier-reveal]' ).first().click() );
+	await state( 'supplier categories prazna pretraga', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=categories` ), async () => page.fill( 'input[type="search"]', 'zzzz-nema' ) );
 	await state( 'supplier categories pretraga', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=categories` ), async () => page.fill( 'input[type="search"]', 'mon' ) );
 }
 
@@ -409,6 +427,8 @@ CBC_OUT="$OUT" wpc eval '
 	include CBC_PATH . "templates/wizard/step-1.php";
 	file_put_contents( getenv( "CBC_OUT" ) . "/wizard-open.html", ob_get_clean() );
 '
+
+CBC_OUT="$OUT" wpc eval-file "$PLUGIN/tests/manual/layout/license-views.php"
 
 SUPPLIER="$(wpc eval '$all = ConnectByCode\Profile\Profiles::all(); echo isset( $all["microline"] ) ? "microline" : (string) array_key_first( $all );')"
 TABS="$(wpc eval 'echo implode( ",", ConnectByCode\Admin\Supplier_Page::TABS );')"

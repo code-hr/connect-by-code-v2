@@ -1,0 +1,43 @@
+// Dobavljač → Pregled (templates/single-supplier/summary.php).
+@use "../variables" as *;
+
+:where(.cbc) {
+    .supplier {
+        .container {
+            .supplier__inner {
+                .supplier__summary {
+                    margin-bottom: 20px;
+
+                    .stats {
+                        margin-bottom: 30px;
+                    }
+
+                    .supplier__run {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: 8px;
+                    }
+
+                    .supplier__level {
+                        display: inline-flex;
+                        align-items: center;
+                        padding: 2px 8px;
+                        border: 1px solid $border-button;
+                        border-radius: 999px;
+                        background: $surface;
+                        color: $heading;
+                        font-size: 12px;
+                        font-weight: 600;
+                        white-space: nowrap;
+
+                        &.is-error {
+                            border-color: #f0b7b8;
+                            background: $danger-soft;
+                            color: $danger;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

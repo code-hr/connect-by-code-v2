@@ -1,0 +1,178 @@
+// Dobavljač (templates/single-supplier.php): the shell, the tabs and what several tabs share.
+// Each tab has its own file in supplier/.
+@use "variables" as *;
+@use "mixins" as *;
+@use "supplier/summary";
+@use "supplier/connection";
+@use "supplier/categories";
+@use "supplier/settings";
+
+:where(.cbc) {
+    .supplier {
+        @include shell;
+
+        .container {
+            @include shell;
+
+            .supplier__inner {
+                @include shell;
+
+                .supplier__tabs {
+                    display: flex;
+                    margin: 0 0 30px;
+                    padding: 0;
+                    border-bottom: 1px solid $surface-alt;
+                    list-style: none;
+                    overflow-x: auto;
+                    scrollbar-width: thin;
+
+                    li {
+                        flex-shrink: 0;
+                        padding: 0 14px 10px;
+                        white-space: nowrap;
+
+                        &.is-active {
+                            border-bottom: 2px solid $brand;
+
+                            .supplier__tab {
+                                color: $brand;
+                            }
+                        }
+
+                        @media (min-width: $desktop) {
+                            padding: 0 20px 10px;
+                        }
+
+                        .supplier__tab {
+                            display: flex;
+                            align-items: center;
+                            gap: 7px;
+                            color: $text;
+                            font-weight: 500;
+                            text-decoration: none;
+
+                            &::before {
+                                @include glyph($glyph-dashboard);
+                            }
+
+                            &:hover,
+                            &:focus {
+                                color: $heading;
+                            }
+
+                            // Locked until the profile is valid again.
+                            &.is-disabled {
+                                color: $muted;
+                                cursor: default;
+                            }
+                        }
+
+                        .supplier__tab--summary::before {
+                            content: $glyph-dashboard;
+                        }
+
+                        .supplier__tab--connection::before {
+                            content: $glyph-links;
+                        }
+
+                        .supplier__tab--schedule::before {
+                            content: $glyph-clock;
+                        }
+
+                        .supplier__tab--categories::before {
+                            content: $glyph-category;
+                        }
+
+                        .supplier__tab--offer::before {
+                            content: $glyph-randomize;
+                        }
+
+                        .supplier__tab--settings::before {
+                            content: $glyph-generic;
+                        }
+                    }
+                }
+
+                // The old page had no reset: cells keep the browser's box model, headers their
+                // middle alignment; the column widths depend on both.
+                .table {
+                    thead {
+                        tr {
+                            th {
+                                box-sizing: content-box;
+                                vertical-align: middle;
+                            }
+                        }
+                    }
+
+                    tbody {
+                        tr {
+                            td {
+                                box-sizing: content-box;
+                            }
+                        }
+                    }
+                }
+
+                .supplier__subtitle {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 12px;
+                    margin: 20px 0 12px;
+                    color: $heading;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+
+                // A form with a help column (Povezivanje, Kategorije i marže).
+                .supplier__split {
+                    display: grid;
+                    grid-template-columns: 1fr;
+                    align-items: start;
+                    gap: 24px;
+                    margin-bottom: 20px;
+
+                    @media (min-width: $laptop) {
+                        grid-template-columns: 1fr 350px;
+                    }
+
+                    .supplier__main {
+                        position: relative;
+                        min-width: 0;
+                        padding: 16px;
+                        border: 1px solid $border;
+                        border-radius: $radius;
+                    }
+
+                    .supplier__aside {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 16px;
+
+                        @media (min-width: $laptop) {
+                            position: sticky;
+                            top: 52px;
+                        }
+                    }
+                }
+
+                .supplier__note {
+                    margin-top: 4px;
+                    color: $text;
+                    font-size: 12px;
+                }
+
+                .supplier__foot {
+                    display: flex;
+                    align-items: center;
+                    justify-content: flex-end;
+                    gap: 12px;
+                    margin-top: 20px;
+                    padding-top: 20px;
+                    border-top: 1px solid $border;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,514 @@
+// Licenca (templates/license.php): the activation form, or the license with its usage.
+@use "variables" as *;
+@use "mixins" as *;
+
+// A read-only key field; WordPress' focus colours do not apply to it.
+@mixin key-field($min-height) {
+    flex: 1 1 0%;
+    width: 100%;
+    min-width: 0;
+    min-height: $min-height;
+    padding: 0 8px;
+    border: 1px solid $border-button;
+    border-radius: $radius-small;
+    background: $white;
+    color: $heading;
+    font-size: 12px;
+    font-weight: 600;
+
+    &:hover,
+    &:focus,
+    &:focus-visible {
+        border-color: $border-button;
+    }
+}
+
+:where(.cbc) {
+    .license {
+        @include shell;
+
+        .container {
+            @include shell;
+
+            .license__inner {
+                @include shell;
+
+                .license__hero {
+                    display: grid;
+                    grid-template-columns: 1fr;
+                    align-items: center;
+                    gap: 80px;
+                    margin-bottom: 24px;
+                    padding: 28px 32px;
+                    border: 1px solid $border;
+                    border-radius: $radius;
+                    background: $white;
+
+                    @media (min-width: $laptop) {
+                        grid-template-columns: auto 1fr;
+                    }
+
+                    .license__art {
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+
+                        img {
+                            display: block;
+                            width: 100%;
+                            max-width: 360px;
+                            height: auto;
+                        }
+                    }
+
+                    .license__activate {
+                        max-width: 460px;
+
+                        h2 {
+                            margin-bottom: 8px;
+                            font-size: 20px;
+                            font-weight: 600;
+                        }
+
+                        > p {
+                            margin-bottom: 20px;
+                            color: $text;
+                            font-size: 13px;
+                            line-height: 1.5;
+                        }
+
+                        form {
+                            label {
+                                display: block;
+                                margin-bottom: 6px;
+                                color: $heading;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
+
+                            input[type="text"] {
+                                @include key-field(34px);
+                                line-height: 34px;
+
+                                &[aria-invalid="true"] {
+                                    border-color: $danger;
+                                }
+
+                                &::placeholder {
+                                    color: $text;
+                                    font-weight: 400;
+                                }
+                            }
+
+                            .license__error {
+                                display: block;
+                                margin: 2px 0 14px;
+                                color: $danger;
+                                font-size: 12px;
+                            }
+
+                            .license__buttons {
+                                display: flex;
+                                flex-wrap: wrap;
+                                gap: 8px;
+                                margin-top: 8px;
+                            }
+                        }
+
+                        .license__note {
+                            display: flex;
+                            align-items: flex-start;
+                            gap: 6px;
+                            margin-top: 11px;
+                            font-size: 12px;
+                            line-height: 16px;
+
+                            &::before {
+                                @include glyph($glyph-info, 16px);
+                                color: $link;
+                            }
+                        }
+                    }
+                }
+
+                .license__info {
+                    display: grid;
+                    grid-template-columns: 1fr;
+                    align-items: stretch;
+                    gap: 20px;
+                    margin-bottom: 20px;
+
+                    @media (min-width: $laptop) {
+                        grid-template-columns: repeat(3, minmax(0, 1fr));
+                    }
+
+                    .license__info-card {
+                        display: flex;
+                        flex-direction: column;
+                        min-width: 0;
+                        padding: 20px 22px;
+                        border: 1px solid $border;
+                        border-radius: $radius;
+                        background: $white;
+
+                        h2 {
+                            display: flex;
+                            align-items: center;
+                            gap: 10px;
+                            margin-bottom: 20px;
+                            color: $heading;
+                            font-size: 15px;
+                            font-weight: 600;
+
+                            &::before {
+                                @include badge($glyph-products, 20px, 35px);
+                                background: $brand;
+                                color: $white;
+                            }
+                        }
+
+                        ol {
+                            padding-left: 18px;
+                        }
+
+                        li,
+                        p {
+                            color: $heading;
+                            font-size: 13px;
+                            line-height: 1.45;
+                        }
+
+                        li {
+                            margin-bottom: 6px;
+
+                            &:last-child {
+                                margin-bottom: 0;
+                            }
+                        }
+                    }
+
+                    .license__info-card--shield h2::before {
+                        content: $glyph-shield;
+                    }
+
+                    .license__info-card--list h2::before {
+                        content: $glyph-list;
+                    }
+                }
+
+                .license__banner {
+                    display: flex;
+                    align-items: center;
+                    gap: 12px;
+                    margin-bottom: 20px;
+                    padding: 14px 16px;
+                    border: 1px solid $success-line;
+                    border-radius: $radius;
+                    background: $success-soft;
+
+                    &::before {
+                        @include badge($glyph-yes, 30px, 35px);
+                        background: $success;
+                        color: $white;
+                    }
+
+                    &.is-expired {
+                        border-color: $danger-line;
+                        background: $danger-tint;
+
+                        &::before {
+                            content: $glyph-warning;
+                            background: $danger;
+                        }
+                    }
+
+                    div {
+                        display: flex;
+                        flex: 1 1 0%;
+                        flex-direction: column;
+                        color: $heading;
+                        font-size: 13px;
+                        line-height: 1.45;
+
+                        strong {
+                            font-size: 14px;
+                        }
+                    }
+
+                    > a {
+                        flex-shrink: 0;
+                        margin-left: auto;
+                    }
+                }
+
+                .license__row {
+                    display: grid;
+                    grid-template-columns: 1fr;
+                    gap: 20px;
+                    margin-bottom: 20px;
+
+                    @media (min-width: $tablet) {
+                        grid-template-columns: 1fr 1fr;
+                    }
+                }
+
+                .license__card {
+                    padding: 20px 22px;
+                    border: 1px solid $border;
+                    border-radius: $radius;
+                    background: $white;
+
+                    h2 {
+                        margin-bottom: 20px;
+                        color: $heading;
+                        font-size: 15px;
+                        font-weight: 600;
+                    }
+
+                    .license__facts {
+                        margin: 0 0 18px;
+                        list-style: none;
+
+                        .license__fact {
+                            display: flex;
+                            align-items: center;
+                            gap: 10px;
+                            padding: 10px 0;
+                            border-bottom: 1px solid $surface-alt;
+                            color: $heading;
+                            font-size: 13px;
+                            font-weight: 300;
+
+                            &::before {
+                                @include glyph($glyph-yes-alt, 18px);
+                                color: $heading;
+                            }
+
+                            &:last-child {
+                                border-bottom: 0;
+                            }
+
+                            > span {
+                                flex: 1 1 0%;
+                            }
+
+                            strong {
+                                color: $heading;
+                                font-weight: 600;
+
+                                &.is-expired {
+                                    color: $danger;
+                                }
+                            }
+
+                            .license__badge {
+                                padding: 2px 10px;
+                                border: 1px solid $success-line;
+                                border-radius: 4px;
+                                background: $success-soft;
+                                color: $success;
+                                font-size: 12px;
+
+                                &.is-expired {
+                                    border-color: $danger-line;
+                                    background: $danger-tint;
+                                    color: $danger;
+                                }
+                            }
+
+                            .license__popular {
+                                display: inline-block;
+                                margin-left: 8px;
+                                padding: 1px 8px;
+                                border-radius: 4px;
+                                background: $heading;
+                                color: $white;
+                                font-size: 10px;
+                                font-weight: 700;
+                                letter-spacing: 0.04em;
+                                text-transform: uppercase;
+                                vertical-align: middle;
+                            }
+
+                            // The masked key, or the full one while the hidden checkbox is on.
+                            .license__key {
+                                position: relative;
+                                display: flex;
+                                flex: 1 1 0%;
+                                align-items: center;
+                                gap: 8px;
+                                min-width: 0;
+                                max-width: 280px;
+                                margin-left: auto;
+
+                                &:has(:checked) {
+                                    .license__key-masked {
+                                        display: none;
+                                    }
+
+                                    .license__key-full {
+                                        display: block;
+                                    }
+
+                                    label::before {
+                                        content: $glyph-visibility;
+                                    }
+                                }
+
+                                .license__key-masked,
+                                .license__key-full {
+                                    @include key-field(31px);
+                                    line-height: 1.4;
+                                }
+
+                                .license__key-full {
+                                    display: none;
+                                }
+
+                                label {
+                                    display: flex;
+                                    flex-shrink: 0;
+                                    align-items: center;
+                                    justify-content: center;
+                                    width: auto;
+                                    height: 30px;
+                                    aspect-ratio: 1 / 1;
+                                    border: 1px solid $border-button;
+                                    border-radius: $radius-small;
+                                    background: $white;
+                                    color: $heading;
+                                    cursor: pointer;
+
+                                    &::before {
+                                        @include glyph($glyph-hidden, 16px);
+                                    }
+                                }
+                            }
+                        }
+
+                        .license__fact--key {
+                            &::before {
+                                content: $glyph-key;
+                            }
+
+                            > span {
+                                flex: 0 1 auto;
+                            }
+                        }
+
+                        .license__fact--tag::before {
+                            content: $glyph-tag;
+                        }
+
+                        .license__fact--calendar::before {
+                            content: $glyph-calendar;
+                        }
+
+                        .license__fact--site::before {
+                            content: $glyph-site;
+                        }
+
+                        .license__fact--clock::before {
+                            content: $glyph-clock;
+                        }
+                    }
+
+                    .license__actions {
+                        display: flex;
+                        flex-wrap: wrap;
+                        align-items: center;
+                        gap: 10px;
+
+                        form {
+                            height: 100%;
+                            padding-left: 12px;
+                            border-left: 1px solid $surface-alt;
+                        }
+
+                        .btn--link {
+                            height: 32px;
+                        }
+                    }
+
+                    .license__includes {
+                        list-style: none;
+
+                        li {
+                            display: flex;
+                            align-items: flex-start;
+                            gap: 10px;
+                            margin-bottom: 12px;
+                            color: $heading;
+                            font-size: 13px;
+                            line-height: 1.45;
+
+                            &::before {
+                                @include badge($glyph-yes, 18px, 20px);
+                                background: $success;
+                                color: $white;
+                            }
+
+                            &:last-child {
+                                margin-bottom: 0;
+                            }
+                        }
+                    }
+                }
+
+                .license__usage {
+                    display: grid;
+                    grid-template-columns: 1fr;
+                    align-items: stretch;
+                    gap: 20px;
+                    margin-bottom: 20px;
+
+                    @media (min-width: $laptop) {
+                        grid-template-columns: minmax(0, 1fr) minmax(240px, 440px);
+                    }
+
+                    .stats {
+                        height: 100%;
+                        margin-bottom: 0;
+
+                        @media (min-width: $tablet) {
+                            grid-template-columns: repeat(3, minmax(0, 1fr));
+                        }
+                    }
+
+                    .license__renew {
+                        display: flex;
+                        flex-direction: column;
+
+                        &.is-expired {
+                            p {
+                                strong {
+                                    color: $danger;
+                                }
+                            }
+                        }
+
+                        h2 {
+                            margin-bottom: 8px;
+                        }
+
+                        p {
+                            margin-bottom: 16px;
+                            color: $text;
+                            font-size: 13px;
+                            line-height: 1.45;
+                        }
+
+                        div {
+                            display: flex;
+                            flex-direction: column;
+                            align-items: center;
+                            gap: 10px;
+                            margin-top: auto;
+                        }
+
+                    }
+                }
+            }
+        }
+    }
+}

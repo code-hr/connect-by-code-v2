@@ -1,0 +1,87 @@
+// A white card with a head (round icon, title, text) and a body of settings rows
+// (<div|form class="panel panel--{icon}">). The head is optional; --{icon} picks its glyph.
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+    .panel {
+        padding: 20px;
+        border: 1px solid $border;
+        border-radius: $radius;
+        background: $white;
+
+        .panel__head {
+            display: flex;
+            gap: 12px;
+            margin-bottom: 20px;
+
+            &::before {
+                @include badge($glyph-update, 20px, 35px);
+                background: $brand;
+                color: $white;
+            }
+
+            div {
+                flex: 1 1 0%;
+                min-width: 0;
+
+                strong {
+                    color: $heading;
+                    font-size: 15px;
+                    font-weight: 600;
+                }
+
+                p {
+                    color: $text;
+                    font-size: 13px;
+                    font-weight: 300;
+                }
+            }
+        }
+
+        .panel__body {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+
+            // A setting: label on the left, field on the right, a note under the field.
+            .panel__row {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                align-items: center;
+                gap: 12px;
+
+                // A field's label (a switch is a label without for=).
+                > label[for] {
+                    position: relative;
+                    display: flex;
+                    align-items: center;
+                    gap: 4px;
+                    overflow: visible;
+                    color: $heading;
+                    font-size: 13px;
+                    font-weight: 500;
+                }
+
+                > p {
+                    grid-column: 2;
+                    margin-top: -6px;
+                    color: $text;
+                    font-size: 12px;
+                }
+            }
+        }
+    }
+
+    .panel--clock .panel__head::before {
+        content: $glyph-clock;
+    }
+
+    .panel--randomize .panel__head::before {
+        content: $glyph-randomize;
+    }
+
+    .panel--pause .panel__head::before {
+        content: $glyph-pause;
+    }
+}

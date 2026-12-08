@@ -1,40 +1,5 @@
 @use "variables" as *;
 
-// Screens not rebuilt yet (supplier page, license); the rebuilt ones use _root.scss.
-body.admin_page_connect-by-code-supplier,
-body.connect-by-code_page_connect-by-code-license {
-  .wrap {
-    a:not(.cdc-btn) {
-      &.active,
-      &:hover,
-      &:focus {
-        color: $heading;
-        box-shadow: none;
-        border-radius: 6px !important;
-      }
-    }
-
-    a.cdc-btn,
-    button.cdc-btn {
-      &:focus,
-      &:focus-visible {
-        outline: none;
-        box-shadow: none;
-      }
-
-      &:not(.cdc-btn--link):focus,
-      &:not(.cdc-btn--link):focus-visible {
-        border-radius: 8px;
-      }
-
-      &.cdc-btn--link:focus,
-      &.cdc-btn--link:focus-visible {
-        border-radius: 0;
-      }
-    }
-  }
-}
-
 .cdc-confirm {
   position: fixed;
   inset: 0;

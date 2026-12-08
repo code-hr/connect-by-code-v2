@@ -8,24 +8,24 @@
 	'use strict';
 
 	document.addEventListener( 'click', ( event ) => {
-		const button = event.target.closest( '[data-cbc-reveal]' );
+		const button = event.target.closest( '[data-supplier-reveal]' );
 		const input = button && button.parentElement.querySelector( 'input' );
 
 		if ( input ) {
 			input.type = 'password' === input.type ? 'text' : 'password';
-			button.querySelector( '.dashicons' ).className = 'dashicons dashicons-' + ( 'text' === input.type ? 'hidden' : 'visibility' );
+			button.setAttribute( 'aria-pressed', 'text' === input.type ? 'true' : 'false' );
 		}
 	} );
 
-	const form = document.getElementById( 'cbc-categories-form' );
-	const data = document.getElementById( 'cbc-shop-cats' );
+	const form = document.querySelector( '[data-supplier-categories]' );
+	const data = document.querySelector( '[data-supplier-shop-cats]' );
 
 	if ( ! form || ! data ) {
 		return;
 	}
 
 	const cats = JSON.parse( data.textContent );
-	const rows = () => form.querySelectorAll( '#cbc-category-rows tr[data-key]' );
+	const rows = () => form.querySelectorAll( 'tr[data-key]' );
 
 	function fill( select ) {
 		if ( select.dataset.filled ) {
@@ -45,7 +45,7 @@
 
 	/* The grey number: the nearest parent's margin, else the default (own or the profile's). */
 	function placeholders() {
-		const margin = form.querySelector( '#cbc-margin' );
+		const margin = form.querySelector( '[data-supplier-default]' );
 		const inherited = [];
 
 		rows().forEach( ( row ) => {
@@ -59,10 +59,10 @@
 
 	/* Search: a row stays when its whole path contains the text, ignoring case and diacritics. */
 	const fold = ( text ) => text.toLowerCase().normalize( 'NFD' ).replace( /[\u0300-\u036f]/g, '' ).replace( /đ/g, 'd' ).trim();
-	const count = form.querySelector( '#cbc-cat-count' );
+	const count = form.querySelector( '[data-supplier-count]' );
 	const label = count.textContent.replace( /[\d.]+\s*$/, '' ).trim();
 
-	form.querySelector( '#cbc-cat-search' ).addEventListener( 'input', ( event ) => {
+	form.querySelector( '[data-supplier-search]' ).addEventListener( 'input', ( event ) => {
 		const query = fold( event.target.value );
 		let shown = 0;
 
@@ -70,15 +70,15 @@
 			row.hidden = '' !== query && ! row.dataset.path.includes( query );
 			shown += row.hidden ? 0 : 1;
 		} );
-		form.querySelector( '.cdc-categories__empty-row' ).hidden = shown > 0 || ! rows().length;
+		form.querySelector( '[data-supplier-empty]' ).hidden = shown > 0 || ! rows().length;
 		count.textContent = label + ' ' + ( query ? shown + ' / ' : '' ) + count.dataset.total;
 	} );
 
 	form.addEventListener( 'focusin', ( event ) => event.target.matches( '[data-term]' ) && fill( event.target ) );
 	form.addEventListener( 'mousedown', ( event ) => event.target.matches( '[data-term]' ) && fill( event.target ) );
-	form.addEventListener( 'input', ( event ) => event.target.matches( '#cbc-margin, [data-margin]' ) && placeholders() );
+	form.addEventListener( 'input', ( event ) => event.target.matches( '[data-supplier-default], [data-margin]' ) && placeholders() );
 	form.addEventListener( 'submit', () => {
-		form.querySelector( 'input[name="categories"]' ).value = JSON.stringify(
+		form.querySelector( '[data-supplier-json]' ).value = JSON.stringify(
 			Array.from( rows() ).map( ( row ) => ( {
 				key: row.dataset.key,
 				term: row.querySelector( '[data-term]' ).value,

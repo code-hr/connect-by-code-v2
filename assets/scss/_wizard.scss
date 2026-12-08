@@ -15,18 +15,6 @@
     font-weight: 600;
 }
 
-// A round icon in front of a title: a Dashicons glyph in a circle.
-@mixin badge($code, $glyph-size, $size) {
-    @include glyph($code, $glyph-size);
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    width: $size;
-    height: $size;
-    border-radius: 50%;
-}
-
 :where(.cbc) {
     .wizard {
         @include shell;
