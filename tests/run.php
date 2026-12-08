@@ -381,6 +381,10 @@ $check( null === Pricing::price( 125.0, $dummy ), 'bez default_margin: nema cije
 WP_CLI::line( 'Primjena u WooCommerce (korak 3)' );
 
 if ( $muk ) {
+	// Other suppliers' products may already be in the shop: the checks look only at what test-apply
+	// itself links, and measure counts before and after instead of assuming absolute numbers.
+	global $wpdb;
+
 	$muk_xml = (string) file_get_contents( $muk ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	$subset  = static function ( int $n ) use ( $muk_xml, $temp ): string {
 		return $temp( implode( '</izdelek>', array_slice( explode( '</izdelek>', $muk_xml ), 0, $n ) ) . '</izdelek></izdelki></podjetje>' );
@@ -391,15 +395,15 @@ if ( $muk ) {
 
 		return $id ? wc_get_product( $id ) : null;
 	};
+	$linked  = static fn( string $supplier ): array => $wpdb->get_col( $wpdb->prepare( 'SELECT sku FROM ' . Schema::links() . ' WHERE supplier = %s', $supplier ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$tag     = static fn( string $chunk, string $name ): string => preg_match( "#<{$name}>(.*?)</{$name}>#s", $chunk, $m ) ? trim( $m[1] ) : '';
 	$zero    = static fn( array $r ): bool => 0 === $r['created'] + $r['linked'] + $r['offer'] + $r['content'] + $r['gone'] + $r['failed'];
 	$file30  = $subset( 30 );
-	$chunks  = array_slice( explode( '</izdelek>', $muk_xml ), 0, 32 );
-	$sku_of  = static fn( string $chunk ): string => preg_match( '#<izdelekID>(.*?)</izdelekID>#', $chunk, $m ) ? $m[1] : '';
-	$costed  = static fn( string $chunk ): bool => preg_match( '#<nabavnaCena>([\d.]+)</nabavnaCena>#', $chunk, $m ) && (float) $m[1] > 0;
-	$create  = count( array_filter( array_slice( $chunks, 0, 30 ), $costed ) );
-	$tail    = array_values( array_filter( array_slice( $chunks, 25, 5 ), $costed ) );
+	$chunks  = array_slice( explode( '</izdelek>', $muk_xml ), 0, 30 );
+	$costed  = static fn( string $chunk ): bool => (float) $tag( $chunk, 'nabavnaCena' ) > 0;
+	$create  = count( array_filter( $chunks, $costed ) );
 
-	$data = json_decode( (string) file_get_contents( $cbc_dir . 'profiles/muk.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	$data       = json_decode( (string) file_get_contents( $cbc_dir . 'profiles/muk.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	$data['id'] = 'test-apply';
 	$profile    = Profiles::save( $data );
 	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $file30 ) );
@@ -410,19 +414,34 @@ if ( $muk ) {
 	$data['default_margin'] = 0.2;
 	$profile                = Profiles::save( $data );
 
-	$first = ( new Applier() )->run( $profile );
-	$check( $create === $first['created'] && 30 - $create === ( $first['skipped']['no_cost'] ?? 0 ) && $first['done'], "prvi apply: {$create} kreiranih, ostali bez cijene", $first );
+	$first  = ( new Applier() )->run( $profile );
+	$shared = $first['skipped']['other_supplier'] ?? 0;
+	$check( $create === $first['created'] + $shared && 30 - $create === ( $first['skipped']['no_cost'] ?? 0 ) && $first['done'], "prvi apply: kreirano + tuđi dobavljač = {$create} (tuđih {$shared}), ostali bez cijene", $first );
 
-	$item = $product( 'test-apply', 'BK650G2I/HR' );
-	$check( $item && '150' === $item->get_regular_price() && 'Back UPS CS 650VA' === $item->get_name() && '731304792062' === $item->get_global_unique_id() && 0 === $item->get_stock_quantity() && 'outofstock' === $item->get_stock_status(), 'proizvod: cijena 125 × 1,2, naziv, GTIN, zaliha', $item ? $item->get_data() : null );
-	$check( $item && 1 === count( $item->get_attributes() ), 'proizvod: atributi' );
+	$mine = $linked( 'test-apply' );
+	$check( count( $mine ) === $first['created'], 'veze: točno onoliko koliko je kreirano' );
+
+	// The first linked record with a price is the one the next checks change.
+	$pick = '';
+	foreach ( $chunks as $chunk ) {
+		if ( in_array( $tag( $chunk, 'izdelekID' ), $mine, true ) ) {
+			$pick = $chunk;
+			break;
+		}
+	}
+
+	$sku   = $tag( $pick, 'izdelekID' );
+	$name  = $tag( $pick, 'izdelekIme' );
+	$stock = (int) $tag( $pick, 'zaloga' );
+	$item  = $product( 'test-apply', $sku );
+	$check( $item && (string) round( (float) $tag( $pick, 'nabavnaCena' ) * 1.2, 2 ) === $item->get_regular_price() && $name === $item->get_name() && $tag( $pick, 'bar' ) === $item->get_global_unique_id() && $stock === $item->get_stock_quantity() && ( $stock > 0 ? 'instock' : 'outofstock' ) === $item->get_stock_status(), "proizvod {$sku}: cijena cost × 1,2, naziv, GTIN, zaliha", $item ? $item->get_data() : null );
+	$check( $item && count( array_unique( preg_match_all( '#<lastnost naziv="([^"]+)"#', $pick, $m ) ? $m[1] : array() ) ) === count( $item->get_attributes() ), 'proizvod: atributi' );
 
 	$check( $zero( ( new Applier() )->run( $profile ) ), 'drugi apply: 0 promjena (idempotentno)' );
 
 	// Offer-only change: one cost in staging.
-	global $wpdb;
-	$feed_row = $wpdb->get_row( 'SELECT id, data FROM ' . Schema::feed() . " WHERE supplier = 'test-apply' AND sku = 'BK650G2I/HR'", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	$changed  = json_decode( $feed_row['data'], true );
+	$feed_row        = $wpdb->get_row( $wpdb->prepare( 'SELECT id, data FROM ' . Schema::feed() . " WHERE supplier = 'test-apply' AND sku = %s", $sku ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$changed         = json_decode( $feed_row['data'], true );
 	$changed['cost'] = 100;
 	[ $ch, $oh ]     = Staging::hashes( $changed );
 	$wpdb->update( Schema::feed(), array( 'data' => Staging::encode( $changed ), 'content_hash' => $ch, 'offer_hash' => $oh ), array( 'id' => $feed_row['id'] ) );
@@ -434,51 +453,54 @@ if ( $muk ) {
 	$check( 1 === $offer['offer'] && 0 === $offer['content'] + $offer['created'], 'izmjena jedne cijene: točno 1 ažuriranje', $offer );
 	$check( '120' === $after->get_price() && '2000-01-01 00:00:00' === get_post_field( 'post_modified_gmt', $item->get_id() ), 'brzi put: cijena 120, bez save() (post_modified isti)' );
 	$check( 120.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT min_price FROM {$wpdb->prefix}wc_product_meta_lookup WHERE product_id = %d", $item->get_id() ) ), 'lookup tablica ažurirana' );
-	$check( 'Back UPS CS 650VA' === $after->get_name(), 'promjena ponude ne dira sadržaj' );
+	$check( $name === $after->get_name(), 'promjena ponude ne dira sadržaj' );
 
 	// Content change.
-	$changed['name'] = 'Back UPS CS 650VA novi';
+	$changed['name'] = $name . ' novi';
 	[ $ch, $oh ]     = Staging::hashes( $changed );
 	$wpdb->update( Schema::feed(), array( 'data' => Staging::encode( $changed ), 'content_hash' => $ch, 'offer_hash' => $oh ), array( 'id' => $feed_row['id'] ) );
 	$content = ( new Applier() )->run( $profile );
-	$check( 1 === $content['content'] && 0 === $content['offer'] && 'Back UPS CS 650VA novi' === wc_get_product( $item->get_id() )->get_name() && '120' === wc_get_product( $item->get_id() )->get_price(), 'promjena sadržaja: naziv preko WC_Product, cijena ista', $content );
+	$check( 1 === $content['content'] && 0 === $content['offer'] && $name . ' novi' === wc_get_product( $item->get_id() )->get_name() && '120' === wc_get_product( $item->get_id() )->get_price(), 'promjena sadržaja: naziv preko WC_Product, cijena ista', $content );
 
-	// Left the feed: 25 of 30 (above the 50 % guard).
-	$in_stock_sku = '';
-	foreach ( array_slice( explode( '</izdelek>', $muk_xml ), 25, 5 ) as $chunk ) {
-		if ( preg_match( '#<izdelekID>(.*?)</izdelekID>.*<zaloga>([1-9]\d*)</zaloga>#s', $chunk, $m ) ) {
-			$in_stock_sku = $m[1];
+	// Left the feed: the last 5 of 30 (above the 50 % guard). Only what test-apply linked can go.
+	$tail     = array_values( array_filter( array_map( static fn( $c ) => $tag( $c, 'izdelekID' ), array_slice( $chunks, 25, 5 ) ), static fn( $s ) => in_array( $s, $mine, true ) ) );
+	$in_stock = '';
+	foreach ( array_slice( $chunks, 25, 5 ) as $chunk ) {
+		if ( in_array( $tag( $chunk, 'izdelekID' ), $tail, true ) && (int) $tag( $chunk, 'zaloga' ) > 0 ) {
+			$in_stock = $tag( $chunk, 'izdelekID' );
 		}
 	}
+
 	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $subset( 25 ) ) );
 	$gone = ( new Applier() )->run( $profile );
-	$lost = '' !== $in_stock_sku ? $product( 'test-apply', $in_stock_sku ) : null;
-	$check( count( $tail ) === $gone['gone'] && $lost && 0 === $lost->get_stock_quantity() && 'outofstock' === $lost->get_stock_status() && 'publish' === $lost->get_status(), 'nestalo iz feeda: zaliha 0, nema na zalihi, proizvod ostaje', $gone );
+	$lost = '' !== $in_stock ? $product( 'test-apply', $in_stock ) : null;
+	$check( count( $tail ) === $gone['gone'] && ( '' === $in_stock || ( 0 === $lost->get_stock_quantity() && 'outofstock' === $lost->get_stock_status() && 'publish' === $lost->get_status() ) ), 'nestalo iz feeda: zaliha 0, nema na zalihi, proizvod ostaje', $gone );
 	$check( $zero( ( new Applier() )->run( $profile ) ), 'nestali: drugi apply ništa ne radi' );
 
 	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $file30 ) );
 	$back = ( new Applier() )->run( $profile );
-	$lost = '' !== $in_stock_sku ? $product( 'test-apply', $in_stock_sku ) : null;
-	$check( count( $tail ) === $back['offer'] && $lost && $lost->get_stock_quantity() > 0 && 'instock' === $lost->get_stock_status(), 'povratak u feed: zaliha vraćena', $back );
+	$lost = '' !== $in_stock ? $product( 'test-apply', $in_stock ) : null;
+	$check( count( $tail ) === $back['offer'] && ( '' === $in_stock || ( $lost->get_stock_quantity() > 0 && 'instock' === $lost->get_stock_status() ) ), 'povratak u feed: zaliha vraćena', $back );
 
-	// Guard: a blocked source stops apply.
+	// Guard: a blocked source stops apply and changes nothing.
+	$links_before = count( $linked( 'test-apply' ) );
+	$price_before = wc_get_product( $item->get_id() )->get_price();
 	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $subset( 5 ) ) );
 	$blocked = ( new Applier() )->run( $profile );
-	$check( '' !== $blocked['error'] && $create === (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::links() . " WHERE supplier = 'test-apply'" ), 'blokiran izvor (pad 30 → 5): apply odbijen, ništa se ne mijenja', $blocked['error'] );
+	$check( '' !== $blocked['error'] && count( $linked( 'test-apply' ) ) === $links_before && wc_get_product( $item->get_id() )->get_price() === $price_before, 'blokiran izvor (pad 30 → 5): apply odbijen, ništa se ne mijenja', $blocked['error'] );
 
-	// adopt_existing: a shop product with the same SKU.
+	// adopt_existing on SKUs only the test uses, so no real product can be touched.
 	$own = new WC_Product_Simple();
 	$own->set_name( 'CBC test vlastiti proizvod' );
-	$own->set_sku( $sku_of( $chunks[30] ) );
+	$own->set_sku( 'CBC-TEST-ADOPT-1' );
 	$own->set_regular_price( '1' );
 	$own_id = $own->save();
 
-	$adopt = $data;
+	$adopt       = $data;
 	$adopt['id'] = 'test-adopt';
 	$profile     = Profiles::save( $adopt );
-	$pair = $temp( '<podjetje><izdelki>' . substr( $chunks[30], (int) strpos( $chunks[30], '<izdelek>' ) ) . '</izdelek>' . substr( $chunks[31], (int) strpos( $chunks[31], '<izdelek>' ) ) . '</izdelek></izdelki></podjetje>' );
+	$pair        = $temp( '<podjetje><izdelki><izdelek><izdelekID>CBC-TEST-ADOPT-1</izdelekID><izdelekIme>CBC test adopt 1</izdelekIme><nabavnaCena>10.0</nabavnaCena><zaloga>3</zaloga></izdelek><izdelek><izdelekID>CBC-TEST-ADOPT-2</izdelekID><izdelekIme>CBC test adopt 2</izdelekIme><nabavnaCena>20.0</nabavnaCena><zaloga>1</zaloga></izdelek></izdelki></podjetje>' );
 	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $pair ) );
-	preg_match( '#<nabavnaCena>([\d.]+)</nabavnaCena>#', $chunks[30], $own_cost );
 
 	$off = ( new Applier() )->run( $profile );
 	$check( 1 === ( $off['skipped']['exists'] ?? 0 ) && 1 === $off['created'] && '1' === wc_get_product( $own_id )->get_regular_price(), 'adopt_existing isključen: postojeći se preskače i ne dira', $off );
@@ -487,10 +509,8 @@ if ( $muk ) {
 	$profile                 = Profiles::save( $adopt );
 	$on                      = ( new Applier() )->run( $profile );
 	$own                     = wc_get_product( $own_id );
-	$check( 1 === $on['linked'] && (string) round( (float) $own_cost[1] * 1.2, 2 ) === $own->get_regular_price() && 'CBC test vlastiti proizvod' === $own->get_name(), 'adopt_existing uključen: povezan, cijena cost × 1,2, naziv ostaje', array( $on, $own->get_regular_price() ) );
+	$check( 1 === $on['linked'] && '12' === $own->get_regular_price() && 3 === $own->get_stock_quantity() && 'CBC test vlastiti proizvod' === $own->get_name(), 'adopt_existing uključen: povezan, cijena 10 × 1,2, zaliha, naziv ostaje', array( $on, $own->get_regular_price() ) );
 	$check( $zero( ( new Applier() )->run( $profile ) ), 'preuzeti: drugi apply 0 promjena' );
-
-	wp_delete_post( $own_id, true );
 }
 
 WP_CLI::line( 'Greške dohvata i tajne u logu' );
