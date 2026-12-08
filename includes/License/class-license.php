@@ -10,10 +10,6 @@
 
 namespace ConnectByCode\License;
 
-use ConnectByCode\Hub\Hub_Client;
-use ConnectByCode\Logs\Log;
-use ConnectByCode\Suppliers\Slots;
-use ConnectByCode\Suppliers\Sources;
 use ConnectByCode\Support\Crypto;
 use ConnectByCode\Support\Format;
 
@@ -22,6 +18,9 @@ defined( 'ABSPATH' ) || exit;
 class License {
 
 	public const ACCOUNT_URL = 'https://connect.code.hr/racun/?prikaz=licence';
+
+	/** Default hub; CBC_HUB_URL in wp-config.php points a development shop elsewhere. */
+	private const HUB_URL = 'https://hub.code.hr';
 
 	private const OPTION        = 'cbc_hub_site';
 	private const DROPPED       = 'cbc_license_dropped';
@@ -38,7 +37,7 @@ class License {
 			return new \WP_Error( 'empty', self::message( 'empty' ) );
 		}
 
-		$body = Hub_Client::request(
+		$body = self::request(
 			'POST',
 			'/v1/sites/connect',
 			array(
@@ -78,10 +77,6 @@ class License {
 		);
 
 		delete_transient( self::DROPPED );
-
-		if ( self::is_active() ) {
-			Log::add( 'license.ok', '', self::plan_text() );
-		}
 
 		return true;
 	}
@@ -130,7 +125,7 @@ class License {
 			return;
 		}
 
-		$body = Hub_Client::request( 'GET', $force ? '/v1/site?fresh=1' : '/v1/site', null, 10 );
+		$body = self::request( 'GET', $force ? '/v1/site?fresh=1' : '/v1/site', null, 10 );
 
 		if ( is_wp_error( $body ) && 'token' === $body->get_error_code() ) {
 			delete_option( self::OPTION );
@@ -151,70 +146,16 @@ class License {
 
 		$after = self::plan();
 
-		if ( $before !== $after ) {
-			if ( '' === $after ) {
-				Log::add( 'license.error', '', __( 'Sinkronizacija stoji dok licencu ne obnoviš.', 'connect-by-code' ) );
-			} else {
-				Log::add( '' === $before ? 'license.ok' : 'license.plan', '', self::plan_text() );
-			}
-		}
-
-		// A smaller plan pauses the suppliers it has no slot for; a bigger one lets them work again.
-		if ( ! is_wp_error( $body ) && is_array( $body['connections'] ?? null ) ) {
-			Slots::update( $body['connections'] );
-		}
-
 		// Another plan counts other margins. Without an active plan prices stay as they are.
 		if ( '' !== $before && '' !== $after && $before !== $after ) {
 			do_action( 'cbc_plan_changed' );
 		}
 	}
 
-	/**
-	 * Suppliers the server pauses, as it last said, without reading the secret.
-	 *
-	 * @return array<string, string> Supplier => Slots::MANUAL or Slots::PLAN.
-	 */
-	public static function paused(): array {
-		$stored = get_option( self::OPTION );
-
-		return is_array( $stored ) && is_array( $stored['paused'] ?? null ) ? $stored['paused'] : array();
-	}
-
-	/**
-	 * @param array<string, string> $paused
-	 */
-	public static function save_paused( array $paused ): void {
-		$stored = self::stored();
-
-		if ( null === $stored ) {
-			return;
-		}
-
-		$stored['paused'] = $paused;
-
-		update_option( self::OPTION, $stored, false );
-	}
-
 	public static function disconnect(): void {
-		Hub_Client::request( 'POST', '/v1/site/disconnect', array(), 10 );
+		self::request( 'POST', '/v1/site/disconnect', array(), 10 );
 
 		delete_option( self::OPTION );
-
-		Log::add( 'license.off', '', __( 'Trgovina više nije spojena na server.', 'connect-by-code' ) );
-	}
-
-	/**
-	 * E.g. Plan Pro, do 2 dobavljača.
-	 */
-	private static function plan_text(): string {
-		$limit = self::suppliers_limit();
-
-		return $limit > 0
-			/* translators: 1: plan name, 2: supplier slots */
-			? sprintf( __( 'Plan %1$s, do %2$s dobavljača.', 'connect-by-code' ), ucfirst( self::plan() ), number_format_i18n( $limit ) )
-			/* translators: %s: plan name */
-			: sprintf( __( 'Plan %s, bez ograničenja dobavljača.', 'connect-by-code' ), ucfirst( self::plan() ) );
 	}
 
 	public static function token(): string {
@@ -409,7 +350,8 @@ class License {
 			$includes[] = __( 'Prioritetna podrška', 'connect-by-code' );
 		}
 
-		$suppliers_used = Slots::used();
+		// Supplier and sync counts come back with the new supplier and log tables.
+		$suppliers_used = 0;
 
 		if ( $limit <= 0 ) {
 			$suppliers_note  = __( 'Neograničeno', 'connect-by-code' );
@@ -437,12 +379,7 @@ class License {
 			$field = 'invalid' === $error ? __( 'Neispravan ili nepostojeći licencni ključ.', 'connect-by-code' ) : self::message( $error );
 		}
 
-		$host     = wp_parse_url( home_url(), PHP_URL_HOST );
-		$sku_used = 0;
-
-		foreach ( array_keys( Sources::all() ) as $id ) {
-			$sku_used += Sources::imported( $id );
-		}
+		$host = wp_parse_url( home_url(), PHP_URL_HOST );
 
 		return array(
 			'has_license'        => $has_license,
@@ -464,8 +401,8 @@ class License {
 			'activate_field'     => $field,
 			'posted_key'         => (string) ( $flags['posted_key'] ?? '' ),
 			'license_flash'      => ! empty( $flags['flash'] ) && $is_active,
-			'sku_used'           => $sku_used,
-			'sync_30d'           => Log::imports_since( 30 ),
+			'sku_used'           => 0,
+			'sync_30d'           => 0,
 			'suppliers_used'     => $suppliers_used,
 			'suppliers_limit'    => $limit,
 			'suppliers_note'     => $suppliers_note,
@@ -505,7 +442,7 @@ class License {
 	/**
 	 * Stored connection, or null when there is none or it can no longer be decrypted.
 	 *
-	 * @return array{secret: string, host: string, license: array<string, mixed>, activated_at: int, checked_at: int, paused: array<string, string>}|null
+	 * @return array{secret: string, host: string, license: array<string, mixed>, activated_at: int, checked_at: int}|null
 	 */
 	private static function stored(): ?array {
 		$stored = get_option( self::OPTION );
@@ -520,7 +457,6 @@ class License {
 			'license'      => is_array( $stored['license'] ?? null ) ? $stored['license'] : array(),
 			'activated_at' => (int) ( $stored['activated_at'] ?? 0 ),
 			'checked_at'   => (int) ( $stored['checked_at'] ?? 0 ),
-			'paused'       => is_array( $stored['paused'] ?? null ) ? $stored['paused'] : array(),
 		);
 	}
 
@@ -540,6 +476,59 @@ class License {
 			'token' => is_array( $data ) ? (string) ( $data['token'] ?? '' ) : '',
 			'key'   => is_array( $data ) ? (string) ( $data['key'] ?? '' ) : '',
 		);
+	}
+
+	/**
+	 * JSON call to the hub. Error codes: hub_url, hub_offline, hub_status, or the hub's own code
+	 * (e.g. invalid, expired, token), with its Croatian message when it sends one.
+	 *
+	 * @param array<string, mixed>|null $data JSON body.
+	 * @return array<string, mixed>|\WP_Error Decoded JSON body.
+	 */
+	private static function request( string $method, string $path, ?array $data = null, int $timeout = 15 ) {
+		$base = untrailingslashit( defined( 'CBC_HUB_URL' ) ? (string) CBC_HUB_URL : self::HUB_URL );
+
+		if ( '' === $base ) {
+			return new \WP_Error( 'hub_url', self::message( 'hub_url' ) );
+		}
+
+		$args = array(
+			'method'  => $method,
+			'timeout' => $timeout,
+			'headers' => array(
+				'Accept'     => 'application/json',
+				'User-Agent' => 'ConnectByCode/' . CBC_VERSION . '; ' . home_url( '/' ),
+			),
+		);
+
+		$token = self::token();
+
+		if ( '' !== $token ) {
+			$args['headers']['Authorization'] = 'Bearer ' . $token;
+		}
+
+		if ( null !== $data ) {
+			$args['headers']['Content-Type'] = 'application/json';
+			$args['body']                    = wp_json_encode( $data );
+		}
+
+		$response = wp_remote_request( $base . $path, $args );
+
+		if ( is_wp_error( $response ) ) {
+			return new \WP_Error( 'hub_offline', self::message( 'hub_offline' ) );
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+
+		if ( $code >= 200 && $code < 300 && is_array( $body ) ) {
+			return $body;
+		}
+
+		$error   = is_array( $body ) ? sanitize_key( (string) ( $body['error'] ?? '' ) ) : '';
+		$message = is_array( $body ) ? sanitize_text_field( (string) ( $body['message'] ?? '' ) ) : '';
+
+		return new \WP_Error( '' !== $error ? $error : 'hub_status', $message, array( 'status' => $code ) );
 	}
 
 	private static function mask_key( string $key ): string {
