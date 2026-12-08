@@ -7,6 +7,7 @@
 
 namespace ConnectByCode\Cli;
 
+use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profiles;
 use WP_CLI;
 use WP_CLI\Utils;
@@ -30,7 +31,8 @@ class Profile_Command {
 	 * : Variable values: name=value, comma separated. Better left out for secrets.
 	 *
 	 * [--margin=<share>]
-	 * : default_margin as a share, e.g. 0.2 for 20 %, until step 4 brings margins per category.
+	 * : Default margin as a share, e.g. 0.2 for 20 %. Stored in the supplier's rules (as wp cbc margin
+	 * set), so importing the template again keeps it.
 	 *
 	 * [--no-prompt]
 	 * : Do not ask for missing variables; they stay empty.
@@ -59,8 +61,10 @@ class Profile_Command {
 			$data['id'] = $assoc_args['id'];
 		}
 
-		if ( isset( $assoc_args['margin'] ) ) {
-			$data['default_margin'] = $assoc_args['margin'];
+		try {
+			$margin = isset( $assoc_args['margin'] ) ? Rules::share( $assoc_args['margin'] ) : null;
+		} catch ( \InvalidArgumentException $e ) {
+			WP_CLI::error( $e->getMessage() );
 		}
 
 		$values = array();
@@ -93,6 +97,12 @@ class Profile_Command {
 			$profile = Profiles::save( $data, $values );
 		} catch ( \InvalidArgumentException $e ) {
 			WP_CLI::error( $e->getMessage() );
+		}
+
+		if ( null !== $margin ) {
+			$rules = Rules::for( $profile );
+			$rules->set_default( $margin );
+			$rules->save();
 		}
 
 		/* translators: 1: profile id, 2: number of sources */

@@ -1,0 +1,247 @@
+<?php
+/**
+ * A supplier's own settings, kept apart from its profile so importing a template again never
+ * wipes them: category mapping, margins per category, brand and article, the default margin and
+ * what happens to unmapped categories. Option cbc_rules_<supplier>.
+ *
+ * Paths are matched folded (lower case, no diacritics, single spaces), so "Računala" and
+ * "racunala" are one category. A child takes its parent's mapping and margin unless it has its
+ * own: the longest matching prefix wins, separately for the mapping and for the margin.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Import;
+
+use ConnectByCode\License\License;
+use ConnectByCode\Profile\Profile;
+
+defined( 'ABSPATH' ) || exit;
+
+class Rules {
+
+	private const OPTION = 'cbc_rules_';
+
+	public const UNMAPPED = array( 'skip', 'mirror' );
+
+	/** Separator of path levels in CLI input and output. */
+	public const SEPARATOR = ' > ';
+
+	/** @var array{unmapped: string, default_margin: ?float, categories: array, brands: array, skus: array, mirrored: array} */
+	public array $data;
+
+	private function __construct( public string $supplier, private ?float $fallback, public bool $brand_level, public bool $article_level ) {
+		$stored     = get_option( self::OPTION . $supplier, array() );
+		$this->data = array_merge(
+			array(
+				'unmapped'       => 'skip',
+				'default_margin' => null,
+				'categories'     => array(),
+				'brands'         => array(),
+				'skus'           => array(),
+				'mirrored'       => array(),
+			),
+			is_array( $stored ) ? $stored : array()
+		);
+	}
+
+	/**
+	 * @param Profile   $profile The supplier; its default_margin is only the fallback.
+	 * @param bool|null $brand   Brand margins count; null asks the license.
+	 * @param bool|null $article Article margins count; null asks the license.
+	 */
+	public static function for( Profile $profile, ?bool $brand = null, ?bool $article = null ): self {
+		return new self( $profile->id, $profile->default_margin, $brand ?? License::allows_brand_margin(), $article ?? License::allows_article_margin() );
+	}
+
+	public function save(): void {
+		update_option( self::OPTION . $this->supplier, $this->data, false );
+	}
+
+	public static function delete( string $supplier ): void {
+		delete_option( self::OPTION . $supplier );
+	}
+
+	public static function fold( string $text ): string {
+		$text = html_entity_decode( $text, ENT_QUOTES, 'UTF-8' );
+
+		return remove_accents( mb_strtolower( trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) ) );
+	}
+
+	/**
+	 * @param string[] $path Levels.
+	 */
+	public static function key( array $path ): string {
+		return implode( self::SEPARATOR, array_map( array( self::class, 'fold' ), $path ) );
+	}
+
+	/**
+	 * @return string[] Levels of a path typed as "A > B".
+	 */
+	public static function split( string $path ): array {
+		return array_values( array_filter( array_map( 'trim', explode( '>', $path ) ), 'strlen' ) );
+	}
+
+	/**
+	 * A margin from user input, as a share.
+	 *
+	 * @throws \InvalidArgumentException When it is not a share between 0 and 10.
+	 */
+	public static function share( $value ): float {
+		if ( ! is_numeric( $value ) || (float) $value < 0 || (float) $value >= 10 ) {
+			throw new \InvalidArgumentException( __( 'Marža mora biti udio između 0 i 10 (npr. 0.2 za 20 %).', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+		}
+
+		return (float) $value;
+	}
+
+	public function default_margin(): ?float {
+		return $this->data['default_margin'] ?? $this->fallback;
+	}
+
+	/**
+	 * Mapping and margin of a supplier path, each from the longest prefix that has one.
+	 *
+	 * @param string[] $path Levels.
+	 * @return array{term: int, term_from: string, margin: ?float, margin_from: string} *_from: key of the node it came from.
+	 */
+	public function category( array $path ): array {
+		$out = array(
+			'term'        => 0,
+			'term_from'   => '',
+			'margin'      => null,
+			'margin_from' => '',
+		);
+
+		for ( $depth = count( $path ); $depth > 0; $depth-- ) {
+			$key  = self::key( array_slice( $path, 0, $depth ) );
+			$rule = $this->data['categories'][ $key ] ?? null;
+
+			if ( ! $rule ) {
+				continue;
+			}
+
+			if ( '' === $out['term_from'] && ! empty( $rule['term'] ) ) {
+				$out['term']      = (int) $rule['term'];
+				$out['term_from'] = $key;
+			}
+
+			if ( '' === $out['margin_from'] && isset( $rule['margin'] ) ) {
+				$out['margin']      = (float) $rule['margin'];
+				$out['margin_from'] = $key;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Article > brand > category > default; article and brand only when the plan allows them.
+	 *
+	 * @param string[] $path Category levels.
+	 * @return array{margin: ?float, level: string} level: sku, brand, category, default or '' (none).
+	 */
+	public function margin( string $sku, string $brand, array $path ): array {
+		if ( $this->article_level && isset( $this->data['skus'][ $sku ] ) ) {
+			return array( 'margin' => (float) $this->data['skus'][ $sku ], 'level' => 'sku' );
+		}
+
+		$brand = self::fold( $brand );
+
+		if ( $this->brand_level && '' !== $brand && isset( $this->data['brands'][ $brand ]['margin'] ) ) {
+			return array( 'margin' => (float) $this->data['brands'][ $brand ]['margin'], 'level' => 'brand' );
+		}
+
+		$category = $this->category( $path )['margin'];
+
+		if ( null !== $category ) {
+			return array( 'margin' => $category, 'level' => 'category' );
+		}
+
+		$default = $this->default_margin();
+
+		return array( 'margin' => $default, 'level' => null === $default ? '' : 'default' );
+	}
+
+	/**
+	 * Sets or clears (null) a category's own mapping and margin; keys left out stay as they are.
+	 *
+	 * @param string[] $path    Levels.
+	 * @param array    $changes term (int|null) and/or margin (float|null).
+	 */
+	public function set_category( array $path, array $changes ): void {
+		$key  = self::key( $path );
+		$rule = array_merge( array( 'term' => null, 'margin' => null ), $this->data['categories'][ $key ] ?? array(), $changes );
+
+		$rule['path'] = implode( self::SEPARATOR, $path );
+
+		if ( null === $rule['term'] && null === $rule['margin'] ) {
+			unset( $this->data['categories'][ $key ] );
+		} else {
+			$this->data['categories'][ $key ] = $rule;
+		}
+	}
+
+	public function set_brand( string $brand, ?float $margin ): void {
+		if ( null === $margin ) {
+			unset( $this->data['brands'][ self::fold( $brand ) ] );
+		} else {
+			$this->data['brands'][ self::fold( $brand ) ] = array(
+				'name'   => $brand,
+				'margin' => $margin,
+			);
+		}
+	}
+
+	public function set_sku( string $sku, ?float $margin ): void {
+		if ( null === $margin ) {
+			unset( $this->data['skus'][ $sku ] );
+		} else {
+			$this->data['skus'][ $sku ] = $margin;
+		}
+	}
+
+	public function set_default( ?float $margin ): void {
+		$this->data['default_margin'] = $margin;
+	}
+
+	public function set_unmapped( string $mode ): void {
+		$this->data['unmapped'] = in_array( $mode, self::UNMAPPED, true ) ? $mode : 'skip';
+	}
+
+	public function mirrored( string $key ): int {
+		return (int) ( $this->data['mirrored'][ $key ] ?? 0 );
+	}
+
+	public function remember_mirror( string $key, int $term ): void {
+		$this->data['mirrored'][ $key ] = $term;
+	}
+
+	/**
+	 * Fingerprint of everything that decides prices and categories. When it changes, apply runs a
+	 * recalculation pass over the supplier's products. The mirror memory is derived, so left out.
+	 */
+	public function hash(): string {
+		$categories = array_map( static fn( $r ) => array( $r['term'] ?? null, $r['margin'] ?? null ), $this->data['categories'] );
+		$brands     = array_map( static fn( $b ) => $b['margin'], $this->data['brands'] );
+		$skus       = $this->data['skus'];
+		$taxed      = 'yes' === get_option( 'woocommerce_prices_include_tax' );
+
+		ksort( $categories );
+		ksort( $brands );
+		ksort( $skus );
+
+		return md5(
+			(string) wp_json_encode(
+				array(
+					$this->data['unmapped'],
+					$this->default_margin(),
+					$categories,
+					$this->brand_level ? $brands : null,
+					$this->article_level ? $skus : null,
+					$taxed ? Pricing::vat() : null,
+				)
+			)
+		);
+	}
+}

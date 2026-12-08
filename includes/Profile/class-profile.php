@@ -38,7 +38,7 @@ class Profile {
 	/** @var string[] Sources a row must have come from before step 3 may create a product. */
 	public array $require_sources;
 
-	/** Margin as a share (0.2 = 20 %), until step 4 brings margins per category. Null: none set. */
+	/** Template margin as a share (0.2 = 20 %), only a fallback: Rules holds the shop's own. Null: none. */
 	public ?float $default_margin;
 
 	/** Link shop products that already have the SKU or EAN, and update only their price and stock. */

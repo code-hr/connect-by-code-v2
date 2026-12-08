@@ -1,8 +1,8 @@
 <?php
 /**
  * The slow path, through WC_Product: new products and content changes. Products the plugin
- * created carry _cbc_supplier; only those ever get their content changed. Categories and images
- * come in steps 4 and 9.
+ * created carry _cbc_supplier; only those ever get their content changed. A new product gets its
+ * category here; later category changes go through Categories::assign(). Images come in step 9.
  *
  * @package ConnectByCode
  */
@@ -25,10 +25,11 @@ class Product_Writer {
 	/**
 	 * @param array      $data  Staged row.
 	 * @param float|null $price Regular price.
+	 * @param int        $term  Shop category; 0 leaves the shop's default.
 	 * @return int The new product id.
 	 * @throws \Exception When WooCommerce refuses the product.
 	 */
-	public function create( array $data, ?float $price ): int {
+	public function create( array $data, ?float $price, int $term = 0 ): int {
 		$product = new \WC_Product_Simple();
 
 		$product->set_status( 'publish' );
@@ -41,6 +42,10 @@ class Product_Writer {
 
 		self::stock( $product, $data['stock'] ?? null, $data['in_stock'] ?? null );
 		$this->content( $product, $data );
+
+		if ( $term ) {
+			$product->set_category_ids( array( $term ) );
+		}
 
 		// With usage tracking on, WooCommerce sends a "product published" pixel per product (about
 		// 70 ms each). An import is not the merchant publishing; their own actions are still tracked.

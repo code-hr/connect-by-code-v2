@@ -22,7 +22,7 @@
         "name": "ProductDescription",
         "description": "MarketingInfo/element",
         "brand": "Vendor",
-        "category_path": { "path": "ProductType", "split": " - " },
+        "category_path": ["ProductCategory", { "path": "ProductType", "split": " - " }],
         "images": { "paths": ["Images/Image", "Image"], "first": true },
         "attributes": { "path": "AttrList/element", "name": "@Name", "value": "@Value" }
       }
