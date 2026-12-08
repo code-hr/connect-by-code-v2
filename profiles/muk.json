@@ -1,0 +1,33 @@
+{
+  "id": "muk",
+  "name": "MUK",
+  "vars": {
+    "url": { "secret": true, "label": "URL feeda (s _auth tokenom)" }
+  },
+  "sources": [
+    {
+      "id": "feed",
+      "role": "catalog",
+      "transport": "http",
+      "url": "{url}",
+      "format": "xml",
+      "record": "/podjetje/izdelki/izdelek",
+      "decimal": "dot",
+      "min_interval": 600,
+      "msrp_vat_included": false,
+      "fields": {
+        "sku": "izdelekID",
+        "ean": "bar",
+        "name": "izdelekIme",
+        "description": ["opis[@id=longDescription]", "opis[@id=shortDescription]"],
+        "brand": "blagovnaZnamka",
+        "category_path": "kategorija",
+        "cost": "nabavnaCena",
+        "msrp": "PPC",
+        "stock": "zaloga",
+        "images": ["slikaVelika", "dodatneSlike/dodatnaSlika*"],
+        "attributes": { "path": "dodatneLastnosti/lastnost", "name": "@naziv", "value": "." }
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "yeatru",
+  "name": "Yeatru (javni test, JSON s metapodacima)",
+  "sources": [
+    {
+      "id": "feed",
+      "role": "catalog",
+      "transport": "http",
+      "url": "https://www.yeatru.com/api/v1/products",
+      "format": "json",
+      "record": "products",
+      "fields": {
+        "sku": "sku",
+        "name": "name",
+        "category_path": ["mainCategory", "category"],
+        "cost": "priceMin",
+        "images": "image"
+      }
+    }
+  ]
+}

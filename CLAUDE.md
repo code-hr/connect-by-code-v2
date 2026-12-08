@@ -15,7 +15,7 @@ WooCommerce plugin koji povezuje webshop s dobavljačima (XML/CSV/JSON preko URL
 2c. **Generički konektor.** Plugin se spaja na bilo kojeg dobavljača putem URL-a (XML/CSV/JSON), FTP/SFTP, HTTPS s certifikatom ili SOAP-a. Nikad se ne piše kod za jednog dobavljača. Asbis, Also, Microline i MSAN su samo gotovi profili (predlošci) za brzo povezivanje.
 3. **Stara logika se briše i piše ispočetka**, kratko i jasno. Stari kod ostaje samo na git grani `legacy` kao referenca (npr. za marže i pravila pobjednika). Ne kopiraj ga slijepo.
 4. **Brzina:** cijene i zalihe pišu se bulk SQL-om u serijama; `WC_Product::save()` samo za nove proizvode i promjene sadržaja. Obrađuju se samo promijenjeni redovi (hash).
-5. **Cilj veličine:** oko 3000–4000 linija PHP-a. Nijedna klasa preko ~400 linija.
+5. **Veličina:** orijentir oko 5000 linija PHP-a. Nijedna klasa preko ~400 linija.
 
 ## Što ostaje (ne diraj bez razloga)
 

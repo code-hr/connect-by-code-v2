@@ -1,0 +1,235 @@
+<?php
+/**
+ * A supplier profile: data, not code. Sources (each with a role, transport, format, record path and
+ * field mapping) plus the profile's variables. Variable values are resolved here and registered
+ * with Log so they never show up in messages.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Profile;
+
+use ConnectByCode\Support\Log;
+
+defined( 'ABSPATH' ) || exit;
+
+class Profile {
+
+	public const ROLES      = array( 'catalog', 'price_stock' );
+	public const TRANSPORTS = array( 'http', 'file' );
+	public const FORMATS    = array( '', 'xml', 'csv', 'json' );
+	public const DECIMALS   = array( 'auto', 'comma', 'dot' );
+
+	/** Normalized fields a source may map. */
+	public const FIELDS = array( 'sku', 'ean', 'name', 'description', 'brand', 'category_path', 'cost', 'msrp', 'stock', 'in_stock', 'images', 'attributes' );
+
+	/** Fields whose change takes the fast price and stock path; the rest is content. */
+	public const OFFER = array( 'cost', 'stock', 'in_stock', 'msrp' );
+
+	public string $id;
+	public string $name;
+
+	/** @var array<string, array{secret: bool, label: string}> */
+	public array $vars;
+
+	/** @var array<int, array> Sources, catalog first. */
+	public array $sources;
+
+	/** @var string[] Sources a row must have come from before step 3 may create a product. */
+	public array $require_sources;
+
+	/** @var array<string, string> Variable values. */
+	private array $values;
+
+	private function __construct() {}
+
+	/**
+	 * @param array $data   Profile JSON, decoded.
+	 * @param array $values Variable values by name.
+	 * @throws \InvalidArgumentException When the profile is not usable.
+	 */
+	public static function from_array( array $data, array $values = array() ): self {
+		$profile       = new self();
+		$profile->id   = sanitize_key( (string) ( $data['id'] ?? '' ) );
+		$profile->name = sanitize_text_field( (string) ( $data['name'] ?? $profile->id ) );
+
+		if ( '' === $profile->id || strlen( $profile->id ) > 64 ) {
+			self::fail( __( 'Profil mora imati id (do 64 znaka: mala slova, brojke, - i _).', 'connect-by-code' ) );
+		}
+
+		$profile->vars = array();
+
+		foreach ( (array) ( $data['vars'] ?? array() ) as $name => $var ) {
+			$name = sanitize_key( (string) $name );
+			$var  = is_array( $var ) ? $var : array();
+
+			$profile->vars[ $name ] = array(
+				'secret' => ! empty( $var['secret'] ),
+				'label'  => sanitize_text_field( (string) ( $var['label'] ?? $name ) ),
+			);
+		}
+
+		$profile->values = array();
+
+		foreach ( $profile->vars as $name => $var ) {
+			$value = (string) ( $values[ $name ] ?? '' );
+
+			$profile->values[ $name ] = $value;
+
+			if ( $var['secret'] ) {
+				Log::secret( $value );
+			}
+		}
+
+		$sources = array();
+
+		foreach ( (array) ( $data['sources'] ?? array() ) as $source ) {
+			$sources[] = self::source( is_array( $source ) ? $source : array(), $profile );
+		}
+
+		if ( ! $sources ) {
+			self::fail( __( 'Profil nema nijedan izvor.', 'connect-by-code' ) );
+		}
+
+		if ( count( array_unique( array_column( $sources, 'id' ) ) ) !== count( $sources ) ) {
+			self::fail( __( 'Izvori u profilu moraju imati različite id-eve.', 'connect-by-code' ) );
+		}
+
+		// Catalog sources run first: they decide the run and create rows that price sources update.
+		usort( $sources, static fn( $a, $b ) => array_search( $a['role'], self::ROLES, true ) <=> array_search( $b['role'], self::ROLES, true ) );
+
+		$profile->sources         = $sources;
+		$profile->require_sources = array_values( array_map( 'sanitize_key', (array) ( $data['require_sources'] ?? array() ) ) );
+
+		$unknown = array_diff( $profile->require_sources, array_column( $sources, 'id' ) );
+
+		if ( $unknown ) {
+			/* translators: %s: source ids */
+			self::fail( sprintf( __( 'require_sources navodi nepostojeće izvore: %s.', 'connect-by-code' ), implode( ', ', $unknown ) ) );
+		}
+
+		return $profile;
+	}
+
+	private static function source( array $s, self $profile ): array {
+		$id = sanitize_key( (string) ( $s['id'] ?? '' ) );
+
+		/* translators: %s: source id */
+		$label = sprintf( __( 'Izvor "%s"', 'connect-by-code' ), $id );
+
+		if ( '' === $id ) {
+			self::fail( __( 'Svaki izvor mora imati id.', 'connect-by-code' ) );
+		}
+
+		$source = array(
+			'id'           => $id,
+			'role'         => (string) ( $s['role'] ?? 'catalog' ),
+			'transport'    => (string) ( $s['transport'] ?? 'http' ),
+			'url'          => (string) ( $s['url'] ?? '' ),
+			'path'         => (string) ( $s['path'] ?? '' ),
+			'auth'         => is_array( $s['auth'] ?? null ) ? $s['auth'] : array(),
+			'timeout'      => max( 5, min( 600, (int) ( $s['timeout'] ?? 120 ) ) ),
+			'min_interval' => max( 0, (int) ( $s['min_interval'] ?? 0 ) ),
+			'format'       => (string) ( $s['format'] ?? '' ),
+			'record'       => (string) ( $s['record'] ?? '' ),
+			'encoding'     => (string) ( $s['encoding'] ?? 'auto' ),
+			'delimiter'    => (string) ( $s['delimiter'] ?? '' ),
+			'decimal'      => (string) ( $s['decimal'] ?? 'auto' ),
+			// No default: until the profile says whether msrp includes VAT, msrp is not stored.
+			'msrp_vat'     => isset( $s['msrp_vat_included'] ) ? (bool) $s['msrp_vat_included'] : null,
+			'vat_rate'     => $s['vat_rate'] ?? 25,
+			'fields'       => is_array( $s['fields'] ?? null ) ? $s['fields'] : array(),
+		);
+
+		foreach ( array( 'role' => self::ROLES, 'transport' => self::TRANSPORTS, 'format' => self::FORMATS, 'decimal' => self::DECIMALS ) as $key => $allowed ) {
+			if ( ! in_array( $source[ $key ], $allowed, true ) ) {
+				/* translators: 1: source label, 2: setting name, 3: value */
+				self::fail( sprintf( __( '%1$s: nepoznata vrijednost %2$s "%3$s".', 'connect-by-code' ), $label, $key, $source[ $key ] ) );
+			}
+		}
+
+		if ( 'http' === $source['transport'] && '' === $source['url'] ) {
+			/* translators: %s: source label */
+			self::fail( sprintf( __( '%s nema URL.', 'connect-by-code' ), $label ) );
+		}
+
+		if ( ! isset( $source['fields']['sku'] ) ) {
+			/* translators: %s: source label */
+			self::fail( sprintf( __( '%s mora mapirati šifru (sku).', 'connect-by-code' ), $label ) );
+		}
+
+		$unknown = array_diff( array_keys( $source['fields'] ), self::FIELDS );
+
+		if ( $unknown ) {
+			/* translators: 1: source label, 2: field names */
+			self::fail( sprintf( __( '%1$s: nepoznata polja %2$s.', 'connect-by-code' ), $label, implode( ', ', $unknown ) ) );
+		}
+
+		preg_match_all( '/\{([a-z0-9_-]+)\}/', $source['url'] . wp_json_encode( $source['auth'] ), $used );
+
+		foreach ( array_unique( $used[1] ) as $name ) {
+			if ( ! isset( $profile->vars[ $name ] ) ) {
+				/* translators: 1: source label, 2: variable name */
+				self::fail( sprintf( __( '%1$s koristi nepoznatu varijablu {%2$s}.', 'connect-by-code' ), $label, $name ) );
+			}
+		}
+
+		return $source;
+	}
+
+	/**
+	 * Replaces {var} with the variable's value; URL-encodes values when the template is a URL with
+	 * the variable in its query string. A variable that holds a whole URL is inserted as is.
+	 */
+	public function expand( string $template, bool $url = false ): string {
+		return (string) preg_replace_callback(
+			'/\{([a-z0-9_-]+)\}/',
+			function ( array $m ) use ( $template, $url ): string {
+				$value = $this->values[ $m[1] ] ?? $m[0];
+
+				if ( ! $url || 0 === strpos( $template, $m[0] ) ) {
+					return $value;
+				}
+
+				return rawurlencode( $value );
+			},
+			$template
+		);
+	}
+
+	/**
+	 * Whether step 3 may create a product from a staged row: it has a sku and a name, and came from
+	 * every source in require_sources (a price list alone never creates products).
+	 */
+	public function creatable( array $data ): bool {
+		if ( '' === (string) ( $data['sku'] ?? '' ) || '' === (string) ( $data['name'] ?? '' ) ) {
+			return false;
+		}
+
+		return ! array_diff( $this->require_sources, (array) ( $data['_sources'] ?? array() ) );
+	}
+
+	public function source_by_id( string $id ): ?array {
+		foreach ( $this->sources as $source ) {
+			if ( $source['id'] === $id ) {
+				return $source;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * @return string[] Names of variables that have no value yet.
+	 */
+	public function missing_vars(): array {
+		return array_keys( array_filter( $this->values, static fn( $v ) => '' === $v ) );
+	}
+
+	/**
+	 * @throws \InvalidArgumentException Always.
+	 */
+	private static function fail( string $message ): void {
+		throw new \InvalidArgumentException( $message ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+	}
+}

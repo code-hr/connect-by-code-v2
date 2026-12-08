@@ -1,0 +1,49 @@
+{
+  "id": "asbis",
+  "name": "ASBIS",
+  "vars": {
+    "catalog_url": { "secret": true, "label": "URL kataloga (ProductList.xml s USERNAME i PASSWORD)" },
+    "price_url": { "secret": true, "label": "URL cjenika (PriceAvail.xml s USERNAME i PASSWORD)" }
+  },
+  "require_sources": ["catalog"],
+  "sources": [
+    {
+      "id": "catalog",
+      "role": "catalog",
+      "transport": "http",
+      "url": "{catalog_url}",
+      "format": "xml",
+      "record": "/ProductCatalog/Product",
+      "decimal": "dot",
+      "min_interval": 21600,
+      "timeout": 600,
+      "fields": {
+        "sku": "ProductCode",
+        "name": "ProductDescription",
+        "description": "MarketingInfo/element",
+        "brand": "Vendor",
+        "category_path": { "path": "ProductType", "split": " - " },
+        "images": { "paths": ["Images/Image", "Image"], "first": true },
+        "attributes": { "path": "AttrList/element", "name": "@Name", "value": "@Value" }
+      }
+    },
+    {
+      "id": "prices",
+      "role": "price_stock",
+      "transport": "http",
+      "url": "{price_url}",
+      "format": "xml",
+      "record": "/CONTENT/PRICES/PRICE",
+      "decimal": "dot",
+      "min_interval": 1800,
+      "msrp_vat_included": null,
+      "fields": {
+        "sku": "WIC",
+        "ean": "EAN",
+        "cost": "MY_PRICE",
+        "msrp": "RETAIL_PRICE",
+        "stock": "AVAIL"
+      }
+    }
+  ]
+}

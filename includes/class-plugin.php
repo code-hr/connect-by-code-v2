@@ -22,6 +22,10 @@ class Plugin {
 		Updater::register();
 		License::register();
 
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			Cli\Command::register();
+		}
+
 		if ( is_admin() ) {
 			( new Admin() )->register();
 		}

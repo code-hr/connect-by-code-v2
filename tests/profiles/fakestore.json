@@ -1,0 +1,21 @@
+{
+  "id": "fakestore",
+  "name": "Fake Store API (javni test, JSON popis na vrhu)",
+  "sources": [
+    {
+      "id": "feed",
+      "role": "catalog",
+      "transport": "http",
+      "url": "https://fakestoreapi.com/products",
+      "format": "json",
+      "fields": {
+        "sku": "id",
+        "name": "title",
+        "description": "description",
+        "category_path": "category",
+        "cost": "price",
+        "images": "image"
+      }
+    }
+  ]
+}

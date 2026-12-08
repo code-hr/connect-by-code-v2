@@ -1,0 +1,20 @@
+{
+  "id": "northwind",
+  "name": "Northwind (javni test, CSV)",
+  "sources": [
+    {
+      "id": "feed",
+      "role": "catalog",
+      "transport": "http",
+      "url": "https://raw.githubusercontent.com/graphql-compose/graphql-compose-examples/master/examples/northwind/data/csv/products.csv",
+      "format": "csv",
+      "fields": {
+        "sku": "productID",
+        "name": "productName",
+        "category_path": "categoryID",
+        "cost": "unitPrice",
+        "stock": "unitsInStock"
+      }
+    }
+  ]
+}

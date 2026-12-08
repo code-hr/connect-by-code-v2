@@ -14,7 +14,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	public const VERSION = 1;
+	public const VERSION = 2;
 
 	/** Separate from the legacy cbc_db_version, which went up to 10. */
 	public const OPTION = 'cbc_schema_version';
@@ -93,8 +93,10 @@ class Schema {
 				supplier varchar(64) NOT NULL,
 				sku varchar(191) NOT NULL,
 				ean varchar(32) NOT NULL DEFAULT '',
-				hash char(32) NOT NULL,
-				applied char(32) NOT NULL DEFAULT '',
+				content_hash char(32) NOT NULL DEFAULT '',
+				offer_hash char(32) NOT NULL DEFAULT '',
+				content_applied char(32) NOT NULL DEFAULT '',
+				offer_applied char(32) NOT NULL DEFAULT '',
 				data longtext NOT NULL,
 				run bigint(20) unsigned NOT NULL DEFAULT 0,
 				updated datetime NOT NULL,
@@ -133,6 +135,23 @@ class Schema {
 				KEY created (created)
 			) {$charset};",
 		);
+	}
+
+	/**
+	 * v2: one row hash split into content and offer (cost, stock, in_stock, msrp), so price and stock
+	 * changes can take the fast path. dbDelta adds the new columns but never drops the old ones.
+	 */
+	private static function migrate_to_2(): void {
+		global $wpdb;
+
+		$feed = self::feed();
+
+		foreach ( array( 'hash', 'applied' ) as $column ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- fixed names.
+			if ( $wpdb->get_var( $wpdb->prepare( "SHOW COLUMNS FROM `{$feed}` LIKE %s", $column ) ) ) {
+				$wpdb->query( "ALTER TABLE `{$feed}` DROP COLUMN `{$column}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- fixed names.
+			}
+		}
 	}
 
 	/**

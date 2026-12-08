@@ -1,0 +1,27 @@
+{
+  "id": "dummyjson",
+  "name": "DummyJSON (javni test, ugniježđeni JSON)",
+  "sources": [
+    {
+      "id": "feed",
+      "role": "catalog",
+      "transport": "http",
+      "url": "https://dummyjson.com/products?limit=0",
+      "format": "json",
+      "record": "products",
+      "fields": {
+        "sku": "sku",
+        "ean": "meta/barcode",
+        "name": "title",
+        "description": "description",
+        "brand": "brand",
+        "category_path": "category",
+        "cost": "price",
+        "stock": "stock",
+        "in_stock": { "path": "availabilityStatus", "map": { "In Stock": true, "Low Stock": true, "*": false } },
+        "images": { "paths": ["images", "thumbnail"], "first": true },
+        "attributes": { "path": "dimensions" }
+      }
+    }
+  ]
+}
