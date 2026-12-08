@@ -140,6 +140,22 @@ class Profiles {
 	}
 
 	/**
+	 * Why the shop may not add a supplier now, or ''. Outside production a missing license is allowed.
+	 */
+	public static function can_add(): string {
+		if ( ! License::is_active() ) {
+			return 'production' === wp_get_environment_type() ? __( 'Za dodavanje dobavljača aktiviraj licencu.', 'connect-by-code' ) : '';
+		}
+
+		if ( count( self::all() ) >= License::suppliers_limit() ) {
+			/* translators: %d: number of suppliers */
+			return sprintf( __( 'Plan licence dopušta %d dobavljača i svi su dodani. Za novog obriši jednog od postojećih ili prijeđi na veći plan.', 'connect-by-code' ), License::suppliers_limit() );
+		}
+
+		return '';
+	}
+
+	/**
 	 * Why the license does not cover this supplier, or ''. Outside production a missing license
 	 * is allowed (development); the plan's supplier limit counts in the order suppliers were added.
 	 */

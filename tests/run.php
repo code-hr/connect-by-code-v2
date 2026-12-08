@@ -13,6 +13,7 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Admin\Supplier_List;
 use ConnectByCode\Database\Schema;
 use ConnectByCode\Import\Applier;
 use ConnectByCode\Import\Detector;
@@ -121,7 +122,7 @@ $cleanup = static function (): void {
 	$wpdb->query( 'DELETE FROM ' . Schema::log() . " WHERE supplier LIKE 'test-%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
 	// Scheduled and finished cycles of test suppliers (Action Scheduler keeps a history).
-	foreach ( $wpdb->get_col( "SELECT action_id FROM {$wpdb->prefix}actionscheduler_actions WHERE hook = 'cbc_cycle' AND args LIKE '[\"test-%'" ) as $action ) {
+	foreach ( $wpdb->get_col( "SELECT action_id FROM {$wpdb->prefix}actionscheduler_actions WHERE hook IN ('cbc_cycle', 'cbc_withdraw') AND args LIKE '[\"test-%'" ) as $action ) {
 		ActionScheduler::store()->delete_action( (int) $action );
 	}
 
@@ -1194,6 +1195,32 @@ try {
 
 	$stored = get_option( 'cbc_profile_vars' );
 	$check( ! str_contains( (string) wp_json_encode( $stored ), 'S3cr3tValue' ), 'varijable spremljene šifrirano' );
+
+	WP_CLI::line( 'Sučelje: zaštita akcija (korak 7)' );
+
+	require __DIR__ . '/admin-harness.php';
+
+	Profiles::save( array( 'id' => 'test-ui', 'sources' => array( array( 'id' => 'feed', 'transport' => 'file', 'path' => 'x.json', 'format' => 'json', 'fields' => array( 'sku' => 'id' ) ) ) ) );
+
+	$ui_admin = (int) get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ) )[0];
+	$ui_calls = array(
+		'cbc_progress' => array( array( Supplier_List::class, 'progress' ), array( 'ids' => array( 'test-ui' ) ) ),
+		'cbc_run'      => array( array( Supplier_List::class, 'run' ), array( 'supplier' => 'test-ui', 'kind' => 'offer' ) ),
+		'pauza'        => array( array( Supplier_List::class, 'pause' ), array( 'cbc_suppliers' => array( 'test-ui' ), 'cbc_paused' => '1' ) ),
+		'brisanje'     => array( array( Supplier_List::class, 'delete' ), array( 'cbc_suppliers' => array( 'test-ui' ), 'cbc_products' => 'keep' ) ),
+	);
+
+	foreach ( $ui_calls as $ui_name => $ui_call ) {
+		$ui_out  = cbc_test_call( $ui_call[0], $ui_call[1], 0, true )['status'];
+		$ui_bare = cbc_test_call( $ui_call[0], $ui_call[1], $ui_admin )['status'];
+		$check( 403 === $ui_out && 403 === $ui_bare, "{$ui_name}: odbijeno bez prijave i bez noncea", array( $ui_out, $ui_bare ) );
+	}
+
+	$check( isset( Profiles::all()['test-ui'] ) && empty( Scheduler::state( 'test-ui' )['offer']['queued'] ), 'odbijene akcije ništa ne mijenjaju' );
+	$check( 400 === cbc_test_call( $ui_calls['cbc_run'][0], array( 'supplier' => 'test-ui', 'kind' => 'drop' ), $ui_admin, true )['status'], 'cbc_run: nepoznata vrsta odbijena' );
+	$ui_ok = cbc_test_call( $ui_calls['cbc_progress'][0], array( 'ids' => array( 'test-ui', '../x', 'nepostoji' ) ), $ui_admin, true );
+	$check( 200 === $ui_ok['status'] && array( 'test-ui' ) === array_keys( (array) ( $ui_ok['json']['data'] ?? array() ) ), 'cbc_progress: samo postojeći dobavljači', $ui_ok['json'] );
+	wp_set_current_user( 0 );
 
 } catch ( \Throwable $e ) {
 	++$cbc_failed;

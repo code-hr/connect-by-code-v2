@@ -195,6 +195,39 @@ class Staging {
 	}
 
 	/**
+	 * Staged rows of the supplier, and how many of them are behind the apply cursor.
+	 *
+	 * @return array{done: int, total: int}
+	 */
+	public static function progress( string $supplier, int $cursor ): array {
+		global $wpdb;
+
+		$table = Schema::feed();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
+		$row = (array) $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS total, COALESCE(SUM(id <= %d), 0) AS done FROM {$table} WHERE supplier = %s", $cursor, $supplier ), ARRAY_A );
+
+		return array(
+			'done'  => (int) ( $row['done'] ?? 0 ),
+			'total' => (int) ( $row['total'] ?? 0 ),
+		);
+	}
+
+	/**
+	 * Deletes up to $limit staged rows of a supplier that was removed.
+	 *
+	 * @return int Rows deleted.
+	 */
+	public static function forget( string $supplier, int $limit ): int {
+		global $wpdb;
+
+		$table = Schema::feed();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
+		return (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier = %s LIMIT %d", $supplier, $limit ) );
+	}
+
+	/**
 	 * Marks rows as applied (step 3) after their write, so a run that stops halfway goes on without
 	 * writing them twice.
 	 *

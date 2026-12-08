@@ -177,6 +177,30 @@ class Offers {
 	}
 
 	/**
+	 * A removed supplier leaves a batch of its products: those another supplier offers are decided
+	 * again among the rest; the others go out of stock (as when they leave the feed) or stay as they are.
+	 *
+	 * @return int Links taken out; 0 when none are left.
+	 */
+	public function withdraw( string $supplier, bool $out_of_stock, int $limit ): int {
+		$ids    = Links::take( $supplier, $limit );
+		$others = Links::for_products( array_filter( $ids ) );
+
+		foreach ( array_unique( array_filter( $ids ) ) as $id ) {
+			if ( isset( $others[ $id ] ) ) {
+				$this->touch( $id );
+			} elseif ( $out_of_stock ) {
+				$this->writer->add( $id, null, 0, false );
+			}
+		}
+
+		$this->settle();
+		Links::applied( $supplier, $this->writer->flush()['prices'], array() );
+
+		return count( $ids );
+	}
+
+	/**
 	 * After a release, the supplier's shared products are decided again with it back in.
 	 */
 	public function rejoin( string $supplier ): void {

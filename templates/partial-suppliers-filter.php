@@ -1,14 +1,13 @@
 <?php
 /**
- * Filter, search and bulk actions above the supplier table. Shared by Pregled and Dobavljači.
+ * Filter, search and bulk actions above the supplier table.
  *
- * @var list<array<string, mixed>> $cbc_rows Imports::rows().
+ * @var list<array<string, mixed>> $cbc_rows Supplier_List::rows().
  *
  * @package ConnectByCode
  */
 
 use ConnectByCode\Admin\Admin;
-use ConnectByCode\Suppliers\Slots;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -17,15 +16,15 @@ $cbc_filters       = array(
 	'all'       => array( __( 'Svi', 'connect-by-code' ), count( $cbc_rows ) ),
 	'connected' => array( __( 'Aktivni', 'connect-by-code' ), $cbc_filter_counts['connected'] ?? 0 ),
 	'inactive'  => array( __( 'Pauzirani', 'connect-by-code' ), $cbc_filter_counts['inactive'] ?? 0 ),
-	'error'     => array( __( 'Sa problemima', 'connect-by-code' ), $cbc_filter_counts['error'] ?? 0 ),
+	'error'     => array( __( 'S problemima', 'connect-by-code' ), $cbc_filter_counts['error'] ?? 0 ),
 );
 $cbc_filter_label  = static function ( string $name, int $count ): string {
 	return $name . ' (' . number_format_i18n( $count ) . ')';
 };
 $cbc_post_url      = admin_url( 'admin-post.php' );
-$cbc_pause_note    = __( 'Uvoz staje i server više ne osvježava odabrane dobavljače.', 'connect-by-code' ) . ' ' . Slots::products_note() . ' ' . __( 'Mjesto u planu se oslobađa.', 'connect-by-code' );
+$cbc_pause_note    = __( 'Raspored se isključuje: cijene, zalihe i katalog odabranih dobavljača više se ne osvježavaju sami. Proizvodi ostaju kakvi jesu; uvoz možeš pokrenuti ručno.', 'connect-by-code' );
 ?>
-<div class="cdc-filter-bar" data-supplier-tools data-post="<?php echo esc_url( $cbc_post_url ); ?>" data-nonce="<?php echo esc_attr( wp_create_nonce( Admin::NONCE ) ); ?>">
+<div class="cdc-filter-bar" data-supplier-tools>
 	<div class="cdc-search">
 		<input type="search" placeholder="<?php echo esc_attr__( 'Pretraži dobavljače...', 'connect-by-code' ); ?>" aria-label="<?php echo esc_attr__( 'Pretraži dobavljače', 'connect-by-code' ); ?>">
 		<button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
@@ -36,11 +35,15 @@ $cbc_pause_note    = __( 'Uvoz staje i server više ne osvježava odabrane dobav
 	</div>
 
 	<div class="cdc-bulk" data-supplier-bulk hidden>
-		<button type="button" class="cdc-btn cdc-btn--ghost" data-supplier-pause>
+		<button type="button" class="cdc-btn cdc-btn--ghost" data-supplier-dialog="cbc-bulk-pause">
 			<span class="dashicons dashicons-controls-pause" aria-hidden="true"></span>
 			<?php echo esc_html__( 'Pauziraj', 'connect-by-code' ); ?>
 		</button>
-		<button type="button" class="cdc-btn cdc-btn--danger" data-supplier-delete>
+		<button type="button" class="cdc-btn cdc-btn--ghost" data-supplier-dialog="cbc-bulk-resume">
+			<span class="dashicons dashicons-controls-play" aria-hidden="true"></span>
+			<?php echo esc_html__( 'Nastavi rad', 'connect-by-code' ); ?>
+		</button>
+		<button type="button" class="cdc-btn cdc-btn--danger" data-supplier-dialog="cbc-bulk-delete">
 			<span class="dashicons dashicons-trash" aria-hidden="true"></span>
 			<?php echo esc_html__( 'Obriši', 'connect-by-code' ); ?>
 		</button>
@@ -67,6 +70,7 @@ $cbc_pause_note    = __( 'Uvoz staje i server više ne osvježava odabrane dobav
 <dialog class="cdc-confirm" id="cbc-bulk-pause" aria-labelledby="cbc-bulk-pause-title">
 	<form method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" class="cdc-confirm-box">
 		<input type="hidden" name="action" value="cbc_suppliers_pause">
+		<input type="hidden" name="cbc_paused" value="1">
 		<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
 		<div data-supplier-fields></div>
 		<button class="cdc-confirm-close" type="button" data-supplier-dialog-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
@@ -85,6 +89,28 @@ $cbc_pause_note    = __( 'Uvoz staje i server više ne osvježava odabrane dobav
 	</form>
 </dialog>
 
+<dialog class="cdc-confirm" id="cbc-bulk-resume" aria-labelledby="cbc-bulk-resume-title">
+	<form method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" class="cdc-confirm-box">
+		<input type="hidden" name="action" value="cbc_suppliers_pause">
+		<input type="hidden" name="cbc_paused" value="0">
+		<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
+		<div data-supplier-fields></div>
+		<button class="cdc-confirm-close" type="button" data-supplier-dialog-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+			<span class="dashicons dashicons-no-alt"></span>
+		</button>
+		<div class="cdc-confirm-head">
+			<span class="cdc-confirm-icon dashicons dashicons-controls-play" aria-hidden="true"></span>
+			<h1 id="cbc-bulk-resume-title" class="cdc-confirm-title"><?php echo esc_html__( 'Nastaviti rad odabranih dobavljača?', 'connect-by-code' ); ?></h1>
+		</div>
+		<p class="cdc-confirm-text"><?php echo esc_html__( 'Raspored se uključuje, a pauza nakon uzastopnih grešaka se poništava. Sljedeći ciklusi kreću po rasporedu.', 'connect-by-code' ); ?></p>
+		<p class="cdc-confirm-text" data-supplier-names></p>
+		<div class="cdc-confirm-actions">
+			<button class="cdc-btn cdc-btn--ghost" type="button" data-supplier-dialog-close><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
+			<button class="cdc-btn cdc-btn--primary" type="submit"><?php echo esc_html__( 'Nastavi rad', 'connect-by-code' ); ?></button>
+		</div>
+	</form>
+</dialog>
+
 <dialog class="cdc-confirm is-danger" id="cbc-bulk-delete" aria-labelledby="cbc-bulk-delete-title">
 	<form method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" class="cdc-confirm-box">
 		<input type="hidden" name="action" value="cbc_suppliers_delete">
@@ -97,22 +123,22 @@ $cbc_pause_note    = __( 'Uvoz staje i server više ne osvježava odabrane dobav
 			<span class="cdc-confirm-icon dashicons dashicons-warning" aria-hidden="true"></span>
 			<h1 id="cbc-bulk-delete-title" class="cdc-confirm-title"><?php echo esc_html__( 'Obrisati odabrane dobavljače?', 'connect-by-code' ); ?></h1>
 		</div>
-		<p class="cdc-confirm-text"><?php echo esc_html__( 'Veza, pristupni podaci, odabir i marže brišu se trajno. Proizvodi se obrađuju u pozadini.', 'connect-by-code' ); ?></p>
+		<p class="cdc-confirm-text"><?php echo esc_html__( 'Profil, pristupni podaci, kategorije, marže i raspored brišu se trajno. Proizvodi ostaju u trgovini i obrađuju se u pozadini; zapisi u logu ostaju.', 'connect-by-code' ); ?></p>
 		<p class="cdc-confirm-text" data-supplier-names></p>
 		<fieldset class="cdc-pick">
 			<legend><?php echo esc_html__( 'Proizvodi odabranih dobavljača', 'connect-by-code' ); ?></legend>
 			<label class="cdc-pick__option">
-				<input type="radio" name="cbc_products" value="keep" checked>
+				<input type="radio" name="cbc_products" value="stock" checked>
 				<span>
-					<strong><?php echo esc_html__( 'Zadrži proizvode u trgovini', 'connect-by-code' ); ?></strong>
-					<small><?php echo esc_html__( 'Ostaju kakvi su sada.', 'connect-by-code' ); ?></small>
+					<strong><?php echo esc_html__( 'Označi proizvode koje nitko drugi ne nudi kao "nema na zalihi"', 'connect-by-code' ); ?></strong>
+					<small><?php echo esc_html__( 'Kao kad proizvod nestane iz feeda. Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ); ?></small>
 				</span>
 			</label>
 			<label class="cdc-pick__option">
-				<input type="radio" name="cbc_products" value="trash">
+				<input type="radio" name="cbc_products" value="keep">
 				<span>
-					<strong><?php echo esc_html__( 'Premjesti proizvode u smeće', 'connect-by-code' ); ?></strong>
-					<small><?php echo esc_html__( 'Iz smeća ih možeš vratiti ručno.', 'connect-by-code' ); ?></small>
+					<strong><?php echo esc_html__( 'Ostavi proizvode kakvi jesu', 'connect-by-code' ); ?></strong>
+					<small><?php echo esc_html__( 'Cijena i zaliha ostaju zadnje upisane. Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ); ?></small>
 				</span>
 			</label>
 		</fieldset>

@@ -74,9 +74,14 @@ class Alerts {
 			return;
 		}
 
-		/* translators: 1: number of warnings, 2: supplier ids */
-		$text = sprintf( __( 'Connect by CODE.: %1$d upozorenja (dobavljači: %2$s). Detalji: wp cbc status.', 'connect-by-code' ), array_sum( array_map( 'count', $all ) ), implode( ', ', array_keys( $all ) ) );
+		// The supplier list shows the warnings itself.
+		if ( 'toplevel_page_connect-by-code' === ( get_current_screen()->id ?? '' ) ) {
+			return;
+		}
 
-		printf( '<div class="notice notice-warning"><p>%s</p></div>', esc_html( $text ) );
+		/* translators: 1: number of warnings, 2: supplier ids */
+		$text = sprintf( __( 'Connect by CODE.: %1$d upozorenja (dobavljači: %2$s).', 'connect-by-code' ), array_sum( array_map( 'count', $all ) ), implode( ', ', array_keys( $all ) ) );
+
+		printf( '<div class="notice notice-warning"><p>%s <a href="%s">%s</a></p></div>', esc_html( $text ), esc_url( admin_url( 'admin.php?page=connect-by-code' ) ), esc_html__( 'Dobavljači', 'connect-by-code' ) );
 	}
 }

@@ -40,7 +40,7 @@ class Scheduler {
 	private const STATE = 'cbc_cycle_';
 
 	public static function register(): void {
-		add_action( self::HOOK, array( Cycle::class, 'handle' ), 10, 2 );
+		add_action( self::HOOK, array( Cycle::class, 'handle' ), 10, 4 );
 		add_action( self::PRUNE, array( self::class, 'prune' ) );
 		add_action(
 			'action_scheduler_init',
@@ -80,6 +80,22 @@ class Scheduler {
 
 		self::forget( $profile->id, false );
 		self::sync( $profile->id );
+	}
+
+	/**
+	 * Turns the schedule on again and lifts the pause after MAX_FAILURES, so both cycles are planned.
+	 */
+	public static function resume( Profile $profile ): void {
+		$state = self::state( $profile->id );
+
+		foreach ( self::KINDS as $kind ) {
+			$state[ $kind ]['paused']   = false;
+			$state[ $kind ]['failures'] = 0;
+		}
+
+		self::save_state( $profile->id, $state );
+		Alerts::clear( $profile->id, 'paused' );
+		self::save_settings( $profile, array( 'enabled' => true ) );
 	}
 
 	/**
