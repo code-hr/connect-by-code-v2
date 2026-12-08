@@ -21,23 +21,27 @@ class Http implements Source_Interface {
 	/** Hard limit for one response, so a broken server cannot fill the disk. */
 	private const MAX_BYTES = 1024 * 1024 * 1024;
 
+	/**
+	 * @param array $state Validators of the last fetch; a probe may cap it with max_bytes and timeout.
+	 */
 	public function fetch( array $source, Profile $profile, array $state ): Fetched {
 		$url = $profile->expand( $source['url'], true );
 
 		return self::get(
 			$url,
 			array(
-				'timeout'  => $source['timeout'],
-				'auth'     => $this->auth( $source['auth'], $profile ),
-				'etag'     => (string) ( $state['etag'] ?? '' ),
-				'modified' => (string) ( $state['modified'] ?? '' ),
+				'max_bytes' => (int) ( $state['max_bytes'] ?? self::MAX_BYTES ),
+				'timeout'   => (int) ( $state['timeout'] ?? $source['timeout'] ),
+				'auth'      => $this->auth( $source['auth'], $profile ),
+				'etag'      => (string) ( $state['etag'] ?? '' ),
+				'modified'  => (string) ( $state['modified'] ?? '' ),
 			)
 		);
 	}
 
 	/**
 	 * @param string $url  Full URL, variables already expanded.
-	 * @param array  $args timeout, auth (header value), etag, modified.
+	 * @param array  $args timeout, auth (header value), etag, modified, max_bytes (a longer body is cut).
 	 */
 	public static function get( string $url, array $args = array() ): Fetched {
 		$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
@@ -75,7 +79,7 @@ class Http implements Source_Interface {
 				'stream'              => true,
 				'decompress'          => false,
 				'filename'            => $file,
-				'limit_response_size' => self::MAX_BYTES,
+				'limit_response_size' => (int) ( $args['max_bytes'] ?? self::MAX_BYTES ),
 				'headers'             => $headers,
 				'user-agent'          => 'ConnectByCode/' . CBC_VERSION . '; ' . home_url(),
 			)

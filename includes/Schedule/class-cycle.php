@@ -15,6 +15,7 @@ namespace ConnectByCode\Schedule;
 use ConnectByCode\Import\Applier;
 use ConnectByCode\Import\Fetcher;
 use ConnectByCode\Import\Rules;
+use ConnectByCode\Import\Staging;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Support\Alerts;
@@ -26,20 +27,120 @@ defined( 'ABSPATH' ) || exit;
 class Cycle {
 
 	/**
-	 * Action Scheduler hook.
+	 * Action Scheduler hook. A manual run (admin "run now") carries $manual and may name the cycle
+	 * that follows it ($then): a first import fetches the catalog (content) before prices (offer).
 	 */
-	public static function handle( string $supplier, string $kind ): void {
-		$result = self::step( $supplier, $kind, new Budget() );
+	public static function handle( string $supplier, string $kind, bool $manual = false, string $then = '' ): void {
+		$result = self::step( $supplier, $kind, new Budget(), $manual );
+		$args   = $manual ? array( $supplier, $kind, true, $then ) : array( $supplier, $kind );
 
 		if ( 'continue' === $result['status'] ) {
-			as_enqueue_async_action( Scheduler::HOOK, array( $supplier, $kind ), Scheduler::GROUP );
+			as_enqueue_async_action( Scheduler::HOOK, $args, Scheduler::GROUP );
 		} elseif ( 'busy' === $result['status'] ) {
-			Scheduler::at( $supplier, $kind, time() + Scheduler::RETRY );
+			$manual ? as_schedule_single_action( time() + MINUTE_IN_SECONDS, Scheduler::HOOK, $args, Scheduler::GROUP ) : Scheduler::at( $supplier, $kind, time() + Scheduler::RETRY );
+		} elseif ( $manual ) {
+			self::mark( $supplier, $kind, $result );
+
+			if ( 'done' === $result['status'] && in_array( $then, Scheduler::KINDS, true ) ) {
+				self::run_now( $supplier, $then );
+			}
 		} elseif ( 'skipped' === $result['status'] && $result['retry'] ) {
 			// Configuration, license or currency: checked again at the next regular slot.
 			$profile = Profiles::get( $supplier );
 			Scheduler::at( $supplier, $kind, Scheduler::next( $supplier, Scheduler::settings( $profile )[ $kind ], time() ) );
 		}
+	}
+
+	/**
+	 * Queues a manual cycle now, unless one of this kind is already queued or under way.
+	 *
+	 * @param string $then Cycle kind to run after this one is done, or ''.
+	 */
+	public static function run_now( string $supplier, string $kind, string $then = '' ): bool {
+		$cycle = Scheduler::state( $supplier )[ $kind ] ?? null;
+
+		if ( null === $cycle || '' !== $cycle['phase'] || (int) ( $cycle['queued'] ?? 0 ) > time() - HOUR_IN_SECONDS ) {
+			return false;
+		}
+
+		self::mark( $supplier, $kind, null );
+		as_enqueue_async_action( Scheduler::HOOK, array( $supplier, $kind, true, $then ), Scheduler::GROUP );
+
+		return true;
+	}
+
+	/**
+	 * Where the supplier's running or queued cycle is, for a progress bar: fetch counts up to 50 %
+	 * by sources done, apply the rest by the share of staged rows behind the cursor.
+	 *
+	 * @return array{running: bool, kind: string, phase: string, percent: int, step: int, steps: int, counts: array, manual: array}
+	 */
+	public static function progress( string $supplier ): array {
+		$state = Scheduler::state( $supplier );
+		$out   = array(
+			'running' => false,
+			'kind'    => '',
+			'phase'   => '',
+			'percent' => 0,
+			'step'    => 0,
+			'steps'   => 0,
+			'counts'  => array(),
+			'manual'  => array(),
+		);
+
+		foreach ( Scheduler::KINDS as $kind ) {
+			$cycle = $state[ $kind ];
+
+			if ( ! empty( $cycle['manual'] ) && (float) $cycle['manual']['at'] > (float) ( $out['manual']['at'] ?? 0 ) ) {
+				$out['manual'] = $cycle['manual'] + array( 'kind' => $kind );
+			}
+
+			if ( $out['running'] || ( '' === $cycle['phase'] && (int) ( $cycle['queued'] ?? 0 ) <= time() - HOUR_IN_SECONDS ) ) {
+				continue;
+			}
+
+			$out = array_merge(
+				$out,
+				array(
+					'running' => true,
+					'kind'    => $kind,
+					'phase'   => '' !== $cycle['phase'] ? $cycle['phase'] : 'queued',
+					'counts'  => (array) ( $cycle['counts'] ?? array() ),
+				)
+			);
+
+			if ( 'fetch' === $cycle['phase'] ) {
+				$profile        = Profiles::get( $supplier );
+				$out['steps']   = $profile ? count( Scheduler::sources( $profile, $kind ) ) : 0;
+				$out['step']    = max( 1, $out['steps'] - count( (array) $cycle['sources'] ) + 1 );
+				$out['percent'] = (int) round( 50 * ( $out['step'] - 1 ) / max( 1, $out['steps'] ) );
+			} elseif ( 'apply' === $cycle['phase'] ) {
+				$rows           = Staging::progress( $supplier, (int) ( Profiles::state( $supplier )['apply_cursor'] ?? 0 ) );
+				$out['percent'] = 50 + (int) floor( 50 * $rows['done'] / max( 1, $rows['total'] ) );
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * A manual run: queued (null) or its result, which the admin shows once the run is over.
+	 */
+	private static function mark( string $supplier, string $kind, ?array $result ): void {
+		$state = Scheduler::state( $supplier );
+
+		$state[ $kind ]['queued'] = null === $result ? time() : 0;
+
+		if ( null !== $result ) {
+			$state[ $kind ]['manual'] = array(
+				'status'  => $result['status'],
+				'message' => (string) $result['message'],
+				'counts'  => (array) $result['counts'],
+				'at'      => microtime( true ),
+			);
+		}
+
+		Scheduler::save_state( $supplier, $state );
 	}
 
 	/**

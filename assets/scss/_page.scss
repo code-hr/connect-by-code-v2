@@ -1,0 +1,86 @@
+// Connect by CODE. — the WordPress admin frame on our own pages only (body classes WordPress gives
+// them). Outside the .cbc root on purpose: the plugin's pages hide the WP footer, use a white page
+// and their own padding. The breakpoints are WordPress' own (783 / 961), where its menu changes width.
+
+:where(
+    body.toplevel_page_connect-by-code,
+    body[class*="connect-by-code_page_"],
+    body[class*="admin_page_connect-by-code"]
+) {
+    view-transition-name: none;
+
+    // WordPress gives #wpcontent height: 100%; with the padding inside, the page is not 40 px taller
+    // than the screen.
+    #wpwrap {
+        #wpcontent {
+            box-sizing: border-box;
+        }
+    }
+
+    &.folded {
+        #wpwrap {
+            @media (min-width: 961px) {
+                grid-template-columns: 36px 1fr;
+            }
+        }
+    }
+}
+
+:where(
+    body.toplevel_page_connect-by-code,
+    body[class*="connect-by-code_page_"],
+    body[class*="admin_page_connect-by-code"]
+) {
+    #wpwrap {
+        display: grid;
+        grid-template-columns: 1fr;
+
+        @media (min-width: 783px) {
+            grid-template-columns: 36px 1fr;
+        }
+
+        @media (min-width: 961px) {
+            grid-template-columns: 160px 1fr;
+        }
+
+        #wpcontent {
+            padding: 20px 30px;
+            margin: 0;
+
+            #wpbody {
+                padding: 0;
+                margin: 0;
+                height: 100%;
+
+                #wpbody-content {
+                    padding: 0;
+                    margin: 0;
+                    display: flex;
+                    flex-direction: column;
+                    height: 100%;
+
+                    .wrap {
+                        padding: 0;
+                        margin: 0;
+                        height: 100%;
+                        display: flex;
+                        flex-direction: column;
+                    }
+                }
+            }
+        }
+    }
+
+    #wpfooter {
+        display: none !important;
+    }
+}
+
+// :is(), not :where(): the white page has to beat WordPress' own body background.
+:is(
+    body.toplevel_page_connect-by-code,
+    body[class*="connect-by-code_page_"],
+    body[class*="admin_page_connect-by-code"]
+) {
+    background: #fff;
+}

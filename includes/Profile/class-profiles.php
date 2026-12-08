@@ -38,13 +38,7 @@ class Profiles {
 			return null;
 		}
 
-		$values = array();
-
-		foreach ( self::stored_vars( $id ) as $name => $encrypted ) {
-			$values[ $name ] = Crypto::decrypt( (string) $encrypted );
-		}
-
-		return Profile::from_array( $data, $values );
+		return Profile::from_array( $data, self::values( $id ) );
 	}
 
 	/**
@@ -55,11 +49,7 @@ class Profiles {
 	 * @throws \InvalidArgumentException When the profile is not usable.
 	 */
 	public static function save( array $data, array $values = array() ): Profile {
-		$stored = array();
-
-		foreach ( self::stored_vars( (string) ( $data['id'] ?? '' ) ) as $name => $encrypted ) {
-			$stored[ $name ] = Crypto::decrypt( (string) $encrypted );
-		}
+		$stored = self::values( (string) ( $data['id'] ?? '' ) );
 
 		$profile = Profile::from_array( $data, array_merge( $stored, $values ) );
 		$values  = array_intersect_key( array_merge( $stored, $values ), $profile->vars );
@@ -140,6 +130,22 @@ class Profiles {
 	}
 
 	/**
+	 * Why the shop may not add a supplier now, or ''. Outside production a missing license is allowed.
+	 */
+	public static function can_add(): string {
+		if ( ! License::is_active() ) {
+			return 'production' === wp_get_environment_type() ? __( 'Za dodavanje dobavljača aktiviraj licencu.', 'connect-by-code' ) : '';
+		}
+
+		if ( count( self::all() ) >= License::suppliers_limit() ) {
+			/* translators: %d: number of suppliers */
+			return sprintf( __( 'Plan licence dopušta %d dobavljača i svi su dodani. Za novog obriši jednog od postojećih ili prijeđi na veći plan.', 'connect-by-code' ), License::suppliers_limit() );
+		}
+
+		return '';
+	}
+
+	/**
 	 * Why the license does not cover this supplier, or ''. Outside production a missing license
 	 * is allowed (development); the plan's supplier limit counts in the order suppliers were added.
 	 */
@@ -172,9 +178,10 @@ class Profiles {
 		return sprintf( __( 'Dobavljač ima cijene u valuti %1$s, a trgovina u %2$s. Cijene se ne preračunavaju.', 'connect-by-code' ), $profile->currency, $shop );
 	}
 
-	private static function stored_vars( string $id ): array {
+	/** @return array<string, string> The supplier's variable values, decrypted. Never print a secret one. */
+	public static function values( string $id ): array {
 		$vars = get_option( self::VARS, array() );
 
-		return is_array( $vars[ $id ] ?? null ) ? $vars[ $id ] : array();
+		return array_map( static fn( $v ) => Crypto::decrypt( (string) $v ), is_array( $vars[ $id ] ?? null ) ? $vars[ $id ] : array() );
 	}
 }

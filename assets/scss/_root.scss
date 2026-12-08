@@ -1,0 +1,76 @@
+// Connect by CODE. — the .cbc root every plugin page sits in (<div class="wrap cbc">). Resets and
+// form fields apply inside it only; :where() keeps their specificity at that of the bare element, so
+// any class rule of a screen still wins, as before.
+@use "variables" as *;
+
+// Box model reset on every plugin page.
+:where(body.toplevel_page_connect-by-code .cbc, body[class*="connect-by-code_page_"] .cbc, body[class*="admin_page_connect-by-code"] .cbc) {
+  *,
+  & {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font: inherit;
+    font-size: 100%;
+    font-family: inherit;
+    font-weight: inherit;
+    font-style: inherit;
+    font-variant: inherit;
+    font-optical-sizing: inherit;
+    font-kerning: inherit;
+    vertical-align: baseline;
+  }
+}
+
+:where(.cbc) {
+  h1, h2, h3, h4, h5, h6, p, a, span, li, ul, ol, blockquote, pre, code, input, textarea, select, option, button, form, label, legend, fieldset, table, caption, tbody, tfoot, thead, tr, th, td {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font-size: inherit;
+    font-weight: inherit;
+    font-style: inherit;
+    font-variant: inherit;
+    font-optical-sizing: inherit;
+    font-kerning: inherit;
+    font-feature-settings: inherit;
+    font-variation-settings: inherit;
+    font-family: inherit;
+  }
+
+  // Links: no WordPress focus ring or hover colour; a component sets its own colours.
+  a {
+    &:hover,
+    &:focus {
+      color: $heading;
+      box-shadow: none;
+    }
+  }
+
+  input[type="color"], input[type="date"], input[type="datetime-local"], input[type="datetime"], input[type="email"], input[type="month"], input[type="number"], input[type="password"], input[type="search"], input[type="tel"], input[type="text"], input[type="time"], input[type="url"], input[type="week"], select, textarea {
+    padding: 0 12px;
+    height: 32px;
+    min-height: unset;
+    border: 1px solid $border-input;
+    border-radius: $radius-small;
+    font-size: 14px;
+    font-weight: 300;
+    color: $heading;
+    outline: none !important;
+    box-shadow: none !important;
+    width: 100%;
+
+    &:hover,
+    &:focus,
+    &:focus-visible {
+      border-color: $brand;
+    }
+  }
+}
+
+@keyframes cbc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

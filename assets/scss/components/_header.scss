@@ -1,0 +1,77 @@
+// Page header: logo, title and subtitle, actions (templates/partials/header.php).
+@use "../variables" as *;
+
+:where(.cbc) {
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 20px;
+    margin: 8px 0 30px;
+
+    @media (min-width: $tablet) {
+      flex-wrap: nowrap;
+    }
+
+    .header__logo {
+      display: flex;
+      align-items: stretch;
+      gap: 20px;
+
+      &::after {
+        content: "";
+        width: 1px;
+        background: $surface-alt;
+      }
+
+      img {
+        display: block;
+        width: 168px;
+        height: auto;
+      }
+    }
+
+    .header__titles {
+      flex: 1 1 0%;
+      min-width: 0;
+
+      h1 {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        padding: 0;
+        font-size: 22px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: $heading;
+      }
+
+      p {
+        margin: 0;
+        padding: 0;
+        font-size: 14px;
+        font-weight: 300;
+        color: $text;
+      }
+    }
+
+    .header__actions {
+      display: flex;
+      flex-shrink: 0;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+
+      .header__brand {
+        display: block;
+        width: 100%;
+        height: 100%;
+        max-width: 140px;
+        max-height: 36px;
+        object-fit: contain;
+      }
+    }
+  }
+}

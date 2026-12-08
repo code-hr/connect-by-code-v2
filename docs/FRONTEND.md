@@ -1,0 +1,91 @@
+# Frontend: predlošci, SCSS i JS kuke
+
+Pravila za admin ekrane plugina. Vrijede za svaki novi ili prepravljeni ekran.
+
+## Struktura datoteka
+
+```
+templates/
+  suppliers.php  logs.php  wizard.php (+ wizard/step-1…5.php)  license.php
+  single-supplier.php (+ single-supplier/summary, connection, schedule, categories, offer, settings.php)
+  partials/        header.php footer.php alert.php progress.php …   samo dijelovi koje koristi više ekrana
+assets/scss/
+  admin.scss       entry, samo @use
+  _variables.scss  boje, razmaci, ikone ($icon-*, $glyph-*), breakpointi
+  _mixins.scss     glyph, mask, badge, shell, section…, tooltip, check, corner-radio, select
+  _page.scss       WP okvir (#wpwrap, #wpcontent, #wpfooter) samo na našim stranicama
+  _root.scss       korijen .cbc: reset, polja, poveznice, @keyframes cbc-spin
+  components/      _btn _header _footer _alert _progress _dropdown _search _confirm _pick _hint _table
+                   _stats _panel _tip _intro _toggle _suffix
+  _suppliers.scss  _logs.scss  _wizard.scss  _license.scss …   jedan blok = jedna datoteka
+  _supplier.scss   ljuska i tabovi stranice dobavljača; svaki tab u supplier/_summary, _connection, _categories, _settings
+assets/css/admin.css   izlaz; ne uređuje se ručno
+```
+
+Build: `npx sass assets/scss/admin.scss assets/css/admin.css` (bez novih ovisnosti).
+
+## Korijen i izolacija
+
+- Svaka stranica je `<div class="wrap cbc" data-cbc-root>`. `wrap` ostaje jer WordPress po njemu smješta admin obavijesti, a `<hr class="wp-header-end">` ostaje ispod zaglavlja.
+- Sav SCSS je unutar `:where(.cbc) { … }`. `:where()` ne dodaje specifičnost, pa komponenta ostaje slaba, a blok stranice jak.
+- Nijedan naš stil ne smije djelovati izvan `.cbc`. Iznimka je `_page.scss`: WP okvir se mijenja samo na našim stranicama (po body klasama), na WordPressovim breakpointima 783 i 961.
+- Ne koristimo nazive koje stilizira WP ili WooCommerce: `notice`, `button`, `card`, `widefat`, `hidden`, `description`, `title`, `spinner`, `error`, `updated`, `woocommerce-*`, `wc-*`, `select2-*`. Naši nazivi su `alert`, `btn`, `table`… Klasu `help` zamijenio je `hint` jer je stari CSS koristi globalno.
+
+## HTML
+
+- Ljuska ekrana: `.blok > .container > .blok__inner`. Blok ima kratko ime (`suppliers`, `logs`, `wizard`, `supplier`, `license`). Lanac je flex stupac koji raste (mixin `shell`), pa footer ostaje na dnu kratke stranice. `.container` se resetira jer ga drugi plugin može globalno stilizirati.
+- Samo BEM: `blok__element`, `blok--modifikator`, `blok__element--modifikator`. Stanja su `is-active`, `is-open`, `is-selected`, `is-done`, `is-running`, `is-error`… Nema paralelnih pseudo-blokova (`cdc-*`, `info-section` i slično).
+- Element koji je jedini svoje vrste u roditelju i nema svoj izgled ostaje bez klase: `h1`, `h2`, `p`, `span`, `strong`, `img`, `button`, `input`, `li`. Klasa se dodaje kad isti tag u istom roditelju treba drugačiji izgled.
+- Nema praznih omotača: svaki `div` ili nosi izgled ili grupira elemente za raspored.
+- Komponenta i element bloka smiju biti na istom elementu (mix): `<table class="table suppliers__table">`, `<div class="dropdown logs__supplier">`.
+- Standardna sekcija:
+  ```html
+  <section class="X__section">
+    <div class="X__section-head">
+      <h2 class="X__section-title">…</h2>
+      <div class="X__section-actions">…</div>
+    </div>
+    <div class="X__section-body">…</div>
+  </section>
+  ```
+  Sekcija je kartica: pozadina, rub, radijus, padding, stupac s razmakom 16 px. Naslov je h2, 20 px, bez margine. Akcije su desno i prelamaju se. Tijelo ima `min-width: 0`. Stilovi dolaze iz mixina `section`, `section-head`, `section-title`, `section-actions` i `section-body`. Prazan head ili actions se ne ispisuje.
+- Svi UI tekstovi idu kroz `__()` / `esc_html__()` s text domainom `connect-by-code`.
+
+## Ikone
+
+- Nema `<span class="dashicons …">` ni inline SVG-a u predlošku. Ikona je `::before` ili `::after` na elementu koji je nosi, a boja je uvijek `currentColor`, pa prati tekst u svakom stanju.
+- Dashicons glif: `@include glyph($glyph-plus, 16px)`. Kodovi glifova su u `_variables.scss`.
+- SVG kao maska: `@include mask($icon-search, 18px)`. Datoteke su u `assets/img/` ili su data-URI u `_variables.scss` (lupa, strelica, kvačica).
+- Ikona na gumbu je modifikator: `btn--plus`, `btn--edit`, `btn--update`, `btn--calendar`… (`btn--next` crta strelicu iza teksta). `btn--block` je gumb pune širine.
+- Okrugla ikona (glif u krugu): `@include badge($glyph, 20px, 35px)`. Komponente biraju glif modifikatorom: `stats__card--money`, `panel--clock`, `tip--shield`, `intro--category`, `supplier__tab--schedule`…
+- Reset `box-sizing: border-box` ne vrijedi za `::before`/`::after`: veličina ikone u krugu s rubom je veličina sadržaja (34 px + rub = 36 px). Iznimka su `stats` (44 px s rubom) i oznaka u dnu kartice (18 px), koje same postavljaju `box-sizing: border-box`.
+
+## Komponente kartica
+
+- `stats` — brojke u karticama (Pregled dobavljača, Licenca). `stats__foot--ok/--error/--info` dodaju oznaku ispred teksta.
+- `panel` — bijela kartica (Pregled, Raspored, Ponuda, Postavke, Kategorije; čarobnjak korak 2 i 4) s glavom (`panel__head`: ikona, `strong`, `p`) i tijelom (`panel__body`); postavka je `panel__row` (oznaka lijevo, polje desno, napomena `p` ispod polja). Stil oznake dobiva samo `label[for]`, pa prekidač (`toggle`) u retku ostaje svoj; `span` u oznaci je oznaka obaveznog polja (crvena *).
+- `tip` — pomoć uz formu (`h3` + `p`), `tip--safe` zelena. `intro` — glava forme s velikom ikonom i crtom ispod.
+- `toggle` (prekidač), `suffix` (polje s jedinicom, npr. %), `pick` (izbor karticama; `is-disabled` za opciju izvan paketa).
+
+## SCSS
+
+- Na vrhu svake datoteke: `@use "variables" as *;` (i `mixins` kad treba).
+- Gniježđenje zrcali HTML stablo do dna: `.suppliers { .container { .suppliers__inner { .suppliers__table { tbody { tr { td { … } } } } } } }`.
+- Pune klase, nikad `&__` ni `&--`. `&` samo za stanja i pseudo: `&:hover`, `&.is-open`, `&::before`, `&[hidden]`. Modifikator bloka piše se kao zasebno pravilo (`.btn--ghost { … }`) uz osnovno.
+- Redoslijed u pravilu: osnovna svojstva → stanja → media upiti (uzlazno) → djeca.
+- Mobile first, samo `min-width` na `$tablet` (768), `$laptop` (1024) i `$desktop` (1200), ugniježđeno u selektor. Nema `max-width`.
+- Nema grupiranih selektora između ekrana ili blokova. Grupiranje stanja istog elementa (`&:hover, &:focus`) je u redu.
+- Boje i razmaci iz `_variables.scss`; nova boja ide tamo ako se ponavlja.
+
+## JS kuke
+
+- JS se veže samo na `data-*` atribute, nikad na stilske klase. Klase smije samo mijenjati (stanja `is-*`, modifikatori).
+- Zajedničke kuke (`admin.js`): `data-cbc-dropdown`, `data-cbc-dropdown-trigger`, `data-cbc-dropdown-label` (opcije su `[role="option"]` s `data-value`, emitira `cbc-select`), `data-cbc-alert-close`, `data-cbc-dialog-close`, `data-cbc-autosubmit`, `data-cbc-progress*`, `data-cbc-run`, `tr[data-href]`, `data-cbc-root` (u njega `confirm.js` dodaje dijalog), `data-cbc-reload` (stranica se osvježi kad ručni uvoz završi). Potvrda prije radnje: `data-cbc-confirm` (tekst), `data-cbc-confirm-title`, `data-cbc-confirm-ok`, `data-cbc-confirm-danger`; iz JS-a `cbcConfirm.open()`.
+- Kuke ekrana imaju prefiks ekrana: `data-supplier-tools`, `data-supplier-table`, `data-supplier-check`, `data-log-supplier`… Stranica dobavljača: `data-supplier-tab` (aktivni ima `aria-current="page"`), `data-supplier-reveal` (oko uz tajno polje, stanje u `aria-pressed`), `data-supplier-categories`, `data-supplier-shop-cats`, `data-supplier-json`, `data-supplier-default`, `data-supplier-search`, `data-supplier-empty`, `data-supplier-count`, a u retku kategorije `tr[data-key]` s `data-term` i `data-margin`. Licenca: ključ se otkriva skrivenim checkboxom `#cbc-license-key-reveal` i njegovim `label` (samo CSS, `:has(:checked)`).
+- Testovi (`tests/manual/korak-*.sh`) traže markup po `data-*` atributima, ne po klasama.
+
+## Provjera bez snimki zaslona
+
+- `bash tests/manual/layout/layout.sh capture <ime> [ekran…]`, zatim `… compare <prije> <poslije>`. Skripta mjeri tekstove, kontrole, obojene okvire, ikone, okvir i preklapanja na 1440, 1280, 900 i 390 px, s tolerancijom 0,5 px. Rezultat je JSON, bez slika.
+- Prije zamjene ekrana snimi stanje, nakon zamjene usporedi. Svako odstupanje se objašnjava u izvještaju koraka.
+- Uz to ide popis klikova za ručnu provjeru; snimke zaslona radi korisnik.

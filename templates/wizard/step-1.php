@@ -1,130 +1,175 @@
 <?php
 /**
- * Wizard — Korak 1: Odabir dobavljača.
+ * Step 1: the source. First "Gotov predložak" or "Vlastiti feed (URL)", then only that choice.
+ * Templates already added and those not supported yet are listed in one row below.
  *
- * A supplier that is already in the shop opens on its own page instead.
- *
- * @var list<array<string, mixed>> $cbc_suppliers
+ * @var array<string, array> $cbc_templates
+ * @var string               $cbc_list_url
  *
  * @package ConnectByCode
  */
 
-use ConnectByCode\Admin\Supplier_Page;
-use ConnectByCode\Suppliers\Sources;
+use ConnectByCode\Admin\Supplier_List;
+use ConnectByCode\Profile\Profiles;
 
 defined( 'ABSPATH' ) || exit;
 
-$cbc_added = Sources::all();
+$cbc_added_ids = Profiles::all();
+$cbc_open      = array_diff_key( $cbc_templates, $cbc_added_ids );
+$cbc_added     = array_intersect_key( $cbc_templates, $cbc_added_ids );
+$cbc_soon      = array(
+	'also' => array( 'ALSO', __( 'Treba SFTP za slike i opise', 'connect-by-code' ) ),
+	'msan' => array( 'MSAN', __( 'Treba klijentski certifikat', 'connect-by-code' ) ),
+);
+$cbc_mark      = static function ( string $id, string $name ): string {
+	$logo = Supplier_List::logo( $id );
+
+	if ( '' !== $logo ) {
+		return '<img src="' . esc_url( $logo ) . '" alt="">';
+	}
+
+	$words    = preg_split( '/\s+/', trim( $name ) ) ?: array( $name );
+	$initials = count( $words ) > 1 ? mb_substr( $words[0], 0, 1 ) . mb_substr( $words[1], 0, 1 ) : mb_substr( $name, 0, mb_strlen( $name ) <= 3 ? 3 : 2 );
+
+	return '<span class="wizard__monogram" aria-hidden="true">' . esc_html( mb_strtoupper( $initials ) ) . '</span>';
+};
+$cbc_row       = static function ( string $form, string $name, string $label, bool $secret, bool $required, string $hint = '' ): void {
+	$id = 'cbc-' . $form . '-' . $name;
+	?>
+	<div class="wizard__field">
+		<label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?><?php echo $required ? ' <span>*</span>' : ''; ?></label>
+		<input id="<?php echo esc_attr( $id ); ?>" name="values[<?php echo esc_attr( $name ); ?>]" type="<?php echo $secret ? 'password' : 'text'; ?>" autocomplete="off" spellcheck="false"<?php echo $required ? ' required' : ''; ?>>
+		<?php if ( '' !== $hint ) : ?>
+		<p><?php echo esc_html( $hint ); ?></p>
+		<?php endif; ?>
+	</div>
+	<?php
+};
 ?>
-<div class="cdc-wizard-panel step-1 is-active" data-step="1">
+<section class="wizard__panel is-active" data-step="1" data-wizard-panel>
+	<div class="wizard__box">
+		<div class="wizard__head">
+			<h2><?php echo esc_html__( 'Odaberi izvor', 'connect-by-code' ); ?></h2>
+			<p><?php echo esc_html__( 'Gotov predložak već zna strukturu feeda; vlastiti izvor povezuješ u sljedećim koracima.', 'connect-by-code' ); ?></p>
+		</div>
 
-    <div class="cdc-notice cdc-notice--warning" id="cbc-supplier-notice" role="alert" style="display:none;">
-        <span class="cdc-notice__icon dashicons dashicons-warning"></span>
-        <p>Odaberi dobavljača prije nastavka.</p>
-        <button type="button" class="cdc-notice__close" aria-label="Zatvori">
-            <span class="dashicons dashicons-no-alt"></span>
-        </button>
-    </div>
+		<div class="wizard__modes">
+			<label class="wizard__choice<?php echo $cbc_open ? '' : ' is-disabled'; ?>">
+				<input type="radio" name="cbc_source_mode" value="template" <?php disabled( ! $cbc_open ); ?>>
+				<span class="wizard__choice-body">
+					<span class="wizard__choice-logo wizard__choice-logo--templates" aria-hidden="true"></span>
+					<strong><?php echo esc_html__( 'Gotov predložak', 'connect-by-code' ); ?></strong>
+					<span class="wizard__choice-text">
+						<?php
+						echo esc_html(
+							$cbc_open
+								? sprintf( /* translators: %d: number of templates that can still be added */ _n( '%d predložak spreman za dodavanje; struktura feeda je već poznata.', '%d predloška spremna za dodavanje; struktura feeda je već poznata.', count( $cbc_open ), 'connect-by-code' ), count( $cbc_open ) )
+								: __( 'Svi gotovi predlošci su već dodani.', 'connect-by-code' )
+						);
+						?>
+					</span>
+				</span>
+			</label>
+			<label class="wizard__choice">
+				<input type="radio" name="cbc_source_mode" value="custom">
+				<span class="wizard__choice-body">
+					<span class="wizard__choice-logo wizard__choice-logo--custom" aria-hidden="true"></span>
+					<strong><?php echo esc_html__( 'Vlastiti feed (URL)', 'connect-by-code' ); ?></strong>
+					<span class="wizard__choice-text"><?php echo esc_html__( 'Adresa kataloga u XML, CSV ili JSON obliku, preko HTTPS-a.', 'connect-by-code' ); ?></span>
+					<span class="wizard__formats">
+						<span class="wizard__tag">XML</span>
+						<span class="wizard__tag">CSV</span>
+						<span class="wizard__tag">JSON</span>
+						<span class="wizard__tag">HTTPS</span>
+						<span class="wizard__tag" title="<?php echo esc_attr__( 'Uskoro', 'connect-by-code' ); ?>"><s>FTP / SFTP</s></span>
+						<span class="wizard__tag" title="<?php echo esc_attr__( 'Uskoro', 'connect-by-code' ); ?>"><s><?php echo esc_html__( 'Certifikat', 'connect-by-code' ); ?></s></span>
+					</span>
+				</span>
+			</label>
+		</div>
 
-    <div class="cdc-wizard-panel__head">
-        <div>
-            <h2>Odaberi dobavljača</h2>
-            <p>Odaberi jednog od podržanih dobavljača.</p>
-        </div>
-        <div class="cdc-search">
-            <input type="search" placeholder="Pretraži dobavljače..." aria-label="Pretraži dobavljače"
-                data-supplier-search>
-            <button type="button" class="cdc-button" tabindex="-1" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path
-                        d="M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z"
-                        stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
-                </svg>
-            </button>
-        </div>
-    </div>
+		<div class="wizard__templates" data-wizard-mode="template" hidden>
+			<h3><?php echo esc_html__( 'Gotovi predlošci', 'connect-by-code' ); ?></h3>
+			<div class="wizard__template-list">
+				<?php foreach ( $cbc_open as $cbc_id => $cbc_tpl ) : ?>
+					<?php
+					$cbc_sources = (array) ( $cbc_tpl['sources'] ?? array() );
+					$cbc_formats = implode( ' / ', array_unique( array_map( static fn( $s ) => strtoupper( (string) ( $s['format'] ?? '' ) ), $cbc_sources ) ) );
+					$cbc_needs   = count( (array) ( $cbc_tpl['vars'] ?? array() ) );
+					?>
+				<label class="wizard__choice">
+					<input type="radio" name="template" value="<?php echo esc_attr( $cbc_id ); ?>">
+					<span class="wizard__choice-body">
+						<span class="wizard__choice-logo"><?php echo $cbc_mark( $cbc_id, (string) $cbc_tpl['name'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?></span>
+						<strong><?php echo esc_html( (string) $cbc_tpl['name'] ); ?></strong>
+						<span class="wizard__choice-text"><?php echo esc_html( sprintf( /* translators: 1: feed formats, 2: number of sources */ _n( '%1$s, %2$d izvor', '%1$s, %2$d izvora', count( $cbc_sources ), 'connect-by-code' ), $cbc_formats, count( $cbc_sources ) ) ); ?></span>
+						<span class="wizard__choice-text"><?php echo esc_html( 1 === $cbc_needs ? __( 'Treba: adresu feeda s pristupnim podacima', 'connect-by-code' ) : sprintf( /* translators: %d: number of feed addresses to enter */ _n( 'Treba: %d adresu s pristupnim podacima', 'Treba: %d adrese s pristupnim podacima', $cbc_needs, 'connect-by-code' ), $cbc_needs ) ); ?></span>
+					</span>
+				</label>
+				<?php endforeach; ?>
+			</div>
+		</div>
 
-    <div class="cdc-supplier">
-        <h3 class="cdc-wizard-section-title">Brzo povezivanje</h3>
+		<input type="radio" name="template" value="custom" hidden>
 
-        <div class="cdc-supplier-grid">
-            <?php
-            foreach ( $cbc_suppliers as $cbc_supplier ) :
-                $cbc_is_added = isset( $cbc_added[ $cbc_supplier['id'] ] );
-                $cbc_card     = $cbc_is_added ? ' is-added' : ( $cbc_supplier['ready'] ? '' : ' is-disabled' );
-                ?>
-            <label class="cdc-supplier-card<?php echo esc_attr( $cbc_card ); ?>"
-                data-supplier-card="<?php echo esc_attr( strtolower( $cbc_supplier['label'] ) ); ?>">
-                <input type="radio" name="cbc_supplier" value="<?php echo esc_attr( $cbc_supplier['id'] ); ?>"
-                    <?php disabled( $cbc_is_added || ! $cbc_supplier['ready'] ); ?>>
-                <div class="cdc-supplier-card__inner">
-                    <div class="cdc-supplier-card__logo">
-                        <?php if ( '' !== $cbc_supplier['logo'] ) : ?>
-                        <img src="<?php echo esc_url( Sources::logo_url( (string) $cbc_supplier['logo'] ) ); ?>"
-                            alt="<?php echo esc_attr( $cbc_supplier['label'] ); ?>">
-                        <?php endif; ?>
-                    </div>
-                    <strong class="cdc-supplier-card__name"><?php echo esc_html( $cbc_supplier['label'] ); ?></strong>
-                    <span class="cdc-supplier-card__type">
-                        <?php if ( $cbc_is_added ) : ?>
-                        Već je u trgovini · <a
-                            href="<?php echo esc_url( Supplier_Page::url( $cbc_supplier['id'] ) ); ?>">Otvori</a>
-                        <?php elseif ( $cbc_supplier['ready'] ) : ?>
-                        Službeni predložak
-                        <?php else : ?>
-                        <span class="cdc-soon-badge">Uskoro</span>
-                        <?php endif; ?>
-                    </span>
-                    <?php if ( $cbc_supplier['features'] ) : ?>
-                    <ul class="cdc-supplier-card__features">
-                        <?php foreach ( $cbc_supplier['features'] as $cbc_feature ) : ?>
-                        <li><span class="dashicons <?php echo esc_attr( $cbc_feature['icon'] ); ?>"></span>
-                            <?php echo esc_html( $cbc_feature['text'] ); ?></li>
-                        <?php endforeach; ?>
-                    </ul>
-                    <?php endif; ?>
-                </div>
-            </label>
-            <?php endforeach; ?>
-        </div>
-    </div>
+		<?php foreach ( $cbc_open as $cbc_id => $cbc_tpl ) : ?>
+		<fieldset class="wizard__fields" data-wizard-form="<?php echo esc_attr( $cbc_id ); ?>" hidden disabled>
+			<?php
+			foreach ( (array) ( $cbc_tpl['vars'] ?? array() ) as $cbc_var => $cbc_def ) {
+				$cbc_row( $cbc_id, (string) $cbc_var, (string) ( $cbc_def['label'] ?? $cbc_var ), ! empty( $cbc_def['secret'] ), true );
+			}
+			?>
+		</fieldset>
+		<?php endforeach; ?>
 
-    <div class="cdc-custom-connect">
-        <h3 class="cdc-wizard-section-title">Prilagođeno povezivanje</h3>
+		<fieldset class="wizard__fields" data-wizard-form="custom" hidden disabled>
+			<?php
+			$cbc_row( 'custom', 'name', __( 'Naziv dobavljača', 'connect-by-code' ), false, true );
+			$cbc_row( 'custom', 'url', __( 'Adresa feeda (URL)', 'connect-by-code' ), true, true, __( 'Ako je token ili lozinka u adresi, upiši cijelu adresu. Sprema se šifrirano i ne prikazuje se ponovno.', 'connect-by-code' ) );
+			?>
+			<div class="wizard__field">
+				<label for="cbc-custom-format"><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></label>
+				<select id="cbc-custom-format" name="values[format]">
+					<option value=""><?php echo esc_html__( 'Prepoznaj automatski', 'connect-by-code' ); ?></option>
+					<option value="xml">XML</option>
+					<option value="csv">CSV</option>
+					<option value="json">JSON</option>
+				</select>
+			</div>
+			<?php
+			$cbc_row( 'custom', 'user', __( 'Korisničko ime (Basic auth, neobavezno)', 'connect-by-code' ), false, false );
+			$cbc_row( 'custom', 'pass', __( 'Lozinka (Basic auth, neobavezno)', 'connect-by-code' ), true, false );
+			?>
+		</fieldset>
 
-        <label class="cdc-custom-connect-label">
-            <input type="radio" name="cbc_supplier" value="custom">
-            <div class="cdc-custom-connect-label__inner">
-                <div class="cdc-custom-connect__icon dashicons dashicons-admin-settings"></div>
-                <div class="cdc-custom-connect-label__content">
-                    <strong>Prilagođeno povezivanje</strong>
-                    <p>Koristite vlastiti izvor podataka</p>
-                    <p class="cdc-custom-connect-label__sub">Adresa kataloga u JSON, XML ili CSV obliku, preko HTTPS,
-                        FTP ili SFTP.</p>
-                </div>
-                <div class="cdc-custom-connect-label__formats">
-                    <span class="cdc-format-tag">XML</span>
-                    <span class="cdc-format-tag">JSON</span>
-                    <span class="cdc-format-tag">CSV</span>
-                    <span class="cdc-format-tag">HTTPS</span>
-                    <span class="cdc-format-tag">FTP / SFTP</span>
-                </div>
-            </div>
-        </label>
-        <input type="hidden" id="cbc-custom-id" value="">
-    </div>
+		<p class="wizard__note" data-wizard-note hidden>
+			<span><strong><?php echo esc_html__( 'Pristupni podaci', 'connect-by-code' ); ?>:</strong>
+			<?php echo esc_html__( 'Ostaju u tvojoj trgovini, spremljeni šifrirano, i služe samo za dohvat feeda dobavljača. Ne prikazuju se ponovno ni u logovima.', 'connect-by-code' ); ?></span>
+		</p>
 
-    <div class="cdc-wizard-footer">
-        <div class="cdc-wizard-footer__step is-active" data-footer-step="1">
-            <a href="<?php echo esc_url( admin_url( 'admin.php?page=connect-by-code-suppliers' ) ); ?>"
-                class="cdc-btn cdc-btn--ghost">
-                Odustani
-            </a>
-            <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="next">
-                Nastavi
-                <span class="dashicons dashicons-arrow-right-alt"></span>
-            </button>
-        </div>
-    </div>
+		<?php if ( $cbc_added || $cbc_soon ) : ?>
+		<div class="wizard__others">
+			<?php if ( $cbc_added ) : ?>
+			<span class="wizard__others-group">
+				<strong><?php echo esc_html__( 'Već dodano:', 'connect-by-code' ); ?></strong>
+				<?php foreach ( $cbc_added as $cbc_id => $cbc_tpl ) : ?>
+				<span class="wizard__others-item" data-wizard-other><?php echo $cbc_mark( $cbc_id, (string) $cbc_tpl['name'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?><?php echo esc_html( (string) $cbc_tpl['name'] ); ?></span>
+				<?php endforeach; ?>
+			</span>
+			<?php endif; ?>
+			<span class="wizard__others-group">
+				<strong><?php echo esc_html__( 'Uskoro:', 'connect-by-code' ); ?></strong>
+				<?php foreach ( $cbc_soon as $cbc_id => $cbc_info ) : ?>
+				<span class="wizard__others-item" data-wizard-other><?php echo $cbc_mark( $cbc_id, $cbc_info[0] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?><?php echo esc_html( $cbc_info[0] . ' (' . mb_strtolower( mb_substr( $cbc_info[1], 0, 1 ) ) . mb_substr( $cbc_info[1], 1 ) . ')' ); ?></span>
+				<?php endforeach; ?>
+			</span>
+		</div>
+		<?php endif; ?>
 
-</div>
+		<div class="wizard__footer">
+			<a href="<?php echo esc_url( $cbc_list_url ); ?>" class="btn btn--ghost"><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></a>
+			<span class="wizard__hint" data-wizard-hint><?php echo esc_html__( 'Odaberi predložak ili vlastiti izvor.', 'connect-by-code' ); ?></span>
+			<button type="button" class="btn btn--primary btn--next" data-wizard="start" disabled><?php echo esc_html__( 'Testiraj izvor', 'connect-by-code' ); ?></button>
+		</div>
+	</div>
+</section>

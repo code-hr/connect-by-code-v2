@@ -14,3 +14,7 @@ wp-config.php
 node_modules/
 npm-debug.log*
 tests/fixtures/
+
+# Snimke zaslona (tests/manual/screens.sh instalira Playwright izvan repozitorija)
+package.json
+package-lock.json

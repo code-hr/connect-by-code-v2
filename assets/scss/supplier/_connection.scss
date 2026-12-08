@@ -1,0 +1,75 @@
+// Dobavljač → Povezivanje (templates/single-supplier/connection.php): the access data fields.
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+    .supplier {
+        .container {
+            .supplier__inner {
+                .supplier__fields {
+                    display: grid;
+                    gap: 16px;
+
+                    .supplier__field {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 6px;
+
+                        label {
+                            color: $heading;
+                            font-size: 13px;
+                            font-weight: 500;
+                        }
+
+                        // A secret with the eye button that shows what was typed.
+                        .supplier__secret {
+                            position: relative;
+
+                            input {
+                                padding-right: 40px;
+                            }
+
+                            button {
+                                position: absolute;
+                                top: 50%;
+                                right: 10px;
+                                display: flex;
+                                padding: 0;
+                                background: none;
+                                color: $text;
+                                line-height: 1;
+                                transform: translateY(-50%);
+                                cursor: pointer;
+
+                                &::before {
+                                    @include glyph($glyph-visibility, 18px);
+                                }
+
+                                &:hover {
+                                    color: $heading;
+                                }
+
+                                &[aria-pressed="true"]::before {
+                                    content: $glyph-hidden;
+                                }
+                            }
+                        }
+
+                        .supplier__stored {
+                            display: flex;
+                            align-items: center;
+                            gap: 4px;
+                            margin-top: 4px;
+                            color: #1e7e34;
+                            font-size: 12px;
+
+                            &::before {
+                                @include glyph($glyph-lock, 16px);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

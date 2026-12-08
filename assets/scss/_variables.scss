@@ -1,0 +1,104 @@
+// Connect by CODE. — colours and spacing shared by every screen.
+
+// Text
+$heading: #333;
+$text: #646970;
+$muted: #a7aaad;
+
+// Brand and states
+$brand: #f84525;
+$brand-soft: #fde8e4;
+$danger: #d63638;
+$danger-soft: #fcf0f1;
+$success: #1fa855;
+$success-strong: #00a32a;
+$brand-dark: #c92508;
+$brand-tint: #fff5f3;
+$danger-dark: #b32d2e;
+$link: #2271b1;
+$link-soft: #eaf3f8;
+$ink: #1d2327;
+
+// Surfaces and lines
+$white: #fff;
+$surface: #f6f7f7;
+$surface-alt: #f0f0f1;
+$border: #e2e4e7;
+$border-input: #e0e0e0;
+$border-control: #c8cace;
+$border-button: #dcdcde;
+$surface-head: #fafafa;
+$surface-veil: rgba(255, 255, 255, 0.95);
+$switch-off: #9a9b9c;
+$success-line: #b8e0c4;
+$success-soft: #eaf8ef;
+$danger-line: #e0b8b8;
+$danger-tint: #f8eaea;
+$shadow-dialog: 0 16px 40px rgba(29, 35, 39, 0.18);
+$shadow-tooltip: 0 8px 20px rgba(29, 35, 39, 0.18);
+$shadow-menu: 0 4px 20px rgba(0, 0, 0, 0.1);
+
+// Radius and spacing
+$radius: 8px;
+$radius-small: 6px;
+$gap: 16px;
+
+// Icons drawn as a mask (the colour comes from the text). The search and chevron shapes are the
+// inline SVGs the templates used before.
+$icon-book: url("../img/icons/book.svg");
+$icon-support: url("../img/support.svg");
+$icon-search: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M15.7955 15.8111L21 21M18 10.5C18 14.6421 14.6421 18 10.5 18C6.35786 18 3 14.6421 3 10.5C3 6.35786 6.35786 3 10.5 3C14.6421 3 18 6.35786 18 10.5Z' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+$icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+$icon-select: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+$icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpolyline points='3,8 6.5,12 13,4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+// Dashicons glyphs (font codes) used in ::before / ::after.
+$glyph-plus: "\f543";
+$glyph-help: "\f223";
+$glyph-document: "\f497";
+$glyph-pause: "\f523";
+$glyph-play: "\f522";
+$glyph-trash: "\f182";
+$glyph-edit: "\f464";
+$glyph-update: "\f463";
+$glyph-info: "\f348";
+$glyph-yes: "\f147";
+$glyph-warning: "\f534";
+$glyph-close: "\f335";
+$glyph-code: "\f475";
+$glyph-networking: "\f325";
+$glyph-arrow-down: "\f347";
+$glyph-arrow-left: "\f340";
+$glyph-arrow-right: "\f344";
+$glyph-saved: "\f15e";
+$glyph-search: "\f179";
+$glyph-shield: "\f332";
+$glyph-lightbulb: "\f339";
+$glyph-yes-alt: "\f12a";
+$glyph-chart: "\f238";
+$glyph-tag: "\f323";
+$glyph-spreadsheet: "\f495";
+$glyph-lock: "\f160";
+$glyph-templates: "\f180";
+$glyph-settings: "\f108";
+$glyph-dashboard: "\f226";
+$glyph-links: "\f103";
+$glyph-clock: "\f469";
+$glyph-category: "\f318";
+$glyph-randomize: "\f503";
+$glyph-generic: "\f111";
+$glyph-products: "\f312";
+$glyph-money: "\f18e";
+$glyph-heart: "\f487";
+$glyph-groups: "\f307";
+$glyph-visibility: "\f177";
+$glyph-hidden: "\f530";
+$glyph-list: "\f163";
+$glyph-key: "\f112";
+$glyph-site: "\f11f";
+$glyph-calendar: "\f508";
+
+// Breakpoints, mobile first (min-width only).
+$tablet: 768px;
+$laptop: 1024px;
+$desktop: 1200px;

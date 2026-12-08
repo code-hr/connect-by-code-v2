@@ -1,6 +1,7 @@
 <?php
 /**
- * Admin menu, assets and the license page. Other screens are wired back one by one.
+ * Admin menu, assets, the license page and the guard every admin action passes: nonce and
+ * capability. Screens: Dobavljači (Supplier_List), Novi dobavljač, Dobavljač, Logovi, Licenca.
  *
  * @package ConnectByCode
  */
@@ -17,7 +18,13 @@ class Admin {
 
 	public const NONCE = 'cbc_admin';
 
-	private const PAGE = 'connect-by-code';
+	public const PAGE = 'connect-by-code';
+
+	public const NEW_PAGE = 'connect-by-code-new';
+
+	public const SUPPLIER_PAGE = 'connect-by-code-supplier';
+
+	public const LOGS_PAGE = 'connect-by-code-logs';
 
 	private const LICENSE_PAGE = 'connect-by-code-license';
 
@@ -29,14 +36,27 @@ class Admin {
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_post_cbc_license_activate', array( $this, 'activate_license' ) );
 		add_action( 'admin_post_cbc_license_deactivate', array( $this, 'deactivate_license' ) );
+
+		Supplier_List::register();
+		Wizard::register();
+		Supplier_Page::register();
+	}
+
+	public static function url( string $page = self::PAGE, array $args = array() ): string {
+		return add_query_arg( array_merge( array( 'page' => $page ), $args ), admin_url( 'admin.php' ) );
 	}
 
 	public function register_menu(): void {
-		add_menu_page( 'Connect by CODE.', 'Connect by CODE.', self::CAPABILITY, self::PAGE, array( $this, 'render_license' ), 'dashicons-update', 57 );
+		$list = array( Supplier_List::class, 'render' );
+
+		add_menu_page( 'Connect by CODE.', 'Connect by CODE.', self::CAPABILITY, self::PAGE, $list, 'dashicons-update', 57 );
+		add_submenu_page( self::PAGE, __( 'Dobavljači', 'connect-by-code' ), __( 'Dobavljači', 'connect-by-code' ), self::CAPABILITY, self::PAGE, $list );
+		add_submenu_page( self::PAGE, __( 'Logovi', 'connect-by-code' ), __( 'Logovi', 'connect-by-code' ), self::CAPABILITY, self::LOGS_PAGE, array( $this, 'render_logs' ) );
 		add_submenu_page( self::PAGE, __( 'Licenca', 'connect-by-code' ), __( 'Licenca', 'connect-by-code' ), self::CAPABILITY, self::LICENSE_PAGE, array( $this, 'render_license' ) );
 
-		// Until the overview screen returns, the top-level page shows the license too; only its menu entry goes.
-		remove_submenu_page( self::PAGE, self::PAGE );
+		// Reached from the supplier list only.
+		add_submenu_page( '', __( 'Novi dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::NEW_PAGE, array( Wizard::class, 'render' ) );
+		add_submenu_page( '', __( 'Dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::SUPPLIER_PAGE, array( Supplier_Page::class, 'render' ) );
 	}
 
 	public function enqueue_assets( string $hook ): void {
@@ -44,11 +64,25 @@ class Admin {
 			return;
 		}
 
-		wp_enqueue_style( 'cbc-admin', CBC_URL . 'assets/css/admin.css', array(), CBC_VERSION );
-		wp_enqueue_script( 'cbc-confirm', CBC_URL . 'assets/js/confirm.js', array(), CBC_VERSION, true );
+		// The file's mtime in the version: a changed asset is never served from the browser cache.
+		$ver = static fn( string $file ): string => CBC_VERSION . '.' . (int) filemtime( CBC_PATH . $file );
+		$js  = static fn( string $handle, string $file, array $deps = array() ) => wp_enqueue_script( $handle, CBC_URL . $file, $deps, $ver( $file ), true );
+
+		wp_enqueue_style( 'cbc-admin', CBC_URL . 'assets/css/admin.css', array(), $ver( 'assets/css/admin.css' ) );
+		$js( 'cbc-confirm', 'assets/js/confirm.js' );
+		$js( 'cbc-admin', 'assets/js/admin.js' );
+
+		if ( str_contains( $hook, self::NEW_PAGE ) ) {
+			$js( 'cbc-wizard', 'assets/js/wizard.js', array( 'cbc-admin' ) );
+		}
+
+		if ( str_contains( $hook, self::SUPPLIER_PAGE ) ) {
+			$js( 'cbc-supplier', 'assets/js/supplier.js', array( 'cbc-admin' ) );
+		}
+
 		wp_localize_script(
 			'cbc-confirm',
-			'cdcConfirm',
+			'cbcConfirm',
 			array(
 				'title'  => __( 'Potvrdi radnju', 'connect-by-code' ),
 				'cancel' => __( 'Odustani', 'connect-by-code' ),
@@ -56,6 +90,23 @@ class Admin {
 				'ok'     => __( 'Potvrdi', 'connect-by-code' ),
 			)
 		);
+		wp_localize_script(
+			'cbc-admin',
+			'cbcAdmin',
+			array(
+				'ajax'  => admin_url( 'admin-ajax.php' ),
+				'nonce' => wp_create_nonce( self::NONCE ),
+				'error' => __( 'Zahtjev nije uspio. Osvježi stranicu i pokušaj ponovo.', 'connect-by-code' ),
+			)
+		);
+	}
+
+	public function render_logs(): void {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'Nemaš ovlasti za ovu stranicu.', 'connect-by-code' ) );
+		}
+
+		include CBC_PATH . 'templates/logs.php';
 	}
 
 	public function render_license(): void {
@@ -77,11 +128,11 @@ class Admin {
 
 		$cbc_license = License::view( $flags );
 
-		include CBC_PATH . 'templates/page-license.php';
+		include CBC_PATH . 'templates/license.php';
 	}
 
 	public function activate_license(): void {
-		$this->guard();
+		self::guard();
 
 		$key    = isset( $_POST['cbc_license_key'] ) ? sanitize_text_field( wp_unslash( $_POST['cbc_license_key'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
 		$result = License::connect( $key );
@@ -97,7 +148,7 @@ class Admin {
 	}
 
 	public function deactivate_license(): void {
-		$this->guard();
+		self::guard();
 
 		License::disconnect();
 
@@ -105,11 +156,36 @@ class Admin {
 		exit;
 	}
 
-	private function guard(): void {
+	/**
+	 * admin-post actions: capability, then the nonce of the form.
+	 */
+	public static function guard(): void {
 		if ( ! current_user_can( self::CAPABILITY ) ) {
 			wp_die( esc_html__( 'Nemaš ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
 		}
 
 		check_admin_referer( self::NONCE, 'cbc_nonce' );
+	}
+
+	/**
+	 * AJAX actions: a JSON error with status 403 without the nonce or the capability.
+	 */
+	public static function ajax_guard(): void {
+		if ( ! check_ajax_referer( self::NONCE, 'nonce', false ) || ! current_user_can( self::CAPABILITY ) ) {
+			self::fail( __( 'Nemaš ovlasti za ovu radnju ili je stranica zastarjela. Osvježi je.', 'connect-by-code' ), 403 );
+		}
+	}
+
+	/**
+	 * AJAX error: the message for the screen and the HTTP status, also in the body.
+	 */
+	public static function fail( string $message, int $status ): void {
+		wp_send_json_error(
+			array(
+				'message' => $message,
+				'status'  => $status,
+			),
+			$status
+		);
 	}
 }

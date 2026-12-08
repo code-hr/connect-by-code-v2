@@ -1,0 +1,41 @@
+// Search field with a magnifier in front of it.
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+  .search {
+    position: relative;
+    display: flex;
+
+    &::before {
+      @include mask($icon-search, 18px);
+      position: absolute;
+      top: 50%;
+      left: 11px;
+      z-index: 1;
+      color: $text;
+      transform: translateY(-50%);
+      pointer-events: none;
+    }
+
+    input {
+      width: 300px;
+      height: 34px;
+      min-height: unset;
+      padding: 0 12px 0 40px;
+      border: 1px solid $border-input;
+      border-radius: $radius;
+      color: $heading;
+      font-size: 14px;
+      font-weight: 300;
+      outline: none !important;
+      box-shadow: none !important;
+
+      &:hover,
+      &:focus,
+      &:focus-visible {
+        border-color: $brand;
+      }
+    }
+  }
+}

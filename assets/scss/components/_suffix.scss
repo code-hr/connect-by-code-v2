@@ -1,0 +1,45 @@
+// A number field with a unit at its right edge: <div class="suffix"><input><span>%</span></div>.
+@use "../variables" as *;
+
+:where(.cbc) {
+    .suffix {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+
+        &:has(input:hover, input:focus, input:focus-visible) {
+            span {
+                border-color: $brand;
+            }
+        }
+
+        input {
+            padding-right: 36px;
+
+            &::-webkit-outer-spin-button,
+            &::-webkit-inner-spin-button {
+                display: none;
+            }
+        }
+
+        span {
+            position: absolute;
+            top: 50%;
+            right: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 34px;
+            height: 30px;
+            padding-right: 3px;
+            border-left: 1px solid $border-input;
+            color: $heading;
+            font-size: 13px;
+            font-weight: 600;
+            transform: translateY(-50%);
+            pointer-events: none;
+        }
+    }
+}

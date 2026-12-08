@@ -1,0 +1,122 @@
+// Confirmation dialog (<dialog class="confirm">): static ones in a template, or built by confirm.js.
+// --danger makes the icon red. The icon is a modifier: --info, --play, --warning.
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+  .confirm {
+    position: fixed;
+    inset: 0;
+    width: fit-content;
+    height: fit-content;
+    max-width: calc(100vw - 32px);
+    margin: auto;
+    padding: 0;
+    border: 1px solid $border;
+    border-radius: $radius;
+    background: $white;
+    color: $heading;
+    box-shadow: $shadow-dialog;
+
+    &::backdrop {
+      background: rgba(29, 35, 39, 0.45);
+    }
+
+    .confirm__box {
+      position: relative;
+      width: min(440px, calc(100vw - 32px));
+      margin: 0;
+      padding: 24px;
+
+      .confirm__close {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: $text;
+        line-height: 1;
+        cursor: pointer;
+
+        &::before {
+          @include glyph($glyph-close, 18px);
+        }
+
+        &:hover {
+          color: $heading;
+        }
+      }
+
+      .confirm__head {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 0 0 10px;
+        padding-right: 28px;
+
+        .confirm__icon {
+          display: flex;
+          flex-shrink: 0;
+          align-items: center;
+          justify-content: center;
+          width: 35px;
+          height: 35px;
+          border-radius: 50%;
+          background: $brand-soft;
+          color: $brand;
+
+          &::before {
+            @include glyph($glyph-info, 18px);
+          }
+        }
+
+        .confirm__icon--play::before {
+          content: $glyph-play;
+        }
+
+        .confirm__icon--warning::before {
+          content: $glyph-warning;
+        }
+
+        h1 {
+          margin: 0;
+          padding: 0;
+          font-size: 15px;
+          font-weight: 600;
+          line-height: 1.3;
+          color: $heading;
+        }
+      }
+
+      p {
+        margin: 0 0 20px;
+        font-size: 13px;
+        line-height: 1.45;
+        color: $heading;
+      }
+
+      .confirm__actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 20px;
+      }
+    }
+  }
+
+  .confirm--danger {
+    .confirm__box {
+      .confirm__head {
+        .confirm__icon {
+          background: $danger;
+          color: $white;
+        }
+      }
+    }
+  }
+}

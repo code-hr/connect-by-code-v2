@@ -133,6 +133,41 @@ class Links {
 	}
 
 	/**
+	 * @return array<string, int> Linked shop products by supplier.
+	 */
+	public static function counts(): array {
+		global $wpdb;
+
+		$table = Schema::links();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
+		$rows = (array) $wpdb->get_results( "SELECT supplier, COUNT(DISTINCT product_id) AS n FROM {$table} WHERE product_id > 0 GROUP BY supplier", ARRAY_A );
+
+		return array_map( 'intval', array_column( $rows, 'n', 'supplier' ) );
+	}
+
+	/**
+	 * Takes up to $limit links of a removed supplier out of cbc_links.
+	 *
+	 * @return int[] Their products (0 for a link without one).
+	 */
+	public static function take( string $supplier, int $limit ): array {
+		global $wpdb;
+
+		$table = Schema::links();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, product_id FROM {$table} WHERE supplier = %s ORDER BY id LIMIT %d", $supplier, $limit ), ARRAY_A );
+
+		if ( $rows ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name ours, ids are integers.
+			$wpdb->query( "DELETE FROM {$table} WHERE id IN (" . implode( ',', array_map( 'intval', array_column( $rows, 'id' ) ) ) . ')' );
+		}
+
+		return array_map( 'intval', array_column( $rows, 'product_id' ) );
+	}
+
+	/**
 	 * Products this supplier shares with others; only those it wins when $won.
 	 *
 	 * @return int[]

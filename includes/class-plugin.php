@@ -8,9 +8,11 @@
 namespace ConnectByCode;
 
 use ConnectByCode\Admin\Admin;
+use ConnectByCode\Admin\Probe;
 use ConnectByCode\Database\Schema;
 use ConnectByCode\License\License;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Update\Updater;
 
@@ -24,6 +26,8 @@ class Plugin {
 		Updater::register();
 		License::register();
 		Scheduler::register();
+		Withdrawal::register();
+		Probe::register(); // Action Scheduler may run it from WP Cron, outside wp-admin.
 
 		add_action( 'admin_notices', array( Alerts::class, 'notice' ) );
 
