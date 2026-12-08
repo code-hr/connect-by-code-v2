@@ -1,0 +1,80 @@
+# Frontend: predlošci, SCSS i JS kuke
+
+Pravila za admin ekrane plugina. Vrijede za svaki novi ili prepravljeni ekran.
+
+## Struktura datoteka
+
+```
+templates/
+  suppliers.php  logs.php  (wizard.php  single-supplier.php  license.php)
+  partials/        header.php footer.php alert.php progress.php …   samo dijelovi koje koristi više ekrana
+assets/scss/
+  admin.scss       entry, samo @use
+  _variables.scss  boje, razmaci, ikone ($icon-*, $glyph-*), breakpointi
+  _mixins.scss     glyph, mask, shell, section…, tooltip, check, corner-radio
+  _page.scss       WP okvir (#wpwrap, #wpcontent, #wpfooter) samo na našim stranicama
+  _root.scss       korijen .cbc: reset, polja, poveznice, @keyframes cbc-spin
+  components/      _btn _header _footer _alert _progress _dropdown _search _confirm _pick _hint _table
+  _suppliers.scss  _logs.scss …   jedan blok = jedna datoteka
+  legacy/          stari stilovi dok se svi ekrani ne prepišu (briše se u koraku 7)
+assets/css/admin.css   izlaz; ne uređuje se ručno
+```
+
+Build: `npx sass assets/scss/admin.scss assets/css/admin.css` (bez novih ovisnosti).
+
+## Korijen i izolacija
+
+- Svaka stranica je `<div class="wrap cbc" data-cbc-root>`. `wrap` ostaje jer WordPress po njemu smješta admin obavijesti, a `<hr class="wp-header-end">` ostaje ispod zaglavlja.
+- Sav SCSS je unutar `:where(.cbc) { … }`. `:where()` ne dodaje specifičnost, pa komponenta ostaje slaba, a blok stranice jak.
+- Nijedan naš stil ne smije djelovati izvan `.cbc`. Iznimka je `_page.scss`: WP okvir se mijenja samo na našim stranicama (po body klasama), na WordPressovim breakpointima 783 i 961.
+- Ne koristimo nazive koje stilizira WP ili WooCommerce: `notice`, `button`, `card`, `widefat`, `hidden`, `description`, `title`, `spinner`, `error`, `updated`, `woocommerce-*`, `wc-*`, `select2-*`. Naši nazivi su `alert`, `btn`, `table`… Klasu `help` zamijenio je `hint` jer je stari CSS koristi globalno.
+
+## HTML
+
+- Ljuska ekrana: `.blok > .container > .blok__inner`. Blok ima kratko ime (`suppliers`, `logs`, `wizard`, `supplier`, `license`). Lanac je flex stupac koji raste (mixin `shell`), pa footer ostaje na dnu kratke stranice. `.container` se resetira jer ga drugi plugin može globalno stilizirati.
+- Samo BEM: `blok__element`, `blok--modifikator`, `blok__element--modifikator`. Stanja su `is-active`, `is-open`, `is-selected`, `is-done`, `is-running`, `is-error`… Nema paralelnih pseudo-blokova (`cdc-*`, `info-section` i slično).
+- Element koji je jedini svoje vrste u roditelju i nema svoj izgled ostaje bez klase: `h1`, `h2`, `p`, `span`, `strong`, `img`, `button`, `input`, `li`. Klasa se dodaje kad isti tag u istom roditelju treba drugačiji izgled.
+- Nema praznih omotača: svaki `div` ili nosi izgled ili grupira elemente za raspored.
+- Komponenta i element bloka smiju biti na istom elementu (mix): `<table class="table suppliers__table">`, `<div class="dropdown logs__supplier">`.
+- Standardna sekcija:
+  ```html
+  <section class="X__section">
+    <div class="X__section-head">
+      <h2 class="X__section-title">…</h2>
+      <div class="X__section-actions">…</div>
+    </div>
+    <div class="X__section-body">…</div>
+  </section>
+  ```
+  Sekcija je kartica: pozadina, rub, radijus, padding, stupac s razmakom 16 px. Naslov je h2, 20 px, bez margine. Akcije su desno i prelamaju se. Tijelo ima `min-width: 0`. Stilovi dolaze iz mixina `section`, `section-head`, `section-title`, `section-actions` i `section-body`. Prazan head ili actions se ne ispisuje.
+- Svi UI tekstovi idu kroz `__()` / `esc_html__()` s text domainom `connect-by-code`.
+
+## Ikone
+
+- Nema `<span class="dashicons …">` ni inline SVG-a u predlošku. Ikona je `::before` ili `::after` na elementu koji je nosi, a boja je uvijek `currentColor`, pa prati tekst u svakom stanju.
+- Dashicons glif: `@include glyph($glyph-plus, 16px)`. Kodovi glifova su u `_variables.scss`.
+- SVG kao maska: `@include mask($icon-search, 18px)`. Datoteke su u `assets/img/` ili su data-URI u `_variables.scss` (lupa, strelica, kvačica).
+- Ikona na gumbu je modifikator: `btn--plus`, `btn--edit`, `btn--update`…
+
+## SCSS
+
+- Na vrhu svake datoteke: `@use "variables" as *;` (i `mixins` kad treba).
+- Gniježđenje zrcali HTML stablo do dna: `.suppliers { .container { .suppliers__inner { .suppliers__table { tbody { tr { td { … } } } } } } }`.
+- Pune klase, nikad `&__` ni `&--`. `&` samo za stanja i pseudo: `&:hover`, `&.is-open`, `&::before`, `&[hidden]`. Modifikator bloka piše se kao zasebno pravilo (`.btn--ghost { … }`) uz osnovno.
+- Redoslijed u pravilu: osnovna svojstva → stanja → media upiti (uzlazno) → djeca.
+- Mobile first, samo `min-width` na `$tablet` (768), `$laptop` (1024) i `$desktop` (1200), ugniježđeno u selektor. Nema `max-width`.
+- Nema grupiranih selektora između ekrana ili blokova. Grupiranje stanja istog elementa (`&:hover, &:focus`) je u redu.
+- Boje i razmaci iz `_variables.scss`; nova boja ide tamo ako se ponavlja.
+
+## JS kuke
+
+- JS se veže samo na `data-*` atribute, nikad na stilske klase. Klase smije samo mijenjati (stanja `is-*`, modifikatori).
+- Zajedničke kuke (`admin.js`): `data-cbc-dropdown`, `data-cbc-dropdown-trigger`, `data-cbc-dropdown-label` (opcije su `[role="option"]` s `data-value`, emitira `cbc-select`), `data-cbc-alert-close`, `data-cbc-dialog-close`, `data-cbc-autosubmit`, `data-cbc-progress*`, `data-cbc-run`, `tr[data-href]`, `data-cbc-root` (u njega `confirm.js` dodaje dijalog).
+- Kuke ekrana imaju prefiks ekrana: `data-supplier-tools`, `data-supplier-table`, `data-supplier-check`, `data-log-supplier`…
+- Testovi (`tests/manual/korak-*.sh`) traže markup po `data-*` atributima, ne po klasama.
+
+## Provjera bez snimki zaslona
+
+- `bash tests/manual/layout/layout.sh capture <ime> [ekran…]`, zatim `… compare <prije> <poslije>`. Skripta mjeri tekstove, kontrole, obojene okvire, ikone, okvir i preklapanja na 1440, 1280, 900 i 390 px, s tolerancijom 0,5 px. Rezultat je JSON, bez slika.
+- Prije zamjene ekrana snimi stanje, nakon zamjene usporedi. Svako odstupanje se objašnjava u izvještaju koraka.
+- Uz to ide popis klikova za ručnu provjeru; snimke zaslona radi korisnik.

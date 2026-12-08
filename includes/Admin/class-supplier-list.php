@@ -52,7 +52,7 @@ class Supplier_List {
 		$cbc_done     = in_array( $done, self::DONE, true ) ? array( $done, $count ) : null;
 		$cbc_result   = current( array_filter( array_column( $cbc_rows, 'progress', 'id' ), static fn( $p, $id ) => $id === $shown && '' !== $p['result'], ARRAY_FILTER_USE_BOTH ) );
 
-		include CBC_PATH . 'templates/page-suppliers.php';
+		include CBC_PATH . 'templates/suppliers.php';
 	}
 
 	/**

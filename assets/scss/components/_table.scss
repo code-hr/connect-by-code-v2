@@ -1,0 +1,58 @@
+// Data table: <table class="table block__table">; the block styles its own columns.
+@use "../variables" as *;
+
+:where(.cbc) {
+  .table {
+    width: 100%;
+    margin-bottom: 20px;
+    border: 1px solid $border;
+    border-radius: $radius;
+    border-spacing: 0;
+    overflow: visible;
+
+    thead {
+      background-color: $surface-head;
+
+      tr {
+        th {
+          padding: 10px;
+          color: $text;
+          font-weight: 500;
+          text-align: left;
+          text-wrap: nowrap;
+
+          &:first-child {
+            border-radius: $radius 0 0 0;
+          }
+
+          &:last-child {
+            border-radius: 0 $radius 0 0;
+          }
+        }
+      }
+    }
+
+    tbody {
+      tr {
+        &[hidden] {
+          display: none !important;
+        }
+
+        td {
+          padding: 4px 10px;
+          border-bottom: 1px solid $surface-alt;
+          color: $heading;
+          font-weight: 300;
+          text-align: left;
+          vertical-align: middle;
+        }
+
+        &:last-child {
+          td {
+            border-bottom: none;
+          }
+        }
+      }
+    }
+  }
+}

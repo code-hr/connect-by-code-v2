@@ -41,12 +41,12 @@
 		window.history.replaceState( null, '', url.toString() );
 	} )();
 
-	/* Notices */
+	/* Alerts: the close button sits in the alert it closes. */
 	document.addEventListener( 'click', function ( event ) {
-		const close = event.target.closest( '.cdc-notice__close' );
+		const close = event.target.closest( '[data-cbc-alert-close]' );
 
-		if ( close && close.closest( '.cdc-notice' ) ) {
-			close.closest( '.cdc-notice' ).hidden = true;
+		if ( close ) {
+			close.parentElement.hidden = true;
 		}
 	} );
 
@@ -59,28 +59,28 @@
 		}
 	} );
 
-	/* Dropdowns: .cdc-dropdown with a hidden input; emits cbc-select on the dropdown. */
+	/* Dropdowns: [data-cbc-dropdown] with an optional hidden input; emits cbc-select on the dropdown. */
 	function closeDropdowns( except ) {
-		document.querySelectorAll( '.cdc-dropdown.is-open' ).forEach( function ( dropdown ) {
+		document.querySelectorAll( '[data-cbc-dropdown].is-open' ).forEach( function ( dropdown ) {
 			if ( dropdown !== except ) {
 				dropdown.classList.remove( 'is-open', 'is-drop-up' );
-				dropdown.querySelector( '.cdc-dropdown__trigger' ).setAttribute( 'aria-expanded', 'false' );
+				dropdown.querySelector( '[data-cbc-dropdown-trigger]' ).setAttribute( 'aria-expanded', 'false' );
 			}
 		} );
 	}
 
 	function placeDropdown( dropdown ) {
-		const rect = dropdown.querySelector( '.cdc-dropdown__trigger' ).getBoundingClientRect();
-		const menu = dropdown.querySelector( '.cdc-dropdown__menu' );
+		const rect = dropdown.querySelector( '[data-cbc-dropdown-trigger]' ).getBoundingClientRect();
+		const menu = dropdown.querySelector( '[role="listbox"]' );
 		const below = window.innerHeight - rect.bottom - 36;
 
 		dropdown.classList.toggle( 'is-drop-up', below < menu.offsetHeight && rect.top > below );
 	}
 
 	document.addEventListener( 'click', function ( event ) {
-		const trigger = event.target.closest( '.cdc-dropdown__trigger' );
-		const option = event.target.closest( '.cdc-dropdown__option' );
-		const dropdown = ( trigger || option ) && ( trigger || option ).closest( '.cdc-dropdown' );
+		const trigger = event.target.closest( '[data-cbc-dropdown-trigger]' );
+		const option = event.target.closest( '[data-cbc-dropdown] [role="option"]' );
+		const dropdown = ( trigger || option ) && ( trigger || option ).closest( '[data-cbc-dropdown]' );
 
 		closeDropdowns( dropdown );
 
@@ -94,11 +94,11 @@
 		} else if ( option ) {
 			const input = dropdown.querySelector( 'input[type="hidden"]' );
 
-			dropdown.querySelectorAll( '.cdc-dropdown__option' ).forEach( function ( item ) {
+			dropdown.querySelectorAll( '[role="option"]' ).forEach( function ( item ) {
 				item.classList.toggle( 'is-selected', item === option );
 				item.setAttribute( 'aria-selected', item === option ? 'true' : 'false' );
 			} );
-			dropdown.querySelector( '.cdc-dropdown__trigger-text' ).textContent = option.textContent.trim();
+			dropdown.querySelector( '[data-cbc-dropdown-label]' ).textContent = option.textContent.trim();
 			dropdown.classList.remove( 'is-open', 'is-drop-up' );
 
 			if ( input ) {
@@ -117,7 +117,7 @@
 
 	/* Clickable rows: the row opens its link unless a control inside it was clicked. */
 	document.addEventListener( 'click', function ( event ) {
-		const row = event.target.closest( 'tr.is-clickable[data-href]' );
+		const row = event.target.closest( 'tr[data-href]' );
 
 		if ( row && ! event.target.closest( 'a, button, input, label, select, textarea' ) ) {
 			window.location.href = row.dataset.href;
@@ -126,12 +126,12 @@
 
 	/* Supplier table: search, status filter, bulk selection and dialogs. */
 	const tools = document.querySelector( '[data-supplier-tools]' );
-	const table = document.querySelector( '.cdc-data-table' );
+	const table = document.querySelector( '[data-supplier-table]' );
 
 	if ( tools && table ) {
 		const rows = Array.prototype.slice.call( table.querySelectorAll( 'tr[data-supplier-id]' ) );
-		const empty = table.querySelector( '.cdc-data-table__filter-empty' );
-		const search = tools.querySelector( 'input[type="search"]' );
+		const empty = table.querySelector( '[data-supplier-empty]' );
+		const search = tools.querySelector( '[data-supplier-search]' );
 		const bulk = tools.querySelector( '[data-supplier-bulk]' );
 		const all = table.querySelector( '[data-supplier-check-all]' );
 		let status = 'all';
@@ -206,7 +206,7 @@
 			dialog.showModal();
 		} );
 
-		document.querySelectorAll( 'dialog [data-supplier-dialog-close]' ).forEach( function ( button ) {
+		document.querySelectorAll( 'dialog [data-cbc-dialog-close]' ).forEach( function ( button ) {
 			button.addEventListener( 'click', function () {
 				button.closest( 'dialog' ).close();
 			} );
@@ -230,9 +230,17 @@
 			return;
 		}
 
-		notice.classList.toggle( 'cdc-notice--success', ok );
-		notice.classList.toggle( 'cdc-notice--error', ! ok );
-		notice.querySelector( '.cdc-notice__icon' ).className = 'cdc-notice__icon dashicons dashicons-' + ( ok ? 'yes' : 'warning' );
+		notice.classList.toggle( 'alert--success', ok );
+		notice.classList.toggle( 'alert--error', ! ok );
+
+		// The supplier page still has the old markup until it is rebuilt.
+		const icon = notice.querySelector( '[data-cbc-alert-icon]' );
+
+		if ( icon ) {
+			notice.classList.toggle( 'cdc-notice--success', ok );
+			notice.classList.toggle( 'cdc-notice--error', ! ok );
+			icon.className = 'cdc-notice__icon dashicons dashicons-' + ( ok ? 'yes' : 'warning' );
+		}
 		notice.querySelector( '[data-cbc-progress-text]' ).textContent = text;
 		notice.hidden = false;
 	}

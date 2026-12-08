@@ -487,7 +487,7 @@ switch ( $phase ) {
 
 			return (string) ob_get_clean();
 		};
-		$rows = static fn( string $out ): int => (int) preg_match_all( '#<td class="cdc-logs-table__time">#', $out );
+		$rows = static fn( string $out ): int => (int) preg_match_all( '#<tr[^>]* data-log-supplier="#', $out );
 		$check( 'pretplatnik nema pristup', 'odbijen', 200 === cbc_test_call( array( new Admin(), 'render_logs' ), array(), $sub )['status'] ? 'prikazano' : 'odbijen' );
 		Log::error( $id, 'test_fetch', 'CBC-TEST dohvat nije uspio: https://example.invalid/feed?token=tajna123' );
 		for ( $i = 1; $i <= 55; $i++ ) {
@@ -496,7 +496,7 @@ switch ( $phase ) {
 		$out = $logs( array( 'supplier' => $id, 'level' => 'error' ) );
 		$check( 'greške dobavljača: jedan redak, tajna maskirana', '1/token=***/bez tajne', $rows( $out ) . '/' . ( str_contains( $out, 'token=***' ) ? 'token=***' : 'nema maske' ) . '/' . ( str_contains( $out, 'tajna123' ) ? 's tajnom' : 'bez tajne' ) );
 		$out = $logs( array( 'supplier' => $id ) );
-		$check( 'filtar dobavljača: svaki redak je njegov', $rows( $out ), preg_match_all( '#<td class="cdc-logs-table__supplier">\s*<a href="[^"]*supplier=' . preg_quote( $id, '#' ) . '(?![\\w-])#', $out ) );
+		$check( 'filtar dobavljača: svaki redak je njegov', $rows( $out ), preg_match_all( '#<tr[^>]* data-log-supplier="' . preg_quote( $id, '#' ) . '">\s*<td[^>]*>[^<]*</td>\s*<td[^>]*>\s*<a href="[^"]*supplier=' . preg_quote( $id, '#' ) . '(?![\\w-])#', $out ) );
 		$out  = $logs( array( 'supplier' => $id, 's' => 'CBC-TEST stranica' ) );
 		$last = $logs( array( 'supplier' => $id, 's' => 'CBC-TEST stranica', 'paged' => 2 ) );
 		$check( 'pretraga i straničenje: 50 + 5 zapisa', '50/5/stranica 2', $rows( $out ) . '/' . $rows( $last ) . '/' . ( str_contains( $out, 'paged=2' ) ? 'stranica 2' : 'bez stranice 2' ) );

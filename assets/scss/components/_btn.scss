@@ -1,0 +1,142 @@
+// Buttons: <a> or <button> with .btn and one look (--ghost, --primary, --danger, --link). An icon
+// is a modifier (--plus, --edit…) that draws a Dashicons glyph in ::before.
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 20px;
+    border-radius: $radius;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    text-decoration: none;
+    box-sizing: border-box;
+    cursor: pointer;
+
+    &:focus,
+    &:focus-visible {
+      outline: none;
+      box-shadow: none;
+    }
+  }
+
+  .btn--ghost {
+    border: 1px solid $border-button;
+    background: $white;
+    color: $heading;
+
+    &:hover,
+    &:focus,
+    &:focus-visible {
+      border-color: $link;
+      background: $link-soft;
+      color: $link;
+    }
+  }
+
+  .btn--primary {
+    border: 0;
+    background: $brand;
+    color: $white;
+
+    &:hover:not(:disabled),
+    &:focus:not(:disabled),
+    &:focus-visible:not(:disabled) {
+      background: $brand-dark;
+      color: $white;
+    }
+
+    &:disabled {
+      background: $border;
+      color: $muted;
+      cursor: not-allowed;
+      pointer-events: auto;
+    }
+  }
+
+  .btn--danger {
+    border: 0;
+    background: $danger;
+    color: $white;
+
+    &:hover,
+    &:focus,
+    &:focus-visible {
+      background: $danger-dark;
+      color: $white;
+    }
+
+    &:disabled {
+      background: $border;
+      color: $muted;
+      cursor: not-allowed;
+    }
+  }
+
+  .btn--link {
+    gap: 4px;
+    height: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: $brand;
+    transition: color 0.15s ease;
+
+    &::after {
+      content: "→";
+      display: inline-block;
+      transition: transform 0.15s ease;
+    }
+
+    &:hover,
+    &:focus,
+    &:focus-visible {
+      border-radius: 0;
+      background: none;
+      color: $brand-dark;
+
+      &::after {
+        transform: translateX(4px);
+      }
+    }
+  }
+
+  .btn--plus::before {
+    @include glyph($glyph-plus, 16px);
+  }
+
+  .btn--help::before {
+    @include glyph($glyph-help, 16px);
+  }
+
+  .btn--document::before {
+    @include glyph($glyph-document, 16px);
+  }
+
+  .btn--pause::before {
+    @include glyph($glyph-pause, 16px);
+  }
+
+  .btn--play::before {
+    @include glyph($glyph-play, 16px);
+  }
+
+  .btn--trash::before {
+    @include glyph($glyph-trash, 16px);
+  }
+
+  .btn--edit::before {
+    @include glyph($glyph-edit, 16px);
+  }
+
+  .btn--update::before {
+    @include glyph($glyph-update, 16px);
+  }
+}

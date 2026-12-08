@@ -1,0 +1,286 @@
+// Logovi (templates/logs.php).
+@use "variables" as *;
+@use "mixins" as *;
+
+:where(.cbc) {
+  .logs {
+    @include shell;
+
+    .container {
+      @include shell;
+
+      .logs__inner {
+        @include shell;
+
+        .logs__tools {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          margin-bottom: 20px;
+          padding: 10px;
+          border: 1px solid $border;
+          border-radius: 5px;
+          background-color: $surface-head;
+
+          .logs__levels {
+            display: flex;
+            gap: 10px;
+
+            a {
+              color: $text;
+              font-weight: 500;
+
+              &:hover,
+              &:focus,
+              &:focus-visible {
+                border-color: $brand;
+                background: $white;
+                color: $text;
+              }
+
+              &.is-active {
+                border-color: $brand;
+                background-color: $brand-tint;
+                color: $brand;
+              }
+            }
+          }
+
+          .logs__filter {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            width: 100%;
+
+            @media (min-width: $tablet) {
+              flex-wrap: nowrap;
+              width: auto;
+            }
+
+            .logs__supplier {
+              flex: 1 1 100%;
+              width: 100%;
+
+              // Open: the brand border of the dropdown wins over this field's grey one.
+              &.is-open {
+                .dropdown__trigger {
+                  border-color: $brand;
+                }
+              }
+
+              @media (min-width: $tablet) {
+                flex: 0 0 220px;
+                width: 220px;
+              }
+
+              .dropdown__trigger {
+                height: 34px;
+                min-height: unset;
+                padding: 0 12px;
+                border-color: $border-input;
+                border-radius: $radius;
+                font-size: 13px;
+                box-shadow: none;
+
+                span {
+                  overflow: hidden;
+                  text-overflow: ellipsis;
+                  white-space: nowrap;
+                }
+
+                // A Dashicons arrow, not the chevron, and it does not turn when the menu opens.
+                &::after {
+                  @include glyph($glyph-arrow-down);
+                  background: none;
+                  mask: none;
+                  -webkit-mask: none;
+                  color: $heading;
+                  transform: none;
+                }
+              }
+            }
+
+            .search {
+              flex: 1 1 100%;
+              width: 100%;
+
+              @media (min-width: $tablet) {
+                flex: 0 1 auto;
+                width: auto;
+              }
+
+              input {
+                width: 100%;
+
+                @media (min-width: $tablet) {
+                  width: 300px;
+                }
+              }
+            }
+          }
+        }
+
+        .logs__table {
+          margin-bottom: 0;
+          border-bottom-right-radius: 0;
+          border-bottom-left-radius: 0;
+
+          thead {
+            tr {
+              th {
+                &.logs__time {
+                  width: 160px;
+                  color: $text;
+                  white-space: nowrap;
+                }
+
+                &.logs__supplier {
+                  width: 180px;
+                }
+
+                &.logs__level {
+                  width: 120px;
+                }
+              }
+            }
+          }
+
+          tbody {
+            tr {
+              td {
+                &.logs__time {
+                  width: 160px;
+                  color: $text;
+                  white-space: nowrap;
+                }
+
+                &.logs__supplier {
+                  width: 180px;
+
+                  // Stays dark on hover, as before (the old global link rule won over the orange).
+                  a {
+                    color: $heading;
+                    font-weight: 600;
+                    text-decoration: none;
+                  }
+                }
+
+                &.logs__level {
+                  width: 120px;
+
+                  .logs__badge {
+                    display: inline-flex;
+                    align-items: center;
+                    padding: 2px 8px;
+                    border: 1px solid $border-button;
+                    border-radius: 999px;
+                    background: $surface;
+                    color: $heading;
+                    font-size: 12px;
+                    font-weight: 600;
+                    white-space: nowrap;
+
+                    &.is-error {
+                      border-color: #f0b7b8;
+                      background: $danger-soft;
+                      color: $danger;
+                    }
+                  }
+                }
+
+                &.logs__message {
+                  strong {
+                    display: block;
+                    color: $heading;
+                    font-weight: 600;
+                  }
+
+                  span {
+                    display: block;
+                    margin-top: 2px;
+                    color: $text;
+                    font-weight: 400;
+                  }
+                }
+              }
+
+              &.is-error {
+                td {
+                  &.logs__message {
+                    strong {
+                      color: $danger;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        .logs__foot {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 16px;
+          margin-bottom: 20px;
+          padding: 12px 20px 16px;
+          border: 1px solid $border;
+          border-top: 0;
+          border-radius: 0 0 $radius $radius;
+          background: $white;
+
+          p {
+            margin: 0;
+            color: $text;
+            font-size: 13px;
+          }
+
+          .logs__pager {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+
+            span,
+            a {
+              display: inline-flex;
+              align-items: center;
+              justify-content: center;
+              min-width: 32px;
+              height: 32px;
+              padding: 0 8px;
+              border: 1px solid $border-button;
+              border-radius: $radius-small;
+              background: $white;
+              color: $heading;
+              font-size: 13px;
+              font-weight: 600;
+              text-decoration: none;
+              box-sizing: border-box;
+            }
+
+            span {
+              &.is-current {
+                border-color: $heading;
+                background: $heading;
+                color: $white;
+              }
+            }
+
+            // Only the border turns orange on hover; the number stays dark, as before.
+            a {
+              &:hover,
+              &:focus,
+              &:focus-visible {
+                border-color: $brand;
+                color: $heading;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

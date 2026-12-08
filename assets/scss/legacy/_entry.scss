@@ -1,5 +1,4 @@
-// Connect by CODE — admin SCSS entry point
-// Dodaj nove @use linije kako budeš kreirao particne fileove.
+// Old partials, used by assets/scss/admin.scss until step 7 of the restructure removes them.
 
 @use "app";
 @use "icons";
@@ -29,12 +28,3 @@
 @use "supplier/tab-overview";
 @use "slots";
 @use "v2";
-
-body.post-type-product .wp-list-table .column-cbc_supplier {
-  width: 11%;
-  white-space: nowrap;
-}
-
-body.post-type-product .tablenav .actions {
-  margin-bottom: 10px;
-}

@@ -72,6 +72,7 @@ Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji)
 - UI tekstovi na hrvatskom i kroz `__()` s text domainom `connect-by-code`. Kod, komentari i nazivi na engleskom.
 - Ograničenja po planu licence (`License::suppliers_limit()`, `allows_*`) ostaju i primjenjuju se u novoj logici.
 - Ne dodavati funkcije koje nisu na popisu koraka. Ne dodavati ovisnosti bez dogovora.
+- Frontend (predlošci, SCSS, JS kuke): `docs/FRONTEND.md`.
 
 ## Testiranje
 

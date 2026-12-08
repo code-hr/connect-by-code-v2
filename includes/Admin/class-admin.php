@@ -106,7 +106,7 @@ class Admin {
 			wp_die( esc_html__( 'Nemaš ovlasti za ovu stranicu.', 'connect-by-code' ) );
 		}
 
-		include CBC_PATH . 'templates/page-logs.php';
+		include CBC_PATH . 'templates/logs.php';
 	}
 
 	public function render_license(): void {

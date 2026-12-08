@@ -1,0 +1,22 @@
+// Connect by CODE. — admin CSS entry. Build: npx sass assets/scss/admin.scss assets/css/admin.css
+// Rules: docs/FRONTEND.md. legacy/ holds the old partials until every screen is rebuilt (step 7).
+
+@use "page";
+@use "root";
+@use "legacy/entry";
+@use "products";
+
+@use "components/btn";
+@use "components/header";
+@use "components/footer";
+@use "components/alert";
+@use "components/progress";
+@use "components/dropdown";
+@use "components/search";
+@use "components/confirm";
+@use "components/pick";
+@use "components/hint";
+@use "components/table";
+
+@use "suppliers";
+@use "logs";

@@ -32,9 +32,9 @@ foreach ( $cbc_rows as $cbc_row ) :
 	</div>
 </div>
 <div class="cdc-notice" data-cbc-progress-result="<?php echo esc_attr( $cbc_row['id'] ); ?>" hidden role="status">
-	<span class="cdc-notice__icon dashicons dashicons-yes"></span>
+	<span class="cdc-notice__icon dashicons dashicons-yes" data-cbc-alert-icon></span>
 	<p data-cbc-progress-text></p>
-	<button type="button" class="cdc-notice__close" aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+	<button type="button" class="cdc-notice__close" data-cbc-alert-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
 		<span class="dashicons dashicons-no-alt"></span>
 	</button>
 </div>

@@ -41,7 +41,7 @@ if ( $show_activate_form ) :
 	$cbc_head_title    = 'Connect by CODE.';
 	$cbc_head_subtitle = 'Aktiviraj licencu kako bi otključao sinkronizaciju, mapiranja i napredne značajke plugina.';
 	?>
-<div class="wrap cdc-license cdc-license--activate">
+<div class="wrap cbc cdc-license cdc-license--activate" data-cbc-root>
 	<h1 class="screen-reader-text">Licenca</h1>
 	<?php include CBC_PATH . 'templates/partial-header.php'; ?>
 
@@ -134,7 +134,7 @@ endif;
 $cbc_head_title    = 'Upravljanje licencom';
 $cbc_head_subtitle = 'Aktiviraj svoju Connect by CODE. licencu za automatske sinkronizacije i podršku.';
 ?>
-<div class="wrap cdc-license">
+<div class="wrap cbc cdc-license" data-cbc-root>
 	<?php include CBC_PATH . 'templates/partial-header.php'; ?>
 
 	<hr class="wp-header-end">

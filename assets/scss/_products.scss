@@ -1,0 +1,10 @@
+// Connect by CODE. — the supplier column the plugin adds to the WooCommerce product list.
+
+body.post-type-product .wp-list-table .column-cbc_supplier {
+  width: 11%;
+  white-space: nowrap;
+}
+
+body.post-type-product .tablenav .actions {
+  margin-bottom: 10px;
+}

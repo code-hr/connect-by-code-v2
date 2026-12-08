@@ -70,7 +70,7 @@ foreach ( $cbc_shop_cats as $cbc_cat_id => $cbc_cat_name ) {
 	$cbc_wizard_data['shopCats'][] = array( (string) $cbc_cat_id, $cbc_cat_name );
 }
 ?>
-<div class="wrap">
+<div class="wrap cbc" data-cbc-root>
 	<?php include CBC_PATH . 'templates/partial-header.php'; ?>
 
 	<?php
@@ -93,7 +93,7 @@ foreach ( $cbc_shop_cats as $cbc_cat_id => $cbc_cat_name ) {
 	<div class="cdc-notice cdc-notice--error" id="cbc-wizard-error" role="alert" hidden>
 		<span class="cdc-notice__icon dashicons dashicons-warning"></span>
 		<p data-cbc-error-text></p>
-		<button type="button" class="cdc-notice__close" aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+		<button type="button" class="cdc-notice__close" data-cbc-alert-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
 			<span class="dashicons dashicons-no-alt"></span>
 		</button>
 	</div>

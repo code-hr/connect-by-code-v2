@@ -38,7 +38,7 @@ if ( null === $cbc_profile && ! in_array( $cbc_supplier_tab, array( 'overview', 
 	$cbc_supplier_tab = 'overview';
 }
 ?>
-<div class="wrap" id="cbc-supplier-page" data-cbc-reload>
+<div class="wrap cbc" id="cbc-supplier-page" data-cbc-root data-cbc-reload>
 	<?php include CBC_PATH . 'templates/partial-header.php'; ?>
 
 	<?php
