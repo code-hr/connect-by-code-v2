@@ -28,6 +28,7 @@
 @use "supplier/tab-settings";
 @use "supplier/tab-overview";
 @use "slots";
+@use "v2";
 
 body.post-type-product .wp-list-table .column-cbc_supplier {
   width: 11%;

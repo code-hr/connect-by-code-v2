@@ -93,7 +93,7 @@
 
 	/* Step 2: the probe runs in Action Scheduler; poll until done or failed. */
 	function poll( since ) {
-		const panel = $( '.step-2' );
+		const panel = $( '[data-step="2"]' );
 		const status = document.getElementById( 'cbc-probe-status' );
 
 		document.getElementById( 'cbc-probe-busy' ).hidden = false;
@@ -155,9 +155,11 @@
 			const scan = probe.sources[ id ];
 
 			return el( 'div', { class: 'cdc-wizard-card cbc-sample' }, [
-				el( 'h3', { class: 'cdc-wizard-section-title' }, [ text.source + ' ' + id + ' ', el( 'span', { class: 'cdc-format-tag' }, String( scan.format ).toUpperCase() ) ] ),
-				count( scan ),
-				sampleTable( scan ),
+				el( 'div', { class: 'cdc-wizard-card__head' }, [
+					el( 'span', { class: 'dashicons dashicons-media-spreadsheet' } ),
+					el( 'div', { class: 'cdc-wizard-card__title' }, [ el( 'strong', {}, text.source + ' ' + id + ' ' ), el( 'span', { class: 'cdc-format-tag' }, String( scan.format ).toUpperCase() ) ] ),
+				] ),
+				el( 'div', { class: 'cdc-wizard-card__body' }, [ count( scan ), sampleTable( scan ) ] ),
 			] );
 		} ) );
 	}
@@ -315,7 +317,7 @@
 		}
 
 		if ( 3 === state.step ) {
-			return preview( $( '.step-3 [data-wizard="preview"]' ) )
+			return preview( $( '[data-step="3"] [data-wizard="preview"]' ) )
 				.then( () => {
 					renderCategories();
 					show( 4 );

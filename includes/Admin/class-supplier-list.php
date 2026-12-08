@@ -311,7 +311,11 @@ class Supplier_List {
 	}
 
 	private static function back( string $done, int $count ): void {
-		wp_safe_redirect( Admin::url( Admin::PAGE, array( 'cbc_done' => $done, 'cbc_count' => $count ) ) );
+		$from = sanitize_key( wp_unslash( $_POST['cbc_back'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
+		$args = array( 'cbc_done' => $done, 'cbc_count' => $count );
+
+		// The supplier page sends its pause and resume back to itself; a deleted supplier has no page.
+		wp_safe_redirect( 'deleted' !== $done && isset( Profiles::all()[ $from ] ) ? Supplier_Page::url( $from, 'settings', $args ) : Admin::url( Admin::PAGE, $args ) );
 		exit;
 	}
 }

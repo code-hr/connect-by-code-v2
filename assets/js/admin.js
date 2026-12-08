@@ -270,7 +270,7 @@
 					ended = paint( id, data[ id ] ) ? id : ended;
 				} );
 
-				if ( '' !== ended && document.querySelector( '[data-supplier-tools]' ) ) {
+				if ( '' !== ended && document.querySelector( '[data-supplier-tools], [data-cbc-reload]' ) ) {
 					// The rows (products, last cycle, status) come from the server, with the result.
 					const url = new URL( window.location.href );
 

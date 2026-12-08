@@ -32,4 +32,21 @@ defined( 'ABSPATH' ) || exit;
 			</div>
 		</div>
 	</div>
+
+	<aside class="cdc-wizard-sidebar">
+		<div class="cdc-help-box">
+			<div class="cdc-help-box__head">
+				<span class="dashicons dashicons-search"></span>
+				<strong><?php echo esc_html__( 'Što provjerava proba', 'connect-by-code' ); ?></strong>
+			</div>
+			<p><?php echo esc_html__( 'Dohvaća feed jednom, pronalazi zapise i polja i prebrojava proizvode. Veliki feed se čita do 50 MB, pa broj tada piše kao najmanje toliko.', 'connect-by-code' ); ?></p>
+		</div>
+		<div class="cdc-help-box">
+			<div class="cdc-help-box__head">
+				<span class="dashicons dashicons-shield"></span>
+				<strong><?php echo esc_html__( 'Ništa se ne uvozi', 'connect-by-code' ); ?></strong>
+			</div>
+			<p><?php echo esc_html__( 'Proba ne mijenja proizvode, kategorije ni cijene u trgovini. Uvoz kreće tek na zadnjem koraku, kad ga pokreneš.', 'connect-by-code' ); ?></p>
+		</div>
+	</aside>
 </div>

@@ -19,6 +19,8 @@
 # 7b: čarobnjak: cbc_wizard_start, _poll, _preview, _save s vlastitim izvorom test-ui-wizard. Proba
 #     se izvodi bez mreže (izvor nacrta se preusmjeri na lokalnu datoteku) i ne puni staging; spremanje
 #     stvara profil, marže i raspored i pokreće prvi uvoz.
+# 7c: stranica dobavljača nad test-ui-wizard: tabovi, spremanje povezivanja (tajna se ne ispisuje),
+#     rasporeda (min_interval), kategorija i marži (nove cijene nakon ciklusa), ponude, pauza.
 
 set -uo pipefail
 
@@ -48,6 +50,7 @@ cat > "$PHP_FILE" <<'PHP'
 <?php
 use ConnectByCode\Admin\Probe;
 use ConnectByCode\Admin\Supplier_List;
+use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Admin\Wizard;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profiles;
@@ -187,6 +190,8 @@ switch ( $phase ) {
 		}
 
 		file_put_contents( "{$work}/snapshot", $real() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		// Shop categories the wizard's import mirrors (unmapped = mirror) are newer than this one.
+		file_put_contents( "{$work}/terms", (string) (int) $wpdb->get_var( "SELECT MAX(term_id) FROM {$wpdb->terms}" ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 		$info( 'pravi dobavljači: ' . $real() );
 
 		$supplier(
@@ -380,12 +385,104 @@ switch ( $phase ) {
 		$check( 'tajna u HTML-u čarobnjaka', 'nema', str_contains( $html, $secret ) ? 'postoji' : 'nema' );
 		break;
 
+	case 'supplier':
+		$id    = 'test-ui-wizard';
+		$page  = array( Supplier_Page::class, 'save' );
+		$saved = static fn( array $r ) => str_contains( (string) $r['redirect'], 'cbc_saved=1' ) ? 'spremljeno' : ( $r['redirect'] ? 'odbijeno' : (string) $r['status'] );
+		$form  = static fn( string $section, array $post, int $user = 0 ) => cbc_test_call( $page, array( 'cbc_supplier' => $id, 'cbc_section' => $section ) + $post, $user ?: $admin, true );
+		$html  = static function ( string $tab ) use ( $admin, $id ): string {
+			wp_set_current_user( $admin );
+			set_current_screen( 'admin_page_connect-by-code-supplier' );
+			$_GET = array( 'supplier' => $id, 'tab' => $tab );
+			ob_start();
+			Supplier_Page::render();
+			$_GET = array();
+
+			return (string) ob_get_clean();
+		};
+
+		echo "== Stranica dobavljača: zaštita\n";
+		$check( 'spremanje pretplatnik', 403, $form( 'schedule', array( 'offer' => 1800, 'content' => 86400 ), $sub )['status'] );
+		$check( 'spremanje administrator bez noncea', 403, cbc_test_call( $page, array( 'cbc_supplier' => $id, 'cbc_section' => 'schedule' ), $admin )['status'] );
+		$check( 'nepostojeći dobavljač', 400, cbc_test_call( $page, array( 'cbc_supplier' => '../nepostoji', 'cbc_section' => 'schedule' ), $admin, true )['status'] );
+		$check( 'nepoznat dio forme', 400, $form( 'license', array() )['status'] );
+
+		echo "== Tabovi\n";
+		foreach ( Supplier_Page::TABS as $tab ) {
+			$out = $html( $tab );
+			$check( "tab {$tab}", 'prikazan, bez tajne', ( str_contains( $out, 'class="navigation__item active"' ) ? 'prikazan' : 'nije prikazan' ) . ', ' . ( str_contains( $out, $secret ) ? 's tajnom' : 'bez tajne' ) );
+		}
+		$check( 'pregled: zadnji događaji iz loga', 'da', str_contains( $html( 'overview' ), '<code>created</code>' ) ? 'da' : 'ne' );
+		$check( 'kategorije: obje kategorije uzorka', 2, substr_count( $html( 'categories' ), '<tr data-key=' ) );
+
+		echo "== Povezivanje\n";
+		$before = Profiles::values( $id )['url'];
+		$check( 'prazno polje zadržava tajnu', 'spremljeno/ista', $saved( $form( 'connection', array( 'values' => array( 'url' => '' ) ) ) ) . '/' . ( Profiles::values( $id )['url'] === $before ? 'ista' : 'promijenjena' ) );
+		$check( 'adresa ftp:// odbijena', 'odbijeno/ista', $saved( $form( 'connection', array( 'values' => array( 'url' => 'ftp://example.invalid/x' ) ) ) ) . '/' . ( Profiles::values( $id )['url'] === $before ? 'ista' : 'promijenjena' ) );
+		$check( 'poruka o grešci jednom', 'da/ne', ( str_contains( $html( 'connection' ), 'http:// ili https://' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html( 'connection' ), 'http:// ili https://' ) ? 'da' : 'ne' ) );
+		$check( 'nova adresa', 'spremljeno/nova', $saved( $form( 'connection', array( 'values' => array( 'url' => "https://example.invalid/novi.json?token={$secret}2" ) ) ) ) . '/' . ( str_ends_with( Profiles::values( $id )['url'], 'novi.json?token=' . $secret . '2' ) ? 'nova' : 'stara' ) );
+		$check( 'nova tajna u HTML-u', 'nema', str_contains( $html( 'connection' ), $secret ) ? 'postoji' : 'nema' );
+
+		echo "== Raspored\n";
+		$check( 'interval koji nije na popisu', 'odbijeno', $saved( $form( 'schedule', array( 'enabled' => 1, 'offer' => 1234, 'content' => 86400 ) ) ) );
+		$check( 'isključen, cijene svakih 30 min', 'spremljeno', $saved( $form( 'schedule', array( 'offer' => 1800, 'content' => 43200 ) ) ) );
+		$set = Scheduler::settings( Profiles::get( $id ) );
+		$check( 'raspored spremljen, bez zakazanih ciklusa', 'ne/1800/43200/0', ( $set['enabled'] ? 'da' : 'ne' ) . "/{$set['offer']}/{$set['content']}/" . ( Scheduler::pending( $id, 'offer' ) + Scheduler::pending( $id, 'content' ) ) );
+		$data                               = Profiles::all()[ $id ];
+		$data['sources'][0]['min_interval'] = 3600;
+		Profiles::save( $data );
+		$check( 'kraće od min_interval izvora (1 h)', 'odbijeno', $saved( $form( 'schedule', array( 'enabled' => 1, 'offer' => 1800, 'content' => 86400 ) ) ) );
+		$check( 'tab ne nudi kraće od min_interval', 'ne', str_contains( $html( 'schedule' ), 'value="1800"' ) ? 'da' : 'ne' );
+		$check( 'uključen, svakih 1 h', 'spremljeno/da', $saved( $form( 'schedule', array( 'enabled' => 1, 'offer' => 3600, 'content' => 86400 ) ) ) . '/' . ( Scheduler::pending( $id, 'offer' ) > 0 ? 'da' : 'ne' ) );
+
+		echo "== Kategorije i marže\n";
+		$laptopi  = Rules::key( array( 'Laptopi' ) );
+		$monitori = Rules::key( array( 'Monitori' ) );
+		$term     = (int) ( get_term_by( 'name', 'Monitori', 'product_cat' ) ?: null )?->term_id;
+		$cats     = static fn( array $rows ) => wp_json_encode( $rows );
+		$check( 'negativna marža kategorije', 'odbijeno/0.3', $saved( $form( 'categories', array( 'margin' => '40', 'unmapped' => 'mirror', 'categories' => $cats( array( array( 'key' => $monitori, 'term' => '', 'margin' => '-5' ) ) ) ) ) ) . '/' . Rules::for( Profiles::get( $id ) )->category( array( 'Laptopi' ) )['margin'] );
+		$r = $form(
+			'categories',
+			array(
+				'margin'     => '40',
+				'unmapped'   => 'mirror',
+				'categories' => $cats(
+					array(
+						array( 'key' => $laptopi, 'term' => (string) $term, 'margin' => '' ),
+						array( 'key' => $monitori, 'term' => '', 'margin' => '10' ),
+						array( 'key' => 'nepostoji', 'term' => '', 'margin' => '50' ),
+					)
+				),
+				'brands'     => array( 'name' => array( 'Acme' ), 'margin' => array( '90' ) ),
+			)
+		);
+		$rules = Rules::for( Profiles::get( $id ) );
+		$check( 'spremanje kategorija i marži', 'spremljeno', $saved( $r ) );
+		$check( 'zadana 40 %, Laptopi → Monitori bez marže, Monitori 10 %', "0.4/{$term}/-/0.1", $rules->data['default_margin'] . '/' . $rules->category( array( 'Laptopi' ) )['term'] . '/' . ( $rules->data['categories'][ $laptopi ]['margin'] ?? '-' ) . '/' . $rules->category( array( 'Monitori' ) )['margin'] );
+		$check( 'nepoznata kategorija i brend bez licence se ne spremaju', '2/0', count( $rules->data['categories'] ) . '/' . count( $rules->data['brands'] ) );
+		cbc_test_call( array( Supplier_List::class, 'run' ), array( 'supplier' => $id, 'kind' => 'offer' ), $admin, true );
+		$info( sprintf( 'ciklus cijena i zaliha: izvršeno zadataka %d', $run_ours() ) );
+		$check( 'nova cijena Laptopi: zadana 40 % (100 × 1,4)', '140', (string) (float) $product( 'CBC-TEST-UI-W1' )->get_regular_price() );
+		$check( 'nova cijena Monitori: 10 % (50 × 1,1)', '55', (string) (float) $product( 'CBC-TEST-UI-W3' )->get_regular_price() );
+		$check( 'proizvod iz Laptopa prebačen u Monitori', 'Monitori', implode( ',', wp_get_post_terms( $product( 'CBC-TEST-UI-W1' )->get_id(), 'product_cat', array( 'fields' => 'names' ) ) ) );
+
+		echo "== Ponuda i postavke\n";
+		$check( 'prioritet bez licence s ponudama ostaje cijena', 'spremljeno/price/0', $saved( $form( 'offer', array( 'winner_rule' => 'priority', 'priority' => '50' ) ) ) . '/' . Rules::for( Profiles::get( $id ) )->data['winner_rule'] . '/' . Rules::for( Profiles::get( $id ) )->data['priority'] );
+		$r = cbc_test_call( array( Supplier_List::class, 'pause' ), array( 'cbc_suppliers' => array( $id ), 'cbc_paused' => '1', 'cbc_back' => $id ), $admin, true );
+		$check( 'pauza sa stranice vraća na tab Postavke', 'da/ne', ( str_contains( (string) $r['redirect'], 'page=connect-by-code-supplier&supplier=test-ui-wizard&tab=settings' ) && str_contains( (string) $r['redirect'], 'cbc_done=paused' ) ? 'da' : 'ne' ) . '/' . ( Scheduler::settings( Profiles::get( $id ) )['enabled'] ? 'da' : 'ne' ) );
+		$check( 'zapisi o promjenama u logu', 6, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = 'settings'", $id ) ) );
+		break;
+
 	case 'cleanup':
 		if ( ! is_readable( "{$work}/snapshot" ) ) {
 			break;
 		}
 		echo "== Uklanjanje privremenih podataka\n";
 		$info( sprintf( 'obrisano proizvoda %d', $remove() ) );
+		$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false, 'fields' => 'ids' ) );
+		$newer = array_filter( is_array( $terms ) ? $terms : array(), static fn( $t ) => $t > (int) file_get_contents( "{$work}/terms" ) && 0 === (int) get_term( $t )->count ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		array_map( static fn( $t ) => wp_delete_term( $t, 'product_cat' ), $newer );
+		$info( sprintf( 'obrisano praznih kategorija iz testa %d', count( $newer ) ) );
 		echo "== Pravi dobavljači\n";
 		$check( 'proizvodi i veze nepromijenjeni', (string) file_get_contents( "{$work}/snapshot" ), $real() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		$check( 'privremeni dobavljači i pretplatnik uklonjeni', 0, count( array_intersect( $ids, array_keys( Profiles::all() ) ) ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$links} WHERE supplier LIKE 'test-ui-%'" ) + ( get_user_by( 'login', 'cbc-test-korak7' ) ? 1 : 0 ) );
@@ -419,6 +516,7 @@ fi
 php_phase handlers
 php_phase delete
 php_phase wizard
+php_phase supplier
 
 trap - INT TERM
 finish

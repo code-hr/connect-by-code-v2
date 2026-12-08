@@ -30,8 +30,6 @@ class Wizard {
 		foreach ( array( 'start', 'poll', 'preview', 'save' ) as $action ) {
 			add_action( "wp_ajax_cbc_wizard_{$action}", array( self::class, $action ) );
 		}
-
-		Probe::register();
 	}
 
 	public static function render(): void {
@@ -251,7 +249,7 @@ class Wizard {
 	}
 
 	/** @return array<int, string> Shop categories by id, children under parents, indented. */
-	private static function shop_categories( int $parent = 0, int $depth = 0 ): array {
+	public static function shop_categories( int $parent = 0, int $depth = 0 ): array {
 		$out = array();
 
 		$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false, 'parent' => $parent ) );

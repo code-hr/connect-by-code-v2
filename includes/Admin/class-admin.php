@@ -37,6 +37,7 @@ class Admin {
 
 		Supplier_List::register();
 		Wizard::register();
+		Supplier_Page::register();
 	}
 
 	public static function url( string $page = self::PAGE, array $args = array() ): string {
@@ -52,35 +53,31 @@ class Admin {
 
 		// Reached from the supplier list only.
 		add_submenu_page( '', __( 'Novi dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::NEW_PAGE, array( Wizard::class, 'render' ) );
-		add_submenu_page( '', __( 'Dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::SUPPLIER_PAGE, array( $this, 'render_pending' ) );
+		add_submenu_page( '', __( 'Dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::SUPPLIER_PAGE, array( Supplier_Page::class, 'render' ) );
 	}
 
-	/**
-	 * Screens of the next sub-steps, until they are wired.
-	 */
-	public function render_pending(): void {
-		$cbc_head_title     = __( 'Connect by CODE.', 'connect-by-code' );
-		$cbc_notice_type    = 'info';
-		$cbc_notice_message = __( 'Ovaj ekran dolazi u sljedećem podkoraku.', 'connect-by-code' );
-
-		echo '<div class="wrap">';
-		include CBC_PATH . 'templates/partial-header.php';
-		include CBC_PATH . 'templates/partial-notice.php';
-		echo '</div>';
-	}
 
 	public function enqueue_assets( string $hook ): void {
 		if ( ! str_contains( $hook, self::PAGE ) ) {
 			return;
 		}
 
-		wp_enqueue_style( 'cbc-admin', CBC_URL . 'assets/css/admin.css', array(), CBC_VERSION );
-		wp_enqueue_script( 'cbc-confirm', CBC_URL . 'assets/js/confirm.js', array(), CBC_VERSION, true );
-		wp_enqueue_script( 'cbc-admin', CBC_URL . 'assets/js/admin.js', array(), CBC_VERSION, true );
+		// The file's mtime in the version: a changed asset is never served from the browser cache.
+		$ver = static fn( string $file ): string => CBC_VERSION . '.' . (int) filemtime( CBC_PATH . $file );
+		$js  = static fn( string $handle, string $file, array $deps = array() ) => wp_enqueue_script( $handle, CBC_URL . $file, $deps, $ver( $file ), true );
+
+		wp_enqueue_style( 'cbc-admin', CBC_URL . 'assets/css/admin.css', array(), $ver( 'assets/css/admin.css' ) );
+		$js( 'cbc-confirm', 'assets/js/confirm.js' );
+		$js( 'cbc-admin', 'assets/js/admin.js' );
 
 		if ( str_contains( $hook, self::NEW_PAGE ) ) {
-			wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array( 'cbc-admin' ), CBC_VERSION, true );
+			$js( 'cbc-wizard', 'assets/js/wizard.js', array( 'cbc-admin' ) );
 		}
+
+		if ( str_contains( $hook, self::SUPPLIER_PAGE ) ) {
+			$js( 'cbc-supplier', 'assets/js/supplier.js', array( 'cbc-admin' ) );
+		}
+
 		wp_localize_script(
 			'cbc-confirm',
 			'cdcConfirm',

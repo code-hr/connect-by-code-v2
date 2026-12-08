@@ -9,6 +9,7 @@ defined( 'ABSPATH' ) || exit;
 ?>
 <div class="cdc-wizard-panel step-3" data-step="3">
 	<div class="cdc-wizard-main">
+		<div class="cdc-categories__main">
 		<div class="cdc-tab-head">
 			<span class="dashicons dashicons-tag cdc-tab-head__icon" aria-hidden="true"></span>
 			<div>
@@ -33,6 +34,7 @@ defined( 'ABSPATH' ) || exit;
 
 		<h3 class="cdc-wizard-section-title"><?php echo esc_html__( 'Pregled s ovim mapiranjem', 'connect-by-code' ); ?></h3>
 		<div id="cbc-preview"></div>
+		</div>
 
 		<div class="cdc-wizard-footer">
 			<div class="cdc-wizard-footer__step is-active">
@@ -44,4 +46,21 @@ defined( 'ABSPATH' ) || exit;
 			</div>
 		</div>
 	</div>
+
+	<aside class="cdc-wizard-sidebar">
+		<div class="cdc-help-box">
+			<div class="cdc-help-box__head">
+				<span class="dashicons dashicons-lightbulb"></span>
+				<strong><?php echo esc_html__( 'Prijedlog mapiranja', 'connect-by-code' ); ?></strong>
+			</div>
+			<p><?php echo esc_html__( 'Polja su povezana prema nazivima i primjerima vrijednosti. Provjeri prijedlog u pregledu ispod tablice i promijeni ono što ne odgovara.', 'connect-by-code' ); ?></p>
+		</div>
+		<div class="cdc-help-box">
+			<div class="cdc-help-box__head">
+				<span class="dashicons dashicons-yes-alt"></span>
+				<strong><?php echo esc_html__( 'Obavezna polja', 'connect-by-code' ); ?></strong>
+			</div>
+			<p><?php echo esc_html__( 'Šifra, naziv i nabavna cijena, te zaliha u komadima ili dostupnost (da/ne). Ostala polja su neobavezna; slike i opisi stižu s uvozom sadržaja.', 'connect-by-code' ); ?></p>
+		</div>
+	</aside>
 </div>

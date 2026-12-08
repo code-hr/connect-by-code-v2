@@ -52,6 +52,24 @@ class Log {
 	}
 
 	/**
+	 * Newest entries first.
+	 *
+	 * @param array $args supplier (optional), limit (default 50).
+	 * @return array[] level, event, message, created (site time).
+	 */
+	public static function query( array $args = array() ): array {
+		global $wpdb;
+
+		$table = Schema::log();
+		$where = isset( $args['supplier'] ) ? $wpdb->prepare( 'WHERE supplier = %s', $args['supplier'] ) : '';
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours, $where prepared.
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT supplier, level, event, message, created FROM {$table} {$where} ORDER BY id DESC LIMIT %d", absint( $args['limit'] ?? 50 ) ), ARRAY_A );
+
+		return array_map( static fn( $r ) => array( 'created' => get_date_from_gmt( $r['created'] ) ) + $r, $rows );
+	}
+
+	/**
 	 * Retention: entries older than $days go, and of each supplier only the newest $keep stay.
 	 * Deleted in chunks so a large table never locks for long.
 	 *

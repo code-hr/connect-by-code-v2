@@ -1210,6 +1210,7 @@ try {
 		'brisanje'     => array( array( Supplier_List::class, 'delete' ), array( 'cbc_suppliers' => array( 'test-ui' ), 'cbc_products' => 'keep' ) ),
 		'čarobnjak'    => array( array( \ConnectByCode\Admin\Wizard::class, 'start' ), array( 'template' => 'custom', 'values' => array( 'name' => 'Test UI', 'url' => 'https://example.invalid/f.json' ) ) ),
 		'spremanje'    => array( array( \ConnectByCode\Admin\Wizard::class, 'save' ), array( 'token' => 'x', 'margin' => '10' ) ),
+		'dobavljač'    => array( array( \ConnectByCode\Admin\Supplier_Page::class, 'save' ), array( 'cbc_supplier' => 'test-ui', 'cbc_section' => 'schedule', 'offer' => 600, 'content' => 600 ) ),
 	);
 
 	foreach ( $ui_calls as $ui_name => $ui_call ) {

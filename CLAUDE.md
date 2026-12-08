@@ -79,6 +79,7 @@ LocalWP site `webshop-for-connect-by-code-v2` s WooCommerceom. WP-CLI kroz Local
 
 - **Automatski testovi** (`tests/run.php`): u shop pišu samo vlastite podatke (SKU s prefiksom `CBC-TEST`, EAN iz GS1 raspona 200–299 s ispravnom kontrolnom znamenkom, dobavljači `test-*`); fixturi se samo čitaju u staging. Moraju proći u praznom shopu, sa samo Microlineom i s Microline + MUK + ASBIS, i na kraju ostaviti proizvode i veze pravih dobavljača nepromijenjene.
 - **Ručna provjera** svakog koraka je skripta `tests/manual/korak-N.sh`: jedna naredba iz Site shell-a, bez interakcije; svaka provjera ispisuje OK ili FAIL s očekivanim i dobivenim brojem; izlazni kod 0 samo ako je sve OK. Bez `--reset` shop ostaje kakav je bio (privremene izmjene vraća sama). Opcionalni `--reset` vraća shop na polazno stanje koraka i radi cijelu provjeru ispočetka. Čišćenje samo kroz skriptu ili `wp eval`, nikad `wp db query`. U izvještaju koraka priložiti ispis jednog pokretanja.
+- **Bez snimki zaslona** (ni Playwright ni skripte za snimke): korisnik sam slika ekrane. Za sučelje se uz automatske testove daje popis klikova za ručnu provjeru i revizija klasa koje se koriste a nemaju stilova.
 
 ## Git tijek
 
