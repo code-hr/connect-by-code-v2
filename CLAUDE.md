@@ -76,6 +76,14 @@ Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji)
 
 LocalWP site `webshop-for-connect-by-code-v2` s WooCommerceom. WP-CLI kroz Local "Site shell". Za svaki korak navesti kako ga pokrenuti i što očekivati. Ne označavati korak gotovim dok se ne pokrene bez PHP upozorenja u `debug.log`.
 
+## Git tijek
+
+- Svaki korak ima granu `faza/pN-naziv` iz svježeg main-a.
+- Commit na kraju koraka, nakon što korisnik potvrdi provjeru; poruka na hrvatskom, "Korak N: ...". Push grane odmah nakon commita.
+- Kad korisnik kaže da je korak prošao: merge grane u main (`--no-ff`), push main-a i nova grana za sljedeći korak, bez traženja dopuštenja za svaku od tih operacija.
+- Nikad: force push, brisanje ili izmjena grane `legacy`, `git reset --hard` na pushanim granama, commit pristupnih podataka dobavljača, tokena, PIN-a, .p12 ili sadržaja `tests/fixtures`.
+- Ako nešto odstupa od očekivanog (konflikt, padajući test, različit hash): stani i javi.
+
 ## Format rada
 
 Radi korak po korak. Na kraju svakog koraka: što je napravljeno (2–3 rečenice), kako provjeriti, što je sljedeće. Kratko, bez prepričavanja koda.
