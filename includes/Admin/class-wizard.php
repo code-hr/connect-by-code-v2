@@ -1,0 +1,266 @@
+<?php
+/**
+ * Screen Novi dobavljač: five steps that only write a profile and its rules. (1) a template from
+ * profiles/ or a custom URL; (2) the test fetch (Probe); (3) field mapping, custom sources only;
+ * (4) category mapping and margins; (5) summary, save and the first import (Cycle::run_now).
+ * Every AJAX action passes Admin::ajax_guard() and works only on the current user's draft.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Admin;
+
+use ConnectByCode\Import\Rules;
+use ConnectByCode\Profile\Profile;
+use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Cycle;
+use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Schedule\Withdrawal;
+use ConnectByCode\Support\Crypto;
+use ConnectByCode\Support\Log;
+
+defined( 'ABSPATH' ) || exit;
+
+class Wizard {
+
+	/** Fields a custom mapping needs, besides stock or in_stock. */
+	private const REQUIRED = array( 'sku', 'name', 'cost' );
+
+	public static function register(): void {
+		foreach ( array( 'start', 'poll', 'preview', 'save' ) as $action ) {
+			add_action( "wp_ajax_cbc_wizard_{$action}", array( self::class, $action ) );
+		}
+
+		Probe::register();
+	}
+
+	public static function render(): void {
+		if ( ! current_user_can( Admin::CAPABILITY ) ) {
+			wp_die( esc_html__( 'Nemaš ovlasti za ovu stranicu.', 'connect-by-code' ) );
+		}
+
+		$cbc_blocked   = Profiles::can_add();
+		$cbc_templates = self::templates();
+		$cbc_shop_cats = self::shop_categories();
+
+		include CBC_PATH . 'templates/page-add-supplier.php';
+	}
+
+	/** @return array<string, array> Templates from profiles/*.json by id. */
+	public static function templates(): array {
+		$out = array();
+
+		foreach ( (array) glob( CBC_PATH . 'profiles/*.json' ) as $file ) {
+			$data = json_decode( (string) file_get_contents( $file ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- plugin file.
+
+			if ( is_array( $data ) && ! empty( $data['id'] ) ) {
+				$out[ sanitize_key( $data['id'] ) ] = $data;
+			}
+		}
+
+		return $out;
+	}
+
+	/** Step 1 → 2: builds the draft and queues the probe. */
+	public static function start(): void {
+		Admin::ajax_guard();
+
+		$blocked = Profiles::can_add();
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$pick   = sanitize_key( wp_unslash( $_POST['template'] ?? '' ) );
+		$posted = isset( $_POST['values'] ) && is_array( $_POST['values'] ) ? array_map( static fn( $v ) => trim( wp_strip_all_tags( (string) $v ) ), wp_unslash( $_POST['values'] ) ) : array();
+		// phpcs:enable
+
+		if ( '' !== $blocked ) {
+			Admin::fail( $blocked, 403 );
+		}
+
+		$data = self::templates()[ $pick ] ?? null;
+
+		if ( 'custom' === $pick ) {
+			[ $data, $values ] = self::custom( $posted );
+		} elseif ( null === $data ) {
+			Admin::fail( __( 'Odaberi dobavljača ili vlastiti izvor.', 'connect-by-code' ), 400 );
+		} elseif ( isset( Profiles::all()[ $pick ] ) || isset( Withdrawal::pending()[ $pick ] ) ) {
+			Admin::fail( __( 'Ovaj dobavljač je već dodan ili se još uklanja.', 'connect-by-code' ), 409 );
+		} else {
+			$values = array_filter( array_intersect_key( $posted, (array) ( $data['vars'] ?? array() ) ), 'strlen' );
+
+			if ( count( $values ) < count( (array) ( $data['vars'] ?? array() ) ) ) {
+				Admin::fail( __( 'Upiši sve pristupne podatke.', 'connect-by-code' ), 400 );
+			}
+		}
+
+		wp_send_json_success( array( 'token' => Probe::start( $data, $values, 'custom' === $pick ) ) );
+	}
+
+	/** @return array{0: array, 1: array} Profile data and values of a custom source: one secret URL, optional Basic auth. */
+	private static function custom( array $posted ): array {
+		$url    = esc_url_raw( $posted['url'] ?? '', array( 'http', 'https' ) );
+		$name   = sanitize_text_field( $posted['name'] ?? '' );
+		$format = in_array( $posted['format'] ?? '', Profile::FORMATS, true ) ? (string) ( $posted['format'] ?? '' ) : '';
+
+		if ( '' === $url || '' === $name ) {
+			Admin::fail( __( 'Upiši naziv dobavljača i adresu feeda koja počinje s http:// ili https://.', 'connect-by-code' ), 400 );
+		}
+
+		$source = array( 'id' => 'feed', 'role' => 'catalog', 'transport' => 'http', 'url' => '{url}', 'format' => $format, 'fields' => array() );
+		$vars   = array( 'url' => array( 'secret' => true, 'label' => __( 'Adresa feeda', 'connect-by-code' ) ) );
+		$values = array( 'url' => $url );
+
+		if ( '' !== ( $posted['user'] ?? '' ) ) {
+			$source['auth'] = array( 'type' => 'basic', 'user' => '{user}', 'pass' => '{pass}' );
+			$vars          += array( 'user' => array( 'label' => __( 'Korisničko ime', 'connect-by-code' ) ), 'pass' => array( 'secret' => true, 'label' => __( 'Lozinka', 'connect-by-code' ) ) );
+			$values        += array( 'user' => $posted['user'], 'pass' => (string) ( $posted['pass'] ?? '' ) );
+		}
+
+		return array( array( 'id' => self::new_id( $name ), 'name' => $name, 'vars' => $vars, 'sources' => array( $source ) ), $values );
+	}
+
+	/** A free id from the name: not a profile, a template or a supplier being removed. */
+	private static function new_id( string $name ): string {
+		$base  = substr( sanitize_key( sanitize_title( $name ) ), 0, 56 );
+		$base  = '' !== $base ? $base : 'dobavljac';
+		$taken = Profiles::all() + self::templates() + Withdrawal::pending();
+
+		for ( $id = $base, $n = 2; isset( $taken[ $id ] ); $n++ ) {
+			$id = "{$base}-{$n}";
+		}
+
+		return $id;
+	}
+
+	/** Step 2: where the probe is. */
+	public static function poll(): void {
+		[ , $draft ] = self::draft();
+
+		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '' ) + $draft['probe'] );
+	}
+
+	/** Step 3: first records and categories of the sample with the chosen mapping. */
+	public static function preview(): void {
+		[ , $draft ] = self::draft();
+		$source      = self::mapped( $draft );
+		$profile     = Probe::profile( $draft );
+		$file        = (string) ( $draft['files']['feed'] ?? '' );
+
+		if ( ! is_readable( $file ) ) {
+			Admin::fail( __( 'Uzorak više nije dostupan. Vrati se na prvi korak.', 'connect-by-code' ), 410 );
+		}
+
+		wp_send_json_success( Probe::scan( $file, $profile, array_merge( $profile->sources[0], $source ) ) );
+	}
+
+	/** Step 5: profile, rules, schedule on, first import; the draft goes. */
+	public static function save(): void {
+		[ $token, $draft ] = self::draft();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$margin = sanitize_text_field( wp_unslash( $_POST['margin'] ?? '' ) );
+		$cats   = json_decode( (string) wp_unslash( $_POST['categories'] ?? '[]' ), true );
+		$run    = ! empty( $_POST['run'] );
+		$mode   = sanitize_key( wp_unslash( $_POST['unmapped'] ?? 'skip' ) );
+		// phpcs:enable
+
+		if ( '' !== Profiles::can_add() || isset( Profiles::all()[ $draft['profile']['id'] ] ) ) {
+			Admin::fail( __( 'Dobavljač se više ne može dodati (ograničenje plana ili je već dodan).', 'connect-by-code' ), 409 );
+		}
+
+		$data = $draft['profile'];
+
+		if ( $draft['custom'] ) {
+			$data['sources'][0] = array_merge( $data['sources'][0], self::mapped( $draft ) );
+		}
+
+		// Percent from the form as a share; Rules::share() refuses anything else.
+		$share = static fn( $v ) => Rules::share( is_numeric( $v ) ? (float) $v / 100 : $v );
+		$known = array_merge( array(), ...array_values( array_column( $draft['probe']['sources'], 'categories' ) ) );
+
+		try {
+			$default = $share( $margin );
+			$changes = array();
+
+			foreach ( is_array( $cats ) ? $cats : array() as $cat ) {
+				$path = $known[ (string) ( $cat['key'] ?? '' ) ]['path'] ?? null;
+				$term = absint( $cat['term'] ?? 0 );
+				$own  = (string) ( $cat['margin'] ?? '' );
+
+				if ( $path && ( $term || '' !== $own ) ) {
+					$changes[] = array( $path, array( 'term' => $term && term_exists( $term, 'product_cat' ) ? $term : null, 'margin' => '' === $own ? null : $share( $own ) ) );
+				}
+			}
+
+			$profile = Profiles::save( $data, array_map( array( Crypto::class, 'decrypt' ), $draft['values'] ) );
+		} catch ( \InvalidArgumentException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
+		}
+
+		$rules = Rules::for( $profile );
+		$rules->set_default( $default );
+
+		foreach ( $changes as [ $path, $change ] ) {
+			$rules->set_category( $path, $change );
+		}
+
+		$rules->set_unmapped( $mode );
+		$rules->save();
+		Scheduler::save_settings( $profile, array( 'enabled' => true ) );
+		Log::info( $profile->id, 'created', __( 'Dobavljač je dodan kroz čarobnjak.', 'connect-by-code' ) );
+		Probe::forget( $token, $draft );
+
+		if ( $run ) {
+			Cycle::run_now( $profile->id, 'content', 'offer' );
+		}
+
+		wp_send_json_success( array( 'redirect' => Admin::url( Admin::PAGE, array( 'cbc_done' => 'added', 'cbc_count' => 1 ) ) ) );
+	}
+
+	/** @return array{0: string, 1: array} Token and the current user's draft; ends the request without one. */
+	private static function draft(): array {
+		Admin::ajax_guard();
+
+		$token = sanitize_key( wp_unslash( $_POST['token'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$draft = Probe::load( $token );
+
+		if ( null === $draft ) {
+			Admin::fail( __( 'Čarobnjak je istekao. Počni ponovo.', 'connect-by-code' ), 410 );
+		}
+
+		return array( $token, $draft );
+	}
+
+	/** @return array{fields: array} The posted mapping of a custom source: field → indexes of detected fields. */
+	private static function mapped( array $draft ): array {
+		$found  = $draft['probe']['sources']['feed']['fields'] ?? array();
+		$posted = json_decode( (string) wp_unslash( $_POST['mapping'] ?? '{}' ), true ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$fields = array();
+
+		foreach ( is_array( $posted ) ? $posted : array() as $target => $indexes ) {
+			$paths = array_values( array_filter( array_map( static fn( $i ) => $found[ (int) $i ]['path'] ?? null, (array) $indexes ) ) );
+
+			if ( in_array( $target, Profile::FIELDS, true ) && $paths ) {
+				$fields[ $target ] = 'images' === $target ? $paths : $paths[0];
+			}
+		}
+
+		if ( array_diff( self::REQUIRED, array_keys( $fields ) ) || ! array_intersect( array( 'stock', 'in_stock' ), array_keys( $fields ) ) ) {
+			Admin::fail( __( 'Poveži barem šifru, naziv, nabavnu cijenu i zalihu (ili dostupnost).', 'connect-by-code' ), 400 );
+		}
+
+		return array( 'fields' => $fields );
+	}
+
+	/** @return array<int, string> Shop categories by id, children under parents, indented. */
+	private static function shop_categories( int $parent = 0, int $depth = 0 ): array {
+		$out = array();
+
+		$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false, 'parent' => $parent ) );
+
+		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+			$out[ $term->term_id ] = str_repeat( '— ', $depth ) . $term->name;
+			$out                  += self::shop_categories( $term->term_id, $depth + 1 );
+		}
+
+		return $out;
+	}
+}

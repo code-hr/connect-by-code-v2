@@ -31,6 +31,8 @@
 			} );
 	}
 
+	cfg.post = post;
+
 	/* Flags of a redirect are shown once: a reload does not show them again. */
 	( function () {
 		const url = new URL( window.location.href );

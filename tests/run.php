@@ -1208,6 +1208,8 @@ try {
 		'cbc_run'      => array( array( Supplier_List::class, 'run' ), array( 'supplier' => 'test-ui', 'kind' => 'offer' ) ),
 		'pauza'        => array( array( Supplier_List::class, 'pause' ), array( 'cbc_suppliers' => array( 'test-ui' ), 'cbc_paused' => '1' ) ),
 		'brisanje'     => array( array( Supplier_List::class, 'delete' ), array( 'cbc_suppliers' => array( 'test-ui' ), 'cbc_products' => 'keep' ) ),
+		'čarobnjak'    => array( array( \ConnectByCode\Admin\Wizard::class, 'start' ), array( 'template' => 'custom', 'values' => array( 'name' => 'Test UI', 'url' => 'https://example.invalid/f.json' ) ) ),
+		'spremanje'    => array( array( \ConnectByCode\Admin\Wizard::class, 'save' ), array( 'token' => 'x', 'margin' => '10' ) ),
 	);
 
 	foreach ( $ui_calls as $ui_name => $ui_call ) {
@@ -1220,6 +1222,8 @@ try {
 	$check( 400 === cbc_test_call( $ui_calls['cbc_run'][0], array( 'supplier' => 'test-ui', 'kind' => 'drop' ), $ui_admin, true )['status'], 'cbc_run: nepoznata vrsta odbijena' );
 	$ui_ok = cbc_test_call( $ui_calls['cbc_progress'][0], array( 'ids' => array( 'test-ui', '../x', 'nepostoji' ) ), $ui_admin, true );
 	$check( 200 === $ui_ok['status'] && array( 'test-ui' ) === array_keys( (array) ( $ui_ok['json']['data'] ?? array() ) ), 'cbc_progress: samo postojeći dobavljači', $ui_ok['json'] );
+	$ui_ok = cbc_test_call( $ui_calls['čarobnjak'][0], array( 'template' => 'custom', 'values' => array( 'name' => 'Test UI', 'url' => 'file:///etc/passwd' ) ), $ui_admin, true );
+	$check( 400 === $ui_ok['status'] && ! as_has_scheduled_action( \ConnectByCode\Admin\Probe::HOOK ), 'čarobnjak: adresa koja nije http(s) odbijena, proba nije zakazana', $ui_ok['json'] );
 	wp_set_current_user( 0 );
 
 } catch ( \Throwable $e ) {

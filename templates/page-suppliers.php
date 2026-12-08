@@ -23,6 +23,8 @@ $cbc_wizard_url    = Admin::url( Admin::NEW_PAGE );
 $cbc_head_new_url  = '' === $cbc_can_add ? $cbc_wizard_url : '';
 $cbc_done_texts    = array(
 	/* translators: %s: number of suppliers */
+	'added'   => __( 'Dobavljač je dodan (%s) i raspored je uključen. Ako si pokrenuo uvoz, napredak se vidi ispod.', 'connect-by-code' ),
+	/* translators: %s: number of suppliers */
 	'paused'  => __( 'Pauzirano dobavljača: %s. Raspored je isključen; uvoz pokrećeš ručno ili nastavkom rada.', 'connect-by-code' ),
 	/* translators: %s: number of suppliers */
 	'resumed' => __( 'Nastavljen rad dobavljača: %s. Raspored je uključen.', 'connect-by-code' ),

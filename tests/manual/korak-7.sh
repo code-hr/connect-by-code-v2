@@ -16,6 +16,9 @@
 #
 # 7a: cbc_progress, cbc_run (puni uvoz kroz Action Scheduler), pauza i nastavak, brisanje s opcijom
 #     "nema na zalihi" (zajednički proizvod prelazi na B) i s opcijom "ostavi kakvi jesu".
+# 7b: čarobnjak: cbc_wizard_start, _poll, _preview, _save s vlastitim izvorom test-ui-wizard. Proba
+#     se izvodi bez mreže (izvor nacrta se preusmjeri na lokalnu datoteku) i ne puni staging; spremanje
+#     stvara profil, marže i raspored i pokreće prvi uvoz.
 
 set -uo pipefail
 
@@ -43,7 +46,9 @@ STARTED=$(date +%s)
 
 cat > "$PHP_FILE" <<'PHP'
 <?php
+use ConnectByCode\Admin\Probe;
 use ConnectByCode\Admin\Supplier_List;
+use ConnectByCode\Admin\Wizard;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Scheduler;
@@ -55,7 +60,7 @@ require $args[2] . '/tests/admin-harness.php';
 
 $phase  = $args[0];
 $work   = $args[1];
-$ids    = array( 'test-ui-a', 'test-ui-b' );
+$ids    = array( 'test-ui-a', 'test-ui-b', 'test-ui-wizard' );
 $links  = $wpdb->prefix . 'cbc_links';
 $feed   = $wpdb->prefix . 'cbc_feed';
 $secret = 'CbcUiSecret-' . substr( md5( $work ), 0, 12 );
@@ -112,6 +117,14 @@ $remove = static function () use ( $wpdb, $ids ): int {
 	$products = $wpdb->get_col( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_sku' AND meta_value LIKE 'CBC-TEST-UI%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	foreach ( $products as $id ) {
 		wp_delete_post( (int) $id, true );
+	}
+	foreach ( $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_cbc\\_wizard\\_%'" ) as $name ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$token = substr( $name, strlen( '_transient_' . Probe::DRAFT ) );
+		$draft = get_transient( Probe::DRAFT . $token );
+		if ( is_array( $draft ) && str_starts_with( (string) ( $draft['profile']['id'] ?? '' ), 'test-ui-' ) ) {
+			Probe::forget( $token, $draft );
+			as_unschedule_all_actions( Probe::HOOK, array( $token ) );
+		}
 	}
 	$pending = get_option( 'cbc_withdraw', array() );
 	foreach ( $ids as $id ) {
@@ -272,6 +285,101 @@ switch ( $phase ) {
 		$check( 'zapisi u logu ostaju (deleted, withdrawn)', 4, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier LIKE 'test-ui-%' AND event IN ('deleted','withdrawn')" ) );
 		break;
 
+	case 'wizard':
+		$start   = array( Wizard::class, 'start' );
+		$custom  = static fn( array $values ) => array( 'template' => 'custom', 'values' => $values + array( 'name' => 'Test UI Wizard' ) );
+		$wurl    = "https://example.invalid/feed.json?token={$secret}";
+		$records = array(
+			array( 'sifra' => 'CBC-TEST-UI-W1', 'barkod' => $ean( '200700000011' ), 'naziv' => 'CBC test čarobnjak 1', 'nabavna_cijena' => '100,00', 'kolicina' => '4', 'kategorija' => 'Laptopi' ),
+			array( 'sifra' => 'CBC-TEST-UI-W2', 'barkod' => $ean( '200700000012' ), 'naziv' => 'CBC test čarobnjak 2', 'nabavna_cijena' => '200,00', 'kolicina' => '0', 'kategorija' => 'Laptopi' ),
+			array( 'sifra' => 'CBC-TEST-UI-W3', 'barkod' => $ean( '200700000013' ), 'naziv' => 'CBC test čarobnjak 3', 'nabavna_cijena' => '50,00', 'kolicina' => '9', 'kategorija' => 'Monitori' ),
+			array( 'sifra' => 'CBC-TEST-UI-W4', 'barkod' => $ean( '200700000014' ), 'naziv' => 'CBC test čarobnjak 4', 'nabavna_cijena' => '80,00', 'kolicina' => '2', 'kategorija' => 'Monitori' ),
+		);
+		file_put_contents( "{$work}/wizard.json", wp_json_encode( $records ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		copy( "{$work}/wizard.json", "{$work}/probe.json" ); // The probe's sample file goes with the draft.
+
+		echo "== Čarobnjak: zaštita i provjera ulaza\n";
+		$check( 'start pretplatnik', 403, cbc_test_call( $start, $custom( array( 'url' => $wurl ) ), $sub, true )['status'] );
+		$check( 'start administrator bez noncea', 403, cbc_test_call( $start, $custom( array( 'url' => $wurl ) ), $admin )['status'] );
+		$check( 'start adresa file://', 400, cbc_test_call( $start, $custom( array( 'url' => "file://{$work}/wizard.json" ) ), $admin, true )['status'] );
+		$check( 'start adresa ftp://', 400, cbc_test_call( $start, $custom( array( 'url' => 'ftp://example.invalid/feed.csv' ) ), $admin, true )['status'] );
+		$check( 'start bez naziva', 400, cbc_test_call( $start, array( 'template' => 'custom', 'values' => array( 'url' => $wurl ) ), $admin, true )['status'] );
+		$check( 'start nepoznat predložak', 400, cbc_test_call( $start, array( 'template' => 'nepostoji' ), $admin, true )['status'] );
+		foreach ( array_intersect( array_keys( Wizard::templates() ), array_keys( Profiles::all() ) ) as $taken ) {
+			$check( "start predložak {$taken} koji je već dodan", 409, cbc_test_call( $start, array( 'template' => $taken ), $admin, true )['status'] );
+		}
+		$check( 'poll s nepostojećim tokenom', 410, cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => 'nepostoji' ), $admin, true )['status'] );
+
+		echo "== Čarobnjak: proba\n";
+		$r     = cbc_test_call( $start, $custom( array( 'url' => $wurl, 'format' => 'json' ) ), $admin, true );
+		$token = (string) ( $r['json']['data']['token'] ?? '' );
+		$check( 'start vlastiti izvor', '200/32', $r['status'] . '/' . strlen( $token ) );
+		$check( 'proba je zadatak Action Schedulera', 1, count( as_get_scheduled_actions( array( 'hook' => Probe::HOOK, 'args' => array( $token ), 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' ) ) );
+		$check( 'adresa s tokenom u nacrtu samo šifrirano', 'nema', str_contains( (string) wp_json_encode( get_transient( Probe::DRAFT . $token ) ), $secret ) ? 'postoji' : 'nema' );
+		$check( 'poll prije probe', 'queued', cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true )['json']['data']['status'] ?? '' );
+		$check( 'poll pretplatnik', 403, cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $sub, true )['status'] );
+		// No network: the draft's source reads the local file instead of the URL.
+		$draft                          = get_transient( Probe::DRAFT . $token );
+		$draft['profile']['sources'][0] = array_merge( $draft['profile']['sources'][0], array( 'transport' => 'file', 'path' => "{$work}/probe.json" ) );
+		set_transient( Probe::DRAFT . $token, $draft, HOUR_IN_SECONDS );
+		as_unschedule_all_actions( Probe::HOOK, array( $token ) );
+		Probe::handle( $token );
+		$draft                                  = get_transient( Probe::DRAFT . $token );
+		$draft['profile']['sources'][0]['path'] = "{$work}/wizard.json";
+		set_transient( Probe::DRAFT . $token, $draft, HOUR_IN_SECONDS );
+		$poll  = cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true );
+		$probe = $poll['json']['data'] ?? array();
+		$found = $probe['sources']['feed'] ?? array();
+		$check( 'proba gotova', 'done', ( $probe['status'] ?? '' ) . ( $probe['message'] ?? '' ) );
+		$check( 'broj zapisa i uzorak', '4/3', ( $found['records'] ?? 0 ) . '/' . count( $found['sample'] ?? array() ) );
+		$check( 'prvi proizvod uzorka', 'CBC-TEST-UI-W1/100/4', ( $found['sample'][0]['sku'] ?? '' ) . '/' . ( $found['sample'][0]['cost'] ?? '' ) . '/' . ( $found['sample'][0]['stock'] ?? '' ) );
+		$check( 'prijedlog mapiranja', 'sifra/naziv/nabavna_cijena/kolicina', implode( '/', array( $found['suggestion']['sku'] ?? '-', $found['suggestion']['name'] ?? '-', $found['suggestion']['cost'] ?? '-', $found['suggestion']['stock'] ?? '-' ) ) );
+		$check( 'kategorije uzorka', 'Laptopi:2/Monitori:2', implode( '/', array_map( static fn( $c ) => $c['path'][0] . ':' . $c['count'], $found['categories'] ?? array() ) ) );
+		$check( 'proba ne puni staging', 0, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$feed} WHERE supplier LIKE 'test-ui-wizard%'" ) );
+		$check( 'tajna u odgovoru poll', 'nema', str_contains( (string) $poll['body'] . wp_json_encode( $probe ), $secret ) ? 'postoji' : 'nema' );
+
+		echo "== Čarobnjak: mapiranje\n";
+		$index   = array_flip( array_map( static fn( $f ) => is_string( $f['path'] ) ? $f['path'] : '', $found['fields'] ?? array() ) );
+		$mapping = array( 'sku' => array( $index['sifra'] ), 'ean' => array( $index['barkod'] ), 'name' => array( $index['naziv'] ), 'cost' => array( $index['nabavna_cijena'] ), 'stock' => array( $index['kolicina'] ), 'category_path' => array( $index['kategorija'] ) );
+		$check( 'pregled bez nabavne cijene', 400, cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => wp_json_encode( array_diff_key( $mapping, array( 'cost' => 1 ) ) ) ), $admin, true )['status'] );
+		$swap = array( 'sku' => $mapping['name'], 'name' => $mapping['sku'] ) + $mapping;
+		$r    = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => wp_json_encode( $swap ) ), $admin, true );
+		$check( 'pregled s drugačijim mapiranjem (šifra ↔ naziv)', 'CBC test čarobnjak 1', $r['json']['data']['sample'][0]['sku'] ?? '' );
+
+		echo "== Čarobnjak: spremanje i prvi uvoz\n";
+		$save = static fn( array $post, int $user = 0 ) => cbc_test_call( array( Wizard::class, 'save' ), $post + array( 'token' => $token, 'mapping' => wp_json_encode( $mapping ), 'unmapped' => 'mirror', 'run' => '1' ), $user ?: $admin, true );
+		$cats = wp_json_encode( array( array( 'key' => Rules::key( array( 'Laptopi' ) ), 'term' => '', 'margin' => '30' ) ) );
+		$check( 'spremanje pretplatnik', 403, $save( array( 'margin' => '25', 'categories' => $cats ), $sub )['status'] );
+		$check( 'spremanje s neispravnom maržom', 400, $save( array( 'margin' => 'abc', 'categories' => $cats ) )['status'] );
+		$check( 'spremanje s negativnom maržom kategorije', 400, $save( array( 'margin' => '25', 'categories' => wp_json_encode( array( array( 'key' => Rules::key( array( 'Laptopi' ) ), 'margin' => '-5' ) ) ) ) )['status'] );
+		$check( 'odbijeno spremanje ne stvara dobavljača', 'ne', isset( Profiles::all()['test-ui-wizard'] ) ? 'da' : 'ne' );
+		$r = $save( array( 'margin' => '25', 'categories' => $cats ) );
+		$check( 'spremanje', '200/cbc_done=added&cbc_count=1', $r['status'] . '/' . preg_replace( '/^.*\?page=connect-by-code&/', '', (string) ( $r['json']['data']['redirect'] ?? '' ) ) );
+		$profile = Profiles::get( 'test-ui-wizard' );
+		$check( 'profil: mapiranje polja', 'sifra/naziv/nabavna_cijena/kolicina', $profile ? implode( '/', array( $profile->sources[0]['fields']['sku'], $profile->sources[0]['fields']['name'], $profile->sources[0]['fields']['cost'], $profile->sources[0]['fields']['stock'] ) ) : '-' );
+		$check( 'adresa s tokenom u profilu samo šifrirano', 'nema', str_contains( (string) wp_json_encode( get_option( 'cbc_profile_vars' ) ) . wp_json_encode( get_option( 'cbc_profiles' ) ), $secret ) ? 'postoji' : 'nema' );
+		$check( 'raspored uključen', 'da', $profile && Scheduler::settings( $profile )['enabled'] ? 'da' : 'ne' );
+		$check( 'nacrt i datoteka uzorka obrisani', 'ne/ne', ( false !== get_transient( Probe::DRAFT . $token ) ? 'da' : 'ne' ) . '/' . ( file_exists( "{$work}/probe.json" ) ? 'da' : 'ne' ) );
+		$check( 'drugo spremanje istim tokenom', 410, $save( array( 'margin' => '25', 'categories' => $cats ) )['status'] );
+		$info( sprintf( 'izvršeno zadataka Action Schedulera: %d', $run_ours() ) );
+		$check( 'prvi uvoz: proizvodi u trgovini', 4, count( array_filter( array_map( $product, array( 'CBC-TEST-UI-W1', 'CBC-TEST-UI-W2', 'CBC-TEST-UI-W3', 'CBC-TEST-UI-W4' ) ) ) ) );
+		$check( 'cijena: marža kategorije Laptopi 30 % (100 × 1,3)', '130', $product( 'CBC-TEST-UI-W1' ) ? (string) (float) $product( 'CBC-TEST-UI-W1' )->get_regular_price() : '-' );
+		$check( 'cijena: zadana marža 25 % (50 × 1,25)', '62.5', $product( 'CBC-TEST-UI-W3' ) ? (string) (float) $product( 'CBC-TEST-UI-W3' )->get_regular_price() : '-' );
+		$check( 'kategorija istog imena u trgovini', 'Monitori', $product( 'CBC-TEST-UI-W3' ) ? implode( ',', wp_get_post_terms( $product( 'CBC-TEST-UI-W3' )->get_id(), 'product_cat', array( 'fields' => 'names' ) ) ) : '-' );
+		$check( 'zaliha', '0/outofstock', $product( 'CBC-TEST-UI-W2' ) ? $product( 'CBC-TEST-UI-W2' )->get_stock_quantity() . '/' . $product( 'CBC-TEST-UI-W2' )->get_stock_status() : '-' );
+
+		echo "== Čarobnjak: stranica\n";
+		wp_set_current_user( $admin );
+		set_current_screen( 'admin_page_connect-by-code-new' );
+		ob_start();
+		Wizard::render();
+		$html = (string) ob_get_clean();
+		$check( 'pet koraka', 5, substr_count( $html, 'class="cdc-wizard-panel step-' ) );
+		$check( 'FTP i certifikat prikazani kao Uskoro (ALSO, MSAN)', 2, substr_count( $html, 'cdc-supplier-card is-disabled' ) );
+		$check( 'dodani predlošci se ne mogu odabrati', count( array_intersect( array_keys( Wizard::templates() ), array_keys( Profiles::all() ) ) ), substr_count( $html, 'cdc-supplier-card is-added' ) );
+		$check( 'tajna u HTML-u čarobnjaka', 'nema', str_contains( $html, $secret ) ? 'postoji' : 'nema' );
+		break;
+
 	case 'cleanup':
 		if ( ! is_readable( "{$work}/snapshot" ) ) {
 			break;
@@ -310,6 +418,7 @@ fi
 
 php_phase handlers
 php_phase delete
+php_phase wizard
 
 trap - INT TERM
 finish

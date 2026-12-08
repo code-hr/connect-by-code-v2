@@ -26,7 +26,7 @@ class Supplier_List {
 	public const RUNS = array( 'full', 'offer', 'content' );
 
 	/** Flags the list shows once after a bulk action. */
-	private const DONE = array( 'paused', 'resumed', 'deleted' );
+	private const DONE = array( 'added', 'paused', 'resumed', 'deleted' );
 
 	public static function register(): void {
 		add_action( 'admin_post_cbc_suppliers_pause', array( self::class, 'pause' ) );

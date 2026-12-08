@@ -39,6 +39,20 @@ export CBC_PASS
 
 cleanup() {
 	wpc user delete "$LOGIN" --yes >/dev/null 2>&1 || true
+	# The wizard's supplier and any draft it left; it is saved without an import, so it has no products.
+	wpc eval '
+		global $wpdb;
+		foreach ( $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE \"\\_transient\\_cbc\\_wizard\\_%\"" ) as $name ) {
+			$token = substr( $name, strlen( "_transient_" . ConnectByCode\Admin\Probe::DRAFT ) );
+			$draft = get_transient( ConnectByCode\Admin\Probe::DRAFT . $token );
+			if ( is_array( $draft ) && str_starts_with( (string) ( $draft["profile"]["id"] ?? "" ), "test-ui-snimka" ) ) {
+				ConnectByCode\Admin\Probe::forget( $token, $draft );
+				as_unschedule_all_actions( ConnectByCode\Admin\Probe::HOOK, array( $token ) );
+			}
+		}
+		ConnectByCode\Profile\Profiles::delete( "test-ui-snimka" );
+		$wpdb->delete( $wpdb->prefix . "cbc_log", array( "supplier" => "test-ui-snimka" ) );
+	' >/dev/null 2>&1 || true
 }
 trap cleanup EXIT INT TERM
 

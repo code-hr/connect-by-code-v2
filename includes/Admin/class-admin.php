@@ -36,6 +36,7 @@ class Admin {
 		add_action( 'admin_post_cbc_license_deactivate', array( $this, 'deactivate_license' ) );
 
 		Supplier_List::register();
+		Wizard::register();
 	}
 
 	public static function url( string $page = self::PAGE, array $args = array() ): string {
@@ -49,8 +50,8 @@ class Admin {
 		add_submenu_page( self::PAGE, __( 'Dobavljači', 'connect-by-code' ), __( 'Dobavljači', 'connect-by-code' ), self::CAPABILITY, self::PAGE, $list );
 		add_submenu_page( self::PAGE, __( 'Licenca', 'connect-by-code' ), __( 'Licenca', 'connect-by-code' ), self::CAPABILITY, self::LICENSE_PAGE, array( $this, 'render_license' ) );
 
-		// Reached from the supplier list only (7b and 7c).
-		add_submenu_page( '', __( 'Novi dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::NEW_PAGE, array( $this, 'render_pending' ) );
+		// Reached from the supplier list only.
+		add_submenu_page( '', __( 'Novi dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::NEW_PAGE, array( Wizard::class, 'render' ) );
 		add_submenu_page( '', __( 'Dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::SUPPLIER_PAGE, array( $this, 'render_pending' ) );
 	}
 
@@ -76,6 +77,10 @@ class Admin {
 		wp_enqueue_style( 'cbc-admin', CBC_URL . 'assets/css/admin.css', array(), CBC_VERSION );
 		wp_enqueue_script( 'cbc-confirm', CBC_URL . 'assets/js/confirm.js', array(), CBC_VERSION, true );
 		wp_enqueue_script( 'cbc-admin', CBC_URL . 'assets/js/admin.js', array(), CBC_VERSION, true );
+
+		if ( str_contains( $hook, self::NEW_PAGE ) ) {
+			wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array( 'cbc-admin' ), CBC_VERSION, true );
+		}
 		wp_localize_script(
 			'cbc-confirm',
 			'cdcConfirm',
