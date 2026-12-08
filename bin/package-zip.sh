@@ -2,7 +2,7 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-dest="$root/../../../../../../connect-by-code/app/public/wp-content/uploads/cbc-license/connect-by-code.zip"
+dest="$root/../../../../../../website-connect-by-code-v2/app/public/wp-content/uploads/cbc-license/connect-by-code.zip"
 tmp=$(mktemp "${TMPDIR:-/tmp}/connect-by-code.XXXXXX.zip")
 
 cleanup() {
