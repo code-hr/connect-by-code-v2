@@ -9,6 +9,9 @@ namespace ConnectByCode\Profile;
 
 use ConnectByCode\Import\Rules;
 use ConnectByCode\License\License;
+use ConnectByCode\Schedule\Lock;
+use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Crypto;
 
 defined( 'ABSPATH' ) || exit;
@@ -88,6 +91,9 @@ class Profiles {
 		update_option( self::PROFILES, $profiles, false );
 		delete_option( self::STATE . $id );
 		Rules::delete( $id );
+		Scheduler::forget( $id );
+		Lock::forget( $id );
+		Alerts::forget( $id );
 	}
 
 	/**
@@ -128,12 +134,18 @@ class Profiles {
 			return __( 'Dobavljač još nema uspješan dohvat kataloga (wp cbc fetch).', 'connect-by-code' );
 		}
 
-		if ( ! License::is_active() ) {
-			if ( 'production' === wp_get_environment_type() ) {
-				return __( 'Licenca nije aktivna.', 'connect-by-code' );
-			}
+		$license = self::licensed( $profile );
 
-			return self::currency( $profile );
+		return '' !== $license ? $license : self::currency( $profile );
+	}
+
+	/**
+	 * Why the license does not cover this supplier, or ''. Outside production a missing license
+	 * is allowed (development); the plan's supplier limit counts in the order suppliers were added.
+	 */
+	public static function licensed( Profile $profile ): string {
+		if ( ! License::is_active() ) {
+			return 'production' === wp_get_environment_type() ? __( 'Licenca nije aktivna.', 'connect-by-code' ) : '';
 		}
 
 		$position = array_search( $profile->id, array_keys( self::all() ), true );
@@ -143,13 +155,13 @@ class Profiles {
 			return sprintf( __( 'Plan licence dopušta %d dobavljača; ovaj je izvan ograničenja.', 'connect-by-code' ), License::suppliers_limit() );
 		}
 
-		return self::currency( $profile );
+		return '';
 	}
 
 	/**
 	 * Prices are never converted: a supplier in another currency than the shop's is not applied.
 	 */
-	private static function currency( Profile $profile ): string {
+	public static function currency( Profile $profile ): string {
 		$shop = function_exists( 'get_woocommerce_currency' ) ? get_woocommerce_currency() : '';
 
 		if ( '' === $profile->currency || $profile->currency === $shop ) {

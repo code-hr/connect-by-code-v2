@@ -1,6 +1,6 @@
 <?php
 /**
- * Checks of steps 2–5, without extra dependencies:
+ * Checks of steps 2–6, without extra dependencies:
  *
  *     wp eval-file wp-content/plugins/connect-by-code/tests/run.php
  *
@@ -26,6 +26,11 @@ use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Reader\Csv;
 use ConnectByCode\Reader\Json;
 use ConnectByCode\Reader\Xml;
+use ConnectByCode\Schedule\Cycle;
+use ConnectByCode\Schedule\Lock;
+use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Support\Alerts;
+use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
 
 defined( 'WP_CLI' ) || exit;
@@ -114,6 +119,11 @@ $cleanup = static function (): void {
 	$wpdb->query( 'DELETE FROM ' . Schema::links() . " WHERE supplier LIKE 'test-%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	$wpdb->query( 'DELETE FROM ' . Schema::feed() . " WHERE supplier LIKE 'test-%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	$wpdb->query( 'DELETE FROM ' . Schema::log() . " WHERE supplier LIKE 'test-%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+	// Scheduled and finished cycles of test suppliers (Action Scheduler keeps a history).
+	foreach ( $wpdb->get_col( "SELECT action_id FROM {$wpdb->prefix}actionscheduler_actions WHERE hook = 'cbc_cycle' AND args LIKE '[\"test-%'" ) as $action ) {
+		ActionScheduler::store()->delete_action( (int) $action );
+	}
 
 	// Test categories and everything under them; chosen first, as deleting a parent moves its children up.
 	$terms  = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false ) );
@@ -1013,6 +1023,150 @@ try {
 	$mig = $wpdb->get_results( 'SELECT sku, match_key, winner FROM ' . Schema::links() . " WHERE supplier = 'test-mig' ORDER BY sku", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	$wpdb->query( 'ROLLBACK' );
 	$check( array( Normalizer::gtin( $upc ), '', '' ) === array_column( $mig, 'match_key' ) && array( '1', '1', '1' ) === array_column( $mig, 'winner' ), 'migracija v4: ključ iz EAN-a, drugi isti ključ i nevaljan EAN prazni, svi winner', $mig );
+
+	WP_CLI::line( 'Raspored, lock, serije (korak 6)' );
+
+	$check( Scheduler::jitter( 'shop.hr', 'muk', 3600 ) === Scheduler::jitter( 'shop.hr', 'muk', 3600 ), 'jitter je stabilan za isti shop i dobavljača' );
+	$check( Scheduler::jitter( 'shop.hr', 'muk', 600 ) < 600 && Scheduler::jitter( 'shop.hr', 'muk', 86400 ) < 3600, 'jitter je unutar intervala i najviše sat' );
+	$check( count( array_unique( array_map( static fn( $h ) => Scheduler::jitter( $h, 'muk', 3600 ), array( 'a.hr', 'b.hr', 'c.hr', 'd.hr' ) ) ) ) > 1, 'različiti shopovi dobivaju različite faze' );
+	$s6_next = Scheduler::next( 'test-x', 3600, 1000000 );
+	$check( $s6_next > 1000000 && $s6_next <= 1000000 + 3600 + 60, 'sljedeći termin je unutar jednog intervala', $s6_next - 1000000 );
+
+	// Lock.
+	$s6_a = new Lock( 'test-lock' );
+	$s6_b = new Lock( 'test-lock' );
+	$check( $s6_a->acquire() && ! $s6_b->acquire(), 'lock: drugi zadatak ne dobiva zauzet lock' );
+	$check( Lock::until( 'test-lock' ) > time(), 'lock: vidljiv do isteka' );
+	$s6_a->release();
+	$check( 0 === Lock::until( 'test-lock' ) && $s6_b->acquire(), 'lock: nakon otpuštanja slobodan' );
+	$s6_b->release();
+	$s6_dead = new Lock( 'test-lock', -10 );
+	$s6_dead->acquire();
+	$check( $s6_b->acquire() && $s6_b->expired, 'lock: istekli lock (TTL) preuzima drugi zadatak' );
+	$s6_dead->release();
+	$s6_dead->beat( true );
+	$check( Lock::until( 'test-lock' ) > time(), 'lock: stari vlasnik ne otpušta ni ne produžuje tuđi lock' );
+	$s6_b->release();
+	Lock::forget( 'test-lock' );
+
+	// Adaptive batches.
+	$check( Budget::FIRST_BATCH === Budget::size( 30, INF, 0, 0 ), 'serija: prva serija bez mjerenja' );
+	$check( 150 === Budget::size( 30, INF, 0.1, 0 ), 'serija: pola preostalog vremena po izmjerenoj brzini' );
+	$check( Budget::MIN_BATCH === Budget::size( 1, INF, 1, 0 ) && Budget::MAX_BATCH === Budget::size( 1000, INF, 0.0001, 0 ), 'serija: granice 10 i 1000' );
+	$check( 50 === Budget::size( 1000, 1000000, 0.001, 10000 ), 'serija: ograničena slobodnom memorijom' );
+	$check( array( 's' => 0.2, 'b' => 150.0 ) == Budget::learn( array( 's' => 0.3, 'b' => 200 ), 10, 1, 1000 ), 'serija: brzina se uči kao prosjek' );
+	$s6_tiny = new Budget( 0.000001 );
+	usleep( 10 );
+	$check( $s6_tiny->over() && ! Budget::unlimited()->over(), 'budžet: istekao i neograničen' );
+
+	// Backoff.
+	$check( array( 300, 600, 1200, 2400, 3600 ) === array_map( static fn( $f ) => Scheduler::retry_delay( 0, $f, 3600 ), array( 1, 2, 3, 4, 5 ) ), 'backoff: 300·2^(f−1), najviše interval' );
+	$check( 900 === Scheduler::retry_delay( 900, 1, 3600 ), 'backoff: nikad ispod min_interval' );
+
+	// Retention, on this supplier's entries only.
+	$wpdb->query( 'DELETE FROM ' . Schema::log() . " WHERE supplier = 'test-log'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	for ( $i = 0; $i < 12; $i++ ) {
+		$wpdb->insert( Schema::log(), array( 'supplier' => 'test-log', 'level' => 'info', 'event' => 'e' . $i, 'message' => 'm', 'created' => gmdate( 'Y-m-d H:i:s', time() - ( $i < 3 ? 40 : 0 ) * DAY_IN_SECONDS - 12 + $i ) ) );
+	}
+	$s6_pruned = Log::prune( 30, 5, 'test-log' );
+	$s6_left   = $wpdb->get_col( 'SELECT event FROM ' . Schema::log() . " WHERE supplier = 'test-log' AND event <> 'log_pruned' ORDER BY id" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$check( 7 === $s6_pruned && array( 'e7', 'e8', 'e9', 'e10', 'e11' ) === $s6_left, 'retencija: stariji od 30 dana i iznad 5 najnovijih obrisani', array( $s6_pruned, $s6_left ) );
+	$s6_old = wp_tempnam( 'cbc-feed' );
+	touch( $s6_old, time() - 2 * DAY_IN_SECONDS );
+	$s6_new = wp_tempnam( 'cbc-feed' );
+	Scheduler::sweep();
+	$check( ! file_exists( $s6_old ) && file_exists( $s6_new ), 'privremene datoteke starije od 24 h obrisane, novije ostaju' );
+	wp_delete_file( $s6_new );
+
+	// Staging resumes by offset within a budget.
+	$s6_xml = '';
+	for ( $i = 1; $i <= 600; $i++ ) {
+		$s6_xml .= "<p><sku>CBC-TEST-R{$i}</sku><name>CBC test R {$i}</name><cost>{$i}</cost><stock>1</stock></p>";
+	}
+	$s6_big   = $temp( "<r>{$s6_xml}</r>" );
+	$s6_prof  = Profiles::save( array_merge( $s5_base, array( 'id' => 'test-resume' ) ) );
+	$s6_parts = 0;
+	do {
+		$s6_r = ( new Fetcher() )->run( $s6_prof, '', true, array( 'feed' => $s6_big ), new Budget( 0.000001 ) )[0];
+		$s6_parts += 'partial' === $s6_r['status'] ? 1 : 0;
+	} while ( 'partial' === $s6_r['status'] && $s6_parts < 10 );
+	$s6_state = Profiles::state( 'test-resume' );
+	$check( $s6_parts >= 3 && 'ok' === $s6_r['status'] && 600 === $s6_r['records'] && 600 === $rows( 'test-resume' ), 'staging: veliki feed u više zadataka, nastavak po offsetu', array( $s6_parts, $s6_r ) );
+	$check( 1 === (int) $s6_state['run'] && 1 === (int) $s6_state['good_run'] && empty( $s6_state['resume'] ), 'staging: jedan run kroz sve zadatke', $s6_state );
+	$s6_state['resume']['feed'] = array( 'file' => '/nonexistent/cbc-feed', 'temporary' => true, 'offset' => 200, 'run' => 2, 'records' => 200, 'skipped' => 0, 'counts' => array(), 'lost' => Fetcher::MAX_LOST - 1 );
+	Profiles::save_state( 'test-resume', $s6_state );
+	$s6_r = ( new Fetcher() )->run( $s6_prof, '', true, array( 'feed' => $s6_big ) )[0];
+	$check( 'failed' === $s6_r['status'] && 'file_lost' === Profiles::state( 'test-resume' )['sources']['feed']['blocked'], 'staging: datoteka izgubljena 3 puta = neuspjeh dohvata', $s6_r );
+
+	// Cycles on a supplier of its own (file source, so no network).
+	$s6_items = '';
+	foreach ( array( 1, 2, 3 ) as $i ) {
+		$s6_items .= "<p><sku>CBC-TEST-CY{$i}</sku><name>CBC test C {$i}</name><cost>10</cost><stock>5</stock></p>";
+	}
+	$s6_feed = $temp( "<r>{$s6_items}</r>" );
+	$s6_src  = array_merge( $s5_base['sources'][0], array( 'path' => $s6_feed ) );
+	$s6_cyc  = Profiles::save( array_merge( $s5_base, array( 'id' => 'test-cycle', 'sources' => array( $s6_src ) ) ) );
+	$s6_pend = static fn( string $kind ) => Scheduler::pending( 'test-cycle', $kind );
+
+	$check( 'skipped' === Cycle::step( 'test-cycle', 'offer', Budget::unlimited() )['status'], 'isključen raspored: ciklus preskočen' );
+	Scheduler::save_settings( $s6_cyc, array( 'enabled' => true, 'offer_interval' => 3600, 'content_interval' => 86400 ) );
+	$check( $s6_pend( 'offer' ) > time() && $s6_pend( 'content' ) > time(), 'uključen raspored: oba ciklusa zakazana u Action Scheduleru' );
+
+	$s6_step = Cycle::step( 'test-cycle', 'offer', new Budget( 0.000001 ) );
+	$check( 'continue' === $s6_step['status'] && '' !== Scheduler::state( 'test-cycle' )['offer']['phase'], 'ciklus se nastavlja u sljedećem zadatku (kursor spremljen)', $s6_step );
+	$check( 'busy' === Cycle::step( 'test-cycle', 'content', Budget::unlimited() )['status'], 'drugi ciklus čeka dok je prvi u tijeku' );
+	do {
+		$s6_step = Cycle::step( 'test-cycle', 'offer', Budget::unlimited() );
+	} while ( 'continue' === $s6_step['status'] );
+	$check( 'done' === $s6_step['status'] && 3 === $s6_step['counts']['created'], 'ciklus ponude: 3 kreirano', $s6_step );
+	$s6_again = Cycle::step( 'test-cycle', 'offer', Budget::unlimited() );
+	$check( 'done' === $s6_again['status'] && 0 === array_sum( $s6_again['counts'] ), 'ponovni ciklus: 0 promjena', $s6_again );
+
+	// Offer and content apart: a new name waits for the content cycle, a new cost does not.
+	file_put_contents( $s6_feed, str_replace( array( 'CBC test C 1<', '<cost>10</cost><stock>5</stock></p><p><sku>CBC-TEST-CY2' ), array( 'CBC test C 1 novo<', '<cost>20</cost><stock>5</stock></p><p><sku>CBC-TEST-CY2' ), "<r>{$s6_items}</r>" ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+	$s6_off = Cycle::step( 'test-cycle', 'offer', Budget::unlimited() );
+	$s6_p1  = wc_get_product( $s5_pid( 'test-cycle', 'CY1' ) );
+	$check( 1 === $s6_off['counts']['offer'] && 0 === $s6_off['counts']['content'] && 'CBC test C 1' === $s6_p1->get_name(), 'ciklus ponude: cijena da, sadržaj ne', $s6_off );
+	$s6_con = Cycle::step( 'test-cycle', 'content', Budget::unlimited() );
+	$check( 'done' === $s6_con['status'] && 1 === $s6_con['counts']['content'] && 0 === $s6_con['counts']['offer'] && 'CBC test C 1 novo' === wc_get_product( $s6_p1->get_id() )->get_name(), 'ciklus sadržaja: sadržaj da, cijena ne', $s6_con );
+
+	// Lock held elsewhere.
+	$s6_hold = new Lock( 'test-cycle' );
+	$s6_hold->acquire();
+	$s6_busy = Cycle::step( 'test-cycle', 'offer', Budget::unlimited(), true );
+	$s6_hold->release();
+	$check( 'busy' === $s6_busy['status'] && $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::log() . " WHERE supplier = 'test-cycle' AND event = 'lock_busy'" ) > 0, 'zauzet lock: preskočeno i zapisano u log' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+	// Failures until the pause, then recovery.
+	$s6_bad = Profiles::save( array_merge( $s5_base, array( 'id' => 'test-cycle', 'sources' => array( array_merge( $s6_src, array( 'path' => '/nonexistent/cbc-test.xml' ) ) ) ) ) );
+	$s6_fail = array();
+	for ( $i = 1; $i <= Scheduler::MAX_FAILURES; $i++ ) {
+		$s6_fail[] = Cycle::step( 'test-cycle', 'offer', Budget::unlimited(), true )['status'];
+		if ( 1 === $i ) {
+			$check( abs( $s6_pend( 'offer' ) - time() - Scheduler::RETRY ) < 5, 'prva greška: novi pokušaj za 300 s', $s6_pend( 'offer' ) - time() );
+		}
+	}
+	$s6_cs = Scheduler::state( 'test-cycle' )['offer'];
+	$check( array_fill( 0, 5, 'failed' ) === $s6_fail && 5 === $s6_cs['failures'] && $s6_cs['paused'], 'pet uzastopnih grešaka: pauza', $s6_cs );
+	$check( 0 === $s6_pend( 'offer' ) && isset( Alerts::all()['test-cycle']['paused'] ), 'pauza: nema zakazanog ciklusa, upozorenje postavljeno' );
+	$check( 'skipped' === Cycle::step( 'test-cycle', 'offer', Budget::unlimited() )['status'], 'pauza: zakazani ciklus se preskače' );
+	Profiles::save( array_merge( $s5_base, array( 'id' => 'test-cycle', 'sources' => array( $s6_src ) ) ) );
+	$s6_ok = Cycle::step( 'test-cycle', 'offer', Budget::unlimited(), true );
+	$s6_cs = Scheduler::state( 'test-cycle' )['offer'];
+	$check( 'done' === $s6_ok['status'] && 0 === $s6_cs['failures'] && ! $s6_cs['paused'] && ! isset( Alerts::all()['test-cycle']['paused'] ) && $s6_pend( 'offer' ) > time(), 'uspješan ručni run: brojač na 0, pauza skinuta, ciklus zakazan', array( $s6_ok, $s6_cs ) );
+
+	// Missing configuration.
+	$s6_cfg = Profiles::save( array_merge( $s5_base, array( 'id' => 'test-cycle-cfg', 'vars' => array( 'token' => array( 'secret' => true ) ), 'sources' => array( array_merge( $s6_src, array( 'path' => '{token}' ) ) ) ) ) );
+	$s6_r   = Cycle::step( 'test-cycle-cfg', 'offer', Budget::unlimited(), true );
+	$check( 'skipped' === $s6_r['status'] && $s6_r['retry'] && isset( Alerts::all()['test-cycle-cfg']['config'] ), 'nepotpuna konfiguracija: preskočeno s upozorenjem', $s6_r );
+
+	// Interval never below min_interval; disabling unschedules.
+	Profiles::save( array_merge( $s5_base, array( 'id' => 'test-cycle', 'sources' => array( array_merge( $s6_src, array( 'min_interval' => 7200 ) ) ) ) ) );
+	$check( 7200 === Scheduler::settings( Profiles::get( 'test-cycle' ) )['offer'], 'interval nije manji od min_interval izvora' );
+	Scheduler::save_settings( Profiles::get( 'test-cycle' ), array( 'enabled' => false ) );
+	$check( 0 === $s6_pend( 'offer' ) + $s6_pend( 'content' ), 'isključivanje uklanja zakazane cikluse' );
+	Profiles::delete( 'test-cycle' );
+	$check( ! isset( Alerts::all()['test-cycle'] ) && ! get_option( 'cbc_cycle_test-cycle' ), 'brisanje dobavljača briše stanje rasporeda i upozorenja' );
 
 	WP_CLI::line( 'Greške dohvata i tajne u logu' );
 

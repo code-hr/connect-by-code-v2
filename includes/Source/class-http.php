@@ -61,6 +61,8 @@ class Http implements Source_Interface {
 			$headers['If-Modified-Since'] = $args['modified'];
 		}
 
+		// wp_tempnam() lives in wp-admin: a background task (WP-Cron, Action Scheduler) has not loaded it.
+		require_once ABSPATH . 'wp-admin/includes/file.php';
 		$file = wp_tempnam( 'cbc-feed' );
 
 		add_filter( 'http_request_host_is_external', array( self::class, 'allow_dev_host' ), 10, 2 );

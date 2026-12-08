@@ -10,6 +10,8 @@ namespace ConnectByCode;
 use ConnectByCode\Admin\Admin;
 use ConnectByCode\Database\Schema;
 use ConnectByCode\License\License;
+use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Support\Alerts;
 use ConnectByCode\Update\Updater;
 
 defined( 'ABSPATH' ) || exit;
@@ -21,6 +23,9 @@ class Plugin {
 		Schema::maybe_upgrade();
 		Updater::register();
 		License::register();
+		Scheduler::register();
+
+		add_action( 'admin_notices', array( Alerts::class, 'notice' ) );
 
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			Cli\Command::register();
