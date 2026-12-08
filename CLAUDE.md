@@ -9,13 +9,13 @@ WooCommerce plugin koji povezuje webshop s dobavljačima (XML/CSV/JSON preko URL
 ## Odluke (ne mijenjaju se bez dogovora)
 
 1. **Sva logika radi lokalno na hostingu webshopa.** Svaki webshop je potpuno neovisan o ostalima.
-2. **Hub je postojeća marketinška WordPress stranica** (tema `connect-by-code`, LocalWP site "Website Connect by CODE. V2"; kasnije domena connect-by-code.hr). Služi samo za licencu (`License`) i ažuriranje plugina (`Updater`). Hub nikad ne dohvaća feedove, ne čuva pristupne podatke dobavljača, ne zove trgovinu i ne servira slike. Naplata: Stripe, računi: Parra (oboje već rade u temi).
+2. **Hub je postojeća marketinška WordPress stranica na connect.code.hr** (domena ostaje), koju kasnije proširujemo hub pluginom. Služi samo za licencu (`License`) i ažuriranje plugina (`Updater`); ZIP plugina se pakira i objavljuje preko nje. Hub nikad ne dohvaća feedove, ne čuva pristupne podatke dobavljača, ne zove trgovinu i ne servira slike. Naplata: Stripe, računi: Parra.
 2a. **Licenca je trajno vezana uz domenu upisanu pri kupnji.** Nema deactivate; domenu mijenja samo admin (unbind). Potpis je Ed25519; plugin ima ugrađen javni ključ i provjerava svakih 12 h; dev ključ/localhost samo kad `wp_get_environment_type() !== 'production'`.
-2b. **Lokalni razvoj:** `CBC_HUB_URL` u `wp-config.php` shopa pokazuje na LocalWP website site (HTTP dopušten samo za .local/localhost).
+2b. **Lokalni razvoj:** `CBC_HUB_URL` u `wp-config.php` shopa pokazivat će na lokalnu kopiju te postojeće stranice (http://localhost:10044/, mapa `website` u workspaceu; postavlja se u koraku 1b; HTTP dopušten samo za .local/localhost).
 2c. **Generički konektor.** Plugin se spaja na bilo kojeg dobavljača putem URL-a (XML/CSV/JSON), FTP/SFTP, HTTPS s certifikatom ili SOAP-a. Nikad se ne piše kod za jednog dobavljača. Asbis, Also, Microline i MSAN su samo gotovi profili (predlošci) za brzo povezivanje.
 3. **Stara logika se briše i piše ispočetka**, kratko i jasno. Stari kod ostaje samo na git grani `legacy` kao referenca (npr. za marže i pravila pobjednika). Ne kopiraj ga slijepo.
 4. **Brzina:** cijene i zalihe pišu se bulk SQL-om u serijama; `WC_Product::save()` samo za nove proizvode i promjene sadržaja. Obrađuju se samo promijenjeni redovi (hash).
-5. **Veličina:** okvir za cijeli plugin oko 11 000 linija PHP-a (oko 7000 bez komentara i praznih redaka); nakon koraka 6 je oko 8900 (5400). Nijedna klasa preko ~400 linija. Svaki korak navodi koliko je dodao.
+5. **Veličina:** okvir za cijeli plugin oko 11 000 linija PHP-a (oko 7000 bez komentara i praznih redaka); nakon koraka 6 je oko 8900 (5400), nakon koraka 7 je 10 398 (6304). Nijedna klasa preko ~400 linija. Svaki korak navodi koliko je dodao.
 
 ## Što ostaje (ne diraj bez razloga)
 
@@ -51,16 +51,19 @@ Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji)
 
 0. GOTOVO. Grana `legacy`; stara logika uklonjena; plugin se diže prazan (kostur + licenca + izgled).
 1. GOTOVO. Baza: tri tablice, migracije s verzijom sheme (`cbc_schema_version`).
-1b. Licenca v2: Ed25519 provjera potpisa (v2 poruka s `limits`), provjera svakih 12 h, bez deaktivacije, dev iznimke samo izvan produkcije. Radi se zajedno s hub dijelom u temi.
+1b. Licenca v2: Ed25519 provjera potpisa (v2 poruka s `limits`), provjera svakih 12 h, bez deaktivacije, dev iznimke samo izvan produkcije. Radi se zajedno s hub pluginom na postojećoj stranici.
 2. Profil + `Http` izvor + generički čitači `Xml` (XMLReader), `Csv`, `Json` s detekcijom strukture + normalizacija + staging; testira se WP-CLI naredbom (`wp cbc fetch <supplier>`), bez sučelja. Testni uzorci u `tests/fixtures/` (ne commitati ako sadrže interne cijene); potrebni raznoliki formati, ne samo četiri dobavljača.
 3. Diff + pisanje: prvo brzi put za cijene i zalihe, zatim kreiranje i ažuriranje proizvoda.
 4. Kategorije i marže (po kategoriji; brend i artikl prema planu licence).
 5. Više dobavljača: pobjednik po EAN-u/SKU-u.
 6. Raspored, zaključavanje, logovi, upozorenja.
-7. Sučelje po ekranima: popis dobavljača → wizard (kraći) → stranica dobavljača → logovi.
+7. GOTOVO. Sučelje po ekranima: popis dobavljača → wizard (kraći) → stranica dobavljača → logovi.
    Wizard: (1) izvor: vrsta i podaci, ili odabir gotovog predloška; (2) test i uzorak: broj zapisa i prva 3 proizvoda; (3) mapiranje polja s automatskim prijedlogom (minimum: šifra, naziv, nabavna cijena, zaliha); (4) kategorije dobavljača → kategorije shopa + marža po kategoriji; (5) sažetak i prvi uvoz. Predložak preskače korake 3 i 4 gdje je moguće.
 8. Izvori: SFTP/FTP, certifikat (p12/pem). SOAP samo ako neki stvarni dobavljač nema HTTP varijantu (Microline i MSAN je imaju).
-8b. Prolaz skraćivanja prije koraka 9: klase na granici ili blizu nje (Normalizer 400, Command i Applier blizu) i ponavljanja među klasama; ponašanje i testovi ostaju isti. Licenca se ne skraćuje jer je prepisuje korak 1b.
+8b. Prolaz skraćivanja prije koraka 9: klase na granici ili blizu nje (Normalizer 400, Command i Applier blizu) i ponavljanja među klasama; ponašanje i testovi ostaju isti. Licenca se ne skraćuje jer je prepisuje korak 1b. Popis:
+   - (a) poruka na popisu dobavljača uz ciklus ponuda ("Kreirano / cijena/zaliha / sadržaj") ne broji promjenu pobjednika: prikaži je ili preformuliraj poruku;
+   - (b) Normalizer je na 400 linija: razdvoji ga;
+   - (c) License (537 linija) se ne dira, prepisuje je korak 1b.
 9. Slike, zatim čvrstoća i testovi.
 
 ## Pravila koda
@@ -87,6 +90,7 @@ LocalWP site `webshop-for-connect-by-code-v2` s WooCommerceom. WP-CLI kroz Local
 - Svaki korak ima granu `faza/pN-naziv` iz svježeg main-a.
 - Commit na kraju koraka, nakon što korisnik potvrdi provjeru; poruka na hrvatskom, "Korak N: ...". Push grane odmah nakon commita.
 - Kad korisnik kaže da je korak prošao: merge grane u main (`--no-ff`), push main-a i nova grana za sljedeći korak, bez traženja dopuštenja za svaku od tih operacija.
+- Mapa `website` je repozitorij čiji push ide preko GitHub Actiona izravno na produkciju connect.code.hr: ne diraj ga (izmjene, commitovi, pushovi) bez izričite potvrde. Svi git poslovi su u mapi plugina.
 - Nikad: force push, brisanje ili izmjena grane `legacy`, `git reset --hard` na pushanim granama, commit pristupnih podataka dobavljača, tokena, PIN-a, .p12 ili sadržaja `tests/fixtures`.
 - Ako nešto odstupa od očekivanog (konflikt, padajući test, različit hash): stani i javi.
 
