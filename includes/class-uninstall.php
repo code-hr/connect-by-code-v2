@@ -1,12 +1,14 @@
 <?php
 /**
  * Deleting the plugin in Dodaci. When the shop asked for it in Postavke, the plugin's options,
- * transients and background jobs go along. Products stay. Tables are added here with the schema.
+ * transients, background jobs and tables (new and legacy) go along. Products stay.
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode;
+
+use ConnectByCode\Database\Schema;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -26,6 +28,8 @@ class Uninstall {
 		if ( function_exists( 'as_unschedule_all_actions' ) ) {
 			as_unschedule_all_actions( '', array(), self::GROUP );
 		}
+
+		Schema::drop();
 
 		$wpdb->query(
 			$wpdb->prepare(

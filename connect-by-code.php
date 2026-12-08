@@ -24,6 +24,8 @@ require_once CBC_PATH . 'includes/class-autoloader.php';
 
 ConnectByCode\Autoloader::register();
 
+register_activation_hook( __FILE__, array( ConnectByCode\Database\Schema::class, 'install' ) );
+
 add_action(
 	'plugins_loaded',
 	static function (): void {

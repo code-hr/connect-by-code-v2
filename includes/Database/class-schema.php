@@ -1,0 +1,153 @@
+<?php
+/**
+ * The plugin's three tables and their schema version.
+ *
+ * Structure comes from dbDelta on every version change; data steps that dbDelta cannot do go into
+ * migrate_to_{version}() and run once, in order.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Database;
+
+defined( 'ABSPATH' ) || exit;
+
+class Schema {
+
+	public const VERSION = 1;
+
+	/** Separate from the legacy cbc_db_version, which went up to 10. */
+	public const OPTION = 'cbc_schema_version';
+
+	/** Tables of the old plugin, dropped on uninstall. */
+	public const LEGACY = array( 'cbc_products', 'cbc_terms', 'cbc_logs' );
+
+	public static function feed(): string {
+		return self::table( 'cbc_feed' );
+	}
+
+	public static function links(): string {
+		return self::table( 'cbc_links' );
+	}
+
+	public static function log(): string {
+		return self::table( 'cbc_log' );
+	}
+
+	/**
+	 * @return string[] Full names of the plugin's tables.
+	 */
+	public static function tables(): array {
+		return array( self::feed(), self::links(), self::log() );
+	}
+
+	public static function table( string $name ): string {
+		global $wpdb;
+
+		return $wpdb->prefix . $name;
+	}
+
+	/**
+	 * Cheap check on every load; the option is autoloaded.
+	 */
+	public static function maybe_upgrade(): void {
+		if ( (int) get_option( self::OPTION, 0 ) < self::VERSION ) {
+			self::install();
+		}
+	}
+
+	public static function install(): void {
+		$installed = (int) get_option( self::OPTION, 0 );
+
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+		dbDelta( self::sql() );
+
+		for ( $version = $installed + 1; $version <= self::VERSION; $version++ ) {
+			$step = 'migrate_to_' . $version;
+
+			if ( method_exists( self::class, $step ) ) {
+				self::$step();
+			}
+		}
+
+		update_option( self::OPTION, self::VERSION, true );
+	}
+
+	/**
+	 * dbDelta format: one column per line, two spaces after PRIMARY KEY, KEY instead of INDEX.
+	 *
+	 * @return string[]
+	 */
+	private static function sql(): array {
+		global $wpdb;
+
+		$charset = $wpdb->get_charset_collate();
+		$feed    = self::feed();
+		$links   = self::links();
+		$log     = self::log();
+
+		return array(
+			"CREATE TABLE {$feed} (
+				id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+				supplier varchar(64) NOT NULL,
+				sku varchar(191) NOT NULL,
+				ean varchar(32) NOT NULL DEFAULT '',
+				hash char(32) NOT NULL,
+				applied char(32) NOT NULL DEFAULT '',
+				data longtext NOT NULL,
+				run bigint(20) unsigned NOT NULL DEFAULT 0,
+				updated datetime NOT NULL,
+				PRIMARY KEY  (id),
+				UNIQUE KEY supplier_sku (supplier,sku),
+				KEY supplier_run (supplier,run),
+				KEY ean (ean)
+			) {$charset};",
+			"CREATE TABLE {$links} (
+				id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+				supplier varchar(64) NOT NULL,
+				sku varchar(191) NOT NULL,
+				product_id bigint(20) unsigned NOT NULL DEFAULT 0,
+				ean varchar(32) NOT NULL DEFAULT '',
+				cost decimal(19,4) DEFAULT NULL,
+				stock int(11) DEFAULT NULL,
+				winner tinyint(1) NOT NULL DEFAULT 0,
+				owner tinyint(1) NOT NULL DEFAULT 0,
+				hidden tinyint(1) NOT NULL DEFAULT 0,
+				last datetime DEFAULT NULL,
+				PRIMARY KEY  (id),
+				UNIQUE KEY supplier_sku (supplier,sku),
+				KEY product_id (product_id),
+				KEY ean (ean)
+			) {$charset};",
+			"CREATE TABLE {$log} (
+				id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+				supplier varchar(64) NOT NULL DEFAULT '',
+				level varchar(10) NOT NULL DEFAULT 'info',
+				event varchar(64) NOT NULL,
+				message text NOT NULL,
+				context longtext DEFAULT NULL,
+				created datetime NOT NULL,
+				PRIMARY KEY  (id),
+				KEY supplier_created (supplier,created),
+				KEY created (created)
+			) {$charset};",
+		);
+	}
+
+	/**
+	 * Drops the plugin's tables, old and new, and forgets the schema version.
+	 */
+	public static function drop(): void {
+		global $wpdb;
+
+		$legacy = array_map( array( self::class, 'table' ), self::LEGACY );
+
+		foreach ( array_merge( self::tables(), $legacy ) as $table ) {
+			$wpdb->query( "DROP TABLE IF EXISTS `{$table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- fixed table names.
+		}
+
+		delete_option( self::OPTION );
+		delete_option( 'cbc_db_version' );
+	}
+}
