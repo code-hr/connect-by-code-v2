@@ -1,0 +1,66 @@
+# Dobavljači: što su pravi feedovi i što iz toga slijedi za plugin
+
+Referenca za Claude Code (spremiti kao `docs/SUPPLIERS.md` u PLUGIN). **Ovdje nema pristupnih podataka.** Lozinke, tokeni, PIN i .p12 nikad u repo, fixtures ni CLAUDE.md.
+
+Plugin je generički. Ovo su četiri stvarna primjera koja profil mora moći opisati, plus testni javni feedovi.
+
+## Pregled
+
+| Dobavljač | Pristup | Katalog | Cijena / zaliha | Format |
+|---|---|---|---|---|
+| ASBIS (IT4Profit) | HTTPS, USERNAME/PASSWORD u query stringu | `ProductList.xml` (30–40 MB, postoji i `.xml.zip`) | `PriceAvail.xml` (zaseban URL) | XML |
+| Microline | HTTPS, `customerKey` + `password` u query stringu (SOAP je alternativa) | `ItemListAndData.ashx` | `PriceList.ashx` | XML, decimalni zarez |
+| ALSO | HTTPS (j_u/j_p u URL-u) za artikle; SFTP (port 22) za slike i duge opise | XML preko URL-a (bez slika i dugih opisa) + SFTP datoteke `cnet-product-en.txt`, `cnet-resource-en.txt` (2–10 slika po proizvodu), `cnet-text-en.txt` (dugi opis); obnavljaju se dnevno, ima i zip | isti XML | XML + TXT |
+| MSAN | HTTPS + klijentski certifikat (.p12 + PIN) | `GetProductsList.aspx` | `GetProductsPriceList.aspx`, `GetProductsAvailability.aspx` | XML (.NET DataSet) |
+| MUK | HTTP, token u URL-u (`_auth=`) | **sve u jednom XML-u** (644 proizvoda u uzorku): cijena, zaliha, slike, atributi, brend, kategorija | isti feed | XML, slovenski nazivi oznaka |
+| 4D Web (budući dobavljač, zasad samo dokumentacija) | HTTPS, Basic auth (zaglavlje) | `/b2b-data-export/products` | u istom odgovoru | JSON |
+
+## Što profil mora podržati (izvedeno iz ovih feedova)
+
+1. **Više izvora u jednom profilu, svaki s ulogom.** Katalog (sadržaj) i cijena/zaliha su često odvojeni URL-ovi (ASBIS, Microline, MSAN). Izvori se spajaju po ključu (ASBIS: `ProductCode` ↔ `WIC`; MSAN: `ProductCode`; Microline: `key`). Svaki izvor ima svoj raspored osvježavanja: cijene/zalihe često, katalog rijetko.
+2. **Načini autentifikacije:** parametri u query stringu; Basic auth u zaglavlju; token u URL-u; klijentski certifikat (.p12 s PIN-om, ili PEM). Za .p12 koristiti cURL (`CURLOPT_SSLCERTTYPE=P12`, `CURLOPT_SSLCERTPASSWD`), a ne ručno pretvaranje u PEM. Stari primjer iz MSAN dokumentacije s `CURLOPT_SSLVERSION,3` je zastario, ne koristiti. Certifikat i PIN spremaju se šifrirano (`Crypto`), a datoteka izvan javnog weba.
+3. **Format i brojevi:** XML s ugniježđenim zapisima (`Table`/`NewDataSet`, `item`, `Product`), atributi i elementi, CDATA; decimalni zarez (`398,66`) pored točke; kodiranje nije uvijek UTF-8 (detekcija); JSON s ugniježđenim varijantama (4D: `articles[]` unutar artikla).
+4. **Zaliha nije uvijek količina.** MSAN daje razinu 0–4 (nedostupan…vrlo visoka), Microline `quantityAvailable` (`-1` = nepoznato) i tekst ("Stiže danas"). Mapiranje zalihe mora podržati pretvorbu: razina → količina, `-1`/tekst → samo `in_stock`.
+5. **Cijena:** više polja (VPC, cijena za partnera, preporučena MPC); Microline je bez PDV-a, a njegova `sp` u cjeniku nije točna nabavna (točna samo u `itemData`, jedan artikl po pozivu, to ne koristimo). Profil bira koje polje je `cost`, a koje preporučena MPC, i da li cijena uključuje PDV.
+6. **Ograničenja dohvata (MSAN):** katalog, cjenik i dostupnost najviše 1x u 10 min, specifikacije 1x na sat. Profil ima `min_interval` po izvoru, a raspored ga poštuje. Feed se smije samo sinkronizirati, ne koristiti uživo.
+7. **Slike:** MSAN slike se ne mogu direktno linkati; moraju se preuzeti s certifikatom (ili FTP-om). Zato pravilo "slike izravno s dobavljača" vrijedi samo za javne URL-ove. Za zaštićene izvore slika se preuzima kroz isti `Source` (isti certifikat/auth) u medijsku biblioteku. ASBIS daje URL-ove slika u više rezolucija (`Images`), Microline `baseURLForPictures` + naziv datoteke (relativni URL!), 4D `gallery[]`.
+8. **Veliki feedovi:** ASBIS katalog je 30–40 MB. Streaming (`XMLReader`) i opcija `.zip` (raspakirati na disk, čitati strujno).
+9. **Varijante:** 4D `articles[]` su varijante istog proizvoda. Zasad ih tretirati kao zasebne proizvode (otvorena odluka 8 u planu, varijabilni proizvodi).
+10. **Ključ spajanja i EAN:** Microline `gtin`, 4D `ean`, MSAN samo `PartNo`/`ProductCode`, ASBIS `WIC`. EAN ne postoji svugdje, pa je ključ po dobavljaču (`sku`), a EAN služi za spajanje više dobavljača kad postoji.
+
+11. **Jedan dobavljač, više vrsta izvora (ALSO).** Osnovni podaci stižu preko URL-a, a slike i dugi opisi sa SFTP-a (ugovor o zaštiti podataka). Profil miješa transporte: `Http` i `Sftp` u istom profilu. SFTP datoteke su tekstualne (CSV-oblika, separator provjeriti na uzorku), a slike su **jedan-prema-više** (do 10 redaka po proizvodu): spajanje mora znati skupiti retke u `images[]`.
+12. **Varijable u vrijednostima:** ALSO linkovi na datasheet imaju oznaku `<SCI>` koju treba zamijeniti kupčevim SCI identifikatorom. Profil ima mala polja za varijable (npr. `sci`) i predloške URL-ova.
+13. **Pad servisa je normalan.** ALSO XML povremeno vraća grešku, a dobavljač traži da se ne zove češće od svakih 5 min. Neuspješan ili prazan odgovor nikad ne smije izbrisati ni sakriti katalog (zaštita od pada broja zapisa, ponovni pokušaj s odgodom). `min_interval` za ALSO najmanje 5 min.
+
+## Microline: što pokriti (odluka)
+
+Microline nudi tri varijante: (1) SOAP, (2) gotov online izlog (nama beskoristan), (3) iste funkcije preko običnih HTTPS URL-ova. **Koristimo samo varijantu 3** (`Http` izvor); SOAP ne daje ništa dodatno za uvoz, a traži PHP SOAP ekstenziju koju mnogi hostinzi nemaju. Narudžbe, računi, kartica kupca, komisija (`addSO`, `salesInvoices`…) nisu dio plugina.
+- **Katalog:** `ItemListAndData.ashx` (jedan poziv, svi artikli): `key`, `name`, `gtin`, `tradeMark` (ključ), `type` (ključ), `subType` (id), `warranty`, slike, dimenzije, masa, `manufacturersPartNumber`. Slike su relativne: `baseURLForPictures` + naziv datoteke. Nema opisa ni zalihe.
+- **Cijena i zaliha:** `PriceList.ashx` (jedan poziv): atributi `key`, `sp` (cijena), `quantityAvailable` (`-1` = nepoznato), `availability` (tekst), `isKit`, `change`. Cijena je orijentacijska nabavna (točna samo po artiklu, `ItemData`).
+- **Šifrarnici (lookup):** marka, vrsta i podvrsta stižu kao ključevi, a nazivi su u zasebnim popisima (`tradeMarkList`, `itemTypeList`, `itemSubTypeList`). Profil mora moći povezati polje s drugim izvorom kao tablicom ključ → naziv.
+- **Zamke:** ključevi imaju zaostale razmake (`key="amz-352-400w "`), pa trimati; kitovi su zasebna tablica i mogu imati isti ključ kao artikl (`isKit`), pa ključ mora uključiti `isKit`; decimalni zarez; cijene bez PDV-a.
+- **Opisi i svojstva** (tablica `property` naziv/vrijednost, HTML opis) postoje samo u `ItemData` (jedan artikl po pozivu, desetci tisuća poziva). Primjer tvrtke Silens traje oko sat vremena. To je opcionalna mogućnost "dohvat detalja po zapisu": samo za nove proizvode, u pozadini, ograničenom brzinom. Nije u koraku 2.
+- **Marže i grupiranje kategorija** (primjer Silens: vrsta → nadgrupa, marža 1,1 / 1,2) su baš ono što naš wizard radi sam (korak 4: ciljne kategorije + marža po kategoriji). Nikad se ne piše u kod.
+
+## MUK: stvaran uzorak (jedini pravi feed koji imamo)
+
+Korijen `podjetje/izdelki/izdelek`. Oznake su slovenske, pa detekcija polja mora poznavati hrvatske, slovenske i engleske nazive (cijena/cena/price, zaliha/zaloga/stock, nabavna/nabavnaCena/cost, bar/ean/gtin, ime/izdelekIme/name, kategorija, blagovnaZnamka/brand).
+- `izdelekID` = `sku` (jedinstven u uzorku), `bar` = EAN (ima ga ~84 % proizvoda, mora biti opcionalan), `supplierCode`, `izdelekIme` = naziv.
+- Cijene: `nabavnaCena` = `DC` = nabavna, `PPC` = preporučena MPC (jednom nedostaje), `davcnaStopnja` = 25.
+- Zaliha `zaloga` (količina, 0 = nema), `dobava` = dani isporuke, `garancija` kao `24m` (tekst s jedinicom, nije uvijek prisutna).
+- **Više opisa u istom elementu:** `<opis id="listDescription|shortDescription|longDescription">` (CDATA, HTML). Mapiranje bira po vrijednosti atributa `id`.
+- **Slike kao numerirani elementi:** `slikaVelika`, `slikaMala` te `dodatneSlike/dodatnaSlika1…16`. Mora se moći skupiti u `images[]` po uzorku imena.
+- **Atributi kao parovi:** `dodatneLastnosti/lastnost[@naziv]` (ime je u atributu, vrijednost je tekst; ~17 000 parova na 644 proizvoda).
+- `kategorija` je ravna (ime, bez hijerarhije, atribut `id`), `blagovnaZnamka` = brend (atribut `id`).
+- Veličina uzorka 3,2 MB; ostali (ASBIS) mogu biti 10 puta veći.
+
+## Javni testni feedovi (za fixtures, bez lozinki)
+
+JSON: `https://fakestoreapi.com/products`, `https://dummyjson.com/products?limit=0`, `https://api.escuelajs.co/api/v1/products`, `https://www.yeatru.com/api/v1/products`.
+CSV: `https://raw.githubusercontent.com/graphql-compose/graphql-compose-examples/master/examples/northwind/data/csv/products.csv`.
+
+Pokrivaju JSON (ravan i ugniježđen) i CSV. XML i SOAP testiramo uzorcima iz dokumentacije, a stvarne feedove dobavljača samo lokalno (nikad u repo).
+
+## Redoslijed izvora (nakon koraka 2)
+
+Generički `Http` + `Xml/Json/Csv` prvo (ASBIS, Microline, 4D, MUK, ALSO preko URL-a), zatim `Cert` (MSAN) i `Ftp`/SFTP (ALSO, MSAN slike), zatim `Soap` (Microline varijanta 1, MSAN SOAP).

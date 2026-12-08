@@ -12,6 +12,7 @@ WooCommerce plugin koji povezuje webshop s dobavljačima (XML/CSV/JSON preko URL
 2. **Hub je postojeća marketinška WordPress stranica** (tema `connect-by-code`, LocalWP site "Website Connect by CODE. V2"; kasnije domena connect-by-code.hr). Služi samo za licencu (`License`) i ažuriranje plugina (`Updater`). Hub nikad ne dohvaća feedove, ne čuva pristupne podatke dobavljača, ne zove trgovinu i ne servira slike. Naplata: Stripe, računi: Parra (oboje već rade u temi).
 2a. **Licenca je trajno vezana uz domenu upisanu pri kupnji.** Nema deactivate; domenu mijenja samo admin (unbind). Potpis je Ed25519; plugin ima ugrađen javni ključ i provjerava svakih 12 h; dev ključ/localhost samo kad `wp_get_environment_type() !== 'production'`.
 2b. **Lokalni razvoj:** `CBC_HUB_URL` u `wp-config.php` shopa pokazuje na LocalWP website site (HTTP dopušten samo za .local/localhost).
+2c. **Generički konektor.** Plugin se spaja na bilo kojeg dobavljača putem URL-a (XML/CSV/JSON), FTP/SFTP, HTTPS s certifikatom ili SOAP-a. Nikad se ne piše kod za jednog dobavljača. Asbis, Also, Microline i MSAN su samo gotovi profili (predlošci) za brzo povezivanje.
 3. **Stara logika se briše i piše ispočetka**, kratko i jasno. Stari kod ostaje samo na git grani `legacy` kao referenca (npr. za marže i pravila pobjednika). Ne kopiraj ga slijepo.
 4. **Brzina:** cijene i zalihe pišu se bulk SQL-om u serijama; `WC_Product::save()` samo za nove proizvode i promjene sadržaja. Obrađuju se samo promijenjeni redovi (hash).
 5. **Cilj veličine:** oko 3000–4000 linija PHP-a. Nijedna klasa preko ~400 linija.
@@ -27,14 +28,16 @@ WooCommerce plugin koji povezuje webshop s dobavljačima (XML/CSV/JSON preko URL
 Profil dobavljača (JSON) → Izvor → Čitač → Normalizacija → Staging → Diff → Pisanje u Woo
 ```
 
-- **Profil** je podatak, ne kod: izvori (više URL-ova), putanja do zapisa, mapiranje polja, ključ spajanja. Wizard samo piše taj JSON. Poznati dobavljači (Asbis, Also, Microline, MSAN) dolaze kao gotovi profili.
+- **Profil** je podatak, ne kod: izvori (više URL-ova), putanja do zapisa, mapiranje polja, ključ spajanja. Wizard samo piše taj JSON. Poznati dobavljači (Asbis, Also, Microline, MSAN) su samo gotovi predlošci profila.
+- **Detekcija strukture:** čitač nad uzorkom sam pronalazi zapise (ponavljajući XML element / JSON ključ / CSV stupce uz detekciju separatora i kodiranja), izlistava polja s primjerima vrijednosti i predlaže mapiranje na normalizirana polja po nazivima (price, cijena, EAN, kolicina...). Korisnik ne piše XPath, samo povezuje polja.
 - **Izvor** (transport): `Http`, `Ftp`, `Cert`, `Soap`. Isto sučelje: dohvati u privremenu datoteku.
+- **Profil ima više izvora s ulogom** (katalog, cijena/zaliha), spajaju se po ključu; svaki izvor ima `min_interval` (npr. MSAN 1x/10 min). Detalji i stvarni primjeri: `docs/SUPPLIERS.md`. **Nikad ne commitati pristupne podatke dobavljača, tokene, PIN ni .p12.**
 - **Čitač** (format): `Xml` (streaming, `XMLReader`, nikad simplexml), `Csv`, `Json`. Daje zapise jedan po jedan.
 - **Normalizacija:** `sku, ean, name, description, brand, category_path, cost, stock, in_stock, images[], attributes[]`.
 - **Staging** `cbc_feed` s hashom retka; diff daje samo promijenjeno.
 - **Više dobavljača:** isti EAN (ili SKU) = jedan Woo proizvod; pobjednik po pravilu (najniža cijena uz zalihu / prioritet).
 - **Raspored:** Action Scheduler, jitter po shopu, zaključavanje po dobavljaču, adaptivna veličina serije (vremenski i memorijski budžet). Cijene/zalihe često, sadržaj rijetko, slike zasebno i u pozadini.
-- **Slike:** zaseban red, izravno s dobavljača, bez ponovnog preuzimanja već uvezenih.
+- **Slike:** zaseban red, bez ponovnog preuzimanja već uvezenih. Javne URL-ove slika koristi izravno; za zaštićene izvore (npr. MSAN: certifikat/FTP) preuzmi kroz isti `Source` u medijsku biblioteku.
 
 ### Tablice (samo tri)
 
@@ -42,19 +45,21 @@ Profil dobavljača (JSON) → Izvor → Čitač → Normalizacija → Staging �
 - `cbc_links` — veza supplier+sku → product_id (+ cost, stock, ean, winner, owner, hidden, last)
 - `cbc_log` — događaji po dobavljaču
 
-Migracija iz stare `cbc_products` samo ako postoje aktivni shopovi (provjeriti s vlasnikom).
+Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji). Uninstall briše i stare tablice ako postoje.
 
 ## Redoslijed rada (jedan korak = nešto što se može pokrenuti i provjeriti)
 
-0. Grana `legacy`; ukloniti staru logiku; plugin se diže prazan (kostur + licenca + izgled), bez grešaka.
-1. Baza: tri tablice, migracije s verzijom sheme.
-2. Profil + `Http` izvor + `Xml` čitač + normalizacija + staging; testira se WP-CLI naredbom (`wp cbc fetch <supplier>`), bez sučelja.
+0. GOTOVO. Grana `legacy`; stara logika uklonjena; plugin se diže prazan (kostur + licenca + izgled).
+1. GOTOVO. Baza: tri tablice, migracije s verzijom sheme (`cbc_schema_version`).
+1b. Licenca v2: Ed25519 provjera potpisa (v2 poruka s `limits`), provjera svakih 12 h, bez deaktivacije, dev iznimke samo izvan produkcije. Radi se zajedno s hub dijelom u temi.
+2. Profil + `Http` izvor + generički čitači `Xml` (XMLReader), `Csv`, `Json` s detekcijom strukture + normalizacija + staging; testira se WP-CLI naredbom (`wp cbc fetch <supplier>`), bez sučelja. Testni uzorci u `tests/fixtures/` (ne commitati ako sadrže interne cijene); potrebni raznoliki formati, ne samo četiri dobavljača.
 3. Diff + pisanje: prvo brzi put za cijene i zalihe, zatim kreiranje i ažuriranje proizvoda.
 4. Kategorije i marže (po kategoriji; brend i artikl prema planu licence).
 5. Više dobavljača: pobjednik po EAN-u/SKU-u.
 6. Raspored, zaključavanje, logovi, upozorenja.
 7. Sučelje po ekranima: popis dobavljača → wizard (kraći) → stranica dobavljača → logovi.
-8. Izvori: FTP, certifikat (p12/pem), SOAP.
+   Wizard: (1) izvor: vrsta i podaci, ili odabir gotovog predloška; (2) test i uzorak: broj zapisa i prva 3 proizvoda; (3) mapiranje polja s automatskim prijedlogom (minimum: šifra, naziv, nabavna cijena, zaliha); (4) kategorije dobavljača → kategorije shopa + marža po kategoriji; (5) sažetak i prvi uvoz. Predložak preskače korake 3 i 4 gdje je moguće.
+8. Izvori: SFTP/FTP, certifikat (p12/pem). SOAP samo ako neki stvarni dobavljač nema HTTP varijantu (Microline i MSAN je imaju).
 9. Slike, zatim čvrstoća i testovi.
 
 ## Pravila koda

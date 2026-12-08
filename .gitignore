@@ -13,3 +13,4 @@ wp-config.php
 # Node (ako se doda build tooling)
 node_modules/
 npm-debug.log*
+tests/fixtures/
