@@ -15,8 +15,10 @@ use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Offer_Writer;
 use ConnectByCode\Import\Offers;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Source\File;
 use ConnectByCode\Source\Http;
+use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
 use WP_CLI;
 use WP_CLI\Utils;
@@ -30,6 +32,26 @@ class Command {
 		WP_CLI::add_command( 'cbc profile', Profile_Command::class );
 		WP_CLI::add_command( 'cbc categories', Category_Command::class );
 		WP_CLI::add_command( 'cbc margin', Margin_Command::class );
+		Schedule_Command::register();
+	}
+
+	/**
+	 * A budget that holds the supplier's lock, shared with the scheduled cycles. When another job
+	 * holds it, the command logs it and stops with a warning.
+	 */
+	public static function locked( string $supplier, float $seconds = INF ): Budget {
+		$budget       = new Budget( $seconds );
+		$budget->lock = new Lock( $supplier );
+
+		if ( ! $budget->lock->acquire() ) {
+			$message = __( 'Dobavljač je zauzet drugim zadatkom (lock); pokušajte kasnije.', 'connect-by-code' );
+
+			Log::info( $supplier, 'lock_busy', $message );
+			WP_CLI::warning( $message );
+			WP_CLI::halt( 0 );
+		}
+
+		return $budget;
 	}
 
 	/**
@@ -172,7 +194,13 @@ class Command {
 		}
 
 		$started = microtime( true );
-		$results = ( new Fetcher() )->run( $profile, (string) ( $assoc_args['source'] ?? '' ), isset( $assoc_args['force'] ), $files );
+		$budget  = self::locked( $profile->id );
+
+		try {
+			$results = ( new Fetcher() )->run( $profile, (string) ( $assoc_args['source'] ?? '' ), isset( $assoc_args['force'] ), $files, $budget );
+		} finally {
+			$budget->lock->release();
+		}
 
 		if ( ! $results ) {
 			WP_CLI::error( __( 'Nijedan izvor nije odabran.', 'connect-by-code' ) );
@@ -233,8 +261,15 @@ class Command {
 	 * @param array $assoc_args Options.
 	 */
 	public function apply( array $args, array $assoc_args ): void {
-		$profile = self::profile( $args[0] );
-		$r       = ( new Applier() )->run( $profile, max( 0, (int) $assoc_args['seconds'] ), isset( $assoc_args['force'] ) );
+		$profile         = self::profile( $args[0] );
+		$applier         = new Applier();
+		$applier->budget = self::locked( $profile->id, (int) $assoc_args['seconds'] > 0 ? (int) $assoc_args['seconds'] : INF );
+
+		try {
+			$r = $applier->run( $profile, 0, isset( $assoc_args['force'] ) );
+		} finally {
+			$applier->budget->lock->release();
+		}
 
 		if ( '' !== $r['error'] ) {
 			WP_CLI::error( $r['error'] );

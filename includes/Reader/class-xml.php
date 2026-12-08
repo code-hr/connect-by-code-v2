@@ -195,6 +195,8 @@ class Xml implements Reader_Interface {
 
 				if ( ! preg_match( '//u', $piece ) ) {
 					if ( null === $out ) {
+						// wp_tempnam() lives in wp-admin: a background task (WP-Cron, Action Scheduler) has not loaded it.
+						require_once ABSPATH . 'wp-admin/includes/file.php';
 						$copy = wp_tempnam( 'cbc-utf8' );
 						$out  = fopen( $copy, 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 

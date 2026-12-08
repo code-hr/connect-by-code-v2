@@ -6,6 +6,11 @@
  * run stops the source with a log entry and marks it blocked. Staging never deletes, and step 3
  * does not apply a blocked source, so the shop's catalog is never removed or hidden.
  *
+ * With a time budget a large feed is staged over several tasks: the downloaded file stays in the
+ * temp folder and the next task skips the records already staged (parsing only) and goes on. A file
+ * lost between tasks is downloaded again; lost MAX_LOST times in a row, the fetch counts as failed.
+ * Records of one sku that are far apart in the feed and fall into different tasks are not merged.
+ *
  * @package ConnectByCode
  */
 
@@ -18,6 +23,8 @@ use ConnectByCode\Reader\Xml;
 use ConnectByCode\Source\Fetched;
 use ConnectByCode\Source\File;
 use ConnectByCode\Source\Sources;
+use ConnectByCode\Support\Alerts;
+use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
 
 defined( 'ABSPATH' ) || exit;
@@ -27,16 +34,26 @@ class Fetcher {
 	/** A source whose count falls below this share of the last good count is stopped. */
 	public const MIN_SHARE = 0.5;
 
+	/** Downloads lost between tasks in a row before the fetch counts as failed. */
+	public const MAX_LOST = 3;
+
+	/** Records between two budget checks. */
+	private const CHECK = 200;
+
+	private Budget $budget;
+
 	/**
 	 * @param Profile               $profile The supplier.
 	 * @param string                $only    One source id, or every source.
 	 * @param bool                  $force   Ignore min_interval and the cached ETag.
 	 * @param array<string, string> $files   Local files instead of a source's transport (WP-CLI).
-	 * @return array<int, array> One result per source.
+	 * @param Budget|null           $budget  Time and memory of this task; unlimited when null.
+	 * @return array<int, array> One result per source; status partial: continue in the next task.
 	 */
-	public function run( Profile $profile, string $only = '', bool $force = false, array $files = array() ): array {
-		$state   = Profiles::state( $profile->id );
-		$results = array();
+	public function run( Profile $profile, string $only = '', bool $force = false, array $files = array(), ?Budget $budget = null ): array {
+		$state        = Profiles::state( $profile->id );
+		$results      = array();
+		$this->budget = $budget ?? Budget::unlimited();
 
 		foreach ( $profile->sources as $source ) {
 			if ( '' !== $only && $source['id'] !== $only ) {
@@ -46,6 +63,10 @@ class Fetcher {
 			$results[] = $this->source( $profile, $source, $state, $force, $files[ $source['id'] ] ?? '' );
 
 			Profiles::save_state( $profile->id, $state );
+
+			if ( 'partial' === end( $results )['status'] ) {
+				break;
+			}
 		}
 
 		return $results;
@@ -66,16 +87,38 @@ class Fetcher {
 			memory_reset_peak_usage();
 		}
 
-		$wait = (int) ( $own['fetched'] ?? 0 ) + $source['min_interval'] - time();
+		$resume = $state['resume'][ $source['id'] ] ?? null;
+		$lost   = 0;
 
-		if ( ! $force && $wait > 0 && '' === $file ) {
-			/* translators: %d: seconds */
-			return array_merge( $result, array( 'status' => 'skipped', 'message' => sprintf( __( 'min_interval: sljedeći dohvat za %d s', 'connect-by-code' ), $wait ) ) );
+		unset( $state['resume'][ $source['id'] ] );
+
+		if ( $resume && ! is_readable( (string) $resume['file'] ) ) {
+			$lost   = (int) $resume['lost'] + 1;
+			$resume = null;
+
+			if ( $lost >= self::MAX_LOST ) {
+				$result = $this->stop( $profile->id, $source, $own, $result, 'file_lost', __( 'Privremena datoteka feeda više puta se izgubila između zadataka.', 'connect-by-code' ) );
+
+				$state['sources'][ $source['id'] ] = $own;
+
+				return $result;
+			}
 		}
 
-		$fetched = '' !== $file ? File::open( $file ) : Sources::make( $source['transport'] )->fetch( $source, $profile, $force ? array() : $own );
+		if ( $resume ) {
+			$fetched = new Fetched( Fetched::OK, (string) $resume['file'], (bool) $resume['temporary'] );
+		} else {
+			$wait = (int) ( $own['fetched'] ?? 0 ) + $source['min_interval'] - time();
 
-		$own['fetched'] = time();
+			if ( ! $force && $wait > 0 && '' === $file ) {
+				/* translators: %d: seconds */
+				return array_merge( $result, array( 'status' => 'skipped', 'message' => sprintf( __( 'min_interval: sljedeći dohvat za %d s', 'connect-by-code' ), $wait ) ) );
+			}
+
+			$fetched = '' !== $file ? File::open( $file ) : Sources::make( $source['transport'] )->fetch( $source, $profile, $force ? array() : $own );
+
+			$own['fetched'] = time();
+		}
 
 		try {
 			if ( Fetched::NOT_MODIFIED === $fetched->status ) {
@@ -83,12 +126,14 @@ class Fetcher {
 			} elseif ( ! $fetched->ok() ) {
 				$result = $this->stop( $profile->id, $source, $own, $result, 'fetch_failed', $fetched->error );
 			} else {
-				$own['etag']     = $fetched->etag;
-				$own['modified'] = $fetched->modified;
-				$result          = $this->stage( $profile, $source, $state, $own, $fetched->file, $result );
+				$own['etag']     = $resume ? $own['etag'] ?? '' : $fetched->etag;
+				$own['modified'] = $resume ? $own['modified'] ?? '' : $fetched->modified;
+				$result          = $this->stage( $profile, $source, $state, $own, $fetched, $result, (array) $resume, $lost );
 			}
 		} finally {
-			$fetched->cleanup();
+			if ( 'partial' !== $result['status'] ) {
+				$fetched->cleanup();
+			}
 		}
 
 		$state['sources'][ $source['id'] ] = $own;
@@ -99,15 +144,28 @@ class Fetcher {
 		return $result;
 	}
 
-	private function stage( Profile $profile, array $source, array &$state, array &$own, string $file, array $result ): array {
+	/**
+	 * @param array $resume Where an earlier task stopped: file, offset, run, records, skipped, counts.
+	 * @param int   $lost   Downloads of this source lost between tasks so far.
+	 */
+	private function stage( Profile $profile, array $source, array &$state, array &$own, Fetched $fetched, array $result, array $resume, int $lost ): array {
 		$catalog    = 'catalog' === $source['role'];
-		$run        = $catalog ? (int) $state['run'] + 1 : max( 1, (int) $state['run'] );
+		$run        = (int) ( $resume['run'] ?? ( $catalog ? (int) $state['run'] + 1 : max( 1, (int) $state['run'] ) ) );
 		$normalizer = new Normalizer( $source, $profile );
 		$staging    = new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped() );
+		$file       = $fetched->file;
+		$offset     = (int) ( $resume['offset'] ?? 0 );
+		$index      = 0;
 
-		if ( $catalog ) {
+		if ( $catalog && ! $resume ) {
 			// Taken before reading, so two runs never share a number even when this one fails.
 			$state['run'] = $run;
+		}
+
+		if ( $resume ) {
+			$staging->counts   = $resume['counts'];
+			$result['records'] = (int) $resume['records'];
+			$result['skipped'] = (int) $resume['skipped'];
 		}
 
 		try {
@@ -115,16 +173,34 @@ class Fetcher {
 			$reader = Readers::make( $format );
 
 			foreach ( $reader->records( $file, $source ) as $node ) {
+				if ( $index++ < $offset ) {
+					continue;
+				}
+
 				++$result['records'];
 
 				$record = $normalizer->normalize( $node );
 
 				if ( null === $record ) {
 					++$result['skipped'];
-					continue;
+				} else {
+					$staging->add( $record );
 				}
 
-				$staging->add( $record );
+				if ( 0 === $index % self::CHECK && $this->budget->over() ) {
+					$state['resume'][ $source['id'] ] = array(
+						'file'      => $file,
+						'temporary' => $fetched->temporary,
+						'offset'    => $index,
+						'run'       => $run,
+						'records'   => $result['records'],
+						'skipped'   => $result['skipped'],
+						'counts'    => $staging->finish(),
+						'lost'      => $lost,
+					);
+
+					return array_merge( $result, array( 'status' => 'partial' ) );
+				}
 			}
 
 			$result = array_merge( $result, $staging->finish() );
@@ -168,6 +244,8 @@ class Fetcher {
 		$own['good_count'] = $staged;
 		$own['blocked']    = '';
 
+		Alerts::clear( $profile->id, 'blocked' );
+
 		if ( $catalog ) {
 			$state['good_run'] = $run;
 		}
@@ -194,6 +272,12 @@ class Fetcher {
 	private function stop( string $supplier, array $source, array &$own, array $result, string $event, string $message ): array {
 		$message        = Log::mask( $message );
 		$own['blocked'] = $event;
+
+		// The next fetch downloads the whole feed: a 304 would keep the source blocked forever.
+		unset( $own['etag'], $own['modified'] );
+
+		/* translators: 1: source id, 2: reason */
+		Alerts::set( $supplier, 'blocked', sprintf( __( 'Izvor %1$s je blokiran: %2$s', 'connect-by-code' ), $source['id'], $message ) );
 
 		/* translators: 1: source id, 2: reason */
 		Log::error( $supplier, $event, sprintf( __( 'Izvor %1$s: %2$s', 'connect-by-code' ), $source['id'], $message ) );

@@ -30,7 +30,7 @@ class Rules {
 	/** Rules for the offer that goes on a product several suppliers share (Offers). */
 	public const WINNER_RULES = array( 'price', 'priority' );
 
-	/** @var array{unmapped: string, default_margin: ?float, categories: array, brands: array, skus: array, mirrored: array, winner_rule: string, priority: int} */
+	/** @var array{unmapped: string, default_margin: ?float, categories: array, brands: array, skus: array, mirrored: array, winner_rule: string, priority: int, enabled: bool, offer_interval: int, content_interval: int} */
 	public array $data;
 
 	private function __construct( public string $supplier, private ?float $fallback, public bool $brand_level, public bool $article_level ) {
@@ -45,6 +45,10 @@ class Rules {
 				'mirrored'       => array(),
 				'winner_rule'    => 'price',
 				'priority'       => 0,
+				// Schedule (step 6): off until the shop turns it on; intervals in seconds.
+				'enabled'          => false,
+				'offer_interval'   => 3600,
+				'content_interval' => 86400,
 			),
 			is_array( $stored ) ? $stored : array()
 		);

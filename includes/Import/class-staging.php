@@ -175,6 +175,54 @@ class Staging {
 	}
 
 	/**
+	 * Rows apply still has to look at, from the cursor on: an offer or content not applied yet, or a
+	 * catalog row older than the last good run (left the feed). The mode narrows it down.
+	 *
+	 * @param string $mode Applier::MODES.
+	 */
+	public static function candidates( string $supplier, int $cursor, int $good_run, string $mode, int $limit ): array {
+		global $wpdb;
+
+		$table = Schema::feed();
+		$where = array(
+			'all'     => 'offer_hash <> offer_applied OR content_hash <> content_applied OR run < %d',
+			'offer'   => 'offer_hash <> offer_applied OR run < %d',
+			'content' => 'content_hash <> content_applied AND %d > 0',
+		)[ $mode ];
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name and conditions are ours.
+		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, sku, data, content_hash, offer_hash, content_applied, offer_applied, run FROM {$table} WHERE supplier = %s AND id > %d AND ( {$where} ) ORDER BY id LIMIT %d", $supplier, $cursor, $good_run, $limit ), ARRAY_A );
+	}
+
+	/**
+	 * Marks rows as applied (step 3) after their write, so a run that stops halfway goes on without
+	 * writing them twice.
+	 *
+	 * @param array<int, array{0: string, 1: string}> $applied content_applied, offer_applied by row id.
+	 */
+	public static function applied( array $applied ): void {
+		global $wpdb;
+
+		if ( ! $applied ) {
+			return;
+		}
+
+		$table   = Schema::feed();
+		$content = array();
+		$offer   = array();
+
+		foreach ( $applied as $id => [ $c, $o ] ) {
+			$content[] = $wpdb->prepare( 'WHEN %d THEN %s', $id, $c );
+			$offer[]   = $wpdb->prepare( 'WHEN %d THEN %s', $id, $o );
+		}
+
+		$ids = implode( ',', array_map( 'intval', array_keys( $applied ) ) );
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- parts prepared above.
+		$wpdb->query( "UPDATE {$table} SET content_applied = CASE id " . implode( ' ', $content ) . ' END, offer_applied = CASE id ' . implode( ' ', $offer ) . " END WHERE id IN ({$ids})" );
+	}
+
+	/**
 	 * Hashes of a row's content and offer. Canonical JSON, so the same data gives the same hash.
 	 *
 	 * @return array{0: string, 1: string}

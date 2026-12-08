@@ -21,23 +21,22 @@
 
 namespace ConnectByCode\Import;
 
-use ConnectByCode\Database\Schema;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Support\Alerts;
+use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
 
 defined( 'ABSPATH' ) || exit;
 
 class Applier {
 
-	private const BATCH = 200;
-
 	/** Marks a row whose product was set out of stock because the row left the catalog. */
 	public const GONE = 'gone';
 
-	/** Share of memory_limit after which a run stops at the end of its batch. */
-	private const MEMORY_SHARE = 0.7;
+	/** all: everything; offer: new products, price, stock, winner, left the feed; content: content of ours. */
+	public const MODES = array( 'all', 'offer', 'content' );
 
 	private array $counts;
 
@@ -49,9 +48,15 @@ class Applier {
 	/** Suppliers may share products; null asks the license (tests set it). */
 	public ?bool $sharing = null;
 
+	/** One of MODES: the scheduler runs offer often and content rarely; WP-CLI apply runs all. */
+	public string $mode = 'all';
+
+	/** Time and memory of this task; null: $seconds of run(), or unlimited. */
+	public ?Budget $budget = null;
+
 	/**
 	 * @param Profile    $profile The supplier.
-	 * @param int        $seconds Time budget; 0 runs until done (WP-CLI).
+	 * @param int        $seconds Time budget when no Budget is set; 0 runs until done (WP-CLI).
 	 * @param bool       $force   Full recalculation pass; prices changed by hand are overwritten.
 	 * @param Rules|null $rules   The supplier's rules (tests pass their own license levels).
 	 * @return array Counts, skip reasons, done, error, seconds, memory.
@@ -102,8 +107,9 @@ class Applier {
 		$cursor  = (int) ( $state['apply_cursor'] ?? 0 );
 		$writer  = new Product_Writer( $profile );
 		$catalog = $profile->catalog_sources();
-		$limit   = wp_convert_hr_to_bytes( (string) ini_get( 'memory_limit' ) );
-		$over    = static fn(): bool => ( $seconds > 0 && microtime( true ) - $started >= $seconds ) || ( $limit > 0 && memory_get_usage( true ) > $limit * self::MEMORY_SHARE );
+		$budget  = $this->budget ?? new Budget( $seconds > 0 ? $seconds : INF );
+		$over    = array( $budget, 'over' );
+		$rate    = $state['rate']['apply'] ?? null;
 
 		$offers->force    = $force;
 		$this->categories = new Categories( $this->rules );
@@ -112,7 +118,9 @@ class Applier {
 		wp_defer_term_counting( true );
 
 		while ( true ) {
-			$rows = $this->candidates( $profile->id, $cursor, (int) $state['good_run'] );
+			$rows = Staging::candidates( $profile->id, $cursor, (int) $state['good_run'], $this->mode, $budget->batch( $rate ) );
+			$time = microtime( true );
+			$used = memory_get_usage();
 
 			if ( ! $rows ) {
 				$this->counts['done'] = true;
@@ -130,21 +138,24 @@ class Applier {
 
 			// Content saves above come first, so their lookup table update cannot overwrite these prices.
 			$this->commit();
-			$this->mark( array_filter( $applied ) );
+			Staging::applied( array_filter( $applied ) );
+
+			$rate = Budget::learn( $rate, count( $rows ), microtime( true ) - $time, memory_get_usage() - $used );
 
 			if ( function_exists( 'wp_cache_flush_runtime' ) ) {
 				wp_cache_flush_runtime();
 			}
 
-			if ( $over() ) {
+			if ( $budget->over() ) {
 				break;
 			}
 		}
 
-		$state                 = Profiles::state( $profile->id );
-		$state['apply_cursor'] = $cursor;
+		$state                  = Profiles::state( $profile->id );
+		$state['apply_cursor']  = $cursor;
+		$state['rate']['apply'] = $rate;
 
-		if ( $this->counts['done'] && ! empty( $state['released'] ) ) {
+		if ( $this->counts['done'] && 'content' !== $this->mode && ! empty( $state['released'] ) ) {
 			$this->offers->rejoin( $profile->id );
 			$this->commit();
 			$state['released'] = false;
@@ -152,7 +163,7 @@ class Applier {
 
 		Profiles::save_state( $profile->id, $state );
 
-		if ( $this->counts['done'] && $this->repricer->due() ) {
+		if ( $this->counts['done'] && 'content' !== $this->mode && $this->repricer->due() ) {
 			$this->counts['done'] = $this->repricer->run( $over );
 		}
 
@@ -182,15 +193,6 @@ class Applier {
 		$this->counts['written'] += count( $this->repricer->commit()['written'] );
 	}
 
-	private function candidates( string $supplier, int $cursor, int $good_run ): array {
-		global $wpdb;
-
-		$table = Schema::feed();
-
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, sku, data, content_hash, offer_hash, content_applied, offer_applied, run FROM {$table} WHERE supplier = %s AND id > %d AND ( offer_hash <> offer_applied OR content_hash <> content_applied OR run < %d ) ORDER BY id LIMIT %d", $supplier, $cursor, $good_run, self::BATCH ), ARRAY_A );
-	}
-
 	/**
 	 * Decides and writes one row.
 	 *
@@ -202,8 +204,11 @@ class Applier {
 		$cost   = isset( $data['cost'] ) ? (float) $data['cost'] : null;
 		$listed = (int) $row['run'] >= $good_run || ! array_intersect( $catalog, (array) ( $data['_sources'] ?? array() ) );
 
+		$content = 'offer' !== $this->mode;
+		$offer   = 'content' !== $this->mode;
+
 		if ( ! $listed ) {
-			if ( ! $link || self::GONE === $row['offer_applied'] ) {
+			if ( ! $offer || ! $link || self::GONE === $row['offer_applied'] ) {
 				return null;
 			}
 
@@ -215,7 +220,7 @@ class Applier {
 			return array( $row['content_applied'], self::GONE );
 		}
 
-		$done = array( $row['content_hash'], $row['offer_hash'] );
+		$done = array( $content ? $row['content_hash'] : $row['content_applied'], $offer ? $row['offer_hash'] : $row['offer_applied'] );
 
 		if ( $link ) {
 			$id = (int) $link['product_id'];
@@ -227,27 +232,35 @@ class Applier {
 				return $done;
 			}
 
-			if ( $row['content_hash'] !== $row['content_applied'] && $writer->owned( $id ) ) {
+			if ( $content && $row['content_hash'] !== $row['content_applied'] && $writer->owned( $id ) ) {
 				$writer->update_content( $id, $data );
 				++$this->counts['content'];
 			}
 
 			$this->repricer->category( $id, $link, $data );
 
-			if ( $row['offer_hash'] !== $row['offer_applied'] ) {
+			if ( $offer && $row['offer_hash'] !== $row['offer_applied'] ) {
 				if ( null === Pricing::price( $cost, $this->rules, $data ) && null !== $cost && $cost > 0 ) {
 					$this->skip( 'no_margin' );
 
-					return array( $row['content_hash'], $row['offer_applied'] );
+					return array( $done[0], $row['offer_applied'] );
 				}
 
 				$this->offers->touch( $id );
 				++$this->counts['offer'];
 			}
 
-			Links::save( $profile->id, $sku, $id, $data, $cost, false, $this->offers->key( $profile, $data ) );
+			if ( $offer ) {
+				// A content run leaves the applied offer alone: the next offer run brings it in.
+				Links::save( $profile->id, $sku, $id, $data, $cost, false, $this->offers->key( $profile, $data ) );
+			}
 
 			return $done;
+		}
+
+		if ( ! $offer ) {
+			// New products are made by offer runs.
+			return null;
 		}
 
 		$reason = $this->unfit( $profile, $data, $cost );
@@ -295,7 +308,8 @@ class Applier {
 		Links::applied( $profile->id, null === $price ? array() : array( $id => $price ), array( $id => $term ) );
 		++$this->counts['created'];
 
-		return $done;
+		// A new product gets its content now, also in an offer run.
+		return array( $row['content_hash'], $row['offer_hash'] );
 	}
 
 	/**
@@ -325,31 +339,6 @@ class Applier {
 		return '';
 	}
 
-	/**
-	 * @param array<int, array{0: string, 1: string}> $applied content_applied, offer_applied by row id.
-	 */
-	private function mark( array $applied ): void {
-		global $wpdb;
-
-		if ( ! $applied ) {
-			return;
-		}
-
-		$table   = Schema::feed();
-		$content = array();
-		$offer   = array();
-
-		foreach ( $applied as $id => [ $c, $o ] ) {
-			$content[] = $wpdb->prepare( 'WHEN %d THEN %s', $id, $c );
-			$offer[]   = $wpdb->prepare( 'WHEN %d THEN %s', $id, $o );
-		}
-
-		$ids = implode( ',', array_map( 'intval', array_keys( $applied ) ) );
-
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- parts prepared above.
-		$wpdb->query( "UPDATE {$table} SET content_applied = CASE id " . implode( ' ', $content ) . ' END, offer_applied = CASE id ' . implode( ' ', $offer ) . " END WHERE id IN ({$ids})" );
-	}
-
 	private function skip( string $reason ): void {
 		$this->counts['skipped'][ $reason ] = ( $this->counts['skipped'][ $reason ] ?? 0 ) + 1;
 	}
@@ -370,7 +359,11 @@ class Applier {
 
 		if ( ! empty( $c['skipped']['no_margin'] ) ) {
 			/* translators: %d: number of rows */
-			Log::warning( $profile->id, 'no_margin', sprintf( __( 'Bez marže: %d zapisa preskočeno. Postavite maržu (wp cbc margin set).', 'connect-by-code' ), $c['skipped']['no_margin'] ) );
+			$text = sprintf( __( 'Bez marže: %d zapisa preskočeno. Postavite maržu (wp cbc margin set).', 'connect-by-code' ), $c['skipped']['no_margin'] );
+			Log::warning( $profile->id, 'no_margin', $text );
+			Alerts::set( $profile->id, 'no_margin', $text );
+		} elseif ( $c['done'] && 'content' !== $this->mode ) {
+			Alerts::clear( $profile->id, 'no_margin' );
 		}
 
 		Log::info(

@@ -51,6 +51,44 @@ class Log {
 		self::write( $supplier, 'error', $event, $message, $context );
 	}
 
+	/**
+	 * Retention: entries older than $days go, and of each supplier only the newest $keep stay.
+	 * Deleted in chunks so a large table never locks for long.
+	 *
+	 * @param string $only One supplier (tests), or every one.
+	 * @return int Entries deleted.
+	 */
+	public static function prune( int $days = 30, int $keep = 5000, string $only = '' ): int {
+		global $wpdb;
+
+		$table   = Schema::log();
+		$deleted = 0;
+		$before  = gmdate( 'Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
+		do {
+			$step     = (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE created < %s AND ( %s = '' OR supplier = %s ) LIMIT 1000", $before, $only, $only ) );
+			$deleted += $step;
+		} while ( 1000 === $step );
+
+		foreach ( $wpdb->get_col( $wpdb->prepare( "SELECT supplier FROM {$table} WHERE %s = '' OR supplier = %s GROUP BY supplier HAVING COUNT(*) > %d", $only, $only, $keep ) ) as $supplier ) {
+			$oldest = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE supplier = %s ORDER BY id DESC LIMIT 1 OFFSET %d", $supplier, $keep - 1 ) );
+
+			do {
+				$step     = (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier = %s AND id < %d LIMIT 1000", $supplier, $oldest ) );
+				$deleted += $step;
+			} while ( 1000 === $step );
+		}
+		// phpcs:enable
+
+		if ( $deleted ) {
+			/* translators: %d: number of entries */
+			self::info( $only, 'log_pruned', sprintf( __( 'Iz loga obrisano %d starih zapisa.', 'connect-by-code' ), $deleted ) );
+		}
+
+		return $deleted;
+	}
+
 	public static function write( string $supplier, string $level, string $event, string $message, array $context = array() ): void {
 		global $wpdb;
 

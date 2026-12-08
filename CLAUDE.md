@@ -15,7 +15,7 @@ WooCommerce plugin koji povezuje webshop s dobavljačima (XML/CSV/JSON preko URL
 2c. **Generički konektor.** Plugin se spaja na bilo kojeg dobavljača putem URL-a (XML/CSV/JSON), FTP/SFTP, HTTPS s certifikatom ili SOAP-a. Nikad se ne piše kod za jednog dobavljača. Asbis, Also, Microline i MSAN su samo gotovi profili (predlošci) za brzo povezivanje.
 3. **Stara logika se briše i piše ispočetka**, kratko i jasno. Stari kod ostaje samo na git grani `legacy` kao referenca (npr. za marže i pravila pobjednika). Ne kopiraj ga slijepo.
 4. **Brzina:** cijene i zalihe pišu se bulk SQL-om u serijama; `WC_Product::save()` samo za nove proizvode i promjene sadržaja. Obrađuju se samo promijenjeni redovi (hash).
-5. **Veličina:** orijentir oko 5000 linija PHP-a. Nijedna klasa preko ~400 linija.
+5. **Veličina:** okvir za cijeli plugin oko 11 000 linija PHP-a (oko 7000 bez komentara i praznih redaka); nakon koraka 6 je oko 8900 (5400). Nijedna klasa preko ~400 linija. Svaki korak navodi koliko je dodao.
 
 ## Što ostaje (ne diraj bez razloga)
 
@@ -60,6 +60,7 @@ Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji)
 7. Sučelje po ekranima: popis dobavljača → wizard (kraći) → stranica dobavljača → logovi.
    Wizard: (1) izvor: vrsta i podaci, ili odabir gotovog predloška; (2) test i uzorak: broj zapisa i prva 3 proizvoda; (3) mapiranje polja s automatskim prijedlogom (minimum: šifra, naziv, nabavna cijena, zaliha); (4) kategorije dobavljača → kategorije shopa + marža po kategoriji; (5) sažetak i prvi uvoz. Predložak preskače korake 3 i 4 gdje je moguće.
 8. Izvori: SFTP/FTP, certifikat (p12/pem). SOAP samo ako neki stvarni dobavljač nema HTTP varijantu (Microline i MSAN je imaju).
+8b. Prolaz skraćivanja prije koraka 9: klase na granici ili blizu nje (Normalizer 400, Command i Applier blizu) i ponavljanja među klasama; ponašanje i testovi ostaju isti. Licenca se ne skraćuje jer je prepisuje korak 1b.
 9. Slike, zatim čvrstoća i testovi.
 
 ## Pravila koda
