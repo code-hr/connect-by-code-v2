@@ -7,6 +7,7 @@
 
 namespace ConnectByCode\Cli;
 
+use ConnectByCode\Import\Applier;
 use ConnectByCode\Import\Detector;
 use ConnectByCode\Import\Fetcher;
 use ConnectByCode\Profile\Profiles;
@@ -180,6 +181,87 @@ class Command {
 
 		if ( in_array( 'failed', array_column( $results, 'status' ), true ) ) {
 			WP_CLI::warning( __( 'Barem jedan izvor nije uspio; detalji su u cbc_log. Katalog nije mijenjan.', 'connect-by-code' ) );
+		}
+	}
+
+	/**
+	 * Applies staged changes to the shop: creates products, writes prices and stock, updates content.
+	 *
+	 * ## OPTIONS
+	 *
+	 * <supplier>
+	 * : Profile id.
+	 *
+	 * [--seconds=<n>]
+	 * : Stop after this many seconds and continue from the cursor next time. 0 runs to the end.
+	 * ---
+	 * default: 0
+	 * ---
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp cbc apply muk
+	 *
+	 * @param array $args       Positional arguments.
+	 * @param array $assoc_args Options.
+	 */
+	public function apply( array $args, array $assoc_args ): void {
+		try {
+			$profile = Profiles::get( $args[0] );
+		} catch ( \InvalidArgumentException $e ) {
+			WP_CLI::error( $e->getMessage() );
+		}
+
+		if ( ! $profile ) {
+			/* translators: %s: profile id */
+			WP_CLI::error( sprintf( __( 'Profil "%s" ne postoji.', 'connect-by-code' ), $args[0] ) );
+		}
+
+		$r = ( new Applier() )->run( $profile, max( 0, (int) $assoc_args['seconds'] ) );
+
+		if ( '' !== $r['error'] ) {
+			WP_CLI::error( $r['error'] );
+		}
+
+		Utils\format_items(
+			'table',
+			array(
+				array(
+					'kreirano'       => $r['created'],
+					'povezano'       => $r['linked'],
+					'cijena/zaliha'  => $r['offer'],
+					'sadržaj'        => $r['content'],
+					'nestalo'        => $r['gone'],
+					'greške'         => $r['failed'],
+					'preskočeno'     => array_sum( $r['skipped'] ),
+					'trajanje'       => $r['seconds'] . ' s',
+					'vršna memorija' => size_format( $r['memory'], 1 ),
+				),
+			),
+			array( 'kreirano', 'povezano', 'cijena/zaliha', 'sadržaj', 'nestalo', 'greške', 'preskočeno', 'trajanje', 'vršna memorija' )
+		);
+
+		$labels = array(
+			'no_name'         => __( 'bez naziva', 'connect-by-code' ),
+			'require_sources' => __( 'nije u svim obaveznim izvorima (require_sources)', 'connect-by-code' ),
+			'no_cost'         => __( 'bez nabavne cijene (cost > 0)', 'connect-by-code' ),
+			'no_margin'       => __( 'bez marže', 'connect-by-code' ),
+			'out_of_stock'    => __( 'nije na zalihi (only_in_stock)', 'connect-by-code' ),
+			'exists'          => __( 'već postoji u shopu (adopt_existing isključen)', 'connect-by-code' ),
+			'other_supplier'  => __( 'isti SKU/EAN već ima proizvod drugog dobavljača (korak 5)', 'connect-by-code' ),
+			'deleted_in_shop' => __( 'obrisan u shopu', 'connect-by-code' ),
+		);
+
+		foreach ( $r['skipped'] as $reason => $count ) {
+			WP_CLI::line( sprintf( '%s: %d zapisa preskočeno', $labels[ $reason ] ?? $reason, $count ) );
+		}
+
+		if ( ! empty( $r['skipped']['no_margin'] ) ) {
+			WP_CLI::warning( __( 'Dobavljač nema default_margin: proizvodi se ne kreiraju i cijene se ne mijenjaju.', 'connect-by-code' ) );
+		}
+
+		if ( ! $r['done'] ) {
+			WP_CLI::line( __( 'Vremenski ili memorijski budžet je potrošen; ponovno pokretanje nastavlja od kursora.', 'connect-by-code' ) );
 		}
 	}
 

@@ -36,7 +36,7 @@
       "record": "/CONTENT/PRICES/PRICE",
       "decimal": "dot",
       "min_interval": 1800,
-      "msrp_vat_included": null,
+      "msrp_vat_included": true,
       "fields": {
         "sku": "WIC",
         "ean": "EAN",

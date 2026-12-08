@@ -29,8 +29,11 @@ class Profile_Command {
 	 * [--vars=<vars>]
 	 * : Variable values: name=value, comma separated. Better left out for secrets.
 	 *
+	 * [--margin=<share>]
+	 * : default_margin as a share, e.g. 0.2 for 20 %, until step 4 brings margins per category.
+	 *
 	 * [--no-prompt]
-	 * : Do not ask for missing variables.
+	 * : Do not ask for missing variables; they stay empty.
 	 *
 	 * ## EXAMPLES
 	 *
@@ -56,6 +59,10 @@ class Profile_Command {
 			$data['id'] = $assoc_args['id'];
 		}
 
+		if ( isset( $assoc_args['margin'] ) ) {
+			$data['default_margin'] = $assoc_args['margin'];
+		}
+
 		$values = array();
 
 		foreach ( array_filter( explode( ',', (string) ( $assoc_args['vars'] ?? '' ) ) ) as $pair ) {
@@ -65,8 +72,11 @@ class Profile_Command {
 
 		$stored = Profiles::all()[ sanitize_key( (string) ( $data['id'] ?? '' ) ) ] ?? null;
 
+		// WP-CLI takes --no-prompt as its own global flag and never passes it on, so it is read from argv.
+		$no_prompt = in_array( '--no-prompt', (array) ( $GLOBALS['argv'] ?? array() ), true );
+
 		// Asked only on a terminal, and only for a new profile: a stored one keeps its values.
-		if ( isset( $assoc_args['no-prompt'] ) || null !== $stored || ! stream_isatty( STDIN ) ) {
+		if ( $no_prompt || null !== $stored || ! stream_isatty( STDIN ) ) {
 			$ask = array();
 		} else {
 			$ask = (array) ( $data['vars'] ?? array() );
