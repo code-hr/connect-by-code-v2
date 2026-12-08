@@ -4,12 +4,13 @@
 
 :where(
     body.toplevel_page_connect-by-code,
-    body[class*="connect-by-code_page_"]
+    body[class*="connect-by-code_page_"],
+    body.admin_page_connect-by-code-new
 ) {
     view-transition-name: none;
 
     // WordPress gives #wpcontent height: 100%; with the padding inside, the page is not 40 px taller
-    // than the screen. The wizard and supplier page (admin_page_) never had it; they get it when rebuilt.
+    // than the screen. The supplier page (admin_page_) never had it; it gets it when rebuilt.
     #wpwrap {
         #wpcontent {
             box-sizing: border-box;

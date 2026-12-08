@@ -381,8 +381,8 @@ switch ( $phase ) {
 		ob_start();
 		Wizard::render();
 		$html = (string) ob_get_clean();
-		$check( 'pet koraka', 5, substr_count( $html, 'class="cdc-wizard-panel step-' ) );
-		$item = static fn( string $name ): string => '#cdc-source-others__item">(?:<img[^>]*>|<span class="cdc-monogram"[^>]*>[^<]*</span>)' . preg_quote( $name, '#' );
+		$check( 'pet koraka', 5, substr_count( $html, 'data-wizard-panel>' ) );
+		$item = static fn( string $name ): string => '#data-wizard-other>(?:<img[^>]*>|<span[^>]*>[^<]*</span>)' . preg_quote( $name, '#' );
 		$check( 'FTP i certifikat prikazani kao Uskoro (ALSO, MSAN)', 2, preg_match_all( $item( 'ALSO (' ) . '#', $html ) + preg_match_all( $item( 'MSAN (' ) . '#', $html ) );
 		$added = array_intersect_key( Wizard::templates(), Profiles::all() );
 		$check( 'dodani predlošci se ne mogu odabrati (samo u retku "Već dodano")', count( $added ), count( array_filter( $added, static fn( $tpl, $id ) => ! str_contains( $html, 'name="template" value="' . $id . '"' ) && preg_match( $item( $tpl['name'] ) . '</span>#', $html ), ARRAY_FILTER_USE_BOTH ) ) );

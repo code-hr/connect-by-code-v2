@@ -1,7 +1,7 @@
 @use "variables" as *;
 
-// Screens not rebuilt yet (wizard, supplier page, license); the rebuilt ones use _root.scss.
-body[class*="admin_page_connect-by-code"],
+// Screens not rebuilt yet (supplier page, license); the rebuilt ones use _root.scss.
+body.admin_page_connect-by-code-supplier,
 body.connect-by-code_page_connect-by-code-license {
   .wrap {
     a:not(.cdc-btn) {

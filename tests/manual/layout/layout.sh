@@ -216,7 +216,7 @@ function measure() {
 		out.chrome.body = { bg: getComputedStyle( document.body ).backgroundColor };
 
 		// Wizard step 1: in-flow siblings must not intersect, children must stay inside their parent.
-		const step1 = document.querySelector( '[data-step="1"].is-active' );
+		const step1 = document.querySelector( 'form [data-step="1"].is-active' );
 		if ( step1 ) {
 			const flow = ( el ) => ! [ 'absolute', 'fixed' ].includes( getComputedStyle( el ).position );
 			const label = ( el ) => el.tagName.toLowerCase() + '.' + String( el.className ).trim().split( /\s+/ ).join( '.' ) + ' "' + el.textContent.trim().replace( /\s+/g, ' ' ).slice( 0, 24 ) + '"';
@@ -295,7 +295,7 @@ if ( wanted.includes( 'wizard' ) ) {
 	const url = admin( 'page=connect-by-code-new' );
 	const open = fs.readFileSync( path.join( OUT, 'wizard-open.html' ), 'utf8' );
 	const withOpen = async () => page.evaluate( ( html ) => {
-		document.querySelector( '[data-step="1"]' ).outerHTML = html;
+		document.querySelector( 'form [data-step="1"]' ).outerHTML = html;
 	}, open );
 	await state( 'wizard 1 ništa', url );
 	await state( 'wizard 1 vlastiti', url, async () => pick( 'input[name="cbc_source_mode"][value="custom"]' ) );
@@ -318,7 +318,7 @@ if ( wanted.includes( 'wizard' ) ) {
 	await page.fill( '#cbc-custom-url', 'https://fakestoreapi.com/products' );
 	await page.click( '[data-wizard="start"]' );
 	await page.waitForSelector( '[data-step="2"].is-active' );
-	await page.waitForFunction( () => document.querySelector( '#cbc-probe-result' )?.children.length, null, { timeout: 120000 } );
+	await page.waitForFunction( () => document.querySelector( '[data-wizard-result]' )?.children.length, null, { timeout: 120000 } );
 	const go = async ( step ) => page.evaluate( ( n ) => {
 		// The wizard keeps its state in memory; showing a panel is what show() does.
 		document.querySelectorAll( '[data-step]' ).forEach( ( el ) => el.classList.toggle( 'is-active', Number( el.dataset.step ) === n ) );
@@ -326,7 +326,7 @@ if ( wanted.includes( 'wizard' ) ) {
 	for ( const step of [ 2, 3, 4, 5 ] ) {
 		if ( 4 === step ) {
 			// fakestoreapi has no stock field: map rating/count to stock so step 3 lets the wizard on.
-			await page.locator( '#cbc-field-rows tr', { hasText: 'count' } ).locator( 'select' ).selectOption( 'stock' );
+			await page.locator( '[data-wizard-fields] tr', { hasText: 'count' } ).locator( 'select' ).selectOption( 'stock' );
 		}
 		if ( 2 < step ) {
 			await page.click( `[data-step="${ step - 1 }"] [data-wizard="next"]` );

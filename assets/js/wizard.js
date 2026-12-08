@@ -5,8 +5,8 @@
 ( function () {
 	'use strict';
 
-	const node = document.getElementById( 'cbc-wizard-data' );
-	const form = document.getElementById( 'cbc-wizard-form' );
+	const node = document.querySelector( '[data-wizard-data]' );
+	const form = document.querySelector( '[data-wizard-form]' );
 
 	if ( ! node || ! form ) {
 		return;
@@ -28,17 +28,17 @@
 	}
 
 	function error( message ) {
-		const box = document.getElementById( 'cbc-wizard-error' );
+		const box = document.querySelector( '[data-wizard-error]' );
 
-		box.querySelector( '[data-cbc-error-text]' ).textContent = message || '';
+		box.querySelector( 'p' ).textContent = message || '';
 		box.hidden = ! message;
 	}
 
 	function show( step ) {
 		state.step = step;
 		error( '' );
-		form.querySelectorAll( '.cdc-wizard-panel' ).forEach( ( panel ) => panel.classList.toggle( 'is-active', Number( panel.dataset.step ) === step ) );
-		document.querySelectorAll( '.cdc-wizard-step' ).forEach( ( item ) => {
+		form.querySelectorAll( '[data-wizard-panel]' ).forEach( ( panel ) => panel.classList.toggle( 'is-active', Number( panel.dataset.step ) === step ) );
+		document.querySelectorAll( '[data-wizard-step]' ).forEach( ( item ) => {
 			const n = Number( item.dataset.step );
 
 			item.classList.toggle( 'is-active', n === step );
@@ -55,13 +55,13 @@
 
 	/* Step 1: the mode opens its panel, a card opens its credentials, the test waits for a valid pick. */
 	function creds( value ) {
-		form.querySelectorAll( '.cdc-wizard-creds' ).forEach( ( set ) => {
-			const on = set.dataset.form === value;
+		form.querySelectorAll( '[data-wizard-form]' ).forEach( ( set ) => {
+			const on = set.dataset.wizardForm === value;
 
 			set.hidden = ! on;
 			set.disabled = ! on;
 		} );
-		$( '[data-cbc-note]' ).hidden = ! value;
+		$( '[data-wizard-note]' ).hidden = ! value;
 	}
 
 	function validUrl( value ) {
@@ -75,12 +75,12 @@
 	function ready() {
 		const mode = $( 'input[name="cbc_source_mode"]:checked' );
 		const pick = $( 'input[name="template"]:checked' );
-		const hint = document.getElementById( 'cbc-start-hint' );
+		const hint = $( '[data-wizard-hint]' );
 		let message = '';
 
 		if ( ! pick ) {
 			message = mode && 'template' === mode.value ? text.pickTemplate : text.pick;
-		} else if ( 'custom' === pick.value && ! ( $( '#cbc-custom-name' ).value.trim() && validUrl( $( '#cbc-custom-url' ).value.trim() ) ) ) {
+		} else if ( 'custom' === pick.value && ! ( $( '[data-wizard-form="custom"] [name="values[name]"]' ).value.trim() && validUrl( $( '[data-wizard-form="custom"] [name="values[url]"]' ).value.trim() ) ) ) {
 			message = text.needUrl;
 		}
 
@@ -94,7 +94,7 @@
 			const custom = 'custom' === event.target.value;
 			const pick = $( 'input[name="template"]:checked' );
 
-			form.querySelectorAll( '[data-cbc-panel]' ).forEach( ( panel ) => ( panel.hidden = panel.dataset.cbcPanel !== event.target.value ) );
+			form.querySelectorAll( '[data-wizard-mode]' ).forEach( ( panel ) => ( panel.hidden = panel.dataset.wizardMode !== event.target.value ) );
 
 			if ( custom ) {
 				$( 'input[name="template"][value="custom"]' ).checked = true;
@@ -109,7 +109,7 @@
 
 		ready();
 	} );
-	form.addEventListener( 'input', ( event ) => event.target.closest( '[data-form="custom"]' ) && ready() );
+	form.addEventListener( 'input', ( event ) => event.target.closest( '[data-wizard-form="custom"]' ) && ready() );
 	ready();
 
 	function start( button ) {
@@ -120,7 +120,7 @@
 			return error( text.pick );
 		}
 
-		form.querySelectorAll( '.cdc-wizard-creds[data-form="' + pick.value + '"] [name^="values["]' ).forEach( ( input ) => {
+		form.querySelectorAll( '[data-wizard-form="' + pick.value + '"] [name^="values["]' ).forEach( ( input ) => {
 			values[ 'values[' + input.name.slice( 7, -1 ) + ']' ] = input.value;
 		} );
 
@@ -139,10 +139,10 @@
 	/* Step 2: the probe runs in Action Scheduler; poll until done or failed. */
 	function poll( since ) {
 		const panel = $( '[data-step="2"]' );
-		const status = document.getElementById( 'cbc-probe-status' );
+		const status = $( '[data-wizard-status]' );
 
-		document.getElementById( 'cbc-probe-busy' ).hidden = false;
-		document.getElementById( 'cbc-probe-result' ).replaceChildren();
+		$( '[data-wizard-busy]' ).hidden = false;
+		$( '[data-wizard-result]' ).replaceChildren();
 		panel.querySelector( '[data-wizard="next"]' ).disabled = true;
 
 		post( 'cbc_wizard_poll', { token: state.token } )
@@ -153,7 +153,7 @@
 					return window.setTimeout( () => 2 === state.step && poll( since ), 1500 );
 				}
 
-				document.getElementById( 'cbc-probe-busy' ).hidden = true;
+				$( '[data-wizard-busy]' ).hidden = true;
 
 				if ( 'failed' === probe.status ) {
 					return error( probe.message );
@@ -164,14 +164,14 @@
 				panel.querySelector( '[data-wizard="next"]' ).disabled = false;
 			} )
 			.catch( ( e ) => {
-				document.getElementById( 'cbc-probe-busy' ).hidden = true;
+				$( '[data-wizard-busy]' ).hidden = true;
 				error( e.message );
 			} );
 	}
 
 	function sampleTable( scan ) {
 		if ( ! scan.sample.length ) {
-			return el( 'p', { class: 'cdc-form-hint' }, text.none );
+			return el( 'p', { class: 'wizard__empty' }, text.none );
 		}
 
 		const cols = [ [ 'sku', text.sku ], [ 'name', text.name ], [ 'cost', text.cost ], [ 'stock', text.stock ], [ 'category', text.category ] ];
@@ -183,28 +183,27 @@
 			return undefined === row[ key ] || null === row[ key ] ? '—' : row[ key ];
 		};
 
-		return el( 'div', { class: 'cdc-table' }, el( 'table', { class: 'cdc-data-table' }, [
+		return el( 'table', { class: 'table' }, [
 			el( 'thead', {}, el( 'tr', {}, cols.map( ( c ) => el( 'th', {}, c[ 1 ] ) ) ) ),
 			el( 'tbody', {}, scan.sample.map( ( row ) => el( 'tr', {}, cols.map( ( c ) => el( 'td', {}, value( row, c[ 0 ] ) ) ) ) ) ),
-		] ) );
+		] );
 	}
 
 	function count( scan ) {
-		return el( 'p', { class: 'cdc-wizard-count' }, [ el( 'strong', {}, text.records + ': ' ), ( scan.cut ? text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) ] );
+		return el( 'p', { class: 'wizard__count' }, [ el( 'strong', {}, text.records + ': ' ), ( scan.cut ? text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) ] );
 	}
 
 	function renderSample( probe ) {
-		const out = document.getElementById( 'cbc-probe-result' );
+		const out = $( '[data-wizard-result]' );
 
 		out.replaceChildren( ...Object.keys( probe.sources ).map( ( id ) => {
 			const scan = probe.sources[ id ];
 
-			return el( 'div', { class: 'cdc-wizard-card cbc-sample' }, [
-				el( 'div', { class: 'cdc-wizard-card__head' }, [
-					el( 'span', { class: 'dashicons dashicons-media-spreadsheet' } ),
-					el( 'div', { class: 'cdc-wizard-card__title' }, [ el( 'strong', {}, text.source + ' ' + id + ' ' ), el( 'span', { class: 'cdc-format-tag' }, String( scan.format ).toUpperCase() ) ] ),
+			return el( 'div', { class: 'wizard__card' }, [
+				el( 'div', { class: 'wizard__card-head wizard__card-head--spreadsheet' }, [
+					el( 'div', {}, [ el( 'strong', {}, text.source + ' ' + id + ' ' ), el( 'span', { class: 'wizard__tag' }, String( scan.format ).toUpperCase() ) ] ),
 				] ),
-				el( 'div', { class: 'cdc-wizard-card__body' }, [ count( scan ), sampleTable( scan ) ] ),
+				el( 'div', { class: 'wizard__card-body' }, [ count( scan ), sampleTable( scan ) ] ),
 			] );
 		} ) );
 	}
@@ -215,25 +214,25 @@
 		const same = ( a, b ) => JSON.stringify( a ) === JSON.stringify( b );
 		const chosen = ( path ) => Object.keys( feed.suggestion ).find( ( target ) => [].concat( 'images' === target ? feed.suggestion[ target ] : [ feed.suggestion[ target ] ] ).some( ( p ) => same( p, path ) ) ) || '';
 
-		document.getElementById( 'cbc-field-rows' ).replaceChildren( ...feed.fields.map( ( field, i ) => {
-			const select = el( 'select', { class: 'cdc-form-select cdc-form-input', 'data-field': i }, Object.keys( data.targets ).map( ( key ) => el( 'option', { value: key }, data.targets[ key ] ) ) );
+		$( '[data-wizard-fields]' ).replaceChildren( ...feed.fields.map( ( field, i ) => {
+			const select = el( 'select', { 'data-field': i }, Object.keys( data.targets ).map( ( key ) => el( 'option', { value: key }, data.targets[ key ] ) ) );
 
 			select.value = chosen( field.path );
 
 			return el( 'tr', {}, [
-				el( 'td', { class: 'cdc-field-table__source' }, el( 'code', {}, 'string' === typeof field.path ? field.path : field.path.path || JSON.stringify( field.path ) ) ),
-				el( 'td', { class: 'cdc-field-table__values' }, field.examples.join( ' · ' ) || '—' ),
+				el( 'td', {}, el( 'code', {}, 'string' === typeof field.path ? field.path : field.path.path || JSON.stringify( field.path ) ) ),
+				el( 'td', { class: 'wizard__values' }, field.examples.join( ' · ' ) || '—' ),
 				el( 'td', {}, field.fill + ' %' ),
-				el( 'td', { class: 'cdc-field-table__woo' }, select ),
+				el( 'td', {}, select ),
 			] );
 		} ) );
-		document.getElementById( 'cbc-preview' ).replaceChildren( count( feed ), sampleTable( feed ) );
+		$( '[data-wizard-preview]' ).replaceChildren( count( feed ), sampleTable( feed ) );
 	}
 
 	function readMapping() {
 		const mapping = {};
 
-		form.querySelectorAll( '#cbc-field-rows select' ).forEach( ( select ) => {
+		form.querySelectorAll( '[data-wizard-fields] select' ).forEach( ( select ) => {
 			if ( select.value ) {
 				( mapping[ select.value ] = mapping[ select.value ] || [] ).push( select.dataset.field );
 			}
@@ -264,20 +263,20 @@
 		return post( 'cbc_wizard_preview', { token: state.token, mapping: JSON.stringify( mapping ) } )
 			.then( ( scan ) => {
 				state.probe.sources.feed = Object.assign( state.probe.sources.feed, scan );
-				document.getElementById( 'cbc-preview' ).replaceChildren( count( scan ), sampleTable( scan ) );
+				$( '[data-wizard-preview]' ).replaceChildren( count( scan ), sampleTable( scan ) );
 			} )
 			.finally( () => busy( button, false ) );
 	}
 
 	/* Step 4: categories of every source, with a shop category and an own margin. */
 	function renderCategories() {
-		const rows = document.getElementById( 'cbc-category-rows' );
+		const rows = $( '[data-wizard-categories]' );
 		const cats = {};
 
 		Object.values( state.probe.sources ).forEach( ( scan ) => Object.assign( cats, scan.categories ) );
-		$( '#cbc-cat-detail' ).checked = state.custom;
-		$( '#cbc-cat-detail-toggle' ).hidden = state.custom;
-		$( '#cbc-cat-detail-table' ).hidden = ! state.custom;
+		$( '[data-wizard-detail]' ).checked = state.custom;
+		$( '[data-wizard-detail-toggle]' ).hidden = state.custom;
+		$( '[data-wizard-detail-table]' ).hidden = ! state.custom;
 
 		if ( ! Object.keys( cats ).length ) {
 			return rows.replaceChildren( el( 'tr', {}, el( 'td', { colspan: 4 }, text.noCats ) ) );
@@ -285,13 +284,13 @@
 
 		rows.replaceChildren( ...Object.keys( cats ).map( ( key ) => {
 			const cat = cats[ key ];
-			const select = el( 'select', { class: 'cdc-form-select cdc-form-input', 'data-term': '' }, data.shopCats.map( ( c ) => el( 'option', { value: c[ 0 ] }, c[ 1 ] ) ) );
+			const select = el( 'select', { 'data-term': '' }, data.shopCats.map( ( c ) => el( 'option', { value: c[ 0 ] }, c[ 1 ] ) ) );
 
 			return el( 'tr', { 'data-key': key, 'data-depth': cat.path.length }, [
-				el( 'td', { class: 'cdc-data-table__name', style: 'padding-left:' + ( cat.path.length * 16 - 4 ) + 'px' }, cat.path[ cat.path.length - 1 ] ),
+				el( 'td', { style: 'padding-left:' + ( cat.path.length * 16 - 4 ) + 'px' }, cat.path[ cat.path.length - 1 ] ),
 				el( 'td', {}, cat.count.toLocaleString( 'hr-HR' ) ),
 				el( 'td', {}, select ),
-				el( 'td', {}, el( 'input', { type: 'number', min: '0', max: '999', step: 'any', class: 'cdc-form-input', 'data-margin': '' } ) ),
+				el( 'td', {}, el( 'input', { type: 'number', min: '0', max: '999', step: 'any', 'data-margin': '' } ) ),
 			] );
 		} ) );
 		placeholders();
@@ -301,17 +300,17 @@
 	function placeholders() {
 		const inherited = [];
 
-		form.querySelectorAll( '#cbc-category-rows tr[data-key]' ).forEach( ( row ) => {
+		form.querySelectorAll( '[data-wizard-categories] tr[data-key]' ).forEach( ( row ) => {
 			const depth = Number( row.dataset.depth );
 			const input = row.querySelector( '[data-margin]' );
 
-			input.placeholder = inherited[ depth - 1 ] || $( '#cbc-margin' ).value.trim();
+			input.placeholder = inherited[ depth - 1 ] || $( '[data-wizard-margin]' ).value.trim();
 			inherited[ depth ] = input.value.trim() || input.placeholder;
 		} );
 	}
 
 	function readCategories() {
-		return Array.from( form.querySelectorAll( '#cbc-category-rows tr[data-key]' ) )
+		return Array.from( form.querySelectorAll( '[data-wizard-categories] tr[data-key]' ) )
 			.map( ( row ) => ( { key: row.dataset.key, term: row.querySelector( '[data-term]' ).value, margin: row.querySelector( '[data-margin]' ).value.trim() } ) )
 			.filter( ( cat ) => cat.term || '' !== cat.margin );
 	}
@@ -323,20 +322,20 @@
 		const lines = [
 			[ text.supplier, state.probe.name ],
 			[ text.records, records.join( ' / ' ) ],
-			[ text.defaultMargin, $( '#cbc-margin' ).value + ' %' ],
+			[ text.defaultMargin, $( '[data-wizard-margin]' ).value + ' %' ],
 			[ text.categories, cats.length + ' ' + text.mapped ],
-			[ text.unmapped, text[ $( '#cbc-unmapped' ).value ] ],
+			[ text.unmapped, text[ $( '[data-wizard-unmapped]' ).value ] ],
 		];
 
-		document.getElementById( 'cbc-summary' ).replaceChildren( ...lines.flatMap( ( line ) => [ el( 'dt', {}, line[ 0 ] ), el( 'dd', {}, line[ 1 ] ) ] ) );
+		$( '[data-wizard-summary]' ).replaceChildren( ...lines.flatMap( ( line ) => [ el( 'dt', {}, line[ 0 ] ), el( 'dd', {}, line[ 1 ] ) ] ) );
 	}
 
 	function save( button ) {
 		busy( button, true );
 		post( 'cbc_wizard_save', {
 			token: state.token,
-			margin: $( '#cbc-margin' ).value,
-			unmapped: $( '#cbc-unmapped' ).value,
+			margin: $( '[data-wizard-margin]' ).value,
+			unmapped: $( '[data-wizard-unmapped]' ).value,
 			categories: JSON.stringify( readCategories() ),
 			mapping: JSON.stringify( state.mapping ),
 			run: button.dataset.run,
@@ -370,7 +369,7 @@
 				.catch( ( e ) => error( e.message ) );
 		}
 
-		if ( '' === $( '#cbc-margin' ).value.trim() || Number( $( '#cbc-margin' ).value ) < 0 ) {
+		if ( '' === $( '[data-wizard-margin]' ).value.trim() || Number( $( '[data-wizard-margin]' ).value ) < 0 ) {
 			return error( text.margin );
 		}
 
@@ -400,9 +399,9 @@
 		actions[ button.dataset.wizard ]();
 	} );
 
-	$( '#cbc-cat-detail' ).addEventListener( 'change', ( event ) => {
-		$( '#cbc-cat-detail-table' ).hidden = ! event.target.checked;
+	$( '[data-wizard-detail]' ).addEventListener( 'change', ( event ) => {
+		$( '[data-wizard-detail-table]' ).hidden = ! event.target.checked;
 	} );
-	form.addEventListener( 'input', ( event ) => event.target.matches( '#cbc-margin, [data-margin]' ) && placeholders() );
+	form.addEventListener( 'input', ( event ) => event.target.matches( '[data-wizard-margin], [data-margin]' ) && placeholders() );
 	form.addEventListener( 'submit', ( event ) => event.preventDefault() );
 } )();

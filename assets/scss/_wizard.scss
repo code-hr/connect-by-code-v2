@@ -1,0 +1,969 @@
+// Novi dobavljač (templates/wizard.php, templates/wizard/step-1…5.php; the sample, the field rows and
+// the category rows come from wizard.js).
+@use "variables" as *;
+@use "mixins" as *;
+
+// A small title above a list or a preview inside a step.
+@mixin subtitle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 20px 0 12px;
+    color: $heading;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+// A round icon in front of a title: a Dashicons glyph in a circle.
+@mixin badge($code, $glyph-size, $size) {
+    @include glyph($code, $glyph-size);
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: $size;
+    height: $size;
+    border-radius: 50%;
+}
+
+:where(.cbc) {
+    .wizard {
+        @include shell;
+
+        .container {
+            @include shell;
+
+            .wizard__inner {
+                @include shell;
+
+                .wizard__steps {
+                    display: flex;
+                    align-items: center;
+                    margin: 0 0 20px;
+                    padding: 16px;
+                    border: 1px solid $border;
+                    border-radius: $radius;
+                    list-style: none;
+
+                    .wizard__step {
+                        display: flex;
+                        flex: 1 0 auto;
+                        align-items: center;
+                        gap: 12px;
+
+                        // The line to the next step.
+                        &::after {
+                            content: "";
+                            flex: 1 1 0%;
+                            min-width: 12px;
+                            height: 1px;
+                            margin-right: 12px;
+                            background: $border;
+                        }
+
+                        &:last-child {
+                            flex: none;
+
+                            &::after {
+                                display: none;
+                            }
+                        }
+
+                        &.is-active {
+                            .wizard__step-num {
+                                background: $brand;
+                                color: $white;
+                            }
+
+                            strong {
+                                display: inline;
+                            }
+                        }
+
+                        &.is-done {
+                            cursor: pointer;
+
+                            .wizard__step-num {
+                                background: $brand;
+                                color: $white;
+                            }
+
+                            strong {
+                                color: $text;
+                            }
+                        }
+
+                        .wizard__step-num {
+                            display: inline-flex;
+                            flex-shrink: 0;
+                            align-items: center;
+                            justify-content: center;
+                            width: 35px;
+                            height: 35px;
+                            border-radius: 50%;
+                            background: $border;
+                            color: $text;
+                            font-size: 14px;
+                            font-weight: 600;
+                        }
+
+                        strong {
+                            display: none;
+                            color: $heading;
+                            font-size: 14px;
+                            font-weight: 600;
+                            line-height: 1.2;
+
+                            @media (min-width: $laptop) {
+                                display: inline;
+                            }
+                        }
+                    }
+                }
+
+                form {
+                    .wizard__panel {
+                        display: none;
+                        margin-bottom: 20px;
+
+                        &.is-active {
+                            display: block;
+                        }
+
+                        .wizard__main {
+                            min-width: 0;
+                        }
+
+                        .wizard__box {
+                            position: relative;
+                            min-width: 0;
+                            padding: 16px;
+                            border: 1px solid $border;
+                            border-radius: $radius;
+
+                            > h3 {
+                                @include subtitle;
+                            }
+
+                            // The radio of the custom source: never shown.
+                            > input {
+                                display: none;
+                            }
+
+                            .wizard__head {
+                                min-width: min-content;
+                                margin-bottom: 20px;
+
+                                h2 {
+                                    margin-bottom: 4px;
+                                    color: $heading;
+                                    font-size: 16px;
+                                    font-weight: 600;
+                                }
+
+                                p {
+                                    color: $text;
+                                    font-size: 13px;
+                                    font-weight: 300;
+                                }
+                            }
+
+                            .wizard__intro {
+                                display: flex;
+                                align-items: flex-start;
+                                justify-content: space-between;
+                                gap: 12px;
+                                margin-bottom: 24px;
+                                padding-bottom: 20px;
+                                border-bottom: 1px solid $border;
+
+                                &::before {
+                                    @include badge($glyph-tag, 22px, 44px);
+                                    border: 1px solid $brand;
+                                    background: $brand;
+                                    color: $white;
+                                }
+
+                                div {
+                                    flex: 1 1 0%;
+                                    min-width: 0;
+
+                                    h2 {
+                                        margin-bottom: 6px;
+                                        color: $heading;
+                                        font-size: 16px;
+                                        font-weight: 600;
+                                    }
+
+                                    p {
+                                        color: $text;
+                                        font-size: 13px;
+                                        font-weight: 300;
+                                    }
+                                }
+                            }
+
+                            .wizard__modes {
+                                display: grid;
+                                grid-template-columns: 1fr;
+                                gap: 16px;
+                                margin-bottom: 20px;
+
+                                @media (min-width: $tablet) {
+                                    grid-template-columns: repeat(2, 1fr);
+                                }
+                            }
+
+                            .wizard__templates {
+                                h3 {
+                                    @include subtitle;
+                                }
+
+                                .wizard__template-list {
+                                    display: grid;
+                                    grid-template-columns: repeat(
+                                        auto-fill,
+                                        minmax(min(260px, 100%), 1fr)
+                                    );
+                                    gap: 16px;
+                                    margin-bottom: 20px;
+                                    padding-bottom: 20px;
+                                    border-bottom: 1px solid $border;
+
+                                    .wizard__choice {
+                                        .wizard__choice-body {
+                                            gap: 2px;
+
+                                            .wizard__choice-logo {
+                                                img {
+                                                    max-width: 140px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            .wizard__choice {
+                                position: relative;
+                                cursor: pointer;
+
+                                &:hover {
+                                    .wizard__choice-body {
+                                        border-color: $brand;
+                                    }
+                                }
+
+                                &.is-disabled {
+                                    opacity: 0.55;
+                                    cursor: default;
+                                    pointer-events: none;
+
+                                    input {
+                                        display: none;
+                                    }
+                                }
+
+                                input {
+                                    @include corner-radio;
+
+                                    &:checked ~ .wizard__choice-body {
+                                        border-color: $brand;
+                                    }
+                                }
+
+                                .wizard__choice-body {
+                                    display: flex;
+                                    flex-direction: column;
+                                    height: 100%;
+                                    padding: 16px;
+                                    border: 1px solid $border;
+                                    border-radius: $radius;
+                                    background: $white;
+                                    transition: border-color 0.15s;
+
+                                    .wizard__choice-logo {
+                                        display: flex;
+                                        align-items: center;
+                                        height: 40px;
+                                        margin-bottom: 6px;
+                                        color: $heading;
+
+                                        .wizard__monogram {
+                                            display: inline-flex;
+                                            align-items: center;
+                                            justify-content: center;
+                                            width: 40px;
+                                            height: 40px;
+                                            border-radius: 10px;
+                                            background: $heading;
+                                            color: $white;
+                                            font-size: 14px;
+                                            font-weight: 700;
+                                            letter-spacing: 0.5px;
+                                        }
+                                    }
+
+                                    .wizard__choice-logo--templates::before {
+                                        @include glyph($glyph-templates, 32px);
+                                    }
+
+                                    .wizard__choice-logo--custom::before {
+                                        @include glyph($glyph-settings, 32px);
+                                    }
+
+                                    strong {
+                                        color: $heading;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                    }
+
+                                    .wizard__choice-text {
+                                        color: $text;
+                                        font-size: 12px;
+                                        font-weight: 300;
+                                    }
+
+                                    .wizard__formats {
+                                        display: flex;
+                                        flex-wrap: wrap;
+                                        gap: 6px;
+                                        margin-top: 10px;
+                                    }
+                                }
+                            }
+
+                            .wizard__tag {
+                                display: inline-block;
+                                padding: 3px 10px;
+                                border: 1px solid $border;
+                                border-radius: $radius;
+                                background: $white;
+                                color: $heading;
+                                font-size: 11px;
+                            }
+
+                            .wizard__fields {
+                                display: grid;
+                                grid-template-columns: minmax(0, 1fr);
+                                gap: 16px;
+
+                                &[hidden] {
+                                    display: none !important;
+                                }
+
+                                .wizard__field {
+                                    display: flex;
+                                    flex-direction: column;
+                                    gap: 6px;
+
+                                    label {
+                                        color: $heading;
+                                        font-size: 13px;
+                                        font-weight: 500;
+
+                                        span {
+                                            color: $danger;
+                                        }
+                                    }
+
+                                    select {
+                                        @include select;
+                                    }
+
+                                    p {
+                                        margin-top: 4px;
+                                        color: $text;
+                                        font-size: 12px;
+                                    }
+                                }
+                            }
+
+                            .wizard__note {
+                                display: flex;
+                                align-items: flex-start;
+                                gap: 6px;
+                                width: 100%;
+                                margin: 8px 0 16px;
+                                color: $text;
+                                font-size: 12px;
+
+                                &[hidden] {
+                                    display: none;
+                                }
+
+                                &::before {
+                                    @include glyph($glyph-lock, 16px);
+                                    color: $success-strong;
+                                }
+
+                                span {
+                                    flex: 1 1 0%;
+                                    min-width: 0;
+                                    overflow-wrap: anywhere;
+
+                                    strong {
+                                        font-weight: 600;
+                                    }
+                                }
+                            }
+
+                            .wizard__others {
+                                display: flex;
+                                flex-wrap: wrap;
+                                gap: 8px 24px;
+                                margin: 16px 0 20px;
+                                padding: 10px 14px;
+                                border-radius: $radius;
+                                background: $surface;
+                                color: $text;
+                                font-size: 12px;
+
+                                .wizard__others-group {
+                                    display: inline-flex;
+                                    flex-wrap: wrap;
+                                    align-items: center;
+                                    gap: 8px 16px;
+
+                                    strong {
+                                        font-weight: 600;
+                                    }
+
+                                    .wizard__others-item {
+                                        display: inline-flex;
+                                        flex-wrap: nowrap;
+                                        align-items: center;
+                                        gap: 8px;
+
+                                        img {
+                                            max-width: 60px;
+                                            max-height: 16px;
+                                            filter: grayscale(1);
+                                            opacity: 0.6;
+                                        }
+
+                                        .wizard__monogram {
+                                            display: inline-flex;
+                                            flex: 0 0 28px;
+                                            align-items: center;
+                                            justify-content: center;
+                                            width: 28px;
+                                            height: 28px;
+                                            overflow: hidden;
+                                            border-radius: $radius-small;
+                                            background: $muted;
+                                            color: $white;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                        }
+                                    }
+                                }
+                            }
+
+                            .wizard__busy {
+                                position: absolute;
+                                inset: 0;
+                                z-index: 20;
+                                display: flex;
+                                align-items: center;
+                                justify-content: center;
+                                border-radius: $radius;
+                                background: $surface-veil;
+                                pointer-events: auto;
+
+                                &[hidden] {
+                                    display: none !important;
+                                }
+
+                                .wizard__busy-card {
+                                    display: flex;
+                                    flex-direction: column;
+                                    align-items: center;
+                                    gap: 14px;
+                                    width: min(444px, calc(100% - 24px));
+                                    padding: 8px 12px;
+
+                                    // The spinner.
+                                    &::before {
+                                        content: "";
+                                        width: 32px;
+                                        height: 32px;
+                                        border: 3px solid $surface-alt;
+                                        border-top-color: $brand;
+                                        border-radius: 50%;
+                                        animation: cbc-spin 0.7s linear infinite;
+                                    }
+
+                                    p {
+                                        max-width: 100%;
+                                        color: $heading;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        line-height: 1.4;
+                                        text-align: center;
+                                    }
+                                }
+                            }
+
+                            .wizard__card {
+                                padding: 20px;
+                                border: 1px solid $border;
+                                border-radius: $radius;
+                                background: $white;
+
+                                .wizard__card-head {
+                                    display: flex;
+                                    gap: 12px;
+                                    margin-bottom: 20px;
+
+                                    &::before {
+                                        @include badge(
+                                            $glyph-chart,
+                                            20px,
+                                            35px
+                                        );
+                                        background: $brand;
+                                        color: $white;
+                                    }
+
+                                    div {
+                                        flex: 1 1 0%;
+                                        min-width: 0;
+
+                                        strong {
+                                            color: $heading;
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                        }
+
+                                        p {
+                                            color: $text;
+                                            font-size: 13px;
+                                            font-weight: 300;
+                                        }
+                                    }
+                                }
+
+                                .wizard__card-head--chart::before {
+
+                                    content: $glyph-chart;
+
+                                }
+
+
+                                .wizard__card-head--spreadsheet::before {
+                                    content: $glyph-spreadsheet;
+                                }
+
+                                .wizard__card-body {
+                                    display: flex;
+                                    flex-direction: column;
+                                    gap: 12px;
+
+                                    .wizard__setting {
+                                        display: grid;
+                                        grid-template-columns: 1fr 1fr;
+                                        align-items: center;
+                                        gap: 12px;
+
+                                        label {
+                                            position: relative;
+                                            display: flex;
+                                            align-items: center;
+                                            gap: 4px;
+                                            overflow: visible;
+                                            color: $heading;
+                                            font-size: 13px;
+                                            font-weight: 500;
+
+                                            span {
+                                                color: $danger;
+                                            }
+                                        }
+
+                                        .wizard__suffix {
+                                            position: relative;
+                                            display: flex;
+                                            align-items: center;
+                                            gap: 6px;
+                                            width: 100%;
+
+                                            &:has(
+                                                input:hover,
+                                                input:focus,
+                                                input:focus-visible
+                                            ) {
+                                                span {
+                                                    border-color: $brand;
+                                                }
+                                            }
+
+                                            input {
+                                                padding-right: 36px;
+
+                                                &::-webkit-outer-spin-button,
+                                                &::-webkit-inner-spin-button {
+                                                    display: none;
+                                                }
+                                            }
+
+                                            span {
+                                                position: absolute;
+                                                top: 50%;
+                                                right: 0;
+                                                display: flex;
+                                                align-items: center;
+                                                justify-content: center;
+                                                width: 34px;
+                                                height: 30px;
+                                                padding-right: 3px;
+                                                border-left: 1px solid
+                                                    $border-input;
+                                                color: $heading;
+                                                font-size: 13px;
+                                                font-weight: 600;
+                                                transform: translateY(-50%);
+                                                pointer-events: none;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // The old wizard had no reset: the cells kept the browser's box model and the
+                            // headers its middle alignment; the column widths depend on both.
+                            .table {
+                                thead {
+                                    tr {
+                                        th {
+                                            box-sizing: content-box;
+                                            vertical-align: middle;
+                                        }
+                                    }
+                                }
+
+                                tbody {
+                                    tr {
+                                        td {
+                                            box-sizing: content-box;
+                                        }
+                                    }
+                                }
+                            }
+
+                            .wizard__count {
+                                margin: 0 0 12px;
+                                color: $text;
+                                font-size: 13px;
+
+                                strong {
+                                    color: $heading;
+                                    font-weight: 600;
+                                }
+                            }
+
+                            .wizard__empty {
+                                margin-top: 4px;
+                                color: $text;
+                                font-size: 12px;
+                            }
+
+                            .wizard__mapping {
+                                .wizard__values {
+                                    max-width: 300px;
+                                    text-align: left;
+                                }
+
+                                tbody {
+                                    tr {
+                                        td {
+                                            code {
+                                                font-size: 12px;
+                                                word-break: break-all;
+                                            }
+
+                                            select {
+                                                @include select;
+                                                width: 100%;
+                                                max-width: 260px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            .wizard__toggle {
+                                display: flex;
+                                align-items: center;
+                                gap: 6px;
+                                margin: 16px 0 12px;
+                                color: $text;
+                                font-size: 12px;
+                                white-space: nowrap;
+                                cursor: pointer;
+
+                                &[hidden] {
+                                    display: none;
+                                }
+
+                                input {
+                                    display: none;
+
+                                    &:checked ~ span {
+                                        background: $brand;
+
+                                        &::after {
+                                            transform: translateY(-50%)
+                                                translateX(16px);
+                                        }
+                                    }
+                                }
+
+                                span {
+                                    position: relative;
+                                    display: inline-block;
+                                    flex-shrink: 0;
+                                    width: 36px;
+                                    height: 20px;
+                                    border-radius: 999px;
+                                    background: $switch-off;
+                                    transition: background 0.2s;
+
+                                    &::after {
+                                        content: "";
+                                        position: absolute;
+                                        top: 50%;
+                                        left: 2px;
+                                        width: 16px;
+                                        height: 16px;
+                                        border-radius: 50%;
+                                        background: $white;
+                                        transform: translateY(-50%)
+                                            translateX(0);
+                                        transition: transform 0.2s;
+                                    }
+                                }
+                            }
+
+                            .wizard__categories {
+                                margin-bottom: 0;
+
+                                thead {
+                                    tr {
+                                        th {
+                                            &.wizard__wrap {
+                                                white-space: normal;
+                                            }
+
+                                            &.wizard__margin {
+                                                position: relative;
+                                                width: 1%;
+                                                padding-left: 0;
+                                                white-space: nowrap;
+
+                                                .hint {
+                                                    width: 18px;
+                                                    height: 18px;
+                                                    margin-left: 2px;
+                                                    font-size: 18px;
+                                                    vertical-align: middle;
+
+                                                    &:hover,
+                                                    &:focus-visible {
+                                                        &::after {
+                                                            right: 0;
+                                                            left: auto;
+                                                        }
+                                                    }
+
+                                                    &::before {
+                                                        width: 18px;
+                                                        height: 18px;
+                                                        font-size: 18px;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                tbody {
+                                    tr {
+                                        td {
+                                            select {
+                                                @include select;
+                                                width: 100%;
+                                                max-width: 240px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            .wizard__summary {
+                                padding: 16px;
+                                border: 1px solid $border;
+                                border-radius: $radius;
+                                background: $white;
+                                font-size: 13px;
+
+                                h2 {
+                                    display: flex;
+                                    align-items: center;
+                                    gap: 8px;
+                                    margin-bottom: 6px;
+                                    color: $heading;
+                                    font-weight: 600;
+
+                                    &::before {
+                                        @include glyph($glyph-document, 18px);
+                                        color: $text;
+                                    }
+                                }
+
+                                p {
+                                    margin-bottom: 14px;
+                                    color: $text;
+                                    font-size: 12px;
+                                }
+
+                                dl {
+                                    display: grid;
+                                    margin: 1em 0; // the browser's own dl margin, kept from the old look
+                                    grid-template-columns: auto 1fr;
+                                    align-items: baseline;
+                                    gap: 6px 12px;
+
+                                    dt {
+                                        color: $text;
+                                        font-size: 12px;
+                                        white-space: nowrap;
+                                    }
+
+                                    dd {
+                                        display: flex;
+                                        align-items: center;
+                                        gap: 4px;
+                                        min-width: 0;
+                                        margin-left: 40px; // the browser's own dd indent, kept from the old look
+                                        color: $heading;
+                                        font-size: 12px;
+                                        font-weight: 500;
+                                    }
+                                }
+                            }
+
+                        }
+
+                        .wizard__footer {
+                            display: flex;
+                            flex-wrap: wrap;
+                            align-items: center;
+                            gap: 12px;
+                            margin-top: 20px;
+                            padding-top: 20px;
+                            border-top: 1px solid $border;
+
+                            .btn {
+                                white-space: nowrap;
+                            }
+
+                            > .btn:first-child {
+                                margin-right: auto;
+                            }
+
+                            .wizard__hint {
+                                margin-right: 12px;
+                                color: $text;
+                                font-size: 12px;
+                            }
+
+                            .wizard__actions {
+                                display: flex;
+                                flex-direction: row-reverse;
+                                align-items: flex-end;
+                                gap: 20px;
+                                margin-left: auto;
+                            }
+                        }
+
+                        .wizard__aside {
+                            position: sticky;
+                            top: 52px;
+                            display: flex;
+                            flex-direction: column;
+                            gap: 16px;
+
+                            .wizard__tip {
+                                padding: 16px;
+                                border: 1px solid $border;
+                                border-radius: $radius;
+                                background: $white;
+                                color: $heading;
+                                font-size: 13px;
+
+                                h3 {
+                                    display: flex;
+                                    align-items: center;
+                                    gap: 8px;
+                                    margin-bottom: 10px;
+                                    color: $heading;
+                                    font-size: 13px;
+                                    font-weight: 600;
+
+                                    &::before {
+                                        @include badge(
+                                            $glyph-search,
+                                            16px,
+                                            34px
+                                        );
+                                        border: 1px solid $border-button;
+                                        color: $heading;
+                                    }
+                                }
+
+                                p {
+                                    font-weight: 300;
+                                    line-height: 1.5;
+                                }
+                            }
+
+                            .wizard__tip--search h3::before {
+
+                                content: $glyph-search;
+
+                            }
+
+
+                            .wizard__tip--shield h3::before {
+                                content: $glyph-shield;
+                            }
+
+                            .wizard__tip--lightbulb h3::before {
+                                content: $glyph-lightbulb;
+                            }
+
+                            .wizard__tip--yes h3::before {
+                                content: $glyph-yes-alt;
+                            }
+
+                            .wizard__tip--chart h3::before {
+                                content: $glyph-chart;
+                            }
+                        }
+                    }
+
+                    .wizard__panel--aside {
+                        &.is-active {
+                            display: grid;
+                            grid-template-columns: 1fr 350px;
+                            align-items: start;
+                            gap: 24px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

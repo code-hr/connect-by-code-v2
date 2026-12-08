@@ -217,3 +217,28 @@
 @mixin section-body {
     min-width: 0;
 }
+
+// A native <select> with a grey chevron on the right.
+@mixin select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding: 6px 32px 6px 10px;
+    border: 1px solid $border-control;
+    border-radius: $radius-small;
+    background-color: $white;
+    background-image: $icon-select;
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 14px auto;
+    color: $heading;
+    font-size: 13px;
+    line-height: 1.4;
+    outline: none;
+    box-shadow: none;
+    cursor: pointer;
+
+    &:hover,
+    &:focus {
+        border-color: $brand;
+    }
+}

@@ -41,7 +41,7 @@ class Wizard {
 		$cbc_templates = self::templates();
 		$cbc_shop_cats = self::shop_categories();
 
-		include CBC_PATH . 'templates/page-add-supplier.php';
+		include CBC_PATH . 'templates/wizard.php';
 	}
 
 	/** @return array<string, array> Templates from profiles/*.json by id. */

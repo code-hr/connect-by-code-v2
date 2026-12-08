@@ -6,16 +6,16 @@ Pravila za admin ekrane plugina. Vrijede za svaki novi ili prepravljeni ekran.
 
 ```
 templates/
-  suppliers.php  logs.php  (wizard.php  single-supplier.php  license.php)
+  suppliers.php  logs.php  wizard.php (+ wizard/step-1…5.php)  (single-supplier.php  license.php)
   partials/        header.php footer.php alert.php progress.php …   samo dijelovi koje koristi više ekrana
 assets/scss/
   admin.scss       entry, samo @use
   _variables.scss  boje, razmaci, ikone ($icon-*, $glyph-*), breakpointi
-  _mixins.scss     glyph, mask, shell, section…, tooltip, check, corner-radio
+  _mixins.scss     glyph, mask, shell, section…, tooltip, check, corner-radio, select
   _page.scss       WP okvir (#wpwrap, #wpcontent, #wpfooter) samo na našim stranicama
   _root.scss       korijen .cbc: reset, polja, poveznice, @keyframes cbc-spin
   components/      _btn _header _footer _alert _progress _dropdown _search _confirm _pick _hint _table
-  _suppliers.scss  _logs.scss …   jedan blok = jedna datoteka
+  _suppliers.scss  _logs.scss  _wizard.scss …   jedan blok = jedna datoteka
   legacy/          stari stilovi dok se svi ekrani ne prepišu (briše se u koraku 7)
 assets/css/admin.css   izlaz; ne uređuje se ručno
 ```
@@ -54,7 +54,8 @@ Build: `npx sass assets/scss/admin.scss assets/css/admin.css` (bez novih ovisnos
 - Nema `<span class="dashicons …">` ni inline SVG-a u predlošku. Ikona je `::before` ili `::after` na elementu koji je nosi, a boja je uvijek `currentColor`, pa prati tekst u svakom stanju.
 - Dashicons glif: `@include glyph($glyph-plus, 16px)`. Kodovi glifova su u `_variables.scss`.
 - SVG kao maska: `@include mask($icon-search, 18px)`. Datoteke su u `assets/img/` ili su data-URI u `_variables.scss` (lupa, strelica, kvačica).
-- Ikona na gumbu je modifikator: `btn--plus`, `btn--edit`, `btn--update`…
+- Ikona na gumbu je modifikator: `btn--plus`, `btn--edit`, `btn--update`… (`btn--next` crta strelicu iza teksta).
+- Reset `box-sizing: border-box` ne vrijedi za `::before`/`::after`: veličina ikone u krugu s rubom je veličina sadržaja (34 px + rub = 36 px).
 
 ## SCSS
 
