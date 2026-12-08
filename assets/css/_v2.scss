@@ -202,3 +202,16 @@
         flex-wrap: wrap;
     }
 }
+
+// Supplier overview: "Svi zapisi" link beside the recent events title.
+.cdc-wizard-section-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+
+    > .cdc-btn--link {
+        font-size: 13px;
+        font-weight: 600;
+    }
+}

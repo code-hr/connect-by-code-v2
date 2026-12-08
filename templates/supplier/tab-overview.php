@@ -84,7 +84,9 @@ $cbc_levels = array(
 		?>
 	<?php endforeach; ?>
 
-	<h3 class="cdc-wizard-section-title"><?php echo esc_html__( 'Zadnji događaji', 'connect-by-code' ); ?></h3>
+	<h3 class="cdc-wizard-section-title"><?php echo esc_html__( 'Zadnji događaji', 'connect-by-code' ); ?>
+		<a class="cdc-btn cdc-btn--link" href="<?php echo esc_url( Admin::url( Admin::LOGS_PAGE, array( 'supplier' => $cbc_supplier_id ) ) ); ?>"><?php echo esc_html__( 'Svi zapisi', 'connect-by-code' ); ?> &rarr;</a>
+	</h3>
 	<div class="cdc-table">
 		<table class="cdc-data-table">
 			<thead>

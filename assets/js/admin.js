@@ -50,6 +50,15 @@
 		}
 	} );
 
+	/* A filter form marked data-cbc-autosubmit reloads as soon as one of its dropdowns changes. */
+	document.addEventListener( 'cbc-select', function ( event ) {
+		const filter = event.target.closest( 'form[data-cbc-autosubmit]' );
+
+		if ( filter ) {
+			filter.submit();
+		}
+	} );
+
 	/* Dropdowns: .cdc-dropdown with a hidden input; emits cbc-select on the dropdown. */
 	function closeDropdowns( except ) {
 		document.querySelectorAll( '.cdc-dropdown.is-open' ).forEach( function ( dropdown ) {

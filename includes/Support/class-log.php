@@ -51,22 +51,53 @@ class Log {
 		self::write( $supplier, 'error', $event, $message, $context );
 	}
 
+	public const LEVELS = array( 'info', 'warning', 'error' );
+
 	/**
 	 * Newest entries first.
 	 *
-	 * @param array $args supplier (optional), limit (default 50).
-	 * @return array[] level, event, message, created (site time).
+	 * @param array $args supplier, level, search (in the message), limit (default 50), offset.
+	 * @return array[] supplier, level, event, message, created (site time).
 	 */
 	public static function query( array $args = array() ): array {
 		global $wpdb;
 
 		$table = Schema::log();
-		$where = isset( $args['supplier'] ) ? $wpdb->prepare( 'WHERE supplier = %s', $args['supplier'] ) : '';
+		$where = self::where( $args );
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours, $where prepared.
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT supplier, level, event, message, created FROM {$table} {$where} ORDER BY id DESC LIMIT %d", absint( $args['limit'] ?? 50 ) ), ARRAY_A );
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT supplier, level, event, message, created FROM {$table} {$where} ORDER BY id DESC LIMIT %d OFFSET %d", absint( $args['limit'] ?? 50 ), absint( $args['offset'] ?? 0 ) ), ARRAY_A );
 
 		return array_map( static fn( $r ) => array( 'created' => get_date_from_gmt( $r['created'] ) ) + $r, $rows );
+	}
+
+	/** Entries matching the same filters as query(). */
+	public static function count( array $args = array() ): int {
+		global $wpdb;
+
+		$table = Schema::log();
+
+		return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} " . self::where( $args ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- table name is ours, where() is prepared.
+	}
+
+	private static function where( array $args ): string {
+		global $wpdb;
+
+		$parts = array();
+
+		if ( isset( $args['supplier'] ) && '' !== $args['supplier'] ) {
+			$parts[] = $wpdb->prepare( 'supplier = %s', $args['supplier'] );
+		}
+
+		if ( in_array( $args['level'] ?? '', self::LEVELS, true ) ) {
+			$parts[] = $wpdb->prepare( 'level = %s', $args['level'] );
+		}
+
+		if ( '' !== (string) ( $args['search'] ?? '' ) ) {
+			$parts[] = $wpdb->prepare( 'message LIKE %s', '%' . $wpdb->esc_like( (string) $args['search'] ) . '%' );
+		}
+
+		return $parts ? 'WHERE ' . implode( ' AND ', $parts ) : '';
 	}
 
 	/**

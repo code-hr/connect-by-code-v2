@@ -24,6 +24,8 @@ class Admin {
 
 	public const SUPPLIER_PAGE = 'connect-by-code-supplier';
 
+	public const LOGS_PAGE = 'connect-by-code-logs';
+
 	private const LICENSE_PAGE = 'connect-by-code-license';
 
 	/** Error codes the license page can show after a redirect. */
@@ -49,13 +51,13 @@ class Admin {
 
 		add_menu_page( 'Connect by CODE.', 'Connect by CODE.', self::CAPABILITY, self::PAGE, $list, 'dashicons-update', 57 );
 		add_submenu_page( self::PAGE, __( 'Dobavljači', 'connect-by-code' ), __( 'Dobavljači', 'connect-by-code' ), self::CAPABILITY, self::PAGE, $list );
+		add_submenu_page( self::PAGE, __( 'Logovi', 'connect-by-code' ), __( 'Logovi', 'connect-by-code' ), self::CAPABILITY, self::LOGS_PAGE, array( $this, 'render_logs' ) );
 		add_submenu_page( self::PAGE, __( 'Licenca', 'connect-by-code' ), __( 'Licenca', 'connect-by-code' ), self::CAPABILITY, self::LICENSE_PAGE, array( $this, 'render_license' ) );
 
 		// Reached from the supplier list only.
 		add_submenu_page( '', __( 'Novi dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::NEW_PAGE, array( Wizard::class, 'render' ) );
 		add_submenu_page( '', __( 'Dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::SUPPLIER_PAGE, array( Supplier_Page::class, 'render' ) );
 	}
-
 
 	public function enqueue_assets( string $hook ): void {
 		if ( ! str_contains( $hook, self::PAGE ) ) {
@@ -97,6 +99,14 @@ class Admin {
 				'error' => __( 'Zahtjev nije uspio. Osvježi stranicu i pokušaj ponovo.', 'connect-by-code' ),
 			)
 		);
+	}
+
+	public function render_logs(): void {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_die( esc_html__( 'Nemaš ovlasti za ovu stranicu.', 'connect-by-code' ) );
+		}
+
+		include CBC_PATH . 'templates/page-logs.php';
 	}
 
 	public function render_license(): void {
