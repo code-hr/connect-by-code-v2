@@ -23,7 +23,7 @@ class Progress {
 		'probe'   => array( 'download' => 50, 'read' => 50, 'apply' => 0, 'reprice' => 0 ),
 	);
 
-	/** @var array{key: string, kind: string, sources: int, source: int, label: string, phase: string, done: int, total: int}|null */
+	/** @var array{key: string, kind: string, sources: int, source: int, label: string, phase: string, done: int, total: int, create?: bool}|null */
 	private static ?array $job = null;
 
 	private static float $saved = 0.0;
@@ -62,6 +62,16 @@ class Progress {
 			if ( microtime( true ) - self::$saved >= 1 ) {
 				self::save();
 			}
+		}
+	}
+
+	/**
+	 * Products are being created in this job (the first import, or new ones in the feed).
+	 */
+	public static function creating(): void {
+		if ( self::$job && empty( self::$job['create'] ) ) {
+			self::$job['create'] = true;
+			self::save();
 		}
 	}
 
@@ -148,8 +158,16 @@ class Progress {
 			case 'apply':
 				$done = $of( $count( $job['done'] ), $job['total'], $count( $job['total'] ) );
 
-				/* translators: %s: rows done (of all) */
-				return 'content' === $job['kind'] ? sprintf( __( 'Upisujem proizvode: %s', 'connect-by-code' ), $done ) : sprintf( __( 'Upisujem cijene i zalihe: %s', 'connect-by-code' ), $done );
+				if ( 'content' === $job['kind'] ) {
+					/* translators: %s: rows done (of all) */
+					return sprintf( __( 'Upisujem proizvode: %s', 'connect-by-code' ), $done );
+				}
+
+				return empty( $job['create'] )
+					/* translators: %s: rows done (of all) */
+					? sprintf( __( 'Upisujem cijene i zalihe: %s', 'connect-by-code' ), $done )
+					/* translators: %s: rows done (of all) */
+					: sprintf( __( 'Upisujem proizvode i cijene: %s', 'connect-by-code' ), $done );
 			default:
 				/* translators: %s: products done (of all) */
 				return sprintf( __( 'Kategorije i cijene: %s', 'connect-by-code' ), $of( $count( $job['done'] ), $job['total'], $count( $job['total'] ) ) );

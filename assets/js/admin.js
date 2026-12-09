@@ -37,7 +37,7 @@
 	( function () {
 		const url = new URL( window.location.href );
 
-		[ 'cbc_done', 'cbc_count', 'cbc_result' ].forEach( ( key ) => url.searchParams.delete( key ) );
+		[ 'cbc_done', 'cbc_count' ].forEach( ( key ) => url.searchParams.delete( key ) );
 		window.history.replaceState( null, '', url.toString() );
 	} )();
 
@@ -229,23 +229,19 @@
 	};
 
 	document.querySelectorAll( '[data-cbc-progress]:not([data-cbc-progress=""])' ).forEach( function ( bar ) {
-		bars[ bar.dataset.cbcProgress ] = { el: bar, running: ! bar.hidden, at: Number( bar.dataset.cbcAt ) };
+		bars[ bar.dataset.cbcProgress ] = { el: bar, running: ! bar.hidden };
 	} );
 
 	const ids = Object.keys( bars );
 	let timer = null;
 
-	function showResult( id, text, ok ) {
+	function showError( id, text ) {
 		const notice = document.querySelector( '[data-cbc-progress-result="' + id + '"]' );
 
-		if ( ! notice ) {
-			return;
+		if ( notice ) {
+			notice.querySelector( '[data-cbc-progress-text]' ).textContent = text;
+			notice.hidden = false;
 		}
-
-		notice.classList.toggle( 'alert--success', ok );
-		notice.classList.toggle( 'alert--error', ! ok );
-		notice.querySelector( '[data-cbc-progress-text]' ).textContent = text;
-		notice.hidden = false;
 	}
 
 	function paint( id, p ) {
@@ -261,12 +257,7 @@
 
 		const ended = bar.running && ! p.running;
 
-		if ( p.at > bar.at && '' !== p.result && ! ended ) {
-			showResult( id, p.result, p.ok );
-		}
-
 		bar.running = p.running;
-		bar.at = p.at;
 
 		return ended;
 	}
@@ -287,11 +278,8 @@
 				} );
 
 				if ( '' !== ended && document.querySelector( '[data-supplier-tools], [data-cbc-reload]' ) ) {
-					// The rows (products, last cycle, status) come from the server, with the result.
-					const url = new URL( window.location.href );
-
-					url.searchParams.set( 'cbc_result', ended );
-					window.location.href = url.toString();
+					// The rows (products, last cycle, status) and the run's result, once, come from the server.
+					window.location.reload();
 				}
 			} )
 			.catch( function () {} )
@@ -321,7 +309,7 @@
 			} )
 			.catch( function ( error ) {
 				button.disabled = false;
-				showResult( id, error.message, false );
+				showError( id, error.message );
 			} );
 	} );
 

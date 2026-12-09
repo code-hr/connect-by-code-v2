@@ -900,6 +900,9 @@ try {
 	usleep( 1100000 );
 	Progress::step( 5751 );
 	$check( 95 === $pv()['percent'] && str_starts_with( $pv()['phase'], 'Upisujem cijene i zalihe: ' ), 'upis cijena i zaliha gotov: 95 % (ostaje preračun)', $pv() );
+	Progress::creating();
+	Progress::step( 5751 );
+	$check( str_starts_with( $pv()['phase'], 'Upisujem proizvode i cijene: ' ), 'kad se stvaraju proizvodi: Upisujem proizvode i cijene', $pv() );
 	Progress::finish( 'test-progress' );
 	Progress::start( 'test-progress', 'content', 1 );
 	Progress::phase( 'read' );

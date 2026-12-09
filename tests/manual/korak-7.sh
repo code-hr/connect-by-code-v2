@@ -267,7 +267,20 @@ switch ( $phase ) {
 		$info( sprintf( 'izvršeno zadataka Action Schedulera: %d', $run_ours() ) );
 		$p = Supplier_List::progress_view( 'test-ui-a' );
 		$check( 'uvoz A završen (napredak)', 'idle', $p['running'] ? 'running' : 'idle' );
-		$check( 'rezultat ručnog uvoza A', 'Cijene i zalihe: gotovo. Kreirano 3', substr( $p['result'], 0, 35 ) );
+		$check( 'poll ne nosi rezultat (prikazuje ga samo stranica)', 'nema', array_key_exists( 'result', $p ) ? 'postoji' : 'nema' );
+		$list = static function () use ( $admin ): string {
+			wp_set_current_user( $admin );
+			set_current_screen( 'toplevel_page_connect-by-code' );
+			ob_start();
+			Supplier_List::render();
+
+			return (string) ob_get_clean();
+		};
+		$done = 'Cijene i zalihe: gotovo. Kreirano 3';
+		$check( 'rezultat ručnog uvoza A na stranici', 1, substr_count( $list(), $done ) );
+		$check( 'rezultat se ne vraća nakon osvježavanja (prikazan jednom)', 0, substr_count( $list(), $done ) );
+		$check( 'rezultat se ne vraća u pollu ni na stranici dobavljača', 'nema/0', ( array_key_exists( 'result', Supplier_List::progress_view( 'test-ui-a' ) ) ? 'postoji' : 'nema' ) . '/' . count( Supplier_List::result_alert( 'test-ui-a' ) ?? array() ) );
+		$check( 'povijest ostaje u logu (cycle_done)', 'da', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier = 'test-ui-a' AND event = 'cycle_done'" ) > 0 ? 'da' : 'ne' );
 		$check( 'proizvodi A u trgovini', 3, count( array_filter( array( $product( 'CBC-TEST-UI-1' ), $product( 'CBC-TEST-UI-2' ), $product( 'CBC-TEST-UI-3' ) ) ) ) );
 		$check( 'cbc_run cijene i zalihe B', 200, cbc_test_call( $run, array( 'supplier' => 'test-ui-b', 'kind' => 'offer' ), $admin, true )['status'] );
 		$run_ours();

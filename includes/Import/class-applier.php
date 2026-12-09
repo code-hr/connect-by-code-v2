@@ -118,6 +118,11 @@ class Applier {
 		$this->repricer   = new Repricer( $profile, $this->rules, $this->categories, $offers, $this->offers );
 
 		wp_defer_term_counting( true );
+
+		if ( ! isset( Links::counts()[ $profile->id ] ) ) {
+			Progress::creating();
+		}
+
 		Progress::phase( 'apply' );
 		Progress::rows( Schema::feed(), $profile->id, $cursor );
 
@@ -370,6 +375,7 @@ class Applier {
 		Links::save( $profile->id, $sku, $id, $data, $cost, true, $key );
 		Links::applied( $profile->id, null === $price ? array() : array( $id => $price ), array( $id => $term ) );
 		++$this->counts['created'];
+		Progress::creating();
 
 		// A new product gets its content now, also in an offer run.
 		return array( $row['content_hash'], $row['offer_hash'] );

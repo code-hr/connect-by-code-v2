@@ -70,36 +70,48 @@ class Cycle {
 	}
 
 	/**
-	 * The supplier's running or queued cycle (Progress tells how far it is) and the last manual run.
+	 * The supplier's running or queued cycle (Progress tells how far it is).
 	 *
-	 * @return array{running: bool, kind: string, manual: array}
+	 * @return array{running: bool, kind: string}
 	 */
 	public static function progress( string $supplier ): array {
 		$state = Scheduler::state( $supplier );
-		$out   = array(
-			'running' => false,
-			'kind'    => '',
-			'manual'  => array(),
-		);
 
 		foreach ( Scheduler::KINDS as $kind ) {
-			$cycle = $state[ $kind ];
-
-			if ( ! empty( $cycle['manual'] ) && (float) $cycle['manual']['at'] > (float) ( $out['manual']['at'] ?? 0 ) ) {
-				$out['manual'] = $cycle['manual'] + array( 'kind' => $kind );
-			}
-
-			if ( ! $out['running'] && ( '' !== $cycle['phase'] || (int) ( $cycle['queued'] ?? 0 ) > time() - HOUR_IN_SECONDS ) ) {
-				$out['running'] = true;
-				$out['kind']    = $kind;
+			if ( '' !== $state[ $kind ]['phase'] || (int) ( $state[ $kind ]['queued'] ?? 0 ) > time() - HOUR_IN_SECONDS ) {
+				return array( 'running' => true, 'kind' => $kind );
 			}
 		}
 
-		return $out;
+		return array( 'running' => false, 'kind' => '' );
 	}
 
 	/**
-	 * A manual run: queued (null) or its result, which the admin shows once the run is over.
+	 * The result of the supplier's last manual run, removed so that it is shown only once.
+	 *
+	 * @return array{status: string, message: string, counts: array, kind: string}|array{}
+	 */
+	public static function take_result( string $supplier ): array {
+		$state  = Scheduler::state( $supplier );
+		$result = array();
+
+		foreach ( Scheduler::KINDS as $kind ) {
+			if ( ! empty( $state[ $kind ]['manual'] ) && $state[ $kind ]['manual']['at'] > ( $result['at'] ?? 0 ) ) {
+				$result = $state[ $kind ]['manual'] + array( 'kind' => $kind );
+			}
+
+			unset( $state[ $kind ]['manual'] );
+		}
+
+		if ( $result ) {
+			Scheduler::save_state( $supplier, $state );
+		}
+
+		return $result;
+	}
+
+	/**
+	 * A manual run: queued (null) or its result, which the admin shows once (take_result).
 	 */
 	private static function mark( string $supplier, string $kind, ?array $result ): void {
 		$state = Scheduler::state( $supplier );

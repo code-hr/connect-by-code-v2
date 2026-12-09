@@ -1,10 +1,11 @@
 <?php
 /**
- * Progress of each supplier's cycle and the alert when a run started from this page ends; admin.js
- * refreshes it through cbc_progress. The wizard's probe uses the same bar with an empty id (no alert).
+ * Progress of each supplier's cycle and the alert when "run now" fails; admin.js refreshes it through
+ * cbc_progress. The result of a run is a server alert after the reload (Supplier_List::result_alert).
+ * The wizard's probe uses the same bar with an empty id (no alert).
  *
  * @var list<array<string, mixed>> $cbc_rows Supplier_List::rows(), or the probe: id '', label '',
- *                                           progress (running, busy, percent, title, phase, at).
+ *                                           progress (running, busy, percent, title, phase).
  *
  * @package ConnectByCode
  */
@@ -14,7 +15,7 @@ defined( 'ABSPATH' ) || exit;
 foreach ( $cbc_rows as $cbc_row ) :
 	$cbc_p = $cbc_row['progress'];
 	?>
-<div class="progress" data-cbc-progress="<?php echo esc_attr( $cbc_row['id'] ); ?>" data-cbc-at="<?php echo esc_attr( (string) $cbc_p['at'] ); ?>"<?php echo $cbc_p['running'] ? '' : ' hidden'; ?>>
+<div class="progress" data-cbc-progress="<?php echo esc_attr( $cbc_row['id'] ); ?>"<?php echo $cbc_p['running'] ? '' : ' hidden'; ?>>
 	<div class="progress__head">
 		<span class="progress__icon" aria-hidden="true"></span>
 		<div class="progress__copy">
@@ -30,7 +31,7 @@ foreach ( $cbc_rows as $cbc_row ) :
 	</div>
 </div>
 <?php if ( '' !== $cbc_row['id'] ) : ?>
-<div class="alert alert--success" role="status" data-cbc-progress-result="<?php echo esc_attr( $cbc_row['id'] ); ?>" hidden>
+<div class="alert alert--error" role="alert" data-cbc-progress-result="<?php echo esc_attr( $cbc_row['id'] ); ?>" hidden>
 	<span class="alert__icon" aria-hidden="true"></span>
 	<p data-cbc-progress-text></p>
 	<button type="button" aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>" data-cbc-alert-close></button>

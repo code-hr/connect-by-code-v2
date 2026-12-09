@@ -6,7 +6,7 @@
  * @var string                        $cbc_can_add  Why a supplier cannot be added now, or ''.
  * @var string[]                      $cbc_removing Suppliers being removed in the background.
  * @var array{0: string, 1: int}|null $cbc_done     Bulk action just done and how many suppliers.
- * @var array|false                   $cbc_result   Progress of the supplier whose manual run just ended.
+ * @var array[]                       $cbc_results  Alerts of manual runs that ended, each shown once.
  *
  * @package ConnectByCode
  */
@@ -37,9 +37,7 @@ $cbc_alerts        = array();
 if ( null !== $cbc_done ) {
 	$cbc_alerts[] = array( 'success', sprintf( $cbc_done_texts[ $cbc_done[0] ], number_format_i18n( $cbc_done[1] ) ) );
 }
-if ( $cbc_result ) {
-	$cbc_alerts[] = array( $cbc_result['ok'] ? 'success' : 'error', $cbc_result['result'] );
-}
+array_push( $cbc_alerts, ...array_values( $cbc_results ) );
 if ( $cbc_removing ) {
 	/* translators: %s: supplier names */
 	$cbc_alerts[] = array( 'info', sprintf( __( 'Uklanjanje u tijeku: %s. Proizvodi se obrađuju u pozadini.', 'connect-by-code' ), implode( ', ', $cbc_removing ) ) );

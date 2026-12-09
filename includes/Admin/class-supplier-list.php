@@ -44,14 +44,13 @@ class Supplier_List {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- display flags after a redirect.
 		$done  = isset( $_GET['cbc_done'] ) ? sanitize_key( wp_unslash( $_GET['cbc_done'] ) ) : '';
 		$count = isset( $_GET['cbc_count'] ) ? absint( $_GET['cbc_count'] ) : 0;
-		$shown = isset( $_GET['cbc_result'] ) ? sanitize_key( wp_unslash( $_GET['cbc_result'] ) ) : '';
 		// phpcs:enable
 
 		$cbc_rows     = self::rows();
 		$cbc_can_add  = Profiles::can_add();
 		$cbc_removing = array_column( Withdrawal::pending(), 'label' );
 		$cbc_done     = in_array( $done, self::DONE, true ) ? array( $done, $count ) : null;
-		$cbc_result   = current( array_filter( array_column( $cbc_rows, 'progress', 'id' ), static fn( $p, $id ) => $id === $shown && '' !== $p['result'], ARRAY_FILTER_USE_BOTH ) );
+		$cbc_results  = array_filter( array_map( static fn( $row ) => self::result_alert( $row['id'] ), $cbc_rows ) );
 
 		include CBC_PATH . 'templates/suppliers.php';
 	}
@@ -175,35 +174,43 @@ class Supplier_List {
 	 * Cycle::progress() with the texts the progress bar shows.
 	 */
 	public static function progress_view( string $id ): array {
-		$p     = Cycle::progress( $id );
-		$kinds = array(
-			'offer'   => __( 'Cijene i zalihe', 'connect-by-code' ),
-			'content' => __( 'Sadržaj kataloga', 'connect-by-code' ),
-		);
-
+		$p   = Cycle::progress( $id );
 		$bar = $p['running'] ? Progress::view( $id ) : array( 'busy' => false, 'percent' => 0, 'phase' => '' );
-
-		$result = '';
-
-		if ( $p['manual'] ) {
-			$m      = $p['manual'];
-			$c      = $m['counts'];
-			$result = 'done' === $m['status']
-				/* translators: 1: cycle name, 2: created, 3: price/stock changes, 4: content changes */
-				? sprintf( __( '%1$s: gotovo. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d.', 'connect-by-code' ), $kinds[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0 )
-				/* translators: 1: cycle name, 2: reason */
-				: sprintf( __( '%1$s: nije pokrenuto. %2$s', 'connect-by-code' ), $kinds[ $m['kind'] ], $m['message'] );
-		}
 
 		return array(
 			'running' => $p['running'],
 			'busy'    => $bar['busy'],
 			'percent' => $bar['percent'],
-			'title'   => $p['running'] ? $kinds[ $p['kind'] ] : '',
+			'title'   => $p['running'] ? self::kinds()[ $p['kind'] ] : '',
 			'phase'   => $bar['phase'],
-			'result'  => $result,
-			'ok'      => 'done' === ( $p['manual']['status'] ?? '' ),
-			'at'      => (float) ( $p['manual']['at'] ?? 0 ),
+		);
+	}
+
+	/**
+	 * The alert for the supplier's last manual run, if it was not shown yet; shown only once.
+	 *
+	 * @return array{0: string, 1: string}|null Alert type and text.
+	 */
+	public static function result_alert( string $id ): ?array {
+		$m = Cycle::take_result( $id );
+
+		if ( ! $m ) {
+			return null;
+		}
+
+		$c = $m['counts'];
+
+		return 'done' === $m['status']
+			/* translators: 1: cycle name, 2: created, 3: price/stock changes, 4: content changes */
+			? array( 'success', sprintf( __( '%1$s: gotovo. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d.', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0 ) )
+			/* translators: 1: cycle name, 2: reason */
+			: array( 'error', sprintf( __( '%1$s: nije pokrenuto. %2$s', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $m['message'] ) );
+	}
+
+	private static function kinds(): array {
+		return array(
+			'offer'   => __( 'Cijene i zalihe', 'connect-by-code' ),
+			'content' => __( 'Sadržaj kataloga', 'connect-by-code' ),
 		);
 	}
 

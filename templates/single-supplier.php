@@ -16,6 +16,7 @@
  */
 
 use ConnectByCode\Admin\Admin;
+use ConnectByCode\Admin\Supplier_List;
 use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profile;
@@ -44,6 +45,7 @@ if ( ! $cbc_open( $cbc_supplier_tab ) ) {
 $cbc_alerts = array(
 	array( 'error', null === $cbc_profile ? $cbc_row['status']['title'] : '' ),
 	array( 'error', $cbc_error ),
+	Supplier_List::result_alert( $cbc_supplier_id ) ?? array( 'success', '' ),
 	array( 'error', $cbc_profile && in_array( 'sftp', array_column( $cbc_profile->sources, 'transport' ), true ) && ! Ftp::sftp_supported() ? Ftp::no_sftp() : '' ),
 	array( 'success', $cbc_saved ? __( 'Spremljeno. Cijene i kategorije se preračunavaju u sljedećem ciklusu cijena i zaliha.', 'connect-by-code' ) : '' ),
 	array( 'success', 'paused' === $cbc_done ? __( 'Dobavljač je pauziran: raspored je isključen.', 'connect-by-code' ) : ( 'resumed' === $cbc_done ? __( 'Dobavljač opet radi po rasporedu.', 'connect-by-code' ) : '' ) ),
