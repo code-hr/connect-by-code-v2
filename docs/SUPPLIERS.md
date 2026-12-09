@@ -66,6 +66,21 @@ Pokrivaju JSON (ravan i ugniježđen) i CSV. XML i SOAP testiramo uzorcima iz do
 
 Generički `Http` + `Xml/Json/Csv` prvo (ASBIS, Microline, 4D, MUK, ALSO preko URL-a), zatim `Cert` (MSAN) i `Ftp`/SFTP (ALSO, MSAN slike), zatim `Soap` (Microline varijanta 1, MSAN SOAP).
 
+## Ograničenja dohvata u predlošcima
+
+`min_interval` je najkraći razmak između dva poziva istog izvora; vrijedi za raspored, probu u čarobnjaku i ručni uvoz. Samo MSAN i ALSO imaju ograničenje od dobavljača; ostali brojevi su naša procjena i mijenjaju se ako dobavljač kaže drugačije.
+
+| Predložak | Izvor | min_interval | Izvor broja |
+|---|---|---|---|
+| Microline | `catalog` | 60 min | naša zadana vrijednost |
+| Microline | `prices` | 30 min | naša zadana vrijednost |
+| ASBIS | `catalog` | 60 min | naša zadana vrijednost |
+| ASBIS | `prices` | 30 min | naša zadana vrijednost |
+| MSAN | `catalog` | 10 min | dokumentacija dobavljača (specifikacija v1.90: katalog, cjenik i dostupnost najviše 1x u 10 min) |
+| MSAN | `prices` | 10 min | dokumentacija dobavljača (isto) |
+| MUK | `feed` | 10 min | naša zadana vrijednost |
+| ALSO | `catalog` | 5 min | zahtjev dobavljača (ne zvati češće od svakih 5 min) |
+
 ## Izvori iz koraka 8 (FTP/SFTP, certifikat)
 
 - **Predlošci `msan.json` i `also.json` napravljeni su po dokumentaciji i sintetičkim uzorcima** (`tests/fixtures/msan-*.xml`, `also-catalog.xml`, nisu u repou). ALSO nazivi polja (`ProductID`, `NetPrice`…) su pretpostavka i provjeravaju se pri prvom stvarnom dohvatu.

@@ -15,7 +15,7 @@
       "format": "xml",
       "record": "/ProductCatalog/Product",
       "decimal": "dot",
-      "min_interval": 21600,
+      "min_interval": 3600,
       "timeout": 600,
       "fields": {
         "sku": "ProductCode",
