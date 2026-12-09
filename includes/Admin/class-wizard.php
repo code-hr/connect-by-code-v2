@@ -85,19 +85,19 @@ class Wizard {
 			Admin::fail( __( 'Ovaj dobavljač je već dodan ili se još uklanja.', 'connect-by-code' ), 409 );
 		} else {
 			$values = array_filter( array_intersect_key( $posted, (array) ( $data['vars'] ?? array() ) ), 'strlen' );
-			$needed = array_filter( (array) ( $data['vars'] ?? array() ), static fn( $v ) => '' === (string) ( $v['default'] ?? '' ) );
+			$needed = array_filter( (array) ( $data['vars'] ?? array() ), static fn( $v ) => '' === (string) ( $v['default'] ?? '' ) && empty( $v['optional'] ) );
 
 			if ( array_diff_key( $needed, $values ) ) {
 				Admin::fail( __( 'Upiši sve pristupne podatke.', 'connect-by-code' ), 400 );
 			}
 		}
 
-		// A certificate comes in as base64 (read in the browser) and leaves as a stored file's name.
+		// Certificate files come in as base64, comma-separated (read in the browser), and leave as a stored file's name.
 		$raw = array();
 
 		foreach ( (array) ( $data['vars'] ?? array() ) as $name => $var ) {
 			if ( 'certificate' === ( $var['type'] ?? '' ) ) {
-				$raw[ $name ] = (string) base64_decode( (string) ( $values[ $name ] ?? '' ), true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
+				$raw[ $name ] = array_map( static fn( $b ) => (string) base64_decode( $b, true ), explode( ',', (string) ( $values[ $name ] ?? '' ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
 				unset( $values[ $name ] );
 			}
 		}
@@ -153,8 +153,8 @@ class Wizard {
 		if ( 'cert' === $transport ) {
 			$source['cert'] = array( 'file' => '{cert}', 'pin' => '{cert_pin}' );
 			$vars          += array(
-				'cert'     => array( 'secret' => true, 'type' => 'certificate', 'label' => __( 'Klijentski certifikat (.p12, .pfx ili .pem)', 'connect-by-code' ) ),
-				'cert_pin' => array( 'secret' => true, 'label' => __( 'PIN certifikata', 'connect-by-code' ) ),
+				'cert'     => array( 'secret' => true, 'type' => 'certificate', 'label' => __( 'Klijentski certifikat (.p12 ili PEM datoteke)', 'connect-by-code' ) ),
+				'cert_pin' => array( 'secret' => true, 'optional' => true, 'label' => __( 'PIN certifikata ili zaporka ključa', 'connect-by-code' ) ),
 			);
 			$values        += array( 'cert' => (string) ( $posted['cert'] ?? '' ), 'cert_pin' => (string) ( $posted['cert_pin'] ?? '' ) );
 		}

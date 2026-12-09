@@ -65,6 +65,7 @@ Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji)
    - (b) Normalizer: pojednostavi ili razdvoji samo ako se time uklanja dupliciranje ili nejasnoća;
    - (c) Certs: provjeri ima li suvišnih grana ili provjera;
    - License se ne dira, prepisuje je korak 1b.
+8c. MSAN EAN preko SOAP-a (`GetProductsBarcodes`): dodatni izvor u profilu MSAN, spaja se po `ProductCode` i dodaje samo EAN; samo ako PHP SOAP postoji. Radi se nakon prvog pravog MSAN testa; do tada nema koda za to.
 9. Slike, zatim čvrstoća i testovi.
 
 ## Pravila koda

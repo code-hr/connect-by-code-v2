@@ -1,8 +1,10 @@
 <?php
 /**
- * Client certificates (MSAN): stored encrypted, outside the public web folder where the host allows
- * it, always as a PKCS#12 bundle. A profile variable of type "certificate" holds only the file name;
- * the bundle is decrypted into a private temp file for one request and deleted right after.
+ * Client certificates (MSAN): a .p12/.pfx or PEM files (key, client certificate, CA chain) are told
+ * apart by content and stored the same way: encrypted, outside the public web folder where the host
+ * allows it, as one PKCS#12 bundle whose extra certificates are the CA chain. A profile variable of
+ * type "certificate" holds only the file name; the bundle is decrypted into a private temp file for
+ * one request and deleted right after.
  *
  * @package ConnectByCode
  */
@@ -48,13 +50,15 @@ class Certs {
 	}
 
 	/**
-	 * Checks a .p12/.pfx or .pem (certificate and private key) with its PIN and stores it.
+	 * Checks uploaded files (one .p12/.pfx, or PEM files in any split) with the PIN or key password
+	 * and stores them as one bundle.
 	 *
+	 * @param string[] $files Contents of the uploaded files.
 	 * @return string File name for the profile variable.
 	 * @throws \InvalidArgumentException When it cannot be used.
 	 */
-	public static function store( string $raw, string $pin ): string {
-		$p12 = self::bundle( $raw, $pin );
+	public static function store( array $files, string $pin ): string {
+		$p12 = self::bundle( $files, $pin );
 		$end = self::expires( $p12, $pin );
 
 		if ( $end < time() ) {
@@ -79,7 +83,7 @@ class Certs {
 	 *
 	 * @param array $data   Profile JSON, decoded.
 	 * @param array $values Variable values (the PIN among them; a missing one is read from $stored).
-	 * @param array $raw    Uploaded file contents by variable name.
+	 * @param array $raw    Uploaded file contents by variable name, a list for each.
 	 * @param array $stored Values stored before.
 	 * @return array Values with each certificate variable set to its new file name.
 	 * @throws \InvalidArgumentException When a certificate cannot be used.
@@ -89,8 +93,8 @@ class Certs {
 			$file = trim( (string) ( $source['cert']['file'] ?? '' ), '{}' );
 			$pin  = trim( (string) ( $source['cert']['pin'] ?? '' ), '{}' );
 
-			if ( '' !== $file && isset( $raw[ $file ] ) && '' !== $raw[ $file ] && ! self::is_name( (string) ( $values[ $file ] ?? '' ) ) ) {
-				$values[ $file ] = self::store( $raw[ $file ], (string) ( $values[ $pin ] ?? $stored[ $pin ] ?? '' ) );
+			if ( '' !== $file && array_filter( (array) ( $raw[ $file ] ?? array() ), 'strlen' ) && ! self::is_name( (string) ( $values[ $file ] ?? '' ) ) ) {
+				$values[ $file ] = self::store( (array) $raw[ $file ], (string) ( $values[ $pin ] ?? $stored[ $pin ] ?? '' ) );
 			}
 		}
 
@@ -109,12 +113,23 @@ class Certs {
 			return '';
 		}
 
-		require_once ABSPATH . 'wp-admin/includes/file.php';
-		$file = wp_tempnam( 'cbc-cert' );
-		chmod( $file, 0600 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
-		file_put_contents( $file, $p12 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		return self::temp( $p12 );
+	}
 
-		return $file;
+	/**
+	 * The CA chain stored with the certificate, added to the public CA set, in a temp file the caller
+	 * deletes: the supplier's own CA (MSAN) is trusted only for its requests.
+	 *
+	 * @return string Path, or '' when there is no chain.
+	 */
+	public static function trust( string $name, string $pin ): string {
+		$parts = array();
+
+		if ( ! openssl_pkcs12_read( self::read( $name ), $parts, $pin ) || empty( $parts['extracerts'] ) ) {
+			return '';
+		}
+
+		return self::temp( (string) file_get_contents( Http::ca_bundle() ) . "\n" . implode( "\n", $parts['extracerts'] ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	}
 
 	/** Expiry as a timestamp; 0 when the certificate cannot be read. */
@@ -162,31 +177,74 @@ class Certs {
 		return Crypto::decrypt( (string) file_get_contents( $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	}
 
-	/** A PKCS#12 bundle from either format, encrypted again with the PIN. */
-	private static function bundle( string $raw, string $pin ): string {
+	/** Decrypted contents in a temp file only this process reads. */
+	private static function temp( string $contents ): string {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		$file = wp_tempnam( 'cbc-cert' );
+		chmod( $file, 0600 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+		file_put_contents( $file, $contents ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+		return $file;
+	}
+
+	/**
+	 * One PKCS#12 bundle, encrypted with the PIN, from a .p12/.pfx or from PEM blocks: the private key,
+	 * the certificate that matches it, and every other certificate as the CA chain.
+	 */
+	private static function bundle( array $files, string $pin ): string {
 		if ( ! function_exists( 'openssl_pkcs12_read' ) ) {
 			self::fail( __( 'Hosting nema PHP ekstenziju OpenSSL, pa ne može koristiti certifikat.', 'connect-by-code' ) );
 		}
 
-		if ( '' === $raw || strlen( $raw ) > self::MAX_BYTES ) {
-			self::fail( __( 'Odaberi datoteku certifikata (.p12, .pfx ili .pem, najviše 64 KB).', 'connect-by-code' ) );
+		$files = array_filter( array_map( 'strval', $files ), 'strlen' );
+
+		if ( ! $files || max( array_map( 'strlen', $files ) ) > self::MAX_BYTES ) {
+			self::fail( __( 'Odaberi datoteku certifikata (.p12, .pfx ili .pem, najviše 64 KB po datoteci).', 'connect-by-code' ) );
 		}
 
-		$parts = array();
+		$pem = implode( "\n", array_filter( $files, static fn( $f ) => str_contains( $f, '-----BEGIN' ) ) );
+		$p12 = array_values( array_filter( $files, static fn( $f ) => ! str_contains( $f, '-----BEGIN' ) ) );
 
-		if ( str_contains( $raw, '-----BEGIN' ) ) {
-			$cert = openssl_x509_read( $raw );
-			$key  = openssl_pkey_get_private( $raw, $pin );
-			$ok   = $cert && $key;
-			$ok   = $ok && openssl_x509_check_private_key( $cert, $key );
-			$ok   = $ok && openssl_pkcs12_export( $cert, $p12, $key, $pin );
+		preg_match_all( '/-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----/s', $pem, $certs );
+		preg_match_all( '/-----BEGIN ((?:ENCRYPTED |RSA |EC |DSA )?PRIVATE KEY)-----.+?-----END \1-----/s', $pem, $keys );
+		$certs = $certs[0];
 
-			if ( ! $ok ) {
-				self::fail( __( 'PEM datoteka mora sadržavati certifikat i njegov privatni ključ, a PIN mora otvarati ključ.', 'connect-by-code' ) );
+		if ( count( $p12 ) > 1 ) {
+			self::fail( __( 'Učitaj samo jednu .p12/.pfx datoteku.', 'connect-by-code' ) );
+		}
+
+		if ( $p12 ) {
+			[ $cert, $key, $chain ] = self::p12( $p12[0], $pin );
+			$chain                  = array_merge( $chain, $certs );
+		} else {
+			[ $cert, $key ] = self::pair( $keys[0], $certs, $pin );
+			$chain          = $certs;
+		}
+
+		// The CA chain: every other certificate, each once.
+		$own   = openssl_x509_fingerprint( $cert, 'sha256' );
+		$extra = array();
+
+		foreach ( $chain as $ca ) {
+			$print = openssl_x509_read( $ca ) ? openssl_x509_fingerprint( $ca, 'sha256' ) : '';
+
+			if ( '' !== $print && $own !== $print ) {
+				$extra[ $print ] = $ca;
 			}
-
-			return $p12;
 		}
+
+		if ( ! openssl_pkcs12_export( $cert, $out, $key, $pin, array( 'extracerts' => array_values( $extra ) ) ) ) {
+			self::fail( __( 'Certifikat se ne može pripremiti za spremanje.', 'connect-by-code' ) );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * @return array Certificate, private key and CA chain of a .p12/.pfx.
+	 */
+	private static function p12( string $raw, string $pin ): array {
+		$parts = array();
 
 		while ( openssl_error_string() ) {
 			// Errors of earlier calls stay queued; only this read's count.
@@ -201,17 +259,55 @@ class Certs {
 
 			self::fail(
 				str_contains( strtolower( $why ), 'unsupported' )
-					? __( 'Certifikat koristi zastarjelo šifriranje koje OpenSSL na ovom hostingu ne podržava. Dobavljač ga može izdati ponovno, ili ga pretvori naredbom openssl pkcs12 -legacy.', 'connect-by-code' )
+					? __( 'Certifikat koristi zastarjelo šifriranje koje OpenSSL na ovom hostingu ne podržava. Pretvori ga u PEM (openssl pkcs12 -legacy -in certifikat.p12 -out certifikat.pem) ili učitaj već raspakirane PEM datoteke (ca.pem, client.pem, key.pem).', 'connect-by-code' )
 					: __( 'Certifikat se ne može otvoriti: PIN ne odgovara ili datoteka nije .p12/.pfx/.pem.', 'connect-by-code' )
 			);
 		}
 
-		// Exported again so cURL gets a bundle in today's encryption.
-		if ( empty( $parts['cert'] ) || empty( $parts['pkey'] ) || ! openssl_pkcs12_export( $parts['cert'], $p12, $parts['pkey'], $pin, array( 'extracerts' => $parts['extracerts'] ?? array() ) ) ) {
+		if ( empty( $parts['cert'] ) || empty( $parts['pkey'] ) ) {
 			self::fail( __( 'Datoteka nema certifikat s privatnim ključem.', 'connect-by-code' ) );
 		}
 
-		return $p12;
+		return array( $parts['cert'], $parts['pkey'], (array) ( $parts['extracerts'] ?? array() ) );
+	}
+
+	/**
+	 * @param string[] $keys  PEM private key blocks.
+	 * @param string[] $certs PEM certificate blocks.
+	 * @return array The client certificate and its private key.
+	 */
+	private static function pair( array $keys, array $certs, string $pin ): array {
+		if ( ! $keys ) {
+			self::fail( __( 'Nedostaje privatni ključ (npr. key.pem).', 'connect-by-code' ) );
+		}
+
+		if ( count( $keys ) > 1 ) {
+			self::fail( __( 'Učitano je više privatnih ključeva: učitaj samo ključ ovog certifikata.', 'connect-by-code' ) );
+		}
+
+		$key = openssl_pkey_get_private( $keys[0], $pin );
+
+		if ( ! $key ) {
+			$locked = preg_match( '/ENCRYPTED/', $keys[0] );
+			self::fail(
+				! $locked ? __( 'Privatni ključ se ne može pročitati.', 'connect-by-code' )
+					: ( '' === $pin ? __( 'Privatni ključ je šifriran: upiši njegovu zaporku.', 'connect-by-code' ) : __( 'Zaporka privatnog ključa ne odgovara.', 'connect-by-code' ) )
+			);
+		}
+
+		if ( ! $certs ) {
+			self::fail( __( 'Nedostaje klijentski certifikat (npr. client.pem).', 'connect-by-code' ) );
+		}
+
+		foreach ( $certs as $cert ) {
+			if ( openssl_x509_check_private_key( $cert, $key ) ) {
+				return array( $cert, $key );
+			}
+		}
+
+		self::fail( __( 'Nijedan učitani certifikat ne odgovara privatnom ključu: client.pem i key.pem moraju biti iz istog para.', 'connect-by-code' ) );
+
+		return array();
 	}
 
 	private static function expires( string $p12, string $pin ): int {

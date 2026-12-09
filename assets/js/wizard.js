@@ -88,20 +88,15 @@
 	}
 
 	/* A certificate travels as base64; the server checks it with its PIN and keeps only a file name. */
+	// Certificate files (one .p12 or several PEM) as base64, comma-separated.
 	function read( input ) {
-		const file = input.files && input.files[ 0 ];
-
-		if ( ! file ) {
-			return Promise.resolve( '' );
-		}
-
-		return new Promise( ( resolve, reject ) => {
+		return Promise.all( [ ...( input.files || [] ) ].map( ( file ) => new Promise( ( resolve, reject ) => {
 			const reader = new FileReader();
 
 			reader.onload = () => resolve( String( reader.result ).replace( /^data:[^,]*,/, '' ) );
 			reader.onerror = () => reject( new Error( text.certRead ) );
 			reader.readAsDataURL( file );
-		} );
+		} ) ) ).then( ( files ) => files.join( ',' ) );
 	}
 
 	function ready() {

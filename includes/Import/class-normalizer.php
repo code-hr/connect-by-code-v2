@@ -289,16 +289,19 @@ class Normalizer {
 	}
 
 	/**
-	 * @param mixed $spec {path, name, value} or a list of them.
+	 * @param mixed $spec {path, name, value}, {path, label} (one field under a fixed name), or a list of them.
 	 */
 	private function attributes( Node_Interface $node, $spec ): array {
 		$specs = is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
 		$pairs = array();
 
 		foreach ( $specs as $item ) {
-			$item = is_string( $item ) ? array( 'path' => $item ) : (array) $item;
+			$item  = is_string( $item ) ? array( 'path' => $item ) : (array) $item;
+			$found = isset( $item['label'] )
+				? array( (string) $item['label'] => (string) ( $node->values( (string) ( $item['path'] ?? '' ) )[0] ?? '' ) )
+				: $node->pairs( (string) ( $item['path'] ?? '' ), (string) ( $item['name'] ?? '@name' ), (string) ( $item['value'] ?? '.' ) );
 
-			foreach ( $node->pairs( (string) ( $item['path'] ?? '' ), (string) ( $item['name'] ?? '@name' ), (string) ( $item['value'] ?? '.' ) ) as $name => $value ) {
+			foreach ( $found as $name => $value ) {
 				$name = self::plain( (string) $name );
 
 				if ( '' !== $name && '' !== trim( $value ) ) {

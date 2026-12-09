@@ -87,11 +87,13 @@ class Profile {
 			$var  = is_array( $var ) ? $var : array();
 
 			$profile->vars[ $name ] = array(
-				'secret'  => ! empty( $var['secret'] ),
-				'label'   => sanitize_text_field( (string) ( $var['label'] ?? $name ) ),
-				'type'    => 'certificate' === ( $var['type'] ?? '' ) ? 'certificate' : '',
+				'secret'   => ! empty( $var['secret'] ),
+				'label'    => sanitize_text_field( (string) ( $var['label'] ?? $name ) ),
+				'type'     => 'certificate' === ( $var['type'] ?? '' ) ? 'certificate' : '',
 				// The same for every shop (e.g. a supplier's service address): an empty value means this.
-				'default' => sanitize_text_field( (string) ( $var['default'] ?? '' ) ),
+				'default'  => sanitize_text_field( (string) ( $var['default'] ?? '' ) ),
+				// May stay empty (e.g. the password of an unencrypted key).
+				'optional' => ! empty( $var['optional'] ),
 			);
 		}
 
@@ -293,7 +295,7 @@ class Profile {
 	 * @return string[] Names of variables that have no value yet.
 	 */
 	public function missing_vars(): array {
-		return array_keys( array_filter( $this->values, static fn( $v ) => '' === $v ) );
+		return array_keys( array_filter( $this->values, fn( $v, $name ) => '' === $v && ! $this->vars[ $name ]['optional'], ARRAY_FILTER_USE_BOTH ) );
 	}
 
 	/**

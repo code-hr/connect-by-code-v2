@@ -164,8 +164,8 @@ class Supplier_Page {
 		foreach ( $profile->vars as $name => $def ) {
 			if ( 'certificate' === $def['type'] ) {
 				// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput -- checked in guard(); a file's bytes, checked by Certs.
-				$tmp          = (string) ( $_FILES['cbc_cert']['tmp_name'][ $name ] ?? '' );
-				$raw[ $name ] = '' !== $tmp && is_uploaded_file( $tmp ) ? (string) file_get_contents( $tmp ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+				$tmp          = array_filter( (array) ( $_FILES['cbc_cert']['tmp_name'][ $name ] ?? array() ), static fn( $t ) => '' !== $t && is_uploaded_file( $t ) );
+				$raw[ $name ] = array_map( static fn( $t ) => (string) file_get_contents( $t ), $tmp ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 				continue;
 			}
 
@@ -192,7 +192,7 @@ class Supplier_Page {
 		foreach ( $profile->sources as $source ) {
 			$pin = trim( (string) ( $source['cert']['pin'] ?? '' ), '{}' );
 
-			if ( '' !== $pin && isset( $values[ $pin ] ) && '' === ( $raw[ trim( (string) $source['cert']['file'], '{}' ) ] ?? '' ) ) {
+			if ( '' !== $pin && isset( $values[ $pin ] ) && empty( $raw[ trim( (string) $source['cert']['file'], '{}' ) ] ) ) {
 				throw new \InvalidArgumentException( esc_html__( 'Uz novi PIN ponovno učitaj i certifikat.', 'connect-by-code' ) );
 			}
 		}

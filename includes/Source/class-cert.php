@@ -1,7 +1,8 @@
 <?php
 /**
  * HTTPS with a client certificate (MSAN): Http with the stored PKCS#12 bundle added for this one
- * request, so every check of the WordPress HTTP API stays (SSRF, redirects, size limit).
+ * request, so every check of the WordPress HTTP API stays (SSRF, redirects, size limit). The CA chain
+ * stored with it is trusted next to the public set, for this request only; the server is still verified.
  *
  * @package ConnectByCode
  */
@@ -35,6 +36,8 @@ class Cert implements Source_Interface {
 			return Fetched::refused( __( 'Certifikat nije spremljen ili se ne može dešifrirati. Ponovno ga učitaj na kartici Povezivanje.', 'connect-by-code' ) );
 		}
 
+		$ca = Certs::trust( $name, $pin );
+
 		// A wizard probe has no supplier yet to warn about.
 		if ( isset( Profiles::all()[ $profile->id ] ) ) {
 			self::warn( $profile->id, Certs::expiry( $name, $pin ) );
@@ -52,10 +55,12 @@ class Cert implements Source_Interface {
 						'file' => $file,
 						'pass' => $pin,
 					),
+					'ca'        => $ca,
 				)
 			);
 		} finally {
 			wp_delete_file( $file );
+			'' !== $ca && wp_delete_file( $ca );
 		}
 
 		return $fetched->ok() || ! preg_match( '/cURL error (\d+)/', $fetched->error, $m ) ? $fetched : Fetched::failed( self::reason( (int) $m[1] ) . ' (cURL ' . $m[1] . ')' );
@@ -67,7 +72,7 @@ class Cert implements Source_Interface {
 			case 58:
 				return __( 'Certifikat se ne može učitati: PIN ne odgovara ili je datoteka oštećena.', 'connect-by-code' );
 			case 60:
-				return __( 'TLS certifikat poslužitelja dobavljača nije valjan.', 'connect-by-code' );
+				return __( 'Poslužitelj dobavljača koristi CA koji javni skup ne poznaje. Ako ti je dobavljač dao ca.pem, učitaj ga zajedno s certifikatom.', 'connect-by-code' );
 			case 28:
 				return __( 'Poslužitelj ne odgovara (isteklo vrijeme).', 'connect-by-code' );
 			case 6:

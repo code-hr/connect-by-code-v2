@@ -42,7 +42,8 @@ class Http implements Source_Interface {
 	/**
 	 * @param string $url  Full URL, variables already expanded.
 	 * @param array  $args timeout, auth (header value), etag, modified, max_bytes (a longer body is cut),
-	 *                     cert (client certificate: file of a PKCS#12 bundle and its pass).
+	 *                     cert (client certificate: file of a PKCS#12 bundle and its pass), ca (CA file
+	 *                     to verify the server with, instead of the public set).
 	 */
 	public static function get( string $url, array $args = array() ): Fetched {
 		$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
@@ -95,7 +96,7 @@ class Http implements Source_Interface {
 				'filename'            => $file,
 				'limit_response_size' => (int) ( $args['max_bytes'] ?? self::MAX_BYTES ),
 				'headers'             => $headers,
-				'sslcertificates'     => self::ca_bundle(),
+				'sslcertificates'     => empty( $args['ca'] ) ? self::ca_bundle() : $args['ca'],
 				'user-agent'          => 'ConnectByCode/' . CBC_VERSION . '; ' . home_url(),
 			)
 		);

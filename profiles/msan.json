@@ -2,18 +2,34 @@
   "id": "msan",
   "name": "MSAN",
   "vars": {
-    "base_url": { "label": "Adresa MSAN servisa", "default": "https://b2b.msan.hr/B2BService/HTTP/Product" },
-    "cert": { "secret": true, "type": "certificate", "label": "Klijentski certifikat (.p12 od MSAN-a)" },
-    "cert_pin": { "secret": true, "label": "PIN certifikata" }
+    "base_url": {
+      "label": "Adresa MSAN servisa",
+      "default": "https://b2b.msan.hr/B2BService/HTTP/Product"
+    },
+    "cert": {
+      "secret": true,
+      "type": "certificate",
+      "label": "Klijentski certifikat od MSAN-a (.p12 ili PEM datoteke)"
+    },
+    "cert_pin": {
+      "secret": true,
+      "optional": true,
+      "label": "PIN certifikata ili zaporka ključa"
+    }
   },
-  "require_sources": ["catalog"],
+  "require_sources": [
+    "catalog"
+  ],
   "sources": [
     {
       "id": "catalog",
       "role": "catalog",
       "transport": "cert",
       "url": "{base_url}/GetProductsList.aspx",
-      "cert": { "file": "{cert}", "pin": "{cert_pin}" },
+      "cert": {
+        "file": "{cert}",
+        "pin": "{cert_pin}"
+      },
       "format": "xml",
       "record": "/NewDataSet/Table",
       "decimal": "dot",
@@ -22,9 +38,13 @@
       "fields": {
         "sku": "ProductCode",
         "name": "ProductName",
-        "brand": "Manufacturer",
-        "category_path": ["CategoryName", "SubCategoryName"],
-        "description": "Description"
+        "brand": "Brand",
+        "category_path": "ProductType",
+        "images": "ProductImageUrl",
+        "attributes": {
+          "path": "PartNo",
+          "label": "PartNo"
+        }
       }
     },
     {
@@ -32,29 +52,39 @@
       "role": "price_stock",
       "transport": "cert",
       "url": "{base_url}/GetProductsPriceList.aspx",
-      "cert": { "file": "{cert}", "pin": "{cert_pin}" },
+      "cert": {
+        "file": "{cert}",
+        "pin": "{cert_pin}"
+      },
       "format": "xml",
       "record": "/NewDataSet/Table",
       "decimal": "dot",
       "min_interval": 600,
       "fields": {
         "sku": "ProductCode",
-        "cost": "Price"
-      }
-    },
-    {
-      "id": "availability",
-      "role": "price_stock",
-      "transport": "cert",
-      "url": "{base_url}/GetProductsAvailability.aspx",
-      "cert": { "file": "{cert}", "pin": "{cert_pin}" },
-      "format": "xml",
-      "record": "/NewDataSet/Table",
-      "min_interval": 600,
-      "fields": {
-        "sku": "ProductCode",
-        "stock": { "path": "Availability", "map": { "0": 0, "1": 1, "2": 3, "3": 10, "4": 50, "*": null } },
-        "in_stock": { "path": "Availability", "map": { "0": false, "1": true, "2": true, "3": true, "4": true, "*": null } }
+        "cost": "ProductPartnerPrice",
+        "stock": {
+          "path": "ProductAvailability",
+          "map": {
+            "0": 0,
+            "1": 1,
+            "2": 3,
+            "3": 10,
+            "4": 50,
+            "*": null
+          }
+        },
+        "in_stock": {
+          "path": "ProductAvailability",
+          "map": {
+            "0": false,
+            "1": true,
+            "2": true,
+            "3": true,
+            "4": true,
+            "*": null
+          }
+        }
       }
     }
   ]

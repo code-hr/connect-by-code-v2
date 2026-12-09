@@ -68,7 +68,7 @@ $cbc_upload     = in_array( 'certificate', array_column( $cbc_profile->vars, 'ty
 			<div class="supplier__field">
 				<label for="<?php echo esc_attr( $cbc_id ); ?>"><?php echo esc_html( $cbc_var['label'] ); ?></label>
 				<?php if ( 'certificate' === $cbc_var['type'] ) : ?>
-				<input id="<?php echo esc_attr( $cbc_id ); ?>" name="cbc_cert[<?php echo esc_attr( $cbc_var['name'] ); ?>]" type="file" accept=".p12,.pfx,.pem">
+				<input id="<?php echo esc_attr( $cbc_id ); ?>" name="cbc_cert[<?php echo esc_attr( $cbc_var['name'] ); ?>][]" type="file" accept=".p12,.pfx,.pem,.crt,.key" multiple>
 				<?php elseif ( $cbc_var['secret'] ) : ?>
 				<div class="supplier__secret">
 					<input id="<?php echo esc_attr( $cbc_id ); ?>" name="values[<?php echo esc_attr( $cbc_var['name'] ); ?>]" type="password" value="" autocomplete="new-password" spellcheck="false"
@@ -81,8 +81,8 @@ $cbc_upload     = in_array( 'certificate', array_column( $cbc_profile->vars, 'ty
 				<p class="supplier__stored"><?php echo esc_html__( 'Prazno polje znači zadanu adresu iz predloška.', 'connect-by-code' ); ?></p>
 					<?php endif; ?>
 				<?php endif; ?>
-				<?php if ( 'certificate' === $cbc_var['type'] && $cbc_var['set'] ) : ?>
-				<p class="supplier__stored"><?php echo esc_html( Supplier_Page::certificate( $cbc_profile, $cbc_var['name'] ) ); ?></p>
+				<?php if ( 'certificate' === $cbc_var['type'] ) : ?>
+				<p class="supplier__stored"><?php echo esc_html( ( $cbc_var['set'] ? Supplier_Page::certificate( $cbc_profile, $cbc_var['name'] ) . ' ' : '' ) . __( '.p12 ili PEM datoteke (ca.pem, client.pem, key.pem): odaberi sve odjednom.', 'connect-by-code' ) ); ?></p>
 				<?php elseif ( $cbc_var['secret'] && $cbc_var['set'] ) : ?>
 				<p class="supplier__stored"><?php echo esc_html__( 'Spremljeno šifrirano. Prazno polje zadržava spremljenu vrijednost.', 'connect-by-code' ); ?></p>
 				<?php endif; ?>

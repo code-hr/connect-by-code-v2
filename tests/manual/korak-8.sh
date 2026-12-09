@@ -10,7 +10,8 @@
 # dobavljača.
 #
 # Certifikati (testni CA, poslužitelj localhost, klijenti) nastaju u privremenoj mapi pri svakom
-# pokretanju i brišu se na kraju. HTTPS s klijentskim certifikatom poslužuje `openssl s_server`
+# pokretanju i brišu se na kraju. Testni CA nije u javnom skupu: HTTPS poslužitelj s certifikatom je
+# pouzdan samo preko CA lanca iz klijentskih datoteka (.p12 ili ca.pem), kao kod MSAN-a. HTTPS s klijentskim certifikatom poslužuje `openssl s_server`
 # (traži certifikat) iz te mape: sintetički MSAN uzorci iz tests/fixtures pod imenima MSAN servisa.
 # FTP, FTPS i SFTP poslužitelji su Docker kontejneri, samo ako je Docker već instaliran i pokrenut;
 # inače se te provjere preskaču uz poruku. Dobavljači su test-k8-*, ništa se ne primjenjuje u
@@ -100,12 +101,13 @@ $real  = static function () use ( $wpdb ): string {
 $ours  = static fn() => array_values( array_filter( array_keys( Profiles::all() ), static fn( $id ) => str_starts_with( $id, 'test-k8-' ) ) );
 $files = static fn() => array_map( 'basename', (array) glob( Certs::dir() . '/cert-*.bin' ) );
 $temps = static fn() => count( (array) glob( get_temp_dir() . 'cbc-cert*' ) );
-// The test CA signs the local servers; only this process trusts it.
+// The test CA signs the local servers; only this process trusts it (FTPS; HTTPS with a client
+// certificate gets it from the client files).
 $trust = static fn() => add_filter( 'cbc_ca_bundle', static fn() => "{$work}/certs/ca.pem" );
 $raw   = static fn( string $name ) => (string) file_get_contents( $certs . $name ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-$store = static function ( string $raw, string $pin ): string {
+$store = static function ( $files, string $pin ): string {
 	try {
-		return Certs::store( $raw, $pin );
+		return Certs::store( (array) $files, $pin );
 	} catch ( \InvalidArgumentException $e ) {
 		return 'odbijeno: ' . $e->getMessage();
 	}
@@ -202,25 +204,27 @@ switch ( $phase ) {
 		[ $ca, $ca_key ]       = $make( 'CBC Test CA', null, null, 400, 'ca' );
 		[ $other, $other_key ] = $make( 'Drugi CA', null, null, 400, 'ca' );
 		[ $srv, $srv_key ]     = $make( 'localhost', $ca, $ca_key, 400, 'srv' );
-		$out = static function ( string $name, $x509, $k = null, ?string $p12_pin = null ) use ( $certs ): void {
+		// A client .p12 carries the CA chain (as MSAN's does); -noca.p12 does not.
+		$out = static function ( string $name, $x509, $k = null, ?string $p12_pin = null, array $chain = array() ) use ( $certs ): void {
 			openssl_x509_export_to_file( $x509, "{$certs}{$name}.pem" );
 			if ( $k ) {
 				openssl_pkey_export_to_file( $k, "{$certs}{$name}.key" );
 			}
 			if ( null !== $p12_pin ) {
-				openssl_pkcs12_export_to_file( $x509, "{$certs}{$name}.p12", $k, $p12_pin );
+				openssl_pkcs12_export_to_file( $x509, "{$certs}{$name}.p12", $k, $p12_pin, array( 'extracerts' => $chain ) );
+				openssl_pkcs12_export_to_file( $x509, "{$certs}{$name}-noca.p12", $k, $p12_pin );
 			}
 		};
 		$out( 'ca', $ca );
 		$out( 'server', $srv, $srv_key );
 		foreach ( array( 'client' => array( $ca, $ca_key, 400 ), 'foreign' => array( $other, $other_key, 400 ), 'soon' => array( $ca, $ca_key, 10 ), 'expired' => array( $ca, $ca_key, 0 ) ) as $name => [ $by, $by_key, $days ] ) {
 			[ $x, $k ] = $make( "cbc-k8-{$name}", $by, $by_key, $days, 'cli' );
-			$out( $name, $x, $k, $pin );
+			$out( $name, $x, $k, $pin, array( $ca ) );
 		}
 		openssl_pkey_export_to_file( openssl_pkey_get_private( (string) file_get_contents( "{$certs}client.key" ) ), "{$certs}client-enc.key", $pin );
 
 		// The MSAN services as the local HTTPS server serves them.
-		foreach ( array( 'GetProductsList.aspx' => 'msan-products.xml', 'GetProductsPriceList.aspx' => 'msan-prices.xml', 'GetProductsAvailability.aspx' => 'msan-availability.xml' ) as $to => $from ) {
+		foreach ( array( 'GetProductsList.aspx' => 'msan-products.xml', 'GetProductsPriceList.aspx' => 'msan-prices.xml' ) as $to => $from ) {
 			if ( is_file( $fx . $from ) ) {
 				copy( $fx . $from, "{$work}/www/{$to}" );
 			}
@@ -239,8 +243,25 @@ switch ( $phase ) {
 		$check( 'datoteka šifrirana i samo za vlasnika', 'šifrirano/0600', ( '' === Crypto::decrypt( 'x' . file_get_contents( $path ) ) && false === strpos( (string) file_get_contents( $path ), "\x30\x82" ) ? 'šifrirano' : 'čitljivo' ) . '/' . substr( sprintf( '%o', fileperms( $path ) ), -4 ) );
 		$check( 'rok valjanosti pročitan', gmdate( 'Y-m-d', time() + 400 * DAY_IN_SECONDS ), gmdate( 'Y-m-d', Certs::expiry( $name, $pin ) ) );
 		$check( 'pogrešan PIN', 'odbijeno: PIN ne odgovara', str_contains( $store( $raw( 'client.p12' ), 'krivi' ), 'PIN ne odgovara' ) ? 'odbijeno: PIN ne odgovara' : 'spremljeno' );
-		$check( 'PEM: certifikat i ključ šifriran PIN-om', 'spremljeno', Certs::is_name( $pem = $store( $raw( 'client.pem' ) . $raw( 'client-enc.key' ), $pin ) ) ? 'spremljeno' : $pem );
-		$check( 'PEM bez ključa', 'odbijeno', str_starts_with( $store( $raw( 'client.pem' ), '' ), 'odbijeno' ) ? 'odbijeno' : 'spremljeno' );
+		$says = static fn( string $got, string $want ) => str_contains( $got, $want ) ? $want : $got;
+		$forms = array(
+			'tri PEM datoteke i zaporka'       => array( array( $raw( 'ca.pem' ), $raw( 'client.pem' ), $raw( 'client-enc.key' ) ), $pin ),
+			'jedna spojena PEM datoteka'       => array( array( $raw( 'client-enc.key' ) . $raw( 'client.pem' ) . $raw( 'ca.pem' ) ), $pin ),
+			'PEM s nešifriranim ključem, bez zaporke' => array( array( $raw( 'ca.pem' ), $raw( 'client.pem' ), $raw( 'client.key' ) ), '' ),
+		);
+		$stored = array( '.p12 i PIN' => array( $name, $pin ) );
+		foreach ( $forms as $label => [ $upload, $pass ] ) {
+			$got = $store( $upload, $pass );
+			$check( "{$label}: spremljeno, rok pročitan", 'spremljeno/' . gmdate( 'Y-m-d', time() + 400 * DAY_IN_SECONDS ), ( Certs::is_name( $got ) ? 'spremljeno' : $got ) . '/' . gmdate( 'Y-m-d', Certs::is_name( $got ) ? Certs::expiry( $got, $pass ) : 0 ) );
+			$stored[ $label ] = array( $got, $pass );
+		}
+		$check( 'PEM: pogrešna zaporka ključa', 'Zaporka privatnog ključa ne odgovara', $says( $store( $forms['tri PEM datoteke i zaporka'][0], 'krivi' ), 'Zaporka privatnog ključa ne odgovara' ) );
+		$check( 'PEM: šifriran ključ bez zaporke', 'šifriran: upiši njegovu zaporku', $says( $store( $forms['tri PEM datoteke i zaporka'][0], '' ), 'šifriran: upiši njegovu zaporku' ) );
+		$check( 'PEM: ključ ne odgovara certifikatu', 'Nijedan učitani certifikat ne odgovara', $says( $store( array( $raw( 'ca.pem' ), $raw( 'client.pem' ), $raw( 'foreign.key' ) ), '' ), 'Nijedan učitani certifikat ne odgovara' ) );
+		$check( 'PEM: nedostaje ključ', 'Nedostaje privatni ključ', $says( $store( array( $raw( 'ca.pem' ), $raw( 'client.pem' ) ), '' ), 'Nedostaje privatni ključ' ) );
+		$check( 'PEM: nedostaje certifikat', 'Nedostaje klijentski certifikat', $says( $store( array( $raw( 'client.key' ) ), '' ), 'Nedostaje klijentski certifikat' ) );
+		$check( 'PEM: dva ključa', 'više privatnih ključeva', $says( $store( array( $raw( 'client.pem' ), $raw( 'client.key' ), $raw( 'foreign.key' ) ), '' ), 'više privatnih ključeva' ) );
+		$check( 'dvije .p12 datoteke', 'samo jednu .p12', $says( $store( array( $raw( 'client.p12' ), $raw( 'foreign.p12' ) ), $pin ), 'samo jednu .p12' ) );
 		$check( 'datoteka koja nije certifikat', 'odbijeno', str_starts_with( $store( 'nije certifikat', $pin ), 'odbijeno' ) ? 'odbijeno' : 'spremljeno' );
 		$check( 'datoteka veća od 64 KB', 'odbijeno', str_starts_with( $store( str_repeat( 'x', Certs::MAX_BYTES + 1 ), $pin ), 'odbijeno' ) ? 'odbijeno' : 'spremljeno' );
 		sleep( 1 );
@@ -259,37 +280,45 @@ switch ( $phase ) {
 			break;
 		}
 
-		echo "== Certifikat: dohvat (MSAN predložak, lokalni HTTPS koji traži certifikat)\n";
-		$trust();
+		echo "== Certifikat: dohvat (MSAN predložak, lokalni HTTPS koji traži certifikat, CA samo u klijentskoj datoteci)\n";
 		$profile = $msan( 'test-k8-msan', array( 'base_url' => $base, 'cert' => $name, 'cert_pin' => $pin ) );
 		$result  = ( new Fetcher() )->run( $profile, '', true );
-		$check( 'tri izvora: status i broj zapisa', 'ok:30/ok:30/ok:30', implode( '/', array_map( static fn( $r ) => $r['status'] . ':' . ( $r['records'] ?? 0 ), $result ) ) );
+		$check( 'katalog i cjenik: status i broj zapisa', 'ok:30/ok:30', implode( '/', array_map( static fn( $r ) => $r['status'] . ':' . ( $r['records'] ?? 0 ), $result ) ) );
 		$row = (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$feed} WHERE supplier = %s AND sku = %s", 'test-k8-msan', 'TST-0001' ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$check( 'spojeni zapis: katalog, cijena i razina zalihe', 'da/da/da', ( '' !== ( $row['name'] ?? '' ) ? 'da' : 'ne' ) . '/' . ( isset( $row['cost'] ) ? 'da' : 'ne' ) . '/' . ( isset( $row['stock'] ) ? 'da' : 'ne' ) );
+		$check( 'mapiranje po specifikaciji: naziv, brend, kategorija, PartNo, slika', 'Lenovo testni proizvod 1/Lenovo/Prijenosna računala/PN-LEN-001/1', implode( '/', array( $row['name'] ?? '', $row['brand'] ?? '', implode( ' > ', (array) ( $row['category_path'] ?? array() ) ), $row['attributes']['PartNo'] ?? '', count( (array) ( $row['images'] ?? array() ) ) ) ) );
+		$check( 'nabavna = ProductPartnerPrice, zaliha iz ProductAvailability (1)', '291.53/1/da', ( $row['cost'] ?? '' ) . '/' . ( $row['stock'] ?? '' ) . '/' . ( ! empty( $row['in_stock'] ) ? 'da' : 'ne' ) );
 		$check( 'privremene datoteke certifikata obrisane', (int) file_get_contents( "{$work}/temps" ), $temps() );
-		$pem_profile = $msan( 'test-k8-msan', array( 'cert' => $pem ) );
-		$r           = ( new Cert() )->fetch( $pem_profile->sources[0], $pem_profile, array() );
-		$check( 'dohvat s certifikatom iz PEM-a', 'ok', $r->status . $r->error );
-		$r->cleanup();
+		foreach ( $stored as $label => [ $file, $pass ] ) {
+			$p = $msan( 'test-k8-msan', array( 'cert' => $file, 'cert_pin' => $pass ) );
+			$r = ( new Cert() )->fetch( $p->sources[0], $p, array() );
+			$check( "dohvat: {$label}", 'ok', $r->status . $r->error );
+			$r->cleanup();
+		}
+		$check( 'privremene datoteke (certifikat i CA) obrisane', (int) file_get_contents( "{$work}/temps" ), $temps() );
 		$r = Http::get( $base . '/GetProductsList.aspx' );
 		$check( 'isti URL bez certifikata', 'failed', $r->status );
 		$foreign = $store( $raw( 'foreign.p12' ), $pin );
-		$p       = $msan( 'test-k8-msan', array( 'cert' => $foreign ) );
+		$p       = $msan( 'test-k8-msan', array( 'cert' => $foreign, 'cert_pin' => $pin ) );
 		$r       = ( new Cert() )->fetch( $p->sources[0], $p, array() );
 		$check( 'certifikat drugog izdavatelja', 'failed: odbio vezu', $r->status . ( str_contains( $r->error, 'odbio vezu' ) ? ': odbio vezu' : ': ' . $r->error ) );
 		$check( 'PIN se ne pojavljuje u greškama ni logu', 'ne', ( str_contains( $r->error . wp_json_encode( $result ), $pin ) || (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . Schema::log() . ' WHERE supplier = %s AND ( message LIKE %s OR context LIKE %s )', 'test-k8-msan', '%' . $pin . '%', '%' . $pin . '%' ) ) ) ? 'da' : 'ne' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		remove_all_filters( 'cbc_ca_bundle' );
-		$p = $msan( 'test-k8-msan', array( 'cert' => $name ) );
-		$r = ( new Cert() )->fetch( $p->sources[0], $p, array() );
-		$check( 'poslužitelj s nepoznatim CA', 'failed: TLS certifikat poslužitelja', $r->status . ( str_contains( $r->error, 'TLS certifikat poslužitelja' ) ? ': TLS certifikat poslužitelja' : ': ' . $r->error ) );
-		$trust();
+		$noca = $store( $raw( 'client-noca.p12' ), $pin );
+		$p    = $msan( 'test-k8-msan', array( 'cert' => $noca, 'cert_pin' => $pin ) );
+		$r    = ( new Cert() )->fetch( $p->sources[0], $p, array() );
+		$check( 'nedostaje CA (ni u .p12 ni ca.pem)', 'failed: CA koji javni skup ne poznaje', $r->status . ': ' . $says( $r->error, 'CA koji javni skup ne poznaje' ) );
+		$noca = $store( array( $raw( 'client-noca.p12' ), $raw( 'ca.pem' ) ), $pin );
+		$p    = $msan( 'test-k8-msan', array( 'cert' => $noca, 'cert_pin' => $pin ) );
+		$r    = ( new Cert() )->fetch( $p->sources[0], $p, array() );
+		$check( '.p12 bez CA uz ca.pem', 'ok', $r->status . $r->error );
+		$r->cleanup();
+		$check( 'CA iz certifikata ne vrijedi za druge zahtjeve', 'failed', Http::get( $base . '/GetProductsList.aspx' )->status );
 
 		echo "== Certifikat: upozorenje o isteku i brisanje\n";
 		$soon = $store( $raw( 'soon.p12' ), $pin );
-		$p    = $msan( 'test-k8-msan', array( 'cert' => $soon ) );
+		$p    = $msan( 'test-k8-msan', array( 'cert' => $soon, 'cert_pin' => $pin ) );
 		( new Cert() )->fetch( $p->sources[0], $p, array() )->cleanup();
 		$check( 'certifikat ističe za 10 dana: upozorenje', 'da', isset( Alerts::all()['test-k8-msan']['cert_expiry'] ) ? 'da' : 'ne' );
-		$p = $msan( 'test-k8-msan', array( 'cert' => $name ) );
+		$p = $msan( 'test-k8-msan', array( 'cert' => $name, 'cert_pin' => $pin ) );
 		( new Cert() )->fetch( $p->sources[0], $p, array() )->cleanup();
 		$check( 'novi certifikat: upozorenje uklonjeno', 'ne', isset( Alerts::all()['test-k8-msan']['cert_expiry'] ) ? 'da' : 'ne' );
 		Profiles::delete( 'test-k8-msan' );
@@ -428,7 +457,7 @@ switch ( $phase ) {
 			$p = Profile::from_array( $tpl, $values + array( 'cert' => 'x', 'cert_pin' => 'x' ) );
 			return implode( ' ', array_map( static fn( $s ) => $p->expand( $s['url'], true ), $p->sources ) );
 		};
-		$check( 'MSAN: bez upisane adrese vrijedi zadana', "{$default}/GetProductsList.aspx {$default}/GetProductsPriceList.aspx {$default}/GetProductsAvailability.aspx", $urls( array() ) );
+		$check( 'MSAN: bez upisane adrese vrijedi zadana (katalog i cjenik)', "{$default}/GetProductsList.aspx {$default}/GetProductsPriceList.aspx", $urls( array() ) );
 		$check( 'MSAN: završni / u adresi se ne udvostručuje', $urls( array() ), $urls( array( 'base_url' => $default . '/' ) ) );
 		set_current_screen( 'admin_page_connect-by-code-new' );
 		wp_set_current_user( $admin );
@@ -437,13 +466,13 @@ switch ( $phase ) {
 		$html = (string) ob_get_clean();
 		preg_match( '#data-wizard-form="msan".*?</fieldset>#s', $html, $form );
 		$form = $form[0] ?? '';
-		$check( 'čarobnjak MSAN: traži certifikat i PIN, adresa pod Napredno (zatvoreno, nije obavezna)', 'cert/pin/napredno/zadana', implode( '/', array(
-			str_contains( $form, 'name="values[cert]" type="file"' ) ? 'cert' : '-',
-			preg_match( '#name="values\[cert_pin\]"[^>]* required#', $form ) ? 'pin' : '-',
+		$check( 'čarobnjak MSAN: certifikat (više datoteka), PIN/zaporka nije obavezna, adresa pod Napredno', 'cert/pin/napredno/zadana', implode( '/', array(
+			preg_match( '#name="values\[cert\]" type="file"[^>]* multiple[^>]* required#', $form ) ? 'cert' : '-',
+			preg_match( '#name="values\[cert_pin\]"(?![^>]*required)#', $form ) ? 'pin' : '-',
 			preg_match( '#<details class="wizard__advanced">\s*<summary>[^<]*</summary>.*name="values\[base_url\]"(?![^>]*required)#s', $form ) ? 'napredno' : '-',
 			str_contains( $form, 'placeholder="' . $default . '"' ) ? 'zadana' : '-',
 		) ) );
-		$check( 'predložak MSAN: "Treba" bez adrese servisa', 'da', str_contains( $html, 'Treba: klijentski certifikat i PIN' ) ? 'da' : 'ne' );
+		$check( 'predložak MSAN: "Treba" bez adrese servisa', 'da', str_contains( $html, 'Treba: klijentski certifikat (.p12 ili PEM) i PIN ili zaporku' ) ? 'da' : 'ne' );
 		if ( isset( Profiles::all()['msan'] ) ) {
 			$skip( 'MSAN bez adrese u čarobnjaku: MSAN je već dodan u ovaj shop' );
 		} else {
@@ -457,11 +486,14 @@ switch ( $phase ) {
 		remove_filter( 'pre_http_request', $guard, 1 );
 		$check( 'nijedan poziv prema MSAN-u', 0, $blocked );
 		if ( $ports[0] && is_file( "{$work}/www/GetProductsList.aspx" ) ) {
-			$trust();
 			[ $token, $data ] = $probe( $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert' => $b64, 'cert_pin' => $pin ) ), $admin ) );
-			$check( 'predložak MSAN: proba tri izvora', 'done 30/30/30', ( $data['status'] ?? '' ) . ( $data['message'] ?? '' ) . ' ' . implode( '/', array_map( static fn( $s ) => $s['records'] ?? 0, (array) ( $data['sources'] ?? array() ) ) ) );
+			$check( 'predložak MSAN (.p12): proba katalog i cjenik', 'done 30/30', ( $data['status'] ?? '' ) . ( $data['message'] ?? '' ) . ' ' . implode( '/', array_map( static fn( $s ) => $s['records'] ?? 0, (array) ( $data['sources'] ?? array() ) ) ) );
 			$draft = (array) get_transient( Probe::DRAFT . $token );
 			$check( 'u nacrtu samo ime datoteke certifikata, šifrirano', 'da', Certs::is_name( Crypto::decrypt( (string) ( $draft['values']['cert'] ?? '' ) ) ) && ! str_contains( wp_json_encode( $draft ), $pin ) ? 'da' : 'ne' );
+			$done( $token );
+			$pems = implode( ',', array_map( static fn( $f ) => base64_encode( $raw( $f ) ), array( 'ca.pem', 'client.pem', 'client.key' ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+			[ $token, $data ] = $probe( $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert' => $pems ) ), $admin ) );
+			$check( 'predložak MSAN (tri PEM, bez zaporke): proba', 'done 30/30', ( $data['status'] ?? '' ) . ( $data['message'] ?? '' ) . ' ' . implode( '/', array_map( static fn( $s ) => $s['records'] ?? 0, (array) ( $data['sources'] ?? array() ) ) ) );
 			$done( $token );
 			[ $token, $data ] = $probe( $start( array( 'template' => 'custom', 'values' => array( 'name' => 'test-k8-wizard', 'transport' => 'cert', 'url' => $base . '/GetProductsList.aspx', 'cert' => $b64, 'cert_pin' => $pin ) ), $admin ) );
 			$check( 'vlastiti izvor s certifikatom: proba', 'done 30', ( $data['status'] ?? '' ) . ( $data['message'] ?? '' ) . ' ' . ( $data['sources']['feed']['records'] ?? 0 ) );
@@ -485,7 +517,7 @@ switch ( $phase ) {
 
 	case 'supplier':
 		echo "== Kartica Povezivanje\n";
-		$name    = Certs::store( $raw( 'client.p12' ), $pin );
+		$name    = Certs::store( array( $raw( 'client.p12' ) ), $pin );
 		$profile = $msan( 'test-k8-msan', array( 'base_url' => $base, 'cert' => $name, 'cert_pin' => $pin ) );
 		wp_set_current_user( $admin );
 		set_current_screen( 'admin_page_connect-by-code-supplier' );
@@ -494,7 +526,7 @@ switch ( $phase ) {
 		Supplier_Page::render();
 		$html = (string) ob_get_clean();
 		$_GET = array();
-		$check( 'forma šalje datoteke, polje za certifikat', 'da/da', ( str_contains( $html, 'enctype="multipart/form-data"' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, 'name="cbc_cert[cert]" type="file"' ) ? 'da' : 'ne' ) );
+		$check( 'forma šalje datoteke, polje za certifikat', 'da/da', ( str_contains( $html, 'enctype="multipart/form-data"' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, 'name="cbc_cert[cert][]" type="file" accept=".p12,.pfx,.pem,.crt,.key" multiple' ) ? 'da' : 'ne' ) );
 		$check( 'prikazan rok certifikata, bez PIN-a i imena datoteke', 'da/ne/ne', ( str_contains( $html, 'vrijedi do' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, $pin ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, $name ) ? 'da' : 'ne' ) );
 		$check( 'prijenos u tablici izvora', 'da', str_contains( $html, 'HTTPS + certifikat' ) ? 'da' : 'ne' );
 		$form  = static fn( array $values ) => cbc_test_call( array( Supplier_Page::class, 'save' ), array( 'cbc_supplier' => 'test-k8-msan', 'cbc_section' => 'connection', 'values' => $values ), $admin, true );
@@ -551,23 +583,22 @@ switch ( $phase ) {
 		Profiles::delete( 'test-k8-limit' );
 
 		if ( $ports[0] && is_file( "{$work}/www/GetProductsList.aspx" ) ) {
-			$trust();
 			$data       = json_decode( (string) file_get_contents( $plugin . '/profiles/msan.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 			$data['id'] = 'test-k8-limit';
-			$values     = array( 'base_url' => $base, 'cert' => Certs::store( $raw( 'client.p12' ), $pin ), 'cert_pin' => $pin );
+			$values     = array( 'base_url' => $base, 'cert' => Certs::store( array( $raw( 'client.p12' ) ), $pin ), 'cert_pin' => $pin );
 			$before     = $hits( 'https' );
 			$kept       = static fn() => count( (array) glob( Certs::dir() . '/feed-*.bin' ) );
 			$kept0      = $kept();
 			$p          = $probe_of( $data, $values );
 			$kept1      = $kept();
-			$check( 'MSAN (certifikat): proba tri izvora', 'done / 3 zahtjeva', ( $p['status'] ?? '' ) . ( $p['message'] ?? '' ) . ' / ' . ( $hits( 'https' ) - $before ) . ' zahtjeva' );
+			$check( 'MSAN (certifikat): proba katalog i cjenik', 'done / 2 zahtjeva', ( $p['status'] ?? '' ) . ( $p['message'] ?? '' ) . ' / ' . ( $hits( 'https' ) - $before ) . ' zahtjeva' );
 			$probe_of( $data, $values );
 			$profile = Profiles::save( $data, $values );
 			$first   = ( new Fetcher() )->run( $profile );
-			$check( 'MSAN: ponovna proba i prvi uvoz bez novih poziva', 'ok:30/ok:30/ok:30 / ukupno 3 zahtjeva', implode( '/', array_map( static fn( $r ) => $r['status'] . ':' . ( $r['records'] ?? 0 ), $first ) ) . ' / ukupno ' . ( $hits( 'https' ) - $before ) . ' zahtjeva' );
+			$check( 'MSAN: ponovna proba i prvi uvoz bez novih poziva', 'ok:30/ok:30 / ukupno 2 zahtjeva', implode( '/', array_map( static fn( $r ) => $r['status'] . ':' . ( $r['records'] ?? 0 ), $first ) ) . ' / ukupno ' . ( $hits( 'https' ) - $before ) . ' zahtjeva' );
 			$row = (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$feed} WHERE supplier = %s AND sku = %s", 'test-k8-limit', 'TST-0001' ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$check( 'MSAN: uvoz iz preuzetog ima cijenu i zalihu', 'da/da', ( isset( $row['cost'] ) ? 'da' : 'ne' ) . '/' . ( isset( $row['stock'] ) ? 'da' : 'ne' ) );
-			$check( 'preuzeto se čuva šifrirano (3), prvi uvoz ga troši (0)', '3/0', ( $kept1 - $kept0 ) . '/' . ( $kept() - $kept0 ) );
+			$check( 'preuzeto se čuva šifrirano (2), prvi uvoz ga troši (0)', '2/0', ( $kept1 - $kept0 ) . '/' . ( $kept() - $kept0 ) );
 			Profiles::delete( 'test-k8-limit' );
 		} else {
 			$skip( 'MSAN limit: nema lokalnog HTTPS poslužitelja' );
@@ -610,7 +641,10 @@ PHP
 
 php_phase() {
 	wp --path="$WP_ROOT" eval-file "$PHP_FILE" "$1" "$WORK" "$PLUGIN" "$CERT_PORT,$FTP_PORT,$FTPS_PORT,$SFTP_PORT,$HTTP_PORT" "$DOCKER" "${2:-0}" 2>&1 | tee -a "$OUT"
-	return "${PIPESTATUS[0]}"
+	local status="${PIPESTATUS[0]}"
+	# A phase that dies (PHP error) has checks that never ran: that is a failure too.
+	[ "$status" -ne 0 ] && echo "FAIL  faza $1 nije dovršena (izlazni kod $status)" | tee -a "$OUT"
+	return "$status"
 }
 
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
