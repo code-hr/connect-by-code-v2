@@ -68,6 +68,10 @@ class Probe {
 
 		as_enqueue_async_action( self::HOOK, array( $token ), Scheduler::GROUP );
 
+		// Starts the queue now with Action Scheduler's own non-blocking request, instead of waiting
+		// for WP-Cron or for its once-a-minute dispatch at shutdown.
+		( new \ActionScheduler_AsyncRequest_QueueRunner( \ActionScheduler::store() ) )->maybe_dispatch();
+
 		return $token;
 	}
 

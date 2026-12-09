@@ -184,7 +184,7 @@
 		post( 'cbc_wizard_poll', { token: state.token } )
 			.then( ( probe ) => {
 				if ( 'queued' === probe.status || 'running' === probe.status ) {
-					status.textContent = text[ probe.status ] + ( Date.now() - since > 15000 && 'queued' === probe.status ? ' ' + text.slow : '' );
+					status.textContent = text[ probe.status ] + ( Date.now() - since > 90000 && 'queued' === probe.status ? ' ' + text.slow : '' );
 
 					return window.setTimeout( () => 2 === state.step && poll( since ), 1500 );
 				}

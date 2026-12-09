@@ -41,7 +41,7 @@ $cbc_wizard_data   = array(
 		'attributes'    => __( 'Svojstva', 'connect-by-code' ),
 	),
 	'text'     => array(
-		'queued'        => __( 'Probni dohvat čeka na pokretanje…', 'connect-by-code' ),
+		'queued'        => __( 'Probni dohvat je u tijeku…', 'connect-by-code' ),
 		'running'       => __( 'Dohvaćam uzorak i tražim zapise…', 'connect-by-code' ),
 		'slow'          => __( 'Zadatak još nije krenuo. Pozadinski zadaci (WP-Cron / Action Scheduler) na ovom hostingu možda ne rade.', 'connect-by-code' ),
 		'records'       => __( 'Zapisa', 'connect-by-code' ),
