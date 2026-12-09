@@ -11,7 +11,6 @@
  */
 
 use ConnectByCode\Admin\Supplier_Page;
-use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Support\Format;
 
 defined( 'ABSPATH' ) || exit;
@@ -28,12 +27,6 @@ $cbc_transports = array(
 	'file' => __( 'Datoteka', 'connect-by-code' ),
 );
 $cbc_upload     = in_array( 'certificate', array_column( $cbc_profile->vars, 'type' ), true );
-// Only the host is printed; the full address may carry a token.
-$cbc_fill = array();
-
-foreach ( Profiles::values( $cbc_profile->id ) as $cbc_name => $cbc_value ) {
-	$cbc_fill[ '{' . $cbc_name . '}' ] = $cbc_value;
-}
 ?>
 <div class="supplier__split">
 	<form class="supplier__main" method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" autocomplete="off"<?php echo $cbc_upload ? ' enctype="multipart/form-data"' : ''; ?>>
@@ -61,7 +54,7 @@ foreach ( Profiles::values( $cbc_profile->id ) as $cbc_name => $cbc_value ) {
 					<td><code><?php echo esc_html( $cbc_source['id'] ); ?></code></td>
 					<td><?php echo esc_html( $cbc_roles[ $cbc_source['role'] ] ?? $cbc_source['role'] ); ?></td>
 					<td><?php echo esc_html( ( $cbc_transports[ $cbc_source['transport'] ] ?? $cbc_source['transport'] ) . ' · ' . strtoupper( $cbc_source['format'] ? $cbc_source['format'] : 'auto' ) ); ?></td>
-					<td><?php echo esc_html( (string) ( wp_parse_url( strtr( (string) ( $cbc_source['url'] ?? '' ), $cbc_fill ), PHP_URL_HOST ) ?: '—' ) ); ?></td>
+					<td><?php echo esc_html( (string) ( wp_parse_url( $cbc_profile->expand( (string) ( $cbc_source['url'] ?? '' ) ), PHP_URL_HOST ) ?: '—' ) ); ?></td>
 					<td><?php echo esc_html( ! empty( $cbc_source['min_interval'] ) ? Format::duration( (int) $cbc_source['min_interval'] ) : '—' ); ?></td>
 				</tr>
 				<?php endforeach; ?>
@@ -83,7 +76,10 @@ foreach ( Profiles::values( $cbc_profile->id ) as $cbc_name => $cbc_value ) {
 					<button type="button" aria-label="<?php echo esc_attr__( 'Prikaži ili sakrij upisano', 'connect-by-code' ); ?>" aria-pressed="false" data-supplier-reveal></button>
 				</div>
 				<?php else : ?>
-				<input id="<?php echo esc_attr( $cbc_id ); ?>" name="values[<?php echo esc_attr( $cbc_var['name'] ); ?>]" type="text" value="<?php echo esc_attr( $cbc_var['value'] ); ?>" spellcheck="false">
+				<input id="<?php echo esc_attr( $cbc_id ); ?>" name="values[<?php echo esc_attr( $cbc_var['name'] ); ?>]" type="text" value="<?php echo esc_attr( $cbc_var['value'] ); ?>" spellcheck="false"<?php echo '' !== $cbc_var['default'] ? ' placeholder="' . esc_attr( $cbc_var['default'] ) . '"' : ''; ?>>
+					<?php if ( '' !== $cbc_var['default'] ) : ?>
+				<p class="supplier__stored"><?php echo esc_html__( 'Prazno polje znači zadanu adresu iz predloška.', 'connect-by-code' ); ?></p>
+					<?php endif; ?>
 				<?php endif; ?>
 				<?php if ( 'certificate' === $cbc_var['type'] && $cbc_var['set'] ) : ?>
 				<p class="supplier__stored"><?php echo esc_html( Supplier_Page::certificate( $cbc_profile, $cbc_var['name'] ) ); ?></p>

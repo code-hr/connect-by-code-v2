@@ -306,6 +306,23 @@
                                     display: none !important;
                                 }
 
+                                // Template values that are the same for every shop: closed by default.
+                                .wizard__advanced {
+                                    display: grid;
+                                    gap: 12px;
+
+                                    summary {
+                                        color: $text;
+                                        cursor: pointer;
+                                        font-size: 13px;
+                                        width: max-content;
+                                    }
+
+                                    &[open] summary {
+                                        margin-bottom: 4px;
+                                    }
+                                }
+
                                 .wizard__field {
                                     display: flex;
                                     flex-direction: column;

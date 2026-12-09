@@ -411,6 +411,51 @@ switch ( $phase ) {
 		$check( 'predložak MSAN: pogrešan PIN', '400/PIN ne odgovara', $r['status'] . '/' . ( str_contains( (string) ( $r['json']['data']['message'] ?? '' ), 'PIN ne odgovara' ) ? 'PIN ne odgovara' : ( $r['json']['data']['message'] ?? '' ) ) );
 		$check( 'predložak MSAN: bez certifikata', 400, $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert_pin' => $pin ) ), $admin )['status'] );
 		$check( 'odbijeni pokušaji ne ostavljaju certifikat', 0, count( array_diff( $files(), $before ) ) );
+
+		// The template's own address: never called from here. Every request to it is refused and counted.
+		$default = 'https://b2b.msan.hr/B2BService/HTTP/Product';
+		$blocked = 0;
+		$guard   = static function ( $pre, $args, $url ) use ( &$blocked ) {
+			if ( str_contains( (string) $url, 'b2b.msan.hr' ) ) {
+				++$blocked;
+				return new \WP_Error( 'cbc_test', 'blocked' );
+			}
+			return $pre;
+		};
+		add_filter( 'pre_http_request', $guard, 1, 3 );
+		$tpl  = Wizard::templates()['msan'];
+		$urls = static function ( array $values ) use ( $tpl ): string {
+			$p = Profile::from_array( $tpl, $values + array( 'cert' => 'x', 'cert_pin' => 'x' ) );
+			return implode( ' ', array_map( static fn( $s ) => $p->expand( $s['url'], true ), $p->sources ) );
+		};
+		$check( 'MSAN: bez upisane adrese vrijedi zadana', "{$default}/GetProductsList.aspx {$default}/GetProductsPriceList.aspx {$default}/GetProductsAvailability.aspx", $urls( array() ) );
+		$check( 'MSAN: završni / u adresi se ne udvostručuje', $urls( array() ), $urls( array( 'base_url' => $default . '/' ) ) );
+		set_current_screen( 'admin_page_connect-by-code-new' );
+		wp_set_current_user( $admin );
+		ob_start();
+		Wizard::render();
+		$html = (string) ob_get_clean();
+		preg_match( '#data-wizard-form="msan".*?</fieldset>#s', $html, $form );
+		$form = $form[0] ?? '';
+		$check( 'čarobnjak MSAN: traži certifikat i PIN, adresa pod Napredno (zatvoreno, nije obavezna)', 'cert/pin/napredno/zadana', implode( '/', array(
+			str_contains( $form, 'name="values[cert]" type="file"' ) ? 'cert' : '-',
+			preg_match( '#name="values\[cert_pin\]"[^>]* required#', $form ) ? 'pin' : '-',
+			preg_match( '#<details class="wizard__advanced">\s*<summary>[^<]*</summary>.*name="values\[base_url\]"(?![^>]*required)#s', $form ) ? 'napredno' : '-',
+			str_contains( $form, 'placeholder="' . $default . '"' ) ? 'zadana' : '-',
+		) ) );
+		$check( 'predložak MSAN: "Treba" bez adrese servisa', 'da', str_contains( $html, 'Treba: klijentski certifikat i PIN' ) ? 'da' : 'ne' );
+		if ( isset( Profiles::all()['msan'] ) ) {
+			$skip( 'MSAN bez adrese u čarobnjaku: MSAN je već dodan u ovaj shop' );
+		} else {
+			$r     = $start( array( 'template' => 'msan', 'values' => array( 'cert' => $b64, 'cert_pin' => $pin ) ), $admin );
+			$token = (string) ( $r['json']['data']['token'] ?? '' );
+			as_unschedule_all_actions( Probe::HOOK, array( $token ) );
+			$draft = (array) get_transient( Probe::DRAFT . $token );
+			$check( 'čarobnjak MSAN samo s certifikatom i PIN-om: prihvaćeno, zadana adresa', '200/zadana', $r['status'] . '/' . ( '' === Crypto::decrypt( (string) ( $draft['values']['base_url'] ?? '' ) ) && $token ? 'zadana' : '-' ) );
+			$done( $token );
+		}
+		remove_filter( 'pre_http_request', $guard, 1 );
+		$check( 'nijedan poziv prema MSAN-u', 0, $blocked );
 		if ( $ports[0] && is_file( "{$work}/www/GetProductsList.aspx" ) ) {
 			$trust();
 			[ $token, $data ] = $probe( $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert' => $b64, 'cert_pin' => $pin ) ), $admin ) );
@@ -462,7 +507,10 @@ switch ( $phase ) {
 		delete_transient( 'cbc_supplier_error_' . $admin );
 		$r      = $form( array( 'base_url' => $base . '/' ) );
 		$values = Profiles::values( 'test-k8-msan' );
+		$check( 'adresa sa završnim /: izvori bez //', 'da', ! str_contains( Profiles::get( 'test-k8-msan' )->expand( '{base_url}/GetProductsList.aspx', true ), '//Get' ) ? 'da' : 'ne' );
 		$check( 'ispravna adresa spremljena, certifikat i PIN ostaju', 'spremljeno/' . $name . '/da', ( str_contains( (string) $r['redirect'], 'cbc_saved=1' ) ? 'spremljeno' : $error() ) . '/' . ( $values['cert'] ?? '' ) . '/' . ( $pin === ( $values['cert_pin'] ?? '' ) ? 'da' : 'ne' ) );
+		$form( array( 'base_url' => '' ) );
+		$check( 'prazna adresa vraća zadanu iz predloška', 'https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsList.aspx', Profiles::get( 'test-k8-msan' )->expand( '{base_url}/GetProductsList.aspx', true ) );
 		if ( ! Ftp::sftp_supported() ) {
 			Profiles::save( array( 'id' => 'test-k8-sftp', 'name' => 'Test SFTP', 'vars' => array(), 'sources' => array( array( 'id' => 'feed', 'transport' => 'sftp', 'url' => 'sftp://localhost/x.xml', 'fields' => array( 'sku' => 'a' ) ) ) ) );
 			$_GET = array( 'supplier' => 'test-k8-sftp', 'tab' => 'summary' );

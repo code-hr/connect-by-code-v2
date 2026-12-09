@@ -2860,6 +2860,19 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields[hidden] {
   display: none !important;
 }
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__advanced {
+  display: grid;
+  gap: 12px;
+}
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__advanced summary {
+  color: #646970;
+  cursor: pointer;
+  font-size: 13px;
+  width: max-content;
+}
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__advanced[open] summary {
+  margin-bottom: 4px;
+}
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field {
   display: flex;
   flex-direction: column;

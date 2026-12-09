@@ -33,7 +33,7 @@ $cbc_mark      = static function ( string $id, string $name ): string {
 	return '<span class="wizard__monogram" aria-hidden="true">' . esc_html( mb_strtoupper( $initials ) ) . '</span>';
 };
 // $show: transports of a custom source the field belongs to ('' = always).
-$cbc_row       = static function ( string $form, string $name, string $label, bool $secret, bool $required, string $hint = '', string $type = '', string $show = '' ): void {
+$cbc_row       = static function ( string $form, string $name, string $label, bool $secret, bool $required, string $hint = '', string $type = '', string $show = '', string $placeholder = '' ): void {
 	$id = 'cbc-' . $form . '-' . $name;
 	?>
 	<div class="wizard__field"<?php echo '' !== $show ? ' data-wizard-show="' . esc_attr( $show ) . '"' : ''; ?>>
@@ -41,7 +41,7 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 		<?php if ( 'certificate' === $type ) : ?>
 		<input id="<?php echo esc_attr( $id ); ?>" name="values[<?php echo esc_attr( $name ); ?>]" type="file" accept=".p12,.pfx,.pem" data-wizard-cert<?php echo $required ? ' required' : ''; ?>>
 		<?php else : ?>
-		<input id="<?php echo esc_attr( $id ); ?>" name="values[<?php echo esc_attr( $name ); ?>]" type="<?php echo $secret ? 'password' : 'text'; ?>" autocomplete="off" spellcheck="false"<?php echo $required ? ' required' : ''; ?>>
+		<input id="<?php echo esc_attr( $id ); ?>" name="values[<?php echo esc_attr( $name ); ?>]" type="<?php echo $secret ? 'password' : 'text'; ?>" autocomplete="off" spellcheck="false"<?php echo '' !== $placeholder ? ' placeholder="' . esc_attr( $placeholder ) . '"' : ''; ?><?php echo $required ? ' required' : ''; ?>>
 		<?php endif; ?>
 		<?php if ( '' !== $hint ) : ?>
 		<p><?php echo esc_html( $hint ); ?></p>
@@ -104,7 +104,7 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 					<?php
 					$cbc_sources = (array) ( $cbc_tpl['sources'] ?? array() );
 					$cbc_formats = implode( ' / ', array_unique( array_map( static fn( $s ) => strtoupper( (string) ( $s['format'] ?? '' ) ), $cbc_sources ) ) );
-					$cbc_needs   = count( (array) ( $cbc_tpl['vars'] ?? array() ) );
+					$cbc_needs   = count( array_filter( (array) ( $cbc_tpl['vars'] ?? array() ), static fn( $v ) => empty( $v['default'] ) ) );
 					$cbc_cert    = in_array( 'cert', array_column( $cbc_sources, 'transport' ), true );
 					?>
 				<label class="wizard__choice">
@@ -113,7 +113,7 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 						<span class="wizard__choice-logo"><?php echo $cbc_mark( $cbc_id, (string) $cbc_tpl['name'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?></span>
 						<strong><?php echo esc_html( (string) $cbc_tpl['name'] ); ?></strong>
 						<span class="wizard__choice-text"><?php echo esc_html( sprintf( /* translators: 1: feed formats, 2: number of sources */ _n( '%1$s, %2$d izvor', '%1$s, %2$d izvora', count( $cbc_sources ), 'connect-by-code' ), $cbc_formats, count( $cbc_sources ) ) ); ?></span>
-						<span class="wizard__choice-text"><?php echo esc_html( $cbc_cert ? __( 'Treba: adresu servisa, klijentski certifikat i PIN', 'connect-by-code' ) : ( 1 === $cbc_needs ? __( 'Treba: adresu feeda s pristupnim podacima', 'connect-by-code' ) : sprintf( /* translators: %d: number of feed addresses to enter */ _n( 'Treba: %d adresu s pristupnim podacima', 'Treba: %d adrese s pristupnim podacima', $cbc_needs, 'connect-by-code' ), $cbc_needs ) ) ); ?></span>
+						<span class="wizard__choice-text"><?php echo esc_html( $cbc_cert ? __( 'Treba: klijentski certifikat i PIN', 'connect-by-code' ) : ( 1 === $cbc_needs ? __( 'Treba: adresu feeda s pristupnim podacima', 'connect-by-code' ) : sprintf( /* translators: %d: number of feed addresses to enter */ _n( 'Treba: %d adresu s pristupnim podacima', 'Treba: %d adrese s pristupnim podacima', $cbc_needs, 'connect-by-code' ), $cbc_needs ) ) ); ?></span>
 					</span>
 				</label>
 				<?php endforeach; ?>
@@ -125,10 +125,25 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 		<?php foreach ( $cbc_open as $cbc_id => $cbc_tpl ) : ?>
 		<fieldset class="wizard__fields" data-wizard-form="<?php echo esc_attr( $cbc_id ); ?>" hidden disabled>
 			<?php
-			foreach ( (array) ( $cbc_tpl['vars'] ?? array() ) as $cbc_var => $cbc_def ) {
+			$cbc_vars = (array) ( $cbc_tpl['vars'] ?? array() );
+
+			foreach ( array_filter( $cbc_vars, static fn( $v ) => empty( $v['default'] ) ) as $cbc_var => $cbc_def ) {
 				$cbc_row( $cbc_id, (string) $cbc_var, (string) ( $cbc_def['label'] ?? $cbc_var ), ! empty( $cbc_def['secret'] ), true, '', (string) ( $cbc_def['type'] ?? '' ) );
 			}
+
+			$cbc_preset = array_filter( $cbc_vars, static fn( $v ) => ! empty( $v['default'] ) );
 			?>
+			<?php if ( $cbc_preset ) : ?>
+			<details class="wizard__advanced">
+				<summary><?php echo esc_html__( 'Napredno', 'connect-by-code' ); ?></summary>
+				<?php
+				foreach ( $cbc_preset as $cbc_var => $cbc_def ) {
+					/* translators: %s: the template's default value */
+					$cbc_row( $cbc_id, (string) $cbc_var, (string) ( $cbc_def['label'] ?? $cbc_var ), false, false, sprintf( __( 'Mijenja se samo ako dobavljač promijeni poslužitelj. Prazno polje znači zadano: %s', 'connect-by-code' ), (string) $cbc_def['default'] ), '', '', (string) $cbc_def['default'] );
+				}
+				?>
+			</details>
+			<?php endif; ?>
 		</fieldset>
 		<?php endforeach; ?>
 

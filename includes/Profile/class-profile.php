@@ -87,9 +87,11 @@ class Profile {
 			$var  = is_array( $var ) ? $var : array();
 
 			$profile->vars[ $name ] = array(
-				'secret' => ! empty( $var['secret'] ),
-				'label'  => sanitize_text_field( (string) ( $var['label'] ?? $name ) ),
-				'type'   => 'certificate' === ( $var['type'] ?? '' ) ? 'certificate' : '',
+				'secret'  => ! empty( $var['secret'] ),
+				'label'   => sanitize_text_field( (string) ( $var['label'] ?? $name ) ),
+				'type'    => 'certificate' === ( $var['type'] ?? '' ) ? 'certificate' : '',
+				// The same for every shop (e.g. a supplier's service address): an empty value means this.
+				'default' => sanitize_text_field( (string) ( $var['default'] ?? '' ) ),
 			);
 		}
 
@@ -97,6 +99,7 @@ class Profile {
 
 		foreach ( $profile->vars as $name => $var ) {
 			$value = (string) ( $values[ $name ] ?? '' );
+			$value = '' === $value ? $var['default'] : $value;
 
 			$profile->values[ $name ] = $value;
 
@@ -237,13 +240,15 @@ class Profile {
 
 	/**
 	 * Replaces {var} with the variable's value; URL-encodes values when the template is a URL with
-	 * the variable in its query string. A variable that holds a whole URL is inserted as is.
+	 * the variable in its query string. A variable that holds a whole URL is inserted as is; one the
+	 * template follows with "/" loses its own trailing "/" (a base address typed with or without it).
 	 */
 	public function expand( string $template, bool $url = false ): string {
 		return (string) preg_replace_callback(
-			'/\{([a-z0-9_-]+)\}/',
+			'/\{([a-z0-9_-]+)\}(?=(\/)?)/',
 			function ( array $m ) use ( $template, $url ): string {
 				$value = $this->values[ $m[1] ] ?? $m[0];
+				$value = '/' === ( $m[2] ?? '' ) ? rtrim( $value, '/' ) : $value;
 
 				if ( ! $url || 0 === strpos( $template, $m[0] ) ) {
 					return $value;

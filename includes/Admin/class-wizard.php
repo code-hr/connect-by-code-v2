@@ -85,8 +85,9 @@ class Wizard {
 			Admin::fail( __( 'Ovaj dobavljač je već dodan ili se još uklanja.', 'connect-by-code' ), 409 );
 		} else {
 			$values = array_filter( array_intersect_key( $posted, (array) ( $data['vars'] ?? array() ) ), 'strlen' );
+			$needed = array_filter( (array) ( $data['vars'] ?? array() ), static fn( $v ) => '' === (string) ( $v['default'] ?? '' ) );
 
-			if ( count( $values ) < count( (array) ( $data['vars'] ?? array() ) ) ) {
+			if ( array_diff_key( $needed, $values ) ) {
 				Admin::fail( __( 'Upiši sve pristupne podatke.', 'connect-by-code' ), 400 );
 			}
 		}

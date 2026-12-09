@@ -92,12 +92,13 @@ class Supplier_Page {
 		foreach ( $profile->vars as $name => $def ) {
 			$value = (string) ( $values[ $name ] ?? '' );
 			$out[] = array(
-				'name'   => (string) $name,
-				'label'  => (string) ( $def['label'] ?? $name ),
-				'secret' => ! empty( $def['secret'] ),
-				'type'   => (string) ( $def['type'] ?? '' ),
-				'value'  => empty( $def['secret'] ) ? $value : '',
-				'set'    => '' !== $value,
+				'name'    => (string) $name,
+				'label'   => (string) ( $def['label'] ?? $name ),
+				'secret'  => ! empty( $def['secret'] ),
+				'type'    => (string) ( $def['type'] ?? '' ),
+				'value'   => empty( $def['secret'] ) ? $value : '',
+				'set'     => '' !== $value,
+				'default' => (string) ( $def['default'] ?? '' ),
 			);
 		}
 
@@ -172,6 +173,11 @@ class Supplier_Page {
 			$schemes = self::schemes( $profile, $name );
 
 			if ( '' === $value ) {
+				// An empty field keeps the stored value; for a value with a default it goes back to the default.
+				if ( '' !== $def['default'] ) {
+					$values[ $name ] = '';
+				}
+
 				continue;
 			}
 

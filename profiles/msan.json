@@ -2,7 +2,7 @@
   "id": "msan",
   "name": "MSAN",
   "vars": {
-    "base_url": { "label": "Adresa MSAN servisa (https://…, bez / na kraju)" },
+    "base_url": { "label": "Adresa MSAN servisa", "default": "https://b2b.msan.hr/B2BService/HTTP/Product" },
     "cert": { "secret": true, "type": "certificate", "label": "Klijentski certifikat (.p12 od MSAN-a)" },
     "cert_pin": { "secret": true, "label": "PIN certifikata" }
   },
