@@ -17,6 +17,16 @@ defined( 'ABSPATH' ) || exit;
 
 		<div class="wizard__busy" data-wizard-busy hidden>
 			<div class="wizard__busy-card">
+				<?php
+				$cbc_rows = array(
+					array(
+						'id'       => '',
+						'label'    => '',
+						'progress' => array( 'running' => true, 'busy' => true, 'percent' => 0, 'title' => __( 'Probni dohvat', 'connect-by-code' ), 'phase' => __( 'Pokrećem…', 'connect-by-code' ), 'at' => 0 ),
+					),
+				);
+				include CBC_PATH . 'templates/partials/progress.php';
+				?>
 				<p aria-live="polite" data-wizard-status></p>
 			</div>
 		</div>

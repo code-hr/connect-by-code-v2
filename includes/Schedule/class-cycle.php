@@ -15,7 +15,6 @@ namespace ConnectByCode\Schedule;
 use ConnectByCode\Import\Applier;
 use ConnectByCode\Import\Fetcher;
 use ConnectByCode\Import\Rules;
-use ConnectByCode\Import\Staging;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Support\Alerts;
@@ -65,26 +64,21 @@ class Cycle {
 
 		self::mark( $supplier, $kind, null );
 		as_enqueue_async_action( Scheduler::HOOK, array( $supplier, $kind, true, $then ), Scheduler::GROUP );
+		Scheduler::kick();
 
 		return true;
 	}
 
 	/**
-	 * Where the supplier's running or queued cycle is, for a progress bar: fetch counts up to 50 %
-	 * by sources done, apply the rest by the share of staged rows behind the cursor.
+	 * The supplier's running or queued cycle (Progress tells how far it is) and the last manual run.
 	 *
-	 * @return array{running: bool, kind: string, phase: string, percent: int, step: int, steps: int, counts: array, manual: array}
+	 * @return array{running: bool, kind: string, manual: array}
 	 */
 	public static function progress( string $supplier ): array {
 		$state = Scheduler::state( $supplier );
 		$out   = array(
 			'running' => false,
 			'kind'    => '',
-			'phase'   => '',
-			'percent' => 0,
-			'step'    => 0,
-			'steps'   => 0,
-			'counts'  => array(),
 			'manual'  => array(),
 		);
 
@@ -95,28 +89,9 @@ class Cycle {
 				$out['manual'] = $cycle['manual'] + array( 'kind' => $kind );
 			}
 
-			if ( $out['running'] || ( '' === $cycle['phase'] && (int) ( $cycle['queued'] ?? 0 ) <= time() - HOUR_IN_SECONDS ) ) {
-				continue;
-			}
-
-			$out = array_merge(
-				$out,
-				array(
-					'running' => true,
-					'kind'    => $kind,
-					'phase'   => '' !== $cycle['phase'] ? $cycle['phase'] : 'queued',
-					'counts'  => (array) ( $cycle['counts'] ?? array() ),
-				)
-			);
-
-			if ( 'fetch' === $cycle['phase'] ) {
-				$profile        = Profiles::get( $supplier );
-				$out['steps']   = $profile ? count( Scheduler::sources( $profile, $kind ) ) : 0;
-				$out['step']    = max( 1, $out['steps'] - count( (array) $cycle['sources'] ) + 1 );
-				$out['percent'] = (int) round( 50 * ( $out['step'] - 1 ) / max( 1, $out['steps'] ) );
-			} elseif ( 'apply' === $cycle['phase'] ) {
-				$rows           = Staging::progress( $supplier, (int) ( Profiles::state( $supplier )['apply_cursor'] ?? 0 ) );
-				$out['percent'] = 50 + (int) floor( 50 * $rows['done'] / max( 1, $rows['total'] ) );
+			if ( ! $out['running'] && ( '' !== $cycle['phase'] || (int) ( $cycle['queued'] ?? 0 ) > time() - HOUR_IN_SECONDS ) ) {
+				$out['running'] = true;
+				$out['kind']    = $kind;
 			}
 		}
 
@@ -250,20 +225,24 @@ class Cycle {
 	 * The cycle from where it stopped: fetch phase source by source, then apply.
 	 */
 	private static function work( Profile $profile, string $kind, Budget $budget ): array {
-		$id    = $profile->id;
-		$state = Scheduler::state( $id );
-		$cycle = &$state[ $kind ];
+		$id      = $profile->id;
+		$state   = Scheduler::state( $id );
+		$cycle   = &$state[ $kind ];
+		$sources = array_column( Scheduler::sources( $profile, $kind ), null, 'id' );
 
 		if ( '' === $cycle['phase'] ) {
+			Progress::finish( $id );
 			$cycle = array_merge(
 				$cycle,
 				array(
 					'phase'   => 'fetch',
-					'sources' => array_column( Scheduler::sources( $profile, $kind ), 'id' ),
+					'sources' => array_keys( $sources ),
 					'counts'  => array(),
 				)
 			);
 		}
+
+		Progress::start( $id, $kind, count( $sources ) );
 
 		while ( 'fetch' === $cycle['phase'] ) {
 			$source = reset( $cycle['sources'] );
@@ -273,11 +252,15 @@ class Cycle {
 				break;
 			}
 
+			Progress::phase( 'download', 0, (int) array_search( $source, array_keys( $sources ), true ), Progress::label( $sources[ $source ] ) );
+
 			$result = ( new Fetcher() )->run( $profile, $source, false, array(), $budget )[0] ?? array( 'status' => 'ok' );
 
 			if ( 'failed' === $result['status'] ) {
 				Scheduler::save_state( $id, $state );
 				Scheduler::failed( $profile, $kind, (string) $result['message'] );
+
+				Progress::finish( $id );
 
 				return array( 'status' => 'failed', 'message' => (string) $result['message'] );
 			}
@@ -303,6 +286,8 @@ class Cycle {
 		if ( '' !== $result['error'] ) {
 			Scheduler::failed( $profile, $kind, $result['error'] );
 
+			Progress::finish( $id );
+
 			return array( 'status' => 'failed', 'message' => $result['error'] );
 		}
 
@@ -322,6 +307,7 @@ class Cycle {
 		}
 
 		Scheduler::succeeded( $profile, $kind );
+		Progress::finish( $id );
 
 		Log::info(
 			$id,

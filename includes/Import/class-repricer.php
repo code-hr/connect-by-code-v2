@@ -18,6 +18,7 @@ namespace ConnectByCode\Import;
 use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Progress;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -105,6 +106,9 @@ class Repricer {
 		$cursor = (int) ( $state['reprice_cursor'] ?? 0 );
 		$done   = false;
 
+		Progress::phase( 'reprice' );
+		Progress::rows( Schema::links(), $this->profile->id, $cursor );
+
 		while ( true ) {
 			$rows = $this->batch( $cursor );
 
@@ -132,6 +136,7 @@ class Repricer {
 
 			$this->winners->settle();
 			$this->counts['repriced'] += count( $this->commit()['changed'] );
+			Progress::rows( Schema::links(), $this->profile->id, $cursor );
 
 			if ( function_exists( 'wp_cache_flush_runtime' ) ) {
 				wp_cache_flush_runtime();

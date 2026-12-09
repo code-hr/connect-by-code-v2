@@ -20,6 +20,7 @@ use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Reader\Readers;
 use ConnectByCode\Reader\Xml;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Source\Fetched;
 use ConnectByCode\Source\File;
 use ConnectByCode\Source\Sources;
@@ -165,6 +166,9 @@ class Fetcher {
 			$result['skipped'] = (int) $resume['skipped'];
 		}
 
+		Progress::phase( 'read', (int) ( $own['good_count'] ?? 0 ) );
+		Progress::step( $result['records'] );
+
 		try {
 			$format = '' !== $source['format'] ? $source['format'] : Readers::sniff( $file );
 			$reader = Readers::make( $format );
@@ -174,7 +178,7 @@ class Fetcher {
 					continue;
 				}
 
-				++$result['records'];
+				Progress::step( ++$result['records'] );
 
 				$record = $normalizer->normalize( $node );
 

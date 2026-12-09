@@ -41,8 +41,7 @@ $cbc_wizard_data   = array(
 		'attributes'    => __( 'Svojstva', 'connect-by-code' ),
 	),
 	'text'     => array(
-		'queued'        => __( 'Probni dohvat je u tijeku…', 'connect-by-code' ),
-		'running'       => __( 'Dohvaćam uzorak i tražim zapise…', 'connect-by-code' ),
+		'probe'         => __( 'Probni dohvat', 'connect-by-code' ),
 		'slow'          => __( 'Dohvat još traje. Veliki feed može potrajati nekoliko minuta.', 'connect-by-code' ),
 		'records'       => __( 'Zapisa', 'connect-by-code' ),
 		'atLeast'       => __( 'najmanje', 'connect-by-code' ),

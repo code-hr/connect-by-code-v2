@@ -12,6 +12,7 @@
 namespace ConnectByCode\Source;
 
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Support\Log;
 
 defined( 'ABSPATH' ) || exit;
@@ -83,6 +84,7 @@ class Http implements Source_Interface {
 			add_action( 'http_api_curl', $cert );
 		}
 
+		add_action( 'http_api_curl', array( Progress::class, 'curl' ) );
 		add_filter( 'http_request_host_is_external', array( self::class, 'allow_dev_host' ), 10, 2 );
 		add_filter( 'http_allowed_safe_ports', array( self::class, 'allow_dev_port' ), 10, 3 );
 
@@ -104,6 +106,7 @@ class Http implements Source_Interface {
 		remove_filter( 'http_request_host_is_external', array( self::class, 'allow_dev_host' ), 10 );
 		remove_filter( 'http_allowed_safe_ports', array( self::class, 'allow_dev_port' ), 10 );
 		remove_action( 'http_api_curl', $cert );
+		remove_action( 'http_api_curl', array( Progress::class, 'curl' ) );
 
 		$fail = static function ( string $error ) use ( $file ): Fetched {
 			wp_delete_file( $file );

@@ -29,6 +29,7 @@ use ConnectByCode\Reader\Json;
 use ConnectByCode\Reader\Xml;
 use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Lock;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Support\Alerts;
@@ -880,6 +881,34 @@ try {
 	wp_delete_post( $hand, true );
 	wp_delete_post( $foreign, true );
 
+	WP_CLI::line( 'Napredak (korak 8)' );
+
+	$pv = static fn() => Progress::view( 'test-progress' );
+	$check( array( 'busy' => true, 'percent' => 0, 'phase' => 'Pokrećem…' ) === $pv(), 'prije početka: Pokrećem… i neodređena traka, ne 0 %' );
+	Progress::start( 'test-progress', 'offer', 2 );
+	Progress::phase( 'download', 2 * MB_IN_BYTES, 0, 'katalog' );
+	Progress::bytes( null, 2 * MB_IN_BYTES, MB_IN_BYTES );
+	usleep( 1100000 );
+	Progress::bytes( null, 2 * MB_IN_BYTES, MB_IN_BYTES );
+	$check( 5 === $pv()['percent'] && str_starts_with( $pv()['phase'], 'Preuzimam katalog: ' ) && str_contains( $pv()['phase'], ' / ' ), 'preuzimanje prvog od dva izvora, pola: 5 % (težina 20 %)', $pv() );
+	Progress::phase( 'download', 0, 1, 'cjenik' );
+	Progress::phase( 'read', 5751 );
+	usleep( 1100000 );
+	Progress::step( 3200 );
+	$check( 43 === $pv()['percent'] && 'Čitam zapise: ' . number_format_i18n( 3200 ) . ' / ' . number_format_i18n( 5751 ) === $pv()['phase'], 'čitanje drugog izvora: 35 % + 15 % × 3.200 / 5.751', $pv() );
+	Progress::phase( 'apply', 5751 );
+	usleep( 1100000 );
+	Progress::step( 5751 );
+	$check( 95 === $pv()['percent'] && str_starts_with( $pv()['phase'], 'Upisujem cijene i zalihe: ' ), 'upis cijena i zaliha gotov: 95 % (ostaje preračun)', $pv() );
+	Progress::finish( 'test-progress' );
+	Progress::start( 'test-progress', 'content', 1 );
+	Progress::phase( 'read' );
+	usleep( 1100000 );
+	Progress::step( 100000 );
+	$check( $pv()['percent'] < 25 && 'Čitam zapise: ' . number_format_i18n( 100000 ) === $pv()['phase'], 'bez poznatog ukupnog broja: samo brojač, traka ne dolazi do kraja faze', $pv() );
+	Progress::finish( 'test-progress' );
+	$check( $pv()['busy'], 'završen posao: zapis napretka obrisan' );
+
 	WP_CLI::line( 'Više dobavljača (korak 5)' );
 
 	$check( '0036000291452' === Normalizer::gtin( '036000291452' ) && Normalizer::gtin( '036000291452' ) === Normalizer::gtin( '0036000291452' ) && Normalizer::gtin( '036000291452' ) === Normalizer::gtin( '00036000291452' ), 'EAN: UPC-12 = EAN-13 s vodećom nulom = GTIN-14 s nulom' );
@@ -1214,11 +1243,14 @@ try {
 
 	$s6_step = Cycle::step( 'test-cycle', 'offer', new Budget( 0.000001 ) );
 	$check( 'continue' === $s6_step['status'] && '' !== Scheduler::state( 'test-cycle' )['offer']['phase'], 'ciklus se nastavlja u sljedećem zadatku (kursor spremljen)', $s6_step );
+	$s6_view = Progress::view( 'test-cycle' );
+	$check( ! $s6_view['busy'] && $s6_view['percent'] > 0 && $s6_view['percent'] < 100 && '' !== $s6_view['phase'], 'napredak zapisan između zadataka ciklusa', $s6_view );
 	$check( 'busy' === Cycle::step( 'test-cycle', 'content', Budget::unlimited() )['status'], 'drugi ciklus čeka dok je prvi u tijeku' );
 	do {
 		$s6_step = Cycle::step( 'test-cycle', 'offer', Budget::unlimited() );
 	} while ( 'continue' === $s6_step['status'] );
 	$check( 'done' === $s6_step['status'] && 3 === $s6_step['counts']['created'], 'ciklus ponude: 3 kreirano', $s6_step );
+	$check( false === get_option( 'cbc_progress_test-cycle' ), 'napredak obrisan na kraju ciklusa' );
 	$s6_again = Cycle::step( 'test-cycle', 'offer', Budget::unlimited() );
 	$check( 'done' === $s6_again['status'] && 0 === array_sum( $s6_again['counts'] ), 'ponovni ciklus: 0 promjena', $s6_again );
 

@@ -136,6 +136,14 @@ body[class*=admin_page_connect-by-code]) {
     transform: rotate(360deg);
   }
 }
+@keyframes cbc-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
 body.post-type-product .wp-list-table .column-cbc_supplier {
   width: 11%;
   white-space: nowrap;
@@ -823,6 +831,9 @@ body.post-type-product .tablenav .actions {
   background: #f84525;
   will-change: width;
   transition: width 0.45s;
+}
+:where(.cbc) .progress .progress__row .progress__bar.is-busy span {
+  animation: cbc-slide 1.2s ease-in-out infinite;
 }
 :where(.cbc) .progress .progress__row strong {
   flex-shrink: 0;
@@ -3291,15 +3302,6 @@ body.post-type-product .tablenav .actions {
   gap: 14px;
   width: min(444px, 100% - 24px);
   padding: 8px 12px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__busy .wizard__busy-card::before {
-  content: "";
-  width: 32px;
-  height: 32px;
-  border: 3px solid #f0f0f1;
-  border-top-color: #f84525;
-  border-radius: 50%;
-  animation: cbc-spin 0.7s linear infinite;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__busy .wizard__busy-card p {
   max-width: 100%;

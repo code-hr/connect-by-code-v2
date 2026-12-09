@@ -262,7 +262,7 @@ switch ( $phase ) {
 		echo "== Pokreni sada i napredak\n";
 		$r = cbc_test_call( $run, array( 'supplier' => 'test-ui-a', 'kind' => 'full' ), $admin, true );
 		$check( 'cbc_run puni uvoz A', 200, $r['status'] );
-		$check( 'napredak odmah nakon pokretanja', 'running', ( $r['json']['data']['running'] ?? false ) ? 'running' : 'idle' );
+		$check( 'napredak odmah nakon pokretanja: Pokrećem…, neodređena traka', 'running/Pokrećem…/busy', ( ( $r['json']['data']['running'] ?? false ) ? 'running' : 'idle' ) . '/' . ( $r['json']['data']['phase'] ?? '' ) . '/' . ( ! empty( $r['json']['data']['busy'] ) ? 'busy' : '-' ) );
 		$check( 'drugi klik dok uvoz čeka', 409, cbc_test_call( $run, array( 'supplier' => 'test-ui-a', 'kind' => 'full' ), $admin, true )['status'] );
 		$info( sprintf( 'izvršeno zadataka Action Schedulera: %d', $run_ours() ) );
 		$p = Supplier_List::progress_view( 'test-ui-a' );
@@ -327,7 +327,8 @@ switch ( $phase ) {
 		$check( 'start vlastiti izvor', '200/32', $r['status'] . '/' . strlen( $token ) );
 		$check( 'proba je zadatak Action Schedulera', 1, count( as_get_scheduled_actions( array( 'hook' => Probe::HOOK, 'args' => array( $token ), 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' ) ) );
 		$check( 'adresa s tokenom u nacrtu samo šifrirano', 'nema', str_contains( (string) wp_json_encode( get_transient( Probe::DRAFT . $token ) ), $secret ) ? 'postoji' : 'nema' );
-		$check( 'poll prije probe', 'queued', cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true )['json']['data']['status'] ?? '' );
+		$data = cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true )['json']['data'] ?? array();
+		$check( 'poll prije probe: čeka, prikaz Pokrećem… bez postotka', 'queued/Pokrećem…/busy', ( $data['status'] ?? '' ) . '/' . ( $data['progress']['phase'] ?? '' ) . '/' . ( ! empty( $data['progress']['busy'] ) ? 'busy' : '-' ) );
 		$check( 'poll pretplatnik', 403, cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $sub, true )['status'] );
 		// No network: the draft's source reads the local file instead of the URL.
 		$draft                          = get_transient( Probe::DRAFT . $token );

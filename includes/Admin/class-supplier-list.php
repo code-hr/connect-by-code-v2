@@ -13,6 +13,7 @@ use ConnectByCode\Import\Links;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Cycle;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Support\Alerts;
@@ -180,14 +181,7 @@ class Supplier_List {
 			'content' => __( 'Sadržaj kataloga', 'connect-by-code' ),
 		);
 
-		if ( 'fetch' === $p['phase'] ) {
-			/* translators: 1: source number, 2: number of sources */
-			$phase = sprintf( __( 'Dohvat izvora %1$d od %2$d', 'connect-by-code' ), $p['step'], $p['steps'] );
-		} elseif ( 'apply' === $p['phase'] ) {
-			$phase = __( 'Upis u trgovinu', 'connect-by-code' );
-		} else {
-			$phase = __( 'Na čekanju: kreće uskoro', 'connect-by-code' );
-		}
+		$bar = $p['running'] ? Progress::view( $id ) : array( 'busy' => false, 'percent' => 0, 'phase' => '' );
 
 		$result = '';
 
@@ -203,9 +197,10 @@ class Supplier_List {
 
 		return array(
 			'running' => $p['running'],
-			'percent' => $p['percent'],
+			'busy'    => $bar['busy'],
+			'percent' => $bar['percent'],
 			'title'   => $p['running'] ? $kinds[ $p['kind'] ] : '',
-			'phase'   => $p['running'] ? $phase : '',
+			'phase'   => $bar['phase'],
 			'result'  => $result,
 			'ok'      => 'done' === ( $p['manual']['status'] ?? '' ),
 			'at'      => (float) ( $p['manual']['at'] ?? 0 ),

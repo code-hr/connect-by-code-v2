@@ -14,6 +14,7 @@ use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Cycle;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Source\Certs;
@@ -176,9 +177,9 @@ class Wizard {
 
 	/** Step 2: where the probe is. */
 	public static function poll(): void {
-		[ , $draft ] = self::draft();
+		[ $token, $draft ] = self::draft();
 
-		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '' ) + $draft['probe'] );
+		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ) ) + $draft['probe'] );
 	}
 
 	/** Step 3: first records and categories of the sample with the chosen mapping. */

@@ -1,9 +1,10 @@
 <?php
 /**
- * Progress of each supplier's cycle and the alert when a run started from this page ends.
- * admin.js refreshes it through cbc_progress.
+ * Progress of each supplier's cycle and the alert when a run started from this page ends; admin.js
+ * refreshes it through cbc_progress. The wizard's probe uses the same bar with an empty id (no alert).
  *
- * @var list<array<string, mixed>> $cbc_rows Supplier_List::rows().
+ * @var list<array<string, mixed>> $cbc_rows Supplier_List::rows(), or the probe: id '', label '',
+ *                                           progress (running, busy, percent, title, phase, at).
  *
  * @package ConnectByCode
  */
@@ -17,20 +18,22 @@ foreach ( $cbc_rows as $cbc_row ) :
 	<div class="progress__head">
 		<span class="progress__icon" aria-hidden="true"></span>
 		<div class="progress__copy">
-			<h2><span data-cbc-progress-title><?php echo esc_html( $cbc_p['title'] ); ?></span>: <?php echo esc_html( $cbc_row['label'] ); ?></h2>
+			<h2><span data-cbc-progress-title><?php echo esc_html( $cbc_p['title'] ); ?></span><?php echo '' !== $cbc_row['label'] ? ': ' . esc_html( $cbc_row['label'] ) : ''; ?></h2>
 			<p data-cbc-progress-phase><?php echo esc_html( $cbc_p['phase'] ); ?></p>
 		</div>
 	</div>
 	<div class="progress__row">
-		<div class="progress__bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<?php echo esc_attr( (string) $cbc_p['percent'] ); ?>" data-cbc-progress-bar>
-			<span data-cbc-progress-fill style="width:<?php echo esc_attr( (string) $cbc_p['percent'] ); ?>%"></span>
+		<div class="progress__bar<?php echo $cbc_p['busy'] ? ' is-busy' : ''; ?>" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<?php echo esc_attr( (string) $cbc_p['percent'] ); ?>" data-cbc-progress-bar>
+			<span data-cbc-progress-fill style="width:<?php echo esc_attr( (string) ( $cbc_p['busy'] ? 30 : $cbc_p['percent'] ) ); ?>%"></span>
 		</div>
-		<strong data-cbc-progress-pct><?php echo esc_html( $cbc_p['percent'] . '%' ); ?></strong>
+		<strong data-cbc-progress-pct><?php echo esc_html( $cbc_p['busy'] ? '' : $cbc_p['percent'] . '%' ); ?></strong>
 	</div>
 </div>
+<?php if ( '' !== $cbc_row['id'] ) : ?>
 <div class="alert alert--success" role="status" data-cbc-progress-result="<?php echo esc_attr( $cbc_row['id'] ); ?>" hidden>
 	<span class="alert__icon" aria-hidden="true"></span>
 	<p data-cbc-progress-text></p>
 	<button type="button" aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>" data-cbc-alert-close></button>
 </div>
+<?php endif; ?>
 <?php endforeach; ?>

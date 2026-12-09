@@ -25,6 +25,7 @@ use ConnectByCode\Database\Schema;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
@@ -117,6 +118,8 @@ class Applier {
 		$this->repricer   = new Repricer( $profile, $this->rules, $this->categories, $offers, $this->offers );
 
 		wp_defer_term_counting( true );
+		Progress::phase( 'apply' );
+		Progress::rows( Schema::feed(), $profile->id, $cursor );
 
 		while ( true ) {
 			$rows = Staging::candidates( $profile->id, $cursor, (int) $state['good_run'], $this->mode, $budget->batch( $rate ) );
@@ -140,6 +143,7 @@ class Applier {
 			// Content saves above come first, so their lookup table update cannot overwrite these prices.
 			$this->commit();
 			Staging::applied( array_filter( $applied ) );
+			Progress::rows( Schema::feed(), $profile->id, $cursor );
 
 			$rate = Budget::learn( $rate, count( $rows ), microtime( true ) - $time, memory_get_usage() - $used );
 

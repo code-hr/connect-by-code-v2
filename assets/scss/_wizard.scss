@@ -463,17 +463,6 @@
                                     width: min(444px, calc(100% - 24px));
                                     padding: 8px 12px;
 
-                                    // The spinner.
-                                    &::before {
-                                        content: "";
-                                        width: 32px;
-                                        height: 32px;
-                                        border: 3px solid $surface-alt;
-                                        border-top-color: $brand;
-                                        border-radius: 50%;
-                                        animation: cbc-spin 0.7s linear infinite;
-                                    }
-
                                     p {
                                         max-width: 100%;
                                         color: $heading;

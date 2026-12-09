@@ -176,6 +176,7 @@
 	function poll( since ) {
 		const panel = $( '[data-step="2"]' );
 		const status = $( '[data-wizard-status]' );
+		const bar = $( '[data-cbc-progress=""]' );
 
 		$( '[data-wizard-busy]' ).hidden = false;
 		$( '[data-wizard-result]' ).replaceChildren();
@@ -184,7 +185,8 @@
 		post( 'cbc_wizard_poll', { token: state.token } )
 			.then( ( probe ) => {
 				if ( 'queued' === probe.status || 'running' === probe.status ) {
-					status.textContent = Date.now() - since > 90000 ? text.slow : text[ probe.status ];
+					window.cbcAdmin.progress( bar, Object.assign( { title: text.probe }, probe.progress ) );
+					status.textContent = Date.now() - since > 90000 ? text.slow : '';
 
 					return window.setTimeout( () => 2 === state.step && poll( since ), 1500 );
 				}

@@ -74,3 +74,13 @@
     transform: rotate(360deg);
   }
 }
+
+@keyframes cbc-slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(340%);
+  }
+}

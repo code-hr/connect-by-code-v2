@@ -11,6 +11,7 @@
 namespace ConnectByCode\Source;
 
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Support\Log;
 
 defined( 'ABSPATH' ) || exit;
@@ -105,6 +106,7 @@ class Ftp implements Source_Interface {
 				CURLOPT_FILETIME         => true,
 				CURLOPT_NOPROGRESS       => false,
 				CURLOPT_XFERINFOFUNCTION => static function ( $c, $total, $done ) use ( $o, &$cut ): int {
+					Progress::bytes( $c, $total, $done );
 					$cut = $done > $o['cap'];
 
 					return $cut ? 1 : 0;

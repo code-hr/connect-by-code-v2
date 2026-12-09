@@ -216,7 +216,19 @@
 	/* Run now and progress: polls while a cycle runs, reloads the list when one ends. */
 	const bars = {};
 
-	document.querySelectorAll( '[data-cbc-progress]' ).forEach( function ( bar ) {
+	/* One progress bar (templates/partials/progress.php): busy is "Pokrećem…" with a moving bar. */
+	cfg.progress = function ( el, p ) {
+		const bar = el.querySelector( '[data-cbc-progress-bar]' );
+
+		el.querySelector( '[data-cbc-progress-title]' ).textContent = p.title;
+		el.querySelector( '[data-cbc-progress-phase]' ).textContent = p.phase;
+		el.querySelector( '[data-cbc-progress-fill]' ).style.width = ( p.busy ? 30 : p.percent ) + '%';
+		el.querySelector( '[data-cbc-progress-pct]' ).textContent = p.busy ? '' : p.percent + '%';
+		bar.classList.toggle( 'is-busy', p.busy );
+		bar.setAttribute( 'aria-valuenow', p.percent );
+	};
+
+	document.querySelectorAll( '[data-cbc-progress]:not([data-cbc-progress=""])' ).forEach( function ( bar ) {
 		bars[ bar.dataset.cbcProgress ] = { el: bar, running: ! bar.hidden, at: Number( bar.dataset.cbcAt ) };
 	} );
 
@@ -240,11 +252,7 @@
 		const bar = bars[ id ];
 
 		bar.el.hidden = ! p.running;
-		bar.el.querySelector( '[data-cbc-progress-title]' ).textContent = p.title;
-		bar.el.querySelector( '[data-cbc-progress-phase]' ).textContent = p.phase;
-		bar.el.querySelector( '[data-cbc-progress-fill]' ).style.width = p.percent + '%';
-		bar.el.querySelector( '[data-cbc-progress-bar]' ).setAttribute( 'aria-valuenow', p.percent );
-		bar.el.querySelector( '[data-cbc-progress-pct]' ).textContent = p.percent + '%';
+		cfg.progress( bar.el, p );
 
 		document.querySelectorAll( '[data-cbc-run="' + id + '"]' ).forEach( function ( button ) {
 			button.disabled = p.running;

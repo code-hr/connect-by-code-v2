@@ -100,6 +100,14 @@ class Scheduler {
 	}
 
 	/**
+	 * Starts the queue now with Action Scheduler's own non-blocking request, instead of waiting for
+	 * WP-Cron or for its once-a-minute dispatch at shutdown.
+	 */
+	public static function kick(): void {
+		( new \ActionScheduler_AsyncRequest_QueueRunner( \ActionScheduler::store() ) )->maybe_dispatch();
+	}
+
+	/**
 	 * Sources a cycle fetches: offer takes those that map cost, stock or in_stock; content the catalog.
 	 *
 	 * @return array[]
@@ -228,6 +236,7 @@ class Scheduler {
 
 		if ( $state ) {
 			delete_option( self::STATE . $supplier );
+			Progress::finish( $supplier );
 		}
 	}
 

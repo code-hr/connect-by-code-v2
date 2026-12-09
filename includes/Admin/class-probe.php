@@ -17,6 +17,7 @@ use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Reader\Readers;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Source\Sources;
 use ConnectByCode\Support\Crypto;
@@ -67,12 +68,14 @@ class Probe {
 		self::store( $token, array( 'user' => get_current_user_id(), 'custom' => $custom, 'profile' => $data, 'values' => $values, 'probe' => $probe, 'files' => array() ) );
 
 		as_enqueue_async_action( self::HOOK, array( $token ), Scheduler::GROUP );
-
-		// Starts the queue now with Action Scheduler's own non-blocking request, instead of waiting
-		// for WP-Cron or for its once-a-minute dispatch at shutdown.
-		( new \ActionScheduler_AsyncRequest_QueueRunner( \ActionScheduler::store() ) )->maybe_dispatch();
+		Scheduler::kick();
 
 		return $token;
+	}
+
+	/** The probe's key in Progress. */
+	public static function progress_key( string $token ): string {
+		return 'probe_' . $token;
 	}
 
 	/** The draft's profile; a custom source not mapped yet gets a placeholder sku. */
@@ -102,13 +105,19 @@ class Probe {
 		try {
 			$profile = self::profile( $draft );
 
-			foreach ( $profile->sources as $source ) {
+			Progress::start( self::progress_key( $token ), 'probe', count( $profile->sources ) );
+
+			foreach ( $profile->sources as $index => $source ) {
+				Progress::phase( 'download', 0, $index, Progress::label( $source ) );
+
 				$fetched = Sources::fetch( $source, $profile, array( 'max_bytes' => self::MAX_BYTES, 'timeout' => self::TIMEOUT ), false );
 
 				if ( ! $fetched->ok() ) {
 					/* translators: 1: source id, 2: reason */
 					throw new \RuntimeException( sprintf( __( 'Izvor %1$s: %2$s', 'connect-by-code' ), $source['id'], $fetched->error ) );
 				}
+
+				Progress::phase( 'read' );
 
 				$found  = ( new Detector() )->detect( $fetched->file, $source['format'], $source['record'] );
 				$source = array_merge( $source, array( 'format' => $found['format'], 'record' => $found['record'] ) );
@@ -133,6 +142,8 @@ class Probe {
 			$draft['probe']['status']  = 'failed';
 			$draft['probe']['message'] = Log::mask( $e->getMessage() );
 		}
+
+		Progress::finish( self::progress_key( $token ) );
 
 		set_transient( self::DRAFT . $token, $draft, DAY_IN_SECONDS );
 	}
@@ -185,7 +196,7 @@ class Probe {
 
 		try {
 			foreach ( Readers::make( $source['format'] )->records( $file, $source ) as $node ) {
-				++$out['records'];
+				Progress::step( ++$out['records'] );
 				$row  = $norm->normalize( $node );
 				$path = (array) ( $row['category_path'] ?? array() );
 
