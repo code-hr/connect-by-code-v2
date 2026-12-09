@@ -496,6 +496,22 @@ switch ( $phase ) {
 		if ( $ports[0] && is_file( "{$work}/www/GetProductsList.aspx" ) ) {
 			[ $token, $data ] = $probe( $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert' => $b64, 'cert_pin' => $pin ) ), $admin ) );
 			$check( 'predložak MSAN (.p12): proba katalog i cjenik', 'done 30/30', ( $data['status'] ?? '' ) . ( $data['message'] ?? '' ) . ' ' . implode( '/', array_map( static fn( $s ) => $s['records'] ?? 0, (array) ( $data['sources'] ?? array() ) ) ) );
+			// Step 3 of the template: both sources as tables with the template's fields, the preview from the kept samples.
+			$map   = cbc_test_field_map( (string) ( $data['map'] ?? '' ) );
+			$field = static fn( string $id, string $target ) => implode( ',', array_map( static fn( $p ) => preg_replace( '/ \(\d+ %\)$/', '', $p[1] ), $map[ $id ]['rows'][ $target ]['picks'] ?? array() ) );
+			$check( 'MSAN korak 3: tablice obaju izvora', 'catalog,prices', implode( ',', array_keys( $map ) ) );
+			$check( 'MSAN korak 3: polja predloška (šifra, kategorija s " - ", nabavna, zaliha)', 'ProductCode/ProductType/ - /ProductCode/ProductPartnerPrice/Prema predlošku: ProductAvailability (s pretvorbom)', implode( '/', array( $field( 'catalog', 'sku' ), $field( 'catalog', 'category_path' ), $map['catalog']['rows']['category_path']['split'] ?? '-', $field( 'prices', 'sku' ), $field( 'prices', 'cost' ), $field( 'prices', 'stock' ) ) ) );
+			$keys  = static fn( string $id, ?callable $only = null ) => implode( ',', array_keys( $only ? array_filter( $map[ $id ]['rows'] ?? array(), $only ) : ( $map[ $id ]['rows'] ?? array() ) ) );
+			$check( 'MSAN korak 3: retci po ulozi (katalog | cjenik/zaliha)', 'sku,name,category_path,images,description,brand,attributes,ean|sku,cost,stock,msrp', $keys( 'catalog' ) . '|' . $keys( 'prices' ) );
+			$check( 'MSAN korak 3: obavezno unutar uloge', 'sku,name|sku,cost,stock', $keys( 'catalog', static fn( $r ) => $r['required'] ) . '|' . $keys( 'prices', static fn( $r ) => $r['required'] ) );
+			$check( 'MSAN korak 3: Dodatna polja (sklopljeno)', 'ean|msrp', $keys( 'catalog', static fn( $r ) => $r['more'] ) . '|' . $keys( 'prices', static fn( $r ) => $r['more'] ) );
+			$check( 'MSAN korak 3: Zaliha s razinama u količine', 'da', str_contains( $map['prices']['rows']['stock']['levels'] ?? '', '4 → 50' ) ? 'da' : 'ne' );
+			$check( 'MSAN korak 3: polja cjenika koja se ne koriste', 'ProductListPrice,RecommendedRetailPrice/2', implode( ',', $map['prices']['unused'] ?? array() ) . '/' . ( $map['prices']['count'] ?? '' ) );
+			$seen  = $hits( 'https' );
+			$prev  = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => cbc_test_field_map_post( $map ) ), $admin, true );
+			$check( 'MSAN pregled iz zadržanih uzoraka: oba izvora, bez novog poziva', '200/3/3/0', $prev['status'] . '/' . count( $prev['json']['data']['sources']['catalog']['sample'] ?? array() ) . '/' . count( $prev['json']['data']['sources']['prices']['sample'] ?? array() ) . '/' . ( $hits( 'https' ) - $seen ) );
+			$items = (array) ( $prev['json']['data']['products'] ?? array() );
+			$check( 'MSAN spojeni pregled: 3 proizvoda s nazivom i kategorijom iz kataloga, cijenom i zalihom iz cjenika', '3/3', count( $items ) . '/' . count( array_filter( $items, static fn( $p ) => '' !== ( $p['name'] ?? '' ) && '' !== ( $p['category'] ?? '' ) && isset( $p['cost'], $p['in_stock'] ) ) ) );
 			$draft = (array) get_transient( Probe::DRAFT . $token );
 			$check( 'u nacrtu samo ime datoteke certifikata, šifrirano', 'da', Certs::is_name( Crypto::decrypt( (string) ( $draft['values']['cert'] ?? '' ) ) ) && ! str_contains( wp_json_encode( $draft ), $pin ) ? 'da' : 'ne' );
 			$done( $token );
@@ -574,21 +590,35 @@ switch ( $phase ) {
 		$before = $hits( 'http' );
 		$p      = $probe_of( $http, array( 'url' => $url ) );
 		$check( 'HTTP: proba', 'done 30 / 1 zahtjev', ( $p['status'] ?? '' ) . ( $p['message'] ?? '' ) . ' ' . ( $p['sources']['feed']['records'] ?? 0 ) . ' / ' . ( $hits( 'http' ) - $before ) . ' zahtjev' );
-		$p = $probe_of( $http, array( 'url' => $url ) );
-		$check( 'HTTP: ponovna proba unutar intervala koristi preuzeto', 'done 30, uzorak od prije / 0 novih', ( $p['status'] ?? '' ) . ' ' . ( $p['sources']['feed']['records'] ?? 0 ) . ( ( $p['sources']['feed']['age'] ?? 0 ) > 0 ? ', uzorak od prije' : '' ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih' );
+		$p      = $probe_of( $http, array( 'url' => $url ) );
+		$kept_p = static fn( array $p ) => ( $p['status'] ?? '' ) . ' ' . ( $p['sources']['feed']['records'] ?? 0 ) . ( ( $p['sources']['feed']['age'] ?? 0 ) > 0 ? ', uzorak od prije' : '' ) . ( ( $p['sources']['feed']['wait'] ?? 0 ) > 0 ? ', novi dohvat za' : '' );
+		$check( 'HTTP: ponovna proba unutar intervala koristi preuzeto', 'done 30, uzorak od prije, novi dohvat za / 0 novih', $kept_p( $p ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih' );
 		$profile = Profiles::save( $http, array( 'url' => $url ) );
 		$first   = ( new Fetcher() )->run( $profile )[0];
 		$again   = ( new Fetcher() )->run( $profile )[0];
 		$check( 'HTTP: prvi uvoz bez novog poziva, sljedeći čeka interval', 'ok:30/skipped / ukupno 1 zahtjev', $first['status'] . ':' . ( $first['records'] ?? 0 ) . '/' . $again['status'] . ' / ukupno ' . ( $hits( 'http' ) - $before ) . ' zahtjev' );
 		$p = $probe_of( $http, array( 'url' => $url ) );
-		$check( 'HTTP: nakon uvoza proba unutar intervala ne zove', 'failed: Sljedeći je moguć / 0 novih', ( $p['status'] ?? '' ) . ( str_contains( (string) ( $p['message'] ?? '' ), 'Sljedeći je moguć' ) ? ': Sljedeći je moguć' : ': ' . ( $p['message'] ?? '' ) ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih' );
+		$check( 'HTTP: nakon uvoza proba unutar intervala koristi preuzeto (uzorak ostaje)', 'done 30, uzorak od prije, novi dohvat za / 0 novih', $kept_p( $p ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih' );
+		Profiles::delete( 'test-k8-limit' );
+		$p = $probe_of( $http, array( 'url' => $url ) );
+		$check( 'HTTP: uzorak preživljava brisanje dobavljača', 'done 30, uzorak od prije, novi dohvat za / 0 novih', $kept_p( $p ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih' );
+		$key  = \ConnectByCode\Source\Recent::key( Profile::from_array( $http, array( 'url' => $url ) )->sources[0], Profile::from_array( $http, array( 'url' => $url ) ) );
+		$file = Certs::dir() . "/feed-{$key}.bin";
+		touch( $file, time() - DAY_IN_SECONDS - HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+		$p = $probe_of( $http, array( 'url' => $url ) );
+		$check( 'HTTP: uzorak stariji od 24 h se ne koristi, poruka s okvirnim vremenom, bez poziva', 'failed: oko HH:MM / 0 novih', ( $p['status'] ?? '' ) . ( preg_match( '/Novi dohvat moguć je oko \d{2}:\d{2} \(za \d+ min\)/', (string) ( $p['message'] ?? '' ) ) ? ': oko HH:MM' : ': ' . ( $p['message'] ?? '' ) ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih' );
+		$recent         = get_option( 'cbc_recent' );
+		$recent[ $key ]['at'] = time() - 700;
+		update_option( 'cbc_recent', $recent, false );
+		$p = $probe_of( $http, array( 'url' => $url ) );
+		$check( 'HTTP: kad limit istekne, proba dohvaća novo', 'done 30 / 1 novi', ( $p['status'] ?? '' ) . ' ' . ( $p['sources']['feed']['records'] ?? 0 ) . ( ( $p['sources']['feed']['age'] ?? 0 ) > 0 ? ', uzorak od prije' : '' ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novi' );
+		$before = $hits( 'http' ) - 1;
 		$p = $probe_of( $http, array( 'url' => $url . '?v=2' ) );
 		$check( 'HTTP: promijenjene postavke izvora = novi zahtjev', 'done / 1 novi', ( $p['status'] ?? '' ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novi' );
 		$fail  = $hits( 'http' );
 		$p     = $probe_of( $http, array( 'url' => "http://localhost:{$ports[4]}/fail" ) );
 		$p2    = $probe_of( $http, array( 'url' => "http://localhost:{$ports[4]}/fail" ) );
-		$check( 'HTTP: greška se ne ponavlja unutar intervala', 'failed/failed: Sljedeći je moguć / 1 zahtjev', ( $p['status'] ?? '' ) . '/' . ( $p2['status'] ?? '' ) . ( str_contains( (string) ( $p2['message'] ?? '' ), 'Sljedeći je moguć' ) ? ': Sljedeći je moguć' : ': ' . ( $p2['message'] ?? '' ) ) . ' / ' . ( $hits( 'http' ) - $fail ) . ' zahtjev' );
-		Profiles::delete( 'test-k8-limit' );
+		$check( 'HTTP: greška se ne ponavlja unutar intervala', 'failed/failed: Novi dohvat moguć je oko / 1 zahtjev', ( $p['status'] ?? '' ) . '/' . ( $p2['status'] ?? '' ) . ( str_contains( (string) ( $p2['message'] ?? '' ), 'Novi dohvat moguć je oko' ) ? ': Novi dohvat moguć je oko' : ': ' . ( $p2['message'] ?? '' ) ) . ' / ' . ( $hits( 'http' ) - $fail ) . ' zahtjev' );
 
 		if ( $ports[0] && is_file( "{$work}/www/GetProductsList.aspx" ) ) {
 			$data       = json_decode( (string) file_get_contents( $plugin . '/profiles/msan.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
@@ -606,7 +636,7 @@ switch ( $phase ) {
 			$check( 'MSAN: ponovna proba i prvi uvoz bez novih poziva', 'ok:30/ok:30 / ukupno 2 zahtjeva', implode( '/', array_map( static fn( $r ) => $r['status'] . ':' . ( $r['records'] ?? 0 ), $first ) ) . ' / ukupno ' . ( $hits( 'https' ) - $before ) . ' zahtjeva' );
 			$row = (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$feed} WHERE supplier = %s AND sku = %s", 'test-k8-limit', 'TST-0001' ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$check( 'MSAN: uvoz iz preuzetog ima cijenu i zalihu', 'da/da', ( isset( $row['cost'] ) ? 'da' : 'ne' ) . '/' . ( isset( $row['stock'] ) ? 'da' : 'ne' ) );
-			$check( 'preuzeto se čuva šifrirano (2), prvi uvoz ga troši (0)', '2/0', ( $kept1 - $kept0 ) . '/' . ( $kept() - $kept0 ) );
+			$check( 'preuzeto se čuva šifrirano (2) i ostaje nakon prvog uvoza (2)', '2/2', ( $kept1 - $kept0 ) . '/' . ( $kept() - $kept0 ) );
 			Profiles::delete( 'test-k8-limit' );
 		} else {
 			$skip( 'MSAN limit: nema lokalnog HTTPS poslužitelja' );

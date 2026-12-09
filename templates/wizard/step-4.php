@@ -1,7 +1,7 @@
 <?php
 /**
  * Step 4: the default margin, the rule for unmapped categories and the category tree (which go into
- * the shop, shop category, margin). For a template the tree is folded behind "Detaljno po kategorijama".
+ * the shop, shop category, margin), open for a template too.
  *
  * @var callable $cbc_hint
  *
@@ -40,19 +40,11 @@ defined( 'ABSPATH' ) || exit;
 				</div>
 			</div>
 
-			<label class="toggle wizard__toggle" data-wizard-detail-toggle>
-				<input type="checkbox" data-wizard-detail>
-				<span></span>
-				<?php echo esc_html__( 'Detaljno po kategorijama', 'connect-by-code' ); ?>
-			</label>
-
-			<div data-wizard-detail-table>
-				<?php
-				$cbc_nodes = null;
-				$cbc_empty = __( 'Uzorak nema kategorija; svi proizvodi idu prema pravilu za nepreslikane kategorije.', 'connect-by-code' );
-				include CBC_PATH . 'templates/partials/category-tree.php';
-				?>
-			</div>
+			<?php
+			$cbc_nodes = null;
+			$cbc_empty = __( 'Uzorak nema kategorija; svi proizvodi idu prema pravilu za nepreslikane kategorije.', 'connect-by-code' );
+			include CBC_PATH . 'templates/partials/category-tree.php';
+			?>
 		</div>
 
 		<div class="wizard__footer">

@@ -109,7 +109,7 @@ class Fetcher {
 		if ( $resume ) {
 			$fetched = new Fetched( Fetched::OK, (string) $resume['file'], (bool) $resume['temporary'] );
 		} else {
-			$fetched = '' !== $file ? File::open( $file ) : Sources::fetch( $source, $profile, $force ? array() : $own, true, $force );
+			$fetched = '' !== $file ? File::open( $file ) : Sources::fetch( $source, $profile, $force ? array() : $own, empty( $own['fetched'] ) ? Sources::FIRST : '', $force );
 
 			if ( Fetched::WAIT === $fetched->status ) {
 				return array_merge( $result, array( 'status' => 'skipped', 'message' => $fetched->error ) );

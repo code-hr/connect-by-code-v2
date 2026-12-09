@@ -1,6 +1,7 @@
 /**
- * Novi dobavljač: five steps over cbc_wizard_start, _poll, _preview and _save. A template skips
- * the field mapping (step 3) and keeps the category table folded. Vanilla JS; uses cbcAdmin.post.
+ * Novi dobavljač: five steps over cbc_wizard_start, _poll, _preview and _save. Every step is shown,
+ * also for a template: step 3 maps the fields (field-map.js), step 4 the categories
+ * (category-tree.js). Vanilla JS; uses cbcAdmin.post.
  */
 ( function () {
 	'use strict';
@@ -16,7 +17,7 @@
 	const text = data.text;
 	const post = window.cbcAdmin.post;
 	const $ = ( selector ) => form.querySelector( selector );
-	const state = { step: 1, token: '', custom: false, probe: null, mapping: {}, tree: '' };
+	const state = { step: 1, token: '', custom: false, probe: null, mapping: {}, map: '', tree: '' };
 
 	function el( tag, attrs, children ) {
 		const out = document.createElement( tag );
@@ -44,7 +45,6 @@
 
 			item.classList.toggle( 'is-active', n === step );
 			item.classList.toggle( 'is-done', n < step );
-			item.classList.toggle( 'is-skipped', 3 === n && ! state.custom && step > 1 );
 		} );
 		window.scrollTo( 0, 0 );
 	}
@@ -198,7 +198,7 @@
 				}
 
 				state.probe = probe;
-				renderSample( probe );
+				scans( $( '[data-wizard-result]' ), probe );
 				panel.querySelector( '[data-wizard="next"]' ).disabled = false;
 			} )
 			.catch( ( e ) => {
@@ -207,106 +207,81 @@
 			} );
 	}
 
-	function sampleTable( scan ) {
-		if ( ! scan.sample.length ) {
+	/* The first products, completed from every source (Probe::products()); only columns with a value. */
+	function productTable( products ) {
+		if ( ! products.length ) {
 			return el( 'p', { class: 'wizard__empty' }, text.none );
 		}
 
-		const cols = [ [ 'sku', text.sku ], [ 'name', text.name ], [ 'cost', text.cost ], [ 'stock', text.stock ], [ 'category', text.category ] ];
 		const value = ( row, key ) => {
 			if ( 'stock' === key && undefined === row.stock && undefined !== row.in_stock ) {
 				return row.in_stock ? text.yes : text.no;
 			}
 
-			return undefined === row[ key ] || null === row[ key ] || '' === row[ key ] ? '—' : row[ key ];
+			return undefined === row[ key ] ? '' : String( row[ key ] );
 		};
+		const cols = [ 'sku', 'ean', 'name', 'brand', 'cost', 'msrp', 'stock', 'category', 'images' ].filter( ( key ) => products.some( ( row ) => '' !== value( row, key ) ) );
 
-		return el( 'table', { class: 'table' }, [
-			el( 'thead', {}, el( 'tr', {}, cols.map( ( c ) => el( 'th', {}, c[ 1 ] ) ) ) ),
-			el( 'tbody', {}, scan.sample.map( ( row ) => el( 'tr', {}, cols.map( ( c ) => el( 'td', {}, value( row, c[ 0 ] ) ) ) ) ) ),
+		return el( 'div', { class: 'panel panel--spreadsheet' }, [
+			el( 'div', { class: 'panel__head' }, el( 'strong', {}, text.products ) ),
+			el( 'div', { class: 'panel__body' }, el( 'table', { class: 'table' }, [
+				el( 'thead', {}, el( 'tr', {}, cols.map( ( key ) => el( 'th', {}, text[ key ] ) ) ) ),
+				el( 'tbody', {}, products.map( ( row ) => el( 'tr', {}, cols.map( ( key ) => el( 'td', {}, value( row, key ) || '—' ) ) ) ) ),
+			] ) ),
 		] );
 	}
 
-	function count( scan ) {
-		return el( 'p', { class: 'wizard__count' }, [ el( 'strong', {}, text.records + ': ' ), ( scan.cut ? text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) ] );
+	/* Seconds as "40 min" or "3 h 5 min". */
+	function duration( seconds ) {
+		const minutes = Math.max( 1, Math.ceil( ( seconds || 0 ) / 60 ) );
+		const hours = Math.floor( minutes / 60 );
+
+		return ( hours ? hours + ' h' : '' ) + ( minutes % 60 ? ( hours ? ' ' : '' ) + ( minutes % 60 ) + ' min' : '' );
 	}
 
-	function renderSample( probe ) {
-		const out = $( '[data-wizard-result]' );
-
-		out.replaceChildren( ...Object.keys( probe.sources ).map( ( id ) => {
+	/* Records of each source and one table of the first products: the probe (step 2) and the preview (step 3). */
+	function scans( out, probe ) {
+		const counts = Object.keys( probe.sources ).map( ( id ) => {
 			const scan = probe.sources[ id ];
 
-			return el( 'div', { class: 'panel panel--spreadsheet' }, [
-				el( 'div', { class: 'panel__head' }, [
-					el( 'div', {}, [
-						el( 'strong', {}, text.source + ' ' + id + ' ' ),
-						el( 'span', { class: 'wizard__tag' }, String( scan.format ).toUpperCase() ),
-						// A limited source answers from its last download instead of a new call.
-						scan.age ? el( 'span', { class: 'wizard__tag', title: text.keptTip }, text.kept.replace( '%d', Math.max( 1, Math.round( scan.age / 60 ) ) ) ) : '',
-					] ),
-				] ),
-				el( 'div', { class: 'panel__body' }, [ count( scan ), sampleTable( scan ) ] ),
+			return el( 'p', { class: 'wizard__count' }, [
+				el( 'strong', {}, text.source + ' ' + id + ' ' ),
+				el( 'span', { class: 'wizard__tag' }, String( scan.format ).toUpperCase() ),
+				' ' + text.records + ': ' + ( scan.cut ? text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) + ' ',
+				// A limited source answers from its last download instead of a new call.
+				scan.age ? el( 'span', { class: 'wizard__tag', title: text.keptTip }, text.kept.replace( '%1$s', duration( scan.age ) ).replace( '%2$s', duration( scan.wait ) ) ) : '',
 			] );
-		} ) );
-	}
-
-	/* Step 3: one row per detected field, preselected from the suggestion. */
-	function renderFields() {
-		const feed = state.probe.sources.feed;
-		const same = ( a, b ) => JSON.stringify( a ) === JSON.stringify( b );
-		const chosen = ( path ) => Object.keys( feed.suggestion ).find( ( target ) => [].concat( 'images' === target ? feed.suggestion[ target ] : [ feed.suggestion[ target ] ] ).some( ( p ) => same( p, path ) ) ) || '';
-
-		$( '[data-wizard-fields]' ).replaceChildren( ...feed.fields.map( ( field, i ) => {
-			const select = el( 'select', { 'data-field': i }, Object.keys( data.targets ).map( ( key ) => el( 'option', { value: key }, data.targets[ key ] ) ) );
-
-			select.value = chosen( field.path );
-
-			return el( 'tr', {}, [
-				el( 'td', {}, el( 'code', {}, 'string' === typeof field.path ? field.path : field.path.path || JSON.stringify( field.path ) ) ),
-				el( 'td', { class: 'wizard__values' }, field.examples.join( ' · ' ) || '—' ),
-				el( 'td', {}, field.fill + ' %' ),
-				el( 'td', {}, select ),
-			] );
-		} ) );
-		$( '[data-wizard-preview]' ).replaceChildren( count( feed ), sampleTable( feed ) );
-	}
-
-	function readMapping() {
-		const mapping = {};
-
-		form.querySelectorAll( '[data-wizard-fields] select' ).forEach( ( select ) => {
-			if ( select.value ) {
-				( mapping[ select.value ] = mapping[ select.value ] || [] ).push( select.dataset.field );
-			}
 		} );
 
-		const keys = Object.keys( mapping );
+		out.replaceChildren( ...counts, productTable( probe.products || [] ) );
+	}
 
-		if ( [ 'sku', 'name', 'cost' ].some( ( key ) => ! keys.includes( key ) ) || ! ( keys.includes( 'stock' ) || keys.includes( 'in_stock' ) ) ) {
-			error( text.required );
+	/* Step 3: the mapping of every source, from the template or the suggestion; a new probe starts it again. */
+	const map = window.cbcFieldMap( $( '[data-fieldmap]' ) );
 
-			return null;
+	function renderFields() {
+		if ( state.map !== state.token ) {
+			map.load( state.probe.map );
+			state.map = state.token;
+			$( '[data-wizard-template-note]' ).hidden = state.custom;
+			scans( $( '[data-wizard-preview]' ), state.probe );
 		}
-
-		state.mapping = mapping;
-
-		return mapping;
 	}
 
 	function preview( button ) {
-		const mapping = readMapping();
-
-		if ( ! mapping ) {
-			return Promise.reject( new Error( text.required ) );
+		try {
+			state.mapping = map.read();
+		} catch ( e ) {
+			return Promise.reject( e );
 		}
 
 		busy( button, true );
 
-		return post( 'cbc_wizard_preview', { token: state.token, mapping: JSON.stringify( mapping ) } )
-			.then( ( scan ) => {
-				state.probe.sources.feed = Object.assign( state.probe.sources.feed, scan );
-				$( '[data-wizard-preview]' ).replaceChildren( count( scan ), sampleTable( scan ) );
+		return post( 'cbc_wizard_preview', { token: state.token, mapping: JSON.stringify( state.mapping ) } )
+			.then( ( result ) => {
+				Object.keys( result.sources ).forEach( ( id ) => Object.assign( state.probe.sources[ id ], result.sources[ id ] ) );
+				state.probe.products = result.products;
+				scans( $( '[data-wizard-preview]' ), state.probe );
 			} )
 			.finally( () => busy( button, false ) );
 	}
@@ -327,9 +302,6 @@
 
 		if ( state.tree !== state.token + keys.join( '|' ) ) {
 			state.tree = state.token + keys.join( '|' );
-			$( '[data-wizard-detail]' ).checked = state.custom;
-			$( '[data-wizard-detail-toggle]' ).hidden = state.custom;
-			$( '[data-wizard-detail-table]' ).hidden = ! state.custom;
 			tree.load( keys.map( ( key ) => Object.assign( { key }, cats[ key ] ) ) );
 		}
 	}
@@ -373,12 +345,6 @@
 	}
 
 	function next() {
-		if ( 2 === state.step && ! state.custom ) {
-			renderCategories();
-
-			return show( 4 );
-		}
-
 		if ( 2 === state.step ) {
 			renderFields();
 
@@ -403,7 +369,7 @@
 	}
 
 	function back() {
-		show( 4 === state.step && ! state.custom ? 2 : Math.max( 1, state.step - 1 ) );
+		show( Math.max( 1, state.step - 1 ) );
 	}
 
 	form.addEventListener( 'click', ( event ) => {
@@ -424,9 +390,6 @@
 		actions[ button.dataset.wizard ]();
 	} );
 
-	$( '[data-wizard-detail]' ).addEventListener( 'change', ( event ) => {
-		$( '[data-wizard-detail-table]' ).hidden = ! event.target.checked;
-	} );
 	form.addEventListener( 'input', ( event ) => event.target.matches( '[data-wizard-margin]' ) && tree.refresh() );
 	form.addEventListener( 'change', ( event ) => event.target.matches( '[data-wizard-unmapped]' ) && tree.refresh() );
 	form.addEventListener( 'submit', ( event ) => event.preventDefault() );

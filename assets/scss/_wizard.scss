@@ -512,38 +512,9 @@
                                 font-size: 12px;
                             }
 
-                            .wizard__mapping {
-                                .wizard__values {
-                                    max-width: 300px;
-                                    text-align: left;
-                                }
-
-                                tbody {
-                                    tr {
-                                        td {
-                                            code {
-                                                font-size: 12px;
-                                                word-break: break-all;
-                                            }
-
-                                            select {
-                                                @include select;
-                                                width: 100%;
-                                                max-width: 260px;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // The shared switch, as a row of its own under the settings.
-                            .wizard__toggle {
-                                display: flex;
-                                margin: 16px 0 12px;
-
-                                &[hidden] {
-                                    display: none;
-                                }
+                            // Step 4: the tree under the settings.
+                            .cattree {
+                                margin-top: 16px;
                             }
 
                             .wizard__summary {

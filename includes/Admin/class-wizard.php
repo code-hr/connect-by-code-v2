@@ -1,8 +1,9 @@
 <?php
 /**
  * Screen Novi dobavljač: five steps that only write a profile and its rules. (1) a template from
- * profiles/ or a custom URL; (2) the test fetch (Probe); (3) field mapping, custom sources only;
- * (4) category mapping and margins; (5) summary, save and the first import (Cycle::run_now).
+ * profiles/ or a custom URL; (2) the test fetch (Probe); (3) field mapping (Field_Map), filled in
+ * from the template or the suggestion; (4) category mapping and margins; (5) summary, save and the
+ * first import (Cycle::run_now). Nothing of a template is fixed: every step shows what it sets.
  * Every AJAX action passes Admin::ajax_guard() and works only on the current user's draft.
  *
  * @package ConnectByCode
@@ -25,9 +26,6 @@ use ConnectByCode\Support\Log;
 defined( 'ABSPATH' ) || exit;
 
 class Wizard {
-
-	/** Fields a custom mapping needs, besides stock or in_stock. */
-	private const REQUIRED = array( 'sku', 'name', 'cost' );
 
 	public static function register(): void {
 		foreach ( array( 'start', 'poll', 'preview', 'save' ) as $action ) {
@@ -175,25 +173,28 @@ class Wizard {
 		return $id;
 	}
 
-	/** Step 2: where the probe is. */
+	/** Step 2: where the probe is; once it is done, the mapping of every source for step 3. */
 	public static function poll(): void {
 		[ $token, $draft ] = self::draft();
 
-		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ) ) + $draft['probe'] );
+		$found = $draft['probe']['sources'];
+		$all   = self::sources( $draft );
+		$map   = 'done' === $draft['probe']['status'] ? Field_Map::html( array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), 1 === count( $all ), $draft['custom'] ), $all ) ) : '';
+
+		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ), 'map' => $map ) + $draft['probe'] );
 	}
 
-	/** Step 3: first records and categories of the sample with the chosen mapping. */
+	/** Step 3: first records and categories of the kept samples with the chosen mapping. */
 	public static function preview(): void {
 		[ , $draft ] = self::draft();
-		$source      = self::mapped( $draft );
-		$profile     = Probe::profile( $draft );
-		$file        = (string) ( $draft['files']['feed'] ?? '' );
 
-		if ( ! is_readable( $file ) ) {
-			Admin::fail( __( 'Uzorak više nije dostupan. Vrati se na prvi korak.', 'connect-by-code' ), 410 );
+		try {
+			$out = Probe::sample( $draft, array_merge( $draft['profile'], array( 'sources' => self::mapped( $draft ) ) ) );
+		} catch ( \RuntimeException | \InvalidArgumentException $e ) {
+			Admin::fail( $e->getMessage(), $e->getCode() ? $e->getCode() : 400 );
 		}
 
-		wp_send_json_success( array_diff_key( Probe::scan( $file, $profile, array_merge( $profile->sources[0], $source ) ), array_flip( array( '_stocked', '_leaf' ) ) ) );
+		wp_send_json_success( $out );
 	}
 
 	/** Step 5: profile, rules, schedule on, first import; the draft goes. */
@@ -212,11 +213,8 @@ class Wizard {
 			Admin::fail( __( 'Dobavljač se više ne može dodati (ograničenje plana ili je već dodan).', 'connect-by-code' ), 409 );
 		}
 
-		$data = $draft['profile'];
-
-		if ( $draft['custom'] ) {
-			$data['sources'][0] = array_merge( $data['sources'][0], self::mapped( $draft ) );
-		}
+		$data            = $draft['profile'];
+		$data['sources'] = self::mapped( $draft );
 
 		// Percent from the form as a share; Rules::share() refuses anything else.
 		$share = static fn( $v ) => Rules::share( is_numeric( $v ) ? (float) $v / 100 : $v );
@@ -276,25 +274,20 @@ class Wizard {
 		return array( $token, $draft );
 	}
 
-	/** @return array{fields: array} The posted mapping of a custom source: field → indexes of detected fields. */
+	/** @return array[] The draft's sources with the fields step 3 starts from: the template's, or the suggestion. */
+	private static function sources( array $draft ): array {
+		return array_map( static fn( $s ) => $draft['custom'] ? array_merge( $s, array( 'fields' => $draft['probe']['sources'][ $s['id'] ]['suggestion'] ?? array() ) ) : $s, $draft['profile']['sources'] );
+	}
+
+	/** @return array[] The draft's sources with the posted mapping (Field_Map); ends the request when it is not usable. */
 	private static function mapped( array $draft ): array {
-		$found  = $draft['probe']['sources']['feed']['fields'] ?? array();
 		$posted = json_decode( (string) wp_unslash( $_POST['mapping'] ?? '{}' ), true ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
-		$fields = array();
 
-		foreach ( is_array( $posted ) ? $posted : array() as $target => $indexes ) {
-			$paths = array_values( array_filter( array_map( static fn( $i ) => $found[ (int) $i ]['path'] ?? null, (array) $indexes ) ) );
-
-			if ( in_array( $target, Profile::FIELDS, true ) && $paths ) {
-				$fields[ $target ] = 'images' === $target ? $paths : $paths[0];
-			}
+		try {
+			return Field_Map::apply( self::sources( $draft ), array_map( static fn( $s ) => $s['fields'] ?? array(), $draft['probe']['sources'] ), is_array( $posted ) ? $posted : array() );
+		} catch ( \InvalidArgumentException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
 		}
-
-		if ( array_diff( self::REQUIRED, array_keys( $fields ) ) || ! array_intersect( array( 'stock', 'in_stock' ), array_keys( $fields ) ) ) {
-			Admin::fail( __( 'Poveži barem šifru, naziv, nabavnu cijenu i zalihu (ili dostupnost).', 'connect-by-code' ), 400 );
-		}
-
-		return array( 'fields' => $fields );
 	}
 
 	/** @return array<int, array{0: int, 1: string, 2: int}> Shop categories: id, name, depth; children under parents. */

@@ -2,8 +2,9 @@
 /**
  * The last call to each source, by what is asked (transport, address, login), so the wizard and the
  * schedule count the same calls: a supplier's min_interval holds before a profile exists, across
- * repeated tests and for the first import. The download of a limited source is kept for an hour,
- * encrypted, outside the public web folder, so the first import does not call the supplier again.
+ * repeated tests and for the first import. The last whole download of a limited source is kept for
+ * a day, encrypted, outside the public web folder: a probe within the limit reads it instead of
+ * calling, also after the supplier was deleted and added again, and the first import starts from it.
  *
  * @package ConnectByCode
  */
@@ -17,7 +18,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Recent {
 
-	public const TTL = HOUR_IN_SECONDS;
+	public const TTL = DAY_IN_SECONDS;
 
 	private const OPTION = 'cbc_recent';
 
@@ -54,12 +55,15 @@ class Recent {
 		chmod( self::file( $key ), 0600 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
 	}
 
-	/**
-	 * The kept download as a temp file, while it is fresh.
-	 *
-	 * @param bool $take The first import takes it: later cycles fetch anew.
-	 */
-	public static function kept( string $key, bool $take ): ?Fetched {
+	/** The supplier answered "not modified": the kept download is still the feed. */
+	public static function touch( string $key ): void {
+		if ( is_file( self::file( $key ) ) ) {
+			touch( self::file( $key ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+		}
+	}
+
+	/** The kept download as a temp file, while it is fresh. */
+	public static function kept( string $key ): ?Fetched {
 		$file = self::file( $key );
 
 		if ( ! is_file( $file ) || filemtime( $file ) < time() - self::TTL ) {
@@ -69,14 +73,11 @@ class Recent {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
 		$temp = wp_tempnam( 'cbc-feed' );
 		$last = self::all()[ $key ] ?? array();
-		$age  = max( 1, time() - (int) ( $last['at'] ?? filemtime( $file ) ) );
+		$age  = max( 1, time() - (int) filemtime( $file ) );
 		$ok   = Crypto::decrypt_file( $file, $temp );
 
-		if ( $take || ! $ok ) {
-			wp_delete_file( $file );
-		}
-
 		if ( ! $ok ) {
+			wp_delete_file( $file );
 			wp_delete_file( $temp );
 
 			return null;

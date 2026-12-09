@@ -912,6 +912,142 @@ try {
 	Progress::finish( 'test-progress' );
 	$check( $pv()['busy'], 'završen posao: zapis napretka obrisan' );
 
+	WP_CLI::line( 'Uzorak pod limitom dobavljača (korak 8)' );
+
+	$lim_data    = array( 'id' => 'test-limit', 'sources' => array( array( 'id' => 'feed', 'transport' => 'http', 'url' => 'https://example.invalid/cbc-limit.xml', 'min_interval' => 600, 'fields' => array( 'sku' => 'id' ) ) ) );
+	$lim_profile = Profile::from_array( $lim_data );
+	$lim_source  = $lim_profile->sources[0];
+	$lim_key     = \ConnectByCode\Source\Recent::key( $lim_source, $lim_profile );
+	$lim_file    = \ConnectByCode\Source\Certs::dir() . "/feed-{$lim_key}.bin";
+	$lim_calls   = 0;
+	$lim_guard   = static function ( $pre, $args, $url ) use ( &$lim_calls ) {
+		if ( str_contains( (string) $url, 'example.invalid/cbc-limit' ) ) {
+			++$lim_calls;
+			return new \WP_Error( 'cbc_test', 'blocked' );
+		}
+		return $pre;
+	};
+	add_filter( 'pre_http_request', $lim_guard, 1, 3 );
+	$lim_temp = wp_tempnam( 'cbc-limit' );
+	file_put_contents( $lim_temp, '<items><item><id>1</id></item></items>' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+	\ConnectByCode\Source\Recent::mark( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', $lim_temp ) );
+	\ConnectByCode\Source\Recent::keep( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', $lim_temp ) );
+	wp_delete_file( $lim_temp );
+	$lim_fetch = static function ( string $use ) use ( $lim_source, $lim_profile ): string {
+		$f   = \ConnectByCode\Source\Sources::fetch( $lim_source, $lim_profile, array(), $use );
+		$out = $f->status . ( $f->age > 0 ? '+uzorak' : '' ) . ( $f->wait > 0 ? '+čeka' : '' );
+		$f->cleanup();
+		return $out;
+	};
+	$check( 'ok+uzorak+čeka/wait/ok+uzorak+čeka/0' === $lim_fetch( \ConnectByCode\Source\Sources::PROBE ) . '/' . $lim_fetch( '' ) . '/' . $lim_fetch( \ConnectByCode\Source\Sources::FIRST ) . '/' . $lim_calls, 'pod limitom: proba i prvi uvoz čitaju uzorak, ostali ciklusi čekaju, bez poziva' );
+	$lim_wait = \ConnectByCode\Source\Sources::fetch( $lim_source, $lim_profile, array(), '' )->error;
+	$check( (bool) preg_match( '/Novi dohvat moguć je oko \d{2}:\d{2} \(za 10 min\)/', $lim_wait ), 'poruka čekanja s okvirnim vremenom novog dohvata', $lim_wait );
+	$check( is_file( $lim_file ) && file_get_contents( $lim_file ) !== '<items><item><id>1</id></item></items>', 'uzorak ostaje nakon prvog uvoza, šifriran' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	touch( $lim_file, time() - 23 * HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+	$check( 'ok+uzorak+čeka' === $lim_fetch( \ConnectByCode\Source\Sources::PROBE ), 'uzorak star 23 h još vrijedi' );
+	touch( $lim_file, time() - 25 * HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+	$check( 'wait/wait/0' === $lim_fetch( \ConnectByCode\Source\Sources::PROBE ) . '/' . $lim_fetch( \ConnectByCode\Source\Sources::FIRST ) . '/' . $lim_calls, 'uzorak stariji od 24 h: proba i prvi uvoz čekaju, bez poziva' );
+	$lim_recent                    = get_option( 'cbc_recent' );
+	$lim_recent[ $lim_key ]['at'] = time() - 700;
+	update_option( 'cbc_recent', $lim_recent, false );
+	\ConnectByCode\Source\Recent::keep( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', ( static function () { $t = wp_tempnam( 'cbc-limit' ); file_put_contents( $t, 'x' ); return $t; } )() ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+	$check( 'ok+uzorak/failed/1' === $lim_fetch( \ConnectByCode\Source\Sources::FIRST ) . '/' . $lim_fetch( \ConnectByCode\Source\Sources::PROBE ) . '/' . $lim_calls, 'limit istekao: prvi uvoz čita svježi uzorak, proba dohvaća novo (jedan poziv)' );
+	remove_filter( 'pre_http_request', $lim_guard, 1 );
+	wp_delete_file( $lim_file );
+	$lim_recent = get_option( 'cbc_recent' );
+	unset( $lim_recent[ $lim_key ] );
+	update_option( 'cbc_recent', $lim_recent, false );
+
+	WP_CLI::line( 'Mapiranje polja (korak 8)' );
+
+	$fm       = \ConnectByCode\Admin\Field_Map::class;
+	$fm_files = array(
+		'microline' => array( 'catalog' => 'microline-catalog.xml', 'prices' => 'microline-price-full.xml' ),
+		'asbis'     => array( 'catalog' => 'asbis-itemList.xml', 'prices' => 'asbis-PriceAvail.xml' ),
+		'msan'      => array( 'catalog' => 'msan-products.xml', 'prices' => 'msan-prices.xml' ),
+		'muk'       => array( 'feed' => 'muk.xml' ),
+		'also'      => array( 'catalog' => 'also-catalog.xml' ),
+	);
+	// What the component sends back when nothing was changed.
+	$fm_post = static fn( array $view ) => array( 'vat' => $view['vat'], 'fields' => array_filter( array_map( static fn( $r ) => $r['keep'] ? array( 'keep' => 1, 'split' => $r['split'], 'stock' => $r['stock'] ) : ( $r['paths'] ? array( 'paths' => $r['paths'], 'split' => $r['split'], 'stock' => $r['stock'] ) : null ), $view['rows'] ) ) );
+	$fm_kept  = array();
+
+	foreach ( \ConnectByCode\Admin\Wizard::templates() as $fm_id => $fm_tpl ) {
+		$fm_found  = array();
+		$fm_posted = array();
+
+		foreach ( $fm_tpl['sources'] as $fm_src ) {
+			$fm_file = $fixture( $fm_files[ $fm_id ][ $fm_src['id'] ] ?? "{$fm_id}-{$fm_src['id']}" );
+
+			if ( null === $fm_file ) {
+				continue 2;
+			}
+
+			$fm_found[ $fm_src['id'] ]  = ( new \ConnectByCode\Import\Detector() )->detect( $fm_file, $fm_src['format'], $fm_src['record'] )['fields'];
+			$fm_view                    = $fm::view( $fm_src, array( 'fields' => $fm_found[ $fm_src['id'] ] ), 1 === count( $fm_tpl['sources'] ), false );
+			$fm_posted[ $fm_src['id'] ] = $fm_post( $fm_view );
+			$fm_kept[ $fm_id ][ $fm_src['id'] ] = array( $fm_view, $fm_found[ $fm_src['id'] ] );
+		}
+
+		$fm_out = $fm::apply( $fm_tpl['sources'], $fm_found, $fm_posted );
+		$check( $fm_out === $fm_tpl['sources'], "predložak {$fm_id}: bez izmjena u mapiranju profil ostaje isti", array_map( static fn( $s ) => $s['fields'], $fm_out ) );
+	}
+
+	if ( isset( $fm_kept['asbis']['catalog'] ) ) {
+		[ $fm_view, $fm_found ] = $fm_kept['asbis']['catalog'];
+		$fm_change              = $fm_post( $fm_view );
+		$fm_change['fields']['category_path']['split'] = ' / ';
+		$fm_out = $fm::apply( \ConnectByCode\Admin\Wizard::templates()['asbis']['sources'], array( 'catalog' => $fm_found, 'prices' => $fm_kept['asbis']['prices'][1] ), array( 'catalog' => $fm_change, 'prices' => $fm_post( $fm_kept['asbis']['prices'][0] ) ) )[0]['fields']['category_path'];
+		$check( 'keep' === ( $fm_view['rows']['category_path']['keep'] ? 'keep' : '' ) && array( array( 'path' => 'ProductCategory', 'split' => ' / ' ), array( 'path' => 'ProductType', 'split' => ' / ' ) ) === $fm_out, 'kategorija prema predlošku: novi separator (s razmacima) vrijedi za sve razine', $fm_out );
+	}
+
+	if ( isset( $fm_kept['microline']['prices'] ) ) {
+		[ $fm_view, $fm_found ] = $fm_kept['microline']['prices'];
+		$fm_change              = $fm_post( $fm_view );
+		$fm_change['fields']['stock']['stock'] = 'Dovoljno*';
+		unset( $fm_change['fields']['cost'] );
+		$fm_tpl = \ConnectByCode\Admin\Wizard::templates()['microline']['sources'];
+		try {
+			$fm::apply( $fm_tpl, array( 'catalog' => $fm_kept['microline']['catalog'][1], 'prices' => $fm_found ), array( 'catalog' => $fm_post( $fm_kept['microline']['catalog'][0] ), 'prices' => $fm_change ) );
+			$fm_err = '';
+		} catch ( \InvalidArgumentException $e ) {
+			$fm_err = $e->getMessage();
+		}
+		$check( str_starts_with( $fm_err, 'Poveži barem šifru' ), 'bez nabavne cijene ni u jednom izvoru: mapiranje odbijeno', $fm_err );
+		$fm_change['fields']['cost'] = $fm_post( $fm_view )['fields']['cost'];
+		$fm_out                      = $fm::apply( $fm_tpl, array( 'catalog' => $fm_kept['microline']['catalog'][1], 'prices' => $fm_found ), array( 'catalog' => $fm_post( $fm_kept['microline']['catalog'][0] ), 'prices' => $fm_change ) )[1]['fields']['in_stock'];
+		$check( array( 'path' => '@availability', 'map' => array( 'Dovoljno*' => true, '*' => false ) ) === $fm_out, 'zaliha prema predlošku: nove vrijednosti za na zalihi', $fm_out );
+	}
+
+	if ( isset( $fm_kept['msan']['prices'] ) ) {
+		$fm_views = array_map( static fn( $k ) => $k[0], $fm_kept['msan'] );
+		$fm_rows  = static fn( string $id ) => implode( ',', array_keys( $fm_views[ $id ]['rows'] ) );
+		$fm_req   = static fn( string $id ) => implode( ',', array_keys( array_filter( $fm_views[ $id ]['rows'], static fn( $r ) => $r['required'] ) ) );
+		$fm_more  = static fn( string $id ) => implode( ',', array_keys( array_filter( $fm_views[ $id ]['rows'], static fn( $r ) => ! $r['open'] ) ) );
+		$check( 'sku,name,category_path,images,description,brand,ean,attributes' === $fm_rows( 'catalog' ) && 'sku,cost,stock,msrp' === $fm_rows( 'prices' ), 'retci po ulozi izvora: katalog i cjenik/zaliha', array( $fm_rows( 'catalog' ), $fm_rows( 'prices' ) ) );
+		$check( 'sku,name/sku,cost,stock' === $fm_req( 'catalog' ) . '/' . $fm_req( 'prices' ), 'obavezno samo unutar uloge', array( $fm_req( 'catalog' ), $fm_req( 'prices' ) ) );
+		$check( 'ean/msrp' === $fm_more( 'catalog' ) . '/' . $fm_more( 'prices' ), 'nepovezana opcionalna polja su pod Dodatna polja', array( $fm_more( 'catalog' ), $fm_more( 'prices' ) ) );
+		$check( 'ProductAvailability (s pretvorbom)' === $fm_views['prices']['rows']['stock']['keep'] && str_contains( $fm_views['prices']['rows']['stock']['levels'], '4 → 50' ) && '1, 2, 3, 4' === $fm_views['prices']['rows']['stock']['stock'], 'jedan redak Zaliha: razine u količine i vrijednosti za na zalihi', $fm_views['prices']['rows']['stock'] );
+
+		$fm_names  = static fn( string $id ) => array_map( static fn( $i ) => $fm_views[ $id ]['fields'][ $i ]['label'], $fm_views[ $id ]['unused'] );
+		$fm_used   = array( 'ProductCode', 'ProductPartnerPrice', 'ProductAvailability' );
+		$check( $fm_names( 'prices' ) && ! array_intersect( $fm_used, $fm_names( 'prices' ) ), 'polja u feedu koja se ne koriste: bez povezanih', $fm_names( 'prices' ) );
+
+		// A new field for "Zaliha": numbers fill stock, text fills in_stock with the values for "in stock".
+		$fm_found = $fm_kept['msan']['prices'][1];
+		$fm_idx   = static fn( string $path ) => array_search( $path, array_column( $fm_found, 'path' ), true );
+		$fm_try   = static function ( array $stock ) use ( $fm, $fm_kept, $fm_found, $fm_post ) {
+			$change                    = $fm_post( $fm_kept['msan']['prices'][0] );
+			$change['fields']['stock'] = $stock;
+
+			return $fm::apply( \ConnectByCode\Admin\Wizard::templates()['msan']['sources'], array( 'catalog' => $fm_kept['msan']['catalog'][1], 'prices' => $fm_found ), array( 'catalog' => $fm_post( $fm_kept['msan']['catalog'][0] ), 'prices' => $change ) )[1]['fields'];
+		};
+		$fm_out = $fm_try( array( 'paths' => array( $fm_idx( 'ProductPartnerPrice' ) ), 'stock' => '' ) );
+		$check( 'ProductPartnerPrice' === ( $fm_out['stock'] ?? '' ) && ! isset( $fm_out['in_stock'] ), 'Zaliha: brojčano polje puni količinu', $fm_out );
+		$fm_out = $fm_try( array( 'paths' => array( $fm_idx( 'ProductCode' ) ), 'stock' => 'da, Ima*' ) );
+		$check( ! isset( $fm_out['stock'] ) && array( 'da' => true, 'Ima*' => true, '*' => false ) === ( $fm_out['in_stock']['map'] ?? null ), 'Zaliha: tekstualno polje puni dostupnost s vrijednostima za na zalihi', $fm_out );
+	}
+
 	WP_CLI::line( 'Više dobavljača (korak 5)' );
 
 	$check( '0036000291452' === Normalizer::gtin( '036000291452' ) && Normalizer::gtin( '036000291452' ) === Normalizer::gtin( '0036000291452' ) && Normalizer::gtin( '036000291452' ) === Normalizer::gtin( '00036000291452' ), 'EAN: UPC-12 = EAN-13 s vodećom nulom = GTIN-14 s nulom' );

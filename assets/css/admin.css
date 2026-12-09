@@ -2022,6 +2022,185 @@ body.post-type-product .tablenav .actions {
   display: none;
 }
 
+:where(.cbc) .fieldmap {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+:where(.cbc) .fieldmap .fieldmap__source {
+  min-width: 0;
+}
+:where(.cbc) .fieldmap .fieldmap__source h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: #333;
+  font-size: 14px;
+  font-weight: 600;
+}
+:where(.cbc) .fieldmap .fieldmap__source h3 .fieldmap__tag {
+  padding: 3px 10px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 400;
+}
+:where(.cbc) .fieldmap .fieldmap__source h3 .fieldmap__count {
+  margin-left: auto;
+  color: #646970;
+  font-size: 12px;
+  font-weight: 400;
+}
+:where(.cbc) .fieldmap .fieldmap__source details {
+  margin-top: 10px;
+}
+:where(.cbc) .fieldmap .fieldmap__source details summary {
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+:where(.cbc) .fieldmap .fieldmap__source details > .fieldmap__table,
+:where(.cbc) .fieldmap .fieldmap__source details > ul {
+  margin-top: 8px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul {
+  margin-bottom: 0;
+  padding: 0;
+  list-style: none;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 2fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid #e2e4e7;
+  font-size: 12px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li[hidden] {
+  display: none;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li strong {
+  color: #333;
+  word-break: break-word;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li span {
+  color: #646970;
+  word-break: break-word;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 6px 32px 6px 10px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px auto;
+  color: #333;
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li select:hover, :where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li select:focus {
+  border-color: #f84525;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table {
+  margin-bottom: 0;
+  table-layout: fixed;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tr > :nth-child(1) {
+  width: 20%;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tr > :nth-child(2) {
+  width: 32%;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tr > :nth-child(4) {
+  width: 22%;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr th {
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: top;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr th span {
+  color: #d63638;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td {
+  vertical-align: top;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 6px 32px 6px 10px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px auto;
+  color: #333;
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td select:hover, :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td select:focus {
+  border-color: #f84525;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td select {
+  width: 100%;
+  max-width: 280px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td.fieldmap__examples {
+  max-width: 280px;
+  color: #646970;
+  font-size: 12px;
+  word-break: break-word;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__picks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert[hidden] {
+  display: none;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert input {
+  width: 100%;
+  max-width: 180px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert p {
+  margin: 0;
+  word-break: break-word;
+}
+
 :where(.cbc) .suppliers {
   display: flex;
   flex: 1 0 auto;
@@ -3332,45 +3511,8 @@ body.post-type-product .tablenav .actions {
   color: #646970;
   font-size: 12px;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__mapping .wizard__values {
-  max-width: 300px;
-  text-align: left;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__mapping tbody tr td code {
-  font-size: 12px;
-  word-break: break-all;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__mapping tbody tr td select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 6px 32px 6px 10px;
-  border: 1px solid #c8cace;
-  border-radius: 6px;
-  background-color: #fff;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 14px auto;
-  color: #333;
-  font-size: 13px;
-  line-height: 1.4;
-  outline: none;
-  box-shadow: none;
-  cursor: pointer;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__mapping tbody tr td select:hover, :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__mapping tbody tr td select:focus {
-  border-color: #f84525;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__mapping tbody tr td select {
-  width: 100%;
-  max-width: 260px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__toggle {
-  display: flex;
-  margin: 16px 0 12px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__toggle[hidden] {
-  display: none;
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .cattree {
+  margin-top: 16px;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__summary {
   padding: 16px;

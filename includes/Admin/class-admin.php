@@ -77,7 +77,8 @@ class Admin {
 		}
 
 		if ( str_contains( $hook, self::NEW_PAGE ) ) {
-			$js( 'cbc-wizard', 'assets/js/wizard.js', array( 'cbc-admin', 'cbc-category-tree' ) );
+			$js( 'cbc-field-map', 'assets/js/field-map.js' );
+			$js( 'cbc-wizard', 'assets/js/wizard.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-field-map' ) );
 		}
 
 		if ( str_contains( $hook, self::SUPPLIER_PAGE ) ) {

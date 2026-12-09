@@ -2,7 +2,8 @@
 /**
  * Calls admin handlers (admin-post and AJAX) from WP-CLI as a given user and returns what the
  * browser would get, without ending the process: wp_die(), wp_send_json_*() and redirects are
- * turned into a result. Used by tests/run.php and tests/manual/korak-7.sh.
+ * turned into a result. Used by tests/run.php and tests/manual/korak-*.sh. Also reads the field
+ * mapping tables as the browser shows them and sends what field-map.js would.
  *
  *     $r = cbc_test_call( array( Supplier_List::class, 'run' ), array( 'supplier' => 'x' ), $admin, true );
  *     // $r: status (HTTP), json (decoded body or null), redirect (URL or ''), body (raw output).
@@ -23,6 +24,10 @@ if ( ! class_exists( 'CBC_Test_Exit' ) ) {
 		}
 	}
 }
+
+// A handler that starts work (run now, the wizard's probe) dispatches Action Scheduler's async runner;
+// in a test it would take the temporary suppliers' tasks before the test runs them itself.
+add_filter( 'action_scheduler_allow_async_request_runner', '__return_false' );
 
 if ( ! defined( 'DOING_AJAX' ) ) {
 	// wp_send_json_*() ends with wp_die() (catchable here) only while an AJAX request runs.
@@ -124,4 +129,102 @@ function cbc_test_forget_calls( string $id ): void {
 	}
 
 	update_option( 'cbc_recent', $recent, false );
+}
+
+/**
+ * The field mapping tables (partials/field-map-sources.php) as the browser shows them: per source
+ * the selected feed fields of every row (value and text), the conversions, examples and VAT choice.
+ *
+ * @return array<string, array{rows: array, vat: string, options: array<string, string>}> By source id;
+ *         options: field label → value, from the first row.
+ */
+function cbc_test_field_map( string $html ): array {
+	$doc = new DOMDocument();
+	libxml_use_internal_errors( true );
+	$doc->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>' );
+	libxml_clear_errors();
+
+	$xp  = new DOMXPath( $doc );
+	$out = array();
+
+	foreach ( $xp->query( '//section[@data-fieldmap-source]' ) as $section ) {
+		$rows = array();
+
+		foreach ( $xp->query( './/tr[@data-fieldmap-target]', $section ) as $tr ) {
+			$picks = array();
+
+			foreach ( $xp->query( './/select[@data-fieldmap-pick]', $tr ) as $select ) {
+				$option  = $xp->query( './/option[@selected]', $select )->item( 0 ) ?? $xp->query( './/option', $select )->item( 0 );
+				$picks[] = array( $option->getAttribute( 'value' ), trim( preg_replace( '/\s+/u', ' ', $option->textContent ) ) );
+			}
+
+			$input = static function ( string $hook ) use ( $xp, $tr ): ?string {
+				$node = $xp->query( ".//input[@{$hook}]", $tr )->item( 0 );
+
+				return $node ? $node->getAttribute( 'value' ) : null;
+			};
+
+			$convert = $xp->query( './/*[@data-fieldmap-convert]', $tr )->item( 0 );
+
+			$rows[ $tr->getAttribute( 'data-fieldmap-target' ) ] = array(
+				'picks'    => $picks,
+				'split'    => $input( 'data-fieldmap-split' ),
+				'stock'    => $input( 'data-fieldmap-stock' ),
+				'examples' => trim( (string) $xp->query( './/td[@data-fieldmap-examples]', $tr )->item( 0 )?->textContent ),
+				'required' => (bool) $xp->query( './th/span', $tr )->length,
+				'more'     => (bool) $xp->query( 'ancestor::details', $tr )->length,
+				'convert'  => $convert ? ! $convert->hasAttribute( 'hidden' ) : null,
+				'levels'   => trim( (string) $xp->query( './/*[@data-fieldmap-convert]/p', $tr )->item( 0 )?->textContent ),
+			);
+		}
+
+		$unused = array();
+
+		foreach ( $xp->query( './/li[@data-fieldmap-field][not(@hidden)]', $section ) as $li ) {
+			$unused[ $li->getAttribute( 'data-fieldmap-field' ) ] = trim( (string) $xp->query( './strong', $li )->item( 0 )?->textContent );
+		}
+
+		$options = array();
+
+		foreach ( $xp->query( './/tr[@data-fieldmap-target][1]//select[@data-fieldmap-pick][1]/option', $section ) as $option ) {
+			$options[ preg_replace( '/ \(\d+ %\)$/', '', trim( $option->textContent ) ) ] = $option->getAttribute( 'value' );
+		}
+
+		$vat = $xp->query( './/select[@data-fieldmap-vat]/option[@selected]', $section )->item( 0 );
+
+		$out[ $section->getAttribute( 'data-fieldmap-source' ) ] = array(
+			'rows'    => $rows,
+			'vat'     => $vat ? $vat->getAttribute( 'value' ) : '0',
+			'options' => $options,
+			'unused'  => $unused,
+			'count'   => trim( (string) $xp->query( './/*[@data-fieldmap-unused-count]', $section )->item( 0 )?->textContent ),
+			'records' => trim( preg_replace( '/\s+/u', ' ', (string) $xp->query( './/*[@data-fieldmap-records]', $section )->item( 0 )?->textContent ) ),
+		);
+	}
+
+	return $out;
+}
+
+/**
+ * What field-map.js read() sends for these tables, with changes merged in by source and field.
+ */
+function cbc_test_field_map_post( array $map, array $change = array() ): string {
+	$out = array();
+
+	foreach ( $map as $id => $source ) {
+		$fields = array();
+
+		foreach ( $source['rows'] as $target => $row ) {
+			$picks = array_values( array_filter( array_column( $row['picks'], 0 ), 'strlen' ) );
+
+			if ( $picks ) {
+				$fields[ $target ] = ( 'keep' === $picks[0] ? array( 'keep' => 1 ) : array( 'paths' => array_map( 'intval', $picks ) ) )
+					+ array_filter( array( 'split' => $row['split'], 'stock' => $row['stock'] ), static fn( $v ) => null !== $v );
+			}
+		}
+
+		$out[ $id ] = array( 'fields' => array_replace_recursive( $fields, $change[ $id ] ?? array() ), 'vat' => (int) $source['vat'] );
+	}
+
+	return (string) wp_json_encode( $out );
 }

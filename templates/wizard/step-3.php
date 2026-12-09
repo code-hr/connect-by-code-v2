@@ -1,6 +1,7 @@
 <?php
 /**
- * Step 3: field mapping of an own source. The suggestion comes from detection; a template skips it.
+ * Step 3: field mapping of every source (partials/field-map.php), filled in from the template or,
+ * for an own source, from detection. Every field can be changed; the preview reads the kept sample.
  *
  * @package ConnectByCode
  */
@@ -13,21 +14,16 @@ defined( 'ABSPATH' ) || exit;
 			<div class="intro intro--tag">
 				<div>
 					<h2><?php echo esc_html__( 'Mapiranje polja', 'connect-by-code' ); ?></h2>
-					<p><?php echo esc_html__( 'Za svako polje iz feeda odaberi što puni u trgovini. Prijedlog je složen prema nazivima polja. Obavezno: šifra, naziv, nabavna cijena i zaliha ili dostupnost.', 'connect-by-code' ); ?></p>
+					<p><?php echo esc_html__( 'Za svako polje trgovine odaberi polje iz feeda. Obavezno: šifra u svakom izvoru, te naziv, nabavna cijena i zaliha ili dostupnost.', 'connect-by-code' ); ?></p>
 				</div>
 			</div>
 
-			<table class="table wizard__mapping">
-				<thead>
-					<tr>
-						<th><?php echo esc_html__( 'Polje u feedu', 'connect-by-code' ); ?></th>
-						<th class="wizard__values"><?php echo esc_html__( 'Primjeri vrijednosti', 'connect-by-code' ); ?></th>
-						<th><?php echo esc_html__( 'Popunjeno', 'connect-by-code' ); ?></th>
-						<th><?php echo esc_html__( 'Puni u trgovini', 'connect-by-code' ); ?></th>
-					</tr>
-				</thead>
-				<tbody data-wizard-fields></tbody>
-			</table>
+			<div class="alert" role="status" data-wizard-template-note hidden>
+				<span class="alert__icon" aria-hidden="true"></span>
+				<p><?php echo esc_html__( 'Polja su povezana prema predlošku. Provjeri ih u pregledu i promijeni ono što ne odgovara.', 'connect-by-code' ); ?></p>
+			</div>
+
+			<?php include CBC_PATH . 'templates/partials/field-map.php'; ?>
 
 			<h3><?php echo esc_html__( 'Pregled s ovim mapiranjem', 'connect-by-code' ); ?></h3>
 			<div data-wizard-preview></div>
@@ -45,11 +41,11 @@ defined( 'ABSPATH' ) || exit;
 	<aside class="wizard__aside">
 		<div class="tip">
 			<h3><?php echo esc_html__( 'Prijedlog mapiranja', 'connect-by-code' ); ?></h3>
-			<p><?php echo esc_html__( 'Polja su povezana prema nazivima i primjerima vrijednosti. Provjeri prijedlog u pregledu ispod tablice i promijeni ono što ne odgovara.', 'connect-by-code' ); ?></p>
+			<p><?php echo esc_html__( 'Plugin samo predlaže: predložak ili nazivi i primjeri vrijednosti. "Prema predlošku" znači pravilo s pretvorbom (npr. sufiks šifre ili adresa slika); zadrži ga ili odaberi drugo polje.', 'connect-by-code' ); ?></p>
 		</div>
 		<div class="tip tip--yes">
-			<h3><?php echo esc_html__( 'Obavezna polja', 'connect-by-code' ); ?></h3>
-			<p><?php echo esc_html__( 'Šifra, naziv i nabavna cijena, te zaliha u komadima ili dostupnost (da/ne). Ostala polja su neobavezna; slike i opisi stižu s uvozom sadržaja.', 'connect-by-code' ); ?></p>
+			<h3><?php echo esc_html__( 'Pretvorbe', 'connect-by-code' ); ?></h3>
+			<p><?php echo esc_html__( 'Kategorija: znak koji razdvaja razine (npr. "Računala > Laptopi"). Zaliha: broj komada, ili vrijednosti koje znače na zalihi, odvojene zarezom; * zamjenjuje bilo koji tekst. MPC: s PDV-om ili bez.', 'connect-by-code' ); ?></p>
 		</div>
 	</aside>
 </section>

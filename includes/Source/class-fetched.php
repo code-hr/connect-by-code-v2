@@ -19,6 +19,9 @@ class Fetched {
 	/** Seconds since the download, when it is the one kept from an earlier call. */
 	public int $age = 0;
 
+	/** Seconds until the supplier may be called again, when the kept download stands in for a call. */
+	public int $wait = 0;
+
 	/** False when the request never left the shop (refused before it was sent). */
 	public bool $called = true;
 

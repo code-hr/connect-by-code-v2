@@ -14,6 +14,12 @@ defined( 'ABSPATH' ) || exit;
 
 class Sources {
 
+	/** A probe: the kept download stands in for a call while the limit holds. */
+	public const PROBE = 'probe';
+
+	/** The first import of a source: it starts from the kept download while that is fresh. */
+	public const FIRST = 'first';
+
 	private const MAP = array(
 		'http' => Http::class,
 		'ftp'  => Ftp::class,
@@ -37,39 +43,44 @@ class Sources {
 	}
 
 	/**
-	 * The one way to call a supplier. Within the source's min_interval it serves the download kept
-	 * from the last call, or waits; every call that went out is recorded, failed ones too, so an
-	 * error is never repeated sooner than the supplier allows.
+	 * The one way to call a supplier. Within the source's min_interval it never calls: a probe and the
+	 * first import get the download kept from the last call (Recent), anything else waits. Every call
+	 * that went out is recorded, failed ones too, so an error is never repeated sooner than allowed.
 	 *
-	 * @param array $state Validators and, for a probe, max_bytes and timeout.
-	 * @param bool  $take  The first import takes the kept download; a probe only looks at it.
-	 * @param bool  $force Ignore min_interval (wp cbc fetch --force).
+	 * @param array  $state Validators and, for a probe, max_bytes and timeout.
+	 * @param string $use   PROBE, FIRST or '' (a later cycle): when the kept download may stand in.
+	 * @param bool   $force Ignore min_interval (wp cbc fetch --force).
 	 */
-	public static function fetch( array $source, Profile $profile, array $state, bool $take, bool $force = false ): Fetched {
+	public static function fetch( array $source, Profile $profile, array $state, string $use = '', bool $force = false ): Fetched {
 		$key     = Recent::key( $source, $profile );
-		$limited = $source['min_interval'] > 0;
-		$kept    = $limited && ! $force ? Recent::kept( $key, $take ) : null;
+		$limited = $source['min_interval'] > 0 && ! $force;
+		$wait    = $limited ? Recent::wait( $key, $source['min_interval'] ) : 0;
+		$kept    = $limited && ( self::FIRST === $use || ( self::PROBE === $use && $wait > 0 ) ) ? Recent::kept( $key ) : null;
 
 		if ( $kept ) {
+			$kept->wait = $wait;
+
 			return $kept;
 		}
 
-		$wait = $force ? 0 : Recent::wait( $key, $source['min_interval'] );
-
 		if ( $wait > 0 ) {
-			/* translators: 1: minutes allowed between calls, 2: minutes left */
-			return new Fetched( Fetched::WAIT, '', false, sprintf( __( 'Dobavljač dopušta poziv najviše svakih %1$d min. Sljedeći je moguć za %2$d min.', 'connect-by-code' ), ceil( $source['min_interval'] / 60 ), ceil( $wait / 60 ) ) );
+			/* translators: 1: minutes allowed between calls, 2: time of day, 3: minutes left */
+			return new Fetched( Fetched::WAIT, '', false, sprintf( __( 'Dobavljač dopušta poziv najviše svakih %1$d min. Novi dohvat moguć je oko %2$s (za %3$d min).', 'connect-by-code' ), ceil( $source['min_interval'] / 60 ), wp_date( 'H:i', time() + $wait ), ceil( $wait / 60 ) ) );
 		}
 
 		$fetched = self::make( $source['transport'] )->fetch( $source, $profile, $state );
 
-		if ( $fetched->called ) {
-			Recent::mark( $key, $fetched );
+		if ( ! $fetched->called ) {
+			return $fetched;
 		}
 
-		// A download cut at the probe's limit is not the whole feed.
-		if ( $limited && ! $take && $fetched->ok() && filesize( $fetched->file ) < (int) ( $state['max_bytes'] ?? PHP_INT_MAX ) ) {
+		Recent::mark( $key, $fetched );
+
+		// The last whole download is kept; one cut at the probe's limit is not the whole feed.
+		if ( $source['min_interval'] > 0 && $fetched->ok() && filesize( $fetched->file ) < (int) ( $state['max_bytes'] ?? PHP_INT_MAX ) ) {
 			Recent::keep( $key, $fetched );
+		} elseif ( $source['min_interval'] > 0 && Fetched::NOT_MODIFIED === $fetched->status ) {
+			Recent::touch( $key );
 		}
 
 		return $fetched;

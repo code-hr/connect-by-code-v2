@@ -4,7 +4,9 @@
  * holds the profile being built and its variable values, encrypted. The probe runs as an Action
  * Scheduler task: each source is fetched with a size and time cap, Detector finds the records and
  * fields, and a scan counts the records, keeps the first three normalized and collects categories.
- * Nothing reaches cbc_feed. A custom source keeps its sample file for the mapping preview.
+ * The first three products of the first source are completed from the other sources (by sku), so
+ * the wizard shows one product as it will be imported. Nothing reaches cbc_feed. Every source keeps its sample file for the mapping preview (step 3), so
+ * the preview never calls the supplier again.
  *
  * @package ConnectByCode
  */
@@ -38,6 +40,9 @@ class Probe {
 
 	private const MAX_CATEGORIES = 2000;
 
+	/** Normalized fields a sample product shows (besides its category and number of images). */
+	private const BRIEF = array( 'sku', 'ean', 'name', 'brand', 'cost', 'msrp', 'stock', 'in_stock' );
+
 	public const DRAFT = 'cbc_wizard_';
 
 	public static function register(): void {
@@ -63,7 +68,7 @@ class Probe {
 		$token = strtolower( wp_generate_password( 32, false ) ); // sanitize_key() keeps it as it is.
 
 		$values = array_map( array( Crypto::class, 'encrypt' ), array_map( 'strval', $values ) );
-		$probe  = array( 'status' => 'queued', 'message' => '', 'sources' => array() );
+		$probe  = array( 'status' => 'queued', 'message' => '', 'sources' => array(), 'products' => array() );
 
 		self::store( $token, array( 'user' => get_current_user_id(), 'custom' => $custom, 'profile' => $data, 'values' => $values, 'probe' => $probe, 'files' => array() ) );
 
@@ -110,7 +115,7 @@ class Probe {
 			foreach ( $profile->sources as $index => $source ) {
 				Progress::phase( 'download', 0, $index, Progress::label( $source ) );
 
-				$fetched = Sources::fetch( $source, $profile, array( 'max_bytes' => self::MAX_BYTES, 'timeout' => self::TIMEOUT ), false );
+				$fetched = Sources::fetch( $source, $profile, array( 'max_bytes' => self::MAX_BYTES, 'timeout' => self::TIMEOUT ), Sources::PROBE );
 
 				if ( ! $fetched->ok() ) {
 					/* translators: 1: source id, 2: reason */
@@ -122,21 +127,20 @@ class Probe {
 				$found  = ( new Detector() )->detect( $fetched->file, $source['format'], $source['record'] );
 				$source = array_merge( $source, array( 'format' => $found['format'], 'record' => $found['record'] ) );
 
+				$draft['files'][ $source['id'] ] = $fetched->file;
+
 				if ( $draft['custom'] ) {
-					$source['fields']                = $found['suggestion'] + array( 'sku' => '-' );
-					$draft['files'][ $source['id'] ] = $fetched->file;
-					$draft['profile']['sources'][0]  = array_merge( $draft['profile']['sources'][0], array( 'format' => $found['format'], 'record' => $found['record'] ) );
+					$source['fields']               = $found['suggestion'] + array( 'sku' => '-' );
+					$draft['profile']['sources'][0] = array_merge( $draft['profile']['sources'][0], array( 'format' => $found['format'], 'record' => $found['record'] ) );
 				}
 
 				$draft['probe']['sources'][ $source['id'] ] = array_intersect_key( $found, array_flip( array( 'format', 'fields', 'suggestion' ) ) )
-					+ array( 'role' => $source['role'], 'age' => $fetched->age ) + self::scan( $fetched->file, $profile, $source, filesize( $fetched->file ) >= self::MAX_BYTES );
-
-				if ( ! $draft['custom'] ) {
-					$fetched->cleanup();
-				}
+					+ array( 'role' => $source['role'], 'age' => $fetched->age, 'wait' => $fetched->wait )
+					+ self::scan( $fetched->file, $profile, $source, filesize( $fetched->file ) >= self::MAX_BYTES, self::wanted( $draft['probe']['sources'] ) );
 			}
 
 			self::availability( $draft['probe']['sources'] );
+			$draft['probe']['products'] = self::products( $draft['probe']['sources'] );
 			$draft['probe']['status'] = 'done';
 		} catch ( \Throwable $e ) {
 			$draft['probe']['status']  = 'failed';
@@ -146,6 +150,74 @@ class Probe {
 		Progress::finish( self::progress_key( $token ) );
 
 		set_transient( self::DRAFT . $token, $draft, DAY_IN_SECONDS );
+	}
+
+	/**
+	 * The kept samples read again with other field mappings (step 3): no call to the supplier.
+	 *
+	 * @param array $data The profile with the mapping to try.
+	 * @return array{sources: array<string, array>, products: array[]} Scans by source id (records, cut, sample, categories) and the products.
+	 * @throws \InvalidArgumentException When the profile is not usable.
+	 * @throws \RuntimeException When a sample is gone.
+	 */
+	public static function sample( array $draft, array $data ): array {
+		$profile = Profile::from_array( $data, array_map( array( Crypto::class, 'decrypt' ), $draft['values'] ) );
+		$scans   = array();
+
+		foreach ( $profile->sources as $source ) {
+			$file = (string) ( $draft['files'][ $source['id'] ] ?? '' );
+
+			if ( ! is_readable( $file ) ) {
+				throw new \RuntimeException( __( 'Uzorak više nije dostupan. Vrati se na prvi korak.', 'connect-by-code' ), 410 ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+			}
+
+			$scans[ $source['id'] ] = self::scan( $file, $profile, $source, filesize( $file ) >= self::MAX_BYTES, self::wanted( $scans ) );
+		}
+
+		self::availability( $scans );
+
+		return array( 'products' => self::products( $scans ), 'sources' => $scans );
+	}
+
+	/**
+	 * Skus of the first source's sample, which the other sources look up.
+	 *
+	 * @param array $scans Scans so far, by source id.
+	 * @return array<string, int>
+	 */
+	private static function wanted( array $scans ): array {
+		return $scans ? array_flip( array_filter( array_map( 'strval', array_column( reset( $scans )['sample'], 'sku' ) ), 'strlen' ) ) : array();
+	}
+
+	/**
+	 * The first source's sample completed with what the other sources give for the same sku; drops
+	 * the scans' matches.
+	 *
+	 * @param array $scans Scans by source id.
+	 * @return array[]
+	 */
+	private static function products( array &$scans ): array {
+		$products = null;
+
+		foreach ( $scans as &$scan ) {
+			if ( null === $products ) {
+				$products = array_map( array( self::class, 'filled' ), $scan['sample'] );
+			} else {
+				foreach ( $products as &$row ) {
+					$row += self::filled( (array) ( $scan['_matched'][ (string) ( $row['sku'] ?? '' ) ] ?? array() ) );
+				}
+				unset( $row );
+			}
+
+			unset( $scan['_matched'] );
+		}
+
+		return (array) $products;
+	}
+
+	/** A sample row without its empty values, so another source can fill them. */
+	private static function filled( array $row ): array {
+		return array_filter( $row, static fn( $v, $k ) => null !== $v && '' !== $v && ! ( 'images' === $k && 0 === $v ), ARRAY_FILTER_USE_BOTH );
 	}
 
 	/**
@@ -182,15 +254,21 @@ class Probe {
 		}
 	}
 
+	/** A normalized row as the wizard shows it. */
+	private static function brief( array $row ): array {
+		return array_intersect_key( $row, array_flip( self::BRIEF ) ) + array( 'category' => implode( Rules::SEPARATOR, (array) ( $row['category_path'] ?? array() ) ), 'images' => count( (array) ( $row['images'] ?? array() ) ) );
+	}
+
 	/**
 	 * Counts the records (within SCAN_SECONDS), keeps the first three normalized and the category tree.
 	 *
-	 * @param bool $cut The download was cut at MAX_BYTES.
+	 * @param bool  $cut  The download was cut at MAX_BYTES.
+	 * @param array $want Skus (as keys) whose rows the scan also keeps, for products().
 	 * @return array{records: int, cut: bool, sample: array[], categories: array}
 	 */
-	public static function scan( string $file, Profile $profile, array $source, bool $cut = false ): array {
-		// _stocked (in-stock skus) and _leaf (sku → its category) are for availability() only.
-		$out   = array( 'records' => 0, 'cut' => $cut, 'sample' => array(), 'categories' => array(), '_stocked' => array(), '_leaf' => array() );
+	public static function scan( string $file, Profile $profile, array $source, bool $cut = false, array $want = array() ): array {
+		// _stocked (in-stock skus) and _leaf (sku → its category) are for availability(), _matched for products().
+		$out   = array( 'records' => 0, 'cut' => $cut, 'sample' => array(), 'categories' => array(), '_stocked' => array(), '_leaf' => array(), '_matched' => array() );
 		$norm  = new Normalizer( $source, $profile );
 		$until = microtime( true ) + self::SCAN_SECONDS;
 
@@ -200,12 +278,17 @@ class Probe {
 				$row  = $norm->normalize( $node );
 				$path = (array) ( $row['category_path'] ?? array() );
 
+				$sku  = (string) ( $row['sku'] ?? '' );
+
 				if ( $row && count( $out['sample'] ) < 3 ) {
-					$out['sample'][] = array_intersect_key( $row, array_flip( array( 'sku', 'name', 'cost', 'stock', 'in_stock' ) ) ) + array( 'category' => implode( Rules::SEPARATOR, $path ) );
+					$out['sample'][] = self::brief( $row );
+				}
+
+				if ( isset( $want[ $sku ] ) ) {
+					$out['_matched'][ $sku ] = self::brief( $row );
 				}
 
 				Categories::count( $out['categories'], $path, Categories::available( $row ), self::MAX_CATEGORIES );
-				$sku = (string) ( $row['sku'] ?? '' );
 
 				if ( '' !== $sku && Categories::available( $row ) ) {
 					$out['_stocked'][] = $sku;
