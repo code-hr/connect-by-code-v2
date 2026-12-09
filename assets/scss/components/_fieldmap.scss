@@ -145,6 +145,16 @@
                                 flex-direction: column;
                                 align-items: flex-start;
                                 gap: 6px;
+
+                                .fieldmap__dropped {
+                                    margin: 0;
+                                    color: $text;
+                                    font-size: 12px;
+
+                                    &[hidden] {
+                                        display: none;
+                                    }
+                                }
                             }
 
                             .fieldmap__convert {

@@ -4,6 +4,7 @@
  * shop field with its feed fields (a template's own spec as "Prema predlošku"), examples of the
  * chosen field and its conversion, shown once a field is chosen. Required rows and the ones in use
  * come first, the other optional ones fold under "Dodatna polja"; below, the feed fields no row uses.
+ * A saved mapping (supplier page) warns when a mapped row is emptied: products keep the old value.
  * The wizard gets it from cbc_wizard_poll (Field_Map::html()).
  *
  * @var array[] $cbc_map Field_Map::view() of each source.
@@ -83,6 +84,9 @@ foreach ( $cbc_map as $cbc_src ) :
 						<?php endforeach; ?>
 						<?php if ( in_array( $cbc_target, Field_Map::LISTS, true ) ) : ?>
 						<button type="button" class="btn btn--ghost btn--plus" data-fieldmap-add><?php echo esc_html__( 'Dodaj polje', 'connect-by-code' ); ?></button>
+						<?php endif; ?>
+						<?php if ( $cbc_src['saved'] && '' !== $cbc_first ) : ?>
+						<p class="fieldmap__dropped" data-fieldmap-dropped hidden><?php echo esc_html__( 'Postojeći proizvodi zadržavaju staru vrijednost; polje se više ne ažurira.', 'connect-by-code' ); ?></p>
 						<?php endif; ?>
 					</div>
 				</td>

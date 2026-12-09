@@ -3,11 +3,13 @@
  * server (partials/field-map-sources.php); this reads them and keeps them in step: the examples
  * and the conversion follow the chosen feed field, "Dodaj polje" adds a field for category levels
  * and images, the template's own spec ("Prema predlošku") takes no extra fields, and a feed field
- * from "Polja u feedu koja se ne koriste" goes into the row picked for it.
+ * from "Polja u feedu koja se ne koriste" goes into the row picked for it. An emptied row of a saved
+ * mapping shows that products keep their old value.
  *
  *     const map = window.cbcFieldMap( root );
  *     map.load( html );  // the tables from cbc_wizard_poll
  *     map.read();        // { id: { fields: { target: { keep | paths, split, stock } }, vat } }; throws without the required fields
+ *     map.scans( out, probe ); // records of each source and the first products of all sources (probe or preview)
  *
  * Vanilla JS.
  */
@@ -16,6 +18,56 @@
 
 	window.cbcFieldMap = function ( root ) {
 		const data = JSON.parse( root.querySelector( '[data-fieldmap-data]' ).textContent );
+		const el = window.cbcAdmin.el;
+
+		/* The first products, completed from every source (Probe::products()); only columns with a value. */
+		function productTable( products ) {
+			if ( ! products.length ) {
+				return el( 'p', { class: 'sample__empty' }, data.text.none );
+			}
+
+			const value = ( row, key ) => {
+				if ( 'stock' === key && undefined === row.stock && undefined !== row.in_stock ) {
+					return row.in_stock ? data.text.yes : data.text.no;
+				}
+
+				return undefined === row[ key ] ? '' : String( row[ key ] );
+			};
+			const cols = [ 'sku', 'ean', 'name', 'brand', 'cost', 'msrp', 'stock', 'category', 'images' ].filter( ( key ) => products.some( ( row ) => '' !== value( row, key ) ) );
+
+			return el( 'div', { class: 'panel panel--spreadsheet' }, [
+				el( 'div', { class: 'panel__head' }, el( 'strong', {}, data.text.products ) ),
+				el( 'div', { class: 'panel__body' }, el( 'table', { class: 'table' }, [
+					el( 'thead', {}, el( 'tr', {}, cols.map( ( key ) => el( 'th', {}, data.text[ key ] ) ) ) ),
+					el( 'tbody', {}, products.map( ( row ) => el( 'tr', {}, cols.map( ( key ) => el( 'td', {}, value( row, key ) || '—' ) ) ) ) ),
+				] ) ),
+			] );
+		}
+
+		/* Seconds as "40 min" or "3 h 5 min". */
+		function duration( seconds ) {
+			const minutes = Math.max( 1, Math.ceil( ( seconds || 0 ) / 60 ) );
+			const hours = Math.floor( minutes / 60 );
+
+			return ( hours ? hours + ' h' : '' ) + ( minutes % 60 ? ( hours ? ' ' : '' ) + ( minutes % 60 ) + ' min' : '' );
+		}
+
+		/* Records of each source and one table of the first products: the probe (step 2) and the preview (step 3). */
+		function scans( out, probe ) {
+			const counts = Object.keys( probe.sources ).map( ( id ) => {
+				const scan = probe.sources[ id ];
+
+				return el( 'p', { class: 'sample__count' }, [
+					el( 'strong', {}, data.text.source + ' ' + id + ' ' ),
+					el( 'span', { class: 'sample__tag' }, String( scan.format ).toUpperCase() ),
+					' ' + data.text.records + ': ' + ( scan.cut ? data.text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) + ' ',
+					// A limited source answers from its last download instead of a new call.
+					scan.age ? el( 'span', { class: 'sample__tag', title: data.text.keptTip }, data.text.kept.replace( '%1$s', duration( scan.age ) ).replace( '%2$s', duration( scan.wait ) ) ) : '',
+				] );
+			} );
+
+			out.replaceChildren( ...counts, productTable( probe.products || [] ) );
+		}
 
 		const picks = ( tr ) => [ ...tr.querySelectorAll( '[data-fieldmap-pick]' ) ];
 
@@ -23,11 +75,16 @@
 		function sync( tr ) {
 			const option = picks( tr )[ 0 ].selectedOptions[ 0 ];
 			const convert = tr.querySelector( '[data-fieldmap-convert]' );
+			const dropped = tr.querySelector( '[data-fieldmap-dropped]' );
 
 			tr.querySelector( '[data-fieldmap-examples]' ).textContent = ( option && option.dataset.examples ) || '—';
 
 			if ( convert ) {
 				convert.hidden = ! picks( tr ).some( ( select ) => select.value );
+			}
+
+			if ( dropped ) {
+				dropped.hidden = picks( tr ).some( ( select ) => select.value );
 			}
 
 			unused( tr.closest( '[data-fieldmap-source]' ) );
@@ -160,6 +217,6 @@
 			}
 		} );
 
-		return { load: load, read: read };
+		return { load: load, read: read, scans: scans };
 	};
 } )();

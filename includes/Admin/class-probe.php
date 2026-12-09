@@ -1,6 +1,6 @@
 <?php
 /**
- * The wizard's draft and its test fetch. The draft (transient, one per wizard run, bound to the user)
+ * The wizard's draft and its test fetch (also the sample of the supplier page's tab Mapiranje). The draft (transient, one per wizard run, bound to the user)
  * holds the profile being built and its variable values, encrypted. The probe runs as an Action
  * Scheduler task: each source is fetched with a size and time cap, Detector finds the records and
  * fields, and a scan counts the records, keeps the first three normalized and collects categories.
@@ -62,15 +62,16 @@ class Probe {
 
 	/**
 	 * @param array $values Variable values; stored encrypted.
+	 * @param array $extra  More for the draft (the supplier page: supplier, at).
 	 * @return string Token of the new draft, with its probe queued.
 	 */
-	public static function start( array $data, array $values, bool $custom ): string {
+	public static function start( array $data, array $values, bool $custom, array $extra = array() ): string {
 		$token = strtolower( wp_generate_password( 32, false ) ); // sanitize_key() keeps it as it is.
 
 		$values = array_map( array( Crypto::class, 'encrypt' ), array_map( 'strval', $values ) );
 		$probe  = array( 'status' => 'queued', 'message' => '', 'sources' => array(), 'products' => array() );
 
-		self::store( $token, array( 'user' => get_current_user_id(), 'custom' => $custom, 'profile' => $data, 'values' => $values, 'probe' => $probe, 'files' => array() ) );
+		self::store( $token, $extra + array( 'user' => get_current_user_id(), 'custom' => $custom, 'profile' => $data, 'values' => $values, 'probe' => $probe, 'files' => array() ) );
 
 		as_enqueue_async_action( self::HOOK, array( $token ), Scheduler::GROUP );
 		Scheduler::kick();

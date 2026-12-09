@@ -73,16 +73,16 @@ class Admin {
 		$js( 'cbc-admin', 'assets/js/admin.js' );
 
 		if ( str_contains( $hook, self::NEW_PAGE ) || str_contains( $hook, self::SUPPLIER_PAGE ) ) {
-			$js( 'cbc-category-tree', 'assets/js/category-tree.js' );
+			$js( 'cbc-category-tree', 'assets/js/category-tree.js', array( 'cbc-admin' ) );
+			$js( 'cbc-field-map', 'assets/js/field-map.js', array( 'cbc-admin' ) );
 		}
 
 		if ( str_contains( $hook, self::NEW_PAGE ) ) {
-			$js( 'cbc-field-map', 'assets/js/field-map.js' );
 			$js( 'cbc-wizard', 'assets/js/wizard.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-field-map' ) );
 		}
 
 		if ( str_contains( $hook, self::SUPPLIER_PAGE ) ) {
-			$js( 'cbc-supplier', 'assets/js/supplier.js', array( 'cbc-admin', 'cbc-category-tree' ) );
+			$js( 'cbc-supplier', 'assets/js/supplier.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-field-map' ) );
 		}
 
 		wp_localize_script(

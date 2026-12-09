@@ -4,6 +4,7 @@
 @use "mixins" as *;
 @use "supplier/summary";
 @use "supplier/connection";
+@use "supplier/mapping";
 @use "supplier/categories";
 @use "supplier/settings";
 
@@ -73,6 +74,10 @@
 
                         .supplier__tab--connection::before {
                             content: $glyph-links;
+                        }
+
+                        .supplier__tab--mapping::before {
+                            content: $glyph-spreadsheet;
                         }
 
                         .supplier__tab--schedule::before {

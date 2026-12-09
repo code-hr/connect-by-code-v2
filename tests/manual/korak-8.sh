@@ -564,7 +564,7 @@ switch ( $phase ) {
 		$r      = $form( array( 'base_url' => $base . '/' ) );
 		$values = Profiles::values( 'test-k8-msan' );
 		$check( 'adresa sa završnim /: izvori bez //', 'da', ! str_contains( Profiles::get( 'test-k8-msan' )->expand( '{base_url}/GetProductsList.aspx', true ), '//Get' ) ? 'da' : 'ne' );
-		$check( 'ispravna adresa spremljena, certifikat i PIN ostaju', 'spremljeno/' . $name . '/da', ( str_contains( (string) $r['redirect'], 'cbc_saved=1' ) ? 'spremljeno' : $error() ) . '/' . ( $values['cert'] ?? '' ) . '/' . ( $pin === ( $values['cert_pin'] ?? '' ) ? 'da' : 'ne' ) );
+		$check( 'ispravna adresa spremljena, certifikat i PIN ostaju', 'spremljeno/' . $name . '/da', ( str_contains( (string) $r['redirect'], 'cbc_saved=' ) ? 'spremljeno' : $error() ) . '/' . ( $values['cert'] ?? '' ) . '/' . ( $pin === ( $values['cert_pin'] ?? '' ) ? 'da' : 'ne' ) );
 		$form( array( 'base_url' => '' ) );
 		$check( 'prazna adresa vraća zadanu iz predloška', 'https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsList.aspx', Profiles::get( 'test-k8-msan' )->expand( '{base_url}/GetProductsList.aspx', true ) );
 		if ( ! Ftp::sftp_supported() ) {
@@ -599,6 +599,15 @@ switch ( $phase ) {
 		$check( 'HTTP: prvi uvoz bez novog poziva, sljedeći čeka interval', 'ok:30/skipped / ukupno 1 zahtjev', $first['status'] . ':' . ( $first['records'] ?? 0 ) . '/' . $again['status'] . ' / ukupno ' . ( $hits( 'http' ) - $before ) . ' zahtjev' );
 		$p = $probe_of( $http, array( 'url' => $url ) );
 		$check( 'HTTP: nakon uvoza proba unutar intervala koristi preuzeto (uzorak ostaje)', 'done 30, uzorak od prije, novi dohvat za / 0 novih', $kept_p( $p ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih' );
+		// The supplier page's "Osvježi uzorak" is the same probe: under the limit it reads the kept download.
+		$r     = cbc_test_call( array( Supplier_Page::class, 'sample' ), array( 'supplier' => 'test-k8-limit' ), $admin, true );
+		$token = (string) ( $r['json']['data']['token'] ?? '' );
+		as_unschedule_all_actions( Probe::HOOK, array( $token ) );
+		Probe::handle( $token );
+		$p = cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true )['json']['data'] ?? array();
+		$check( 'HTTP: Osvježi uzorak na stranici dobavljača unutar intervala koristi preuzeto', 'done 30, uzorak od prije, novi dohvat za / 0 novih / mapiranje', $kept_p( $p ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih / ' . ( str_contains( (string) ( $p['map'] ?? '' ), 'Spremljeno: ' ) || str_contains( (string) ( $p['map'] ?? '' ), 'data-fieldmap-source="feed"' ) ? 'mapiranje' : '-' ) );
+		Probe::forget( $token, (array) get_transient( Probe::DRAFT . $token ) );
+		delete_transient( 'cbc_sample_' . $admin . '_test-k8-limit' );
 		Profiles::delete( 'test-k8-limit' );
 		$p = $probe_of( $http, array( 'url' => $url ) );
 		$check( 'HTTP: uzorak preživljava brisanje dobavljača', 'done 30, uzorak od prije, novi dohvat za / 0 novih', $kept_p( $p ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih' );

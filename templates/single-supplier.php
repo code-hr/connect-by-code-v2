@@ -9,7 +9,7 @@
  * @var array[]       $cbc_rows    Supplier_List::rows() of this supplier only.
  * @var Profile|null  $cbc_profile Null when the stored profile is not valid.
  * @var Rules|null    $cbc_rules
- * @var bool          $cbc_saved
+ * @var string        $cbc_saved   After a save: saved, rewrite (the content is written again), or ''.
  * @var string        $cbc_error   Why the last save was refused, or ''.
  *
  * @package ConnectByCode
@@ -47,7 +47,7 @@ $cbc_alerts = array(
 	array( 'error', $cbc_error ),
 	Supplier_List::result_alert( $cbc_supplier_id ) ?? array( 'success', '' ),
 	array( 'error', $cbc_profile && in_array( 'sftp', array_column( $cbc_profile->sources, 'transport' ), true ) && ! Ftp::sftp_supported() ? Ftp::no_sftp() : '' ),
-	array( 'success', $cbc_saved ? __( 'Spremljeno. Cijene i kategorije se preračunavaju u sljedećem ciklusu cijena i zaliha.', 'connect-by-code' ) : '' ),
+	array( 'success', 'rewrite' === $cbc_saved ? __( 'Spremljeno. Sljedeći ciklus ponovno dohvaća cijeli feed i ponovno piše sadržaj proizvoda.', 'connect-by-code' ) : ( '' !== $cbc_saved ? __( 'Spremljeno. Cijene i kategorije se preračunavaju u sljedećem ciklusu cijena i zaliha.', 'connect-by-code' ) : '' ) ),
 	array( 'success', 'paused' === $cbc_done ? __( 'Dobavljač je pauziran: raspored je isključen.', 'connect-by-code' ) : ( 'resumed' === $cbc_done ? __( 'Dobavljač opet radi po rasporedu.', 'connect-by-code' ) : '' ) ),
 );
 ?>

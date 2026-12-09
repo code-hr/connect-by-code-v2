@@ -2177,6 +2177,14 @@ body.post-type-product .tablenav .actions {
   align-items: flex-start;
   gap: 6px;
 }
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__picks .fieldmap__dropped {
+  margin: 0;
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__picks .fieldmap__dropped[hidden] {
+  display: none;
+}
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert {
   display: flex;
   flex-direction: column;
@@ -2199,6 +2207,30 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert p {
   margin: 0;
   word-break: break-word;
+}
+
+:where(.cbc) .sample__count {
+  margin: 0 0 8px;
+  color: #646970;
+  font-size: 13px;
+}
+:where(.cbc) .sample__count strong {
+  color: #333;
+  font-weight: 600;
+}
+:where(.cbc) .sample__tag {
+  display: inline-block;
+  padding: 3px 10px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+  color: #333;
+  font-size: 11px;
+}
+:where(.cbc) .sample__empty {
+  margin-top: 4px;
+  color: #646970;
+  font-size: 12px;
 }
 
 :where(.cbc) .suppliers {
@@ -3497,20 +3529,6 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .table tbody tr td {
   box-sizing: content-box;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__count {
-  margin: 0 0 12px;
-  color: #646970;
-  font-size: 13px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__count strong {
-  color: #333;
-  font-weight: 600;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__empty {
-  margin-top: 4px;
-  color: #646970;
-  font-size: 12px;
-}
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .cattree {
   margin-top: 16px;
 }
@@ -3647,6 +3665,35 @@ body.post-type-product .tablenav .actions {
   color: #d63638;
 }
 
+:where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 6px 32px 6px 10px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px auto;
+  color: #333;
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+:where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td select:hover, :where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td select:focus {
+  border-color: #f84525;
+}
+:where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td select {
+  width: 100%;
+  min-width: 110px;
+}
+:where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td input[type=text] {
+  width: 100%;
+  min-width: 120px;
+}
 :where(.cbc) .supplier .container .supplier__inner .supplier__fields {
   display: grid;
   gap: 16px;
@@ -3755,6 +3802,40 @@ body.post-type-product .tablenav .actions {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: color 0.1s ease-in;
+}
+
+:where(.cbc) .supplier .container .supplier__inner .supplier__mapping {
+  margin-bottom: 20px;
+  padding: 16px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__mapping .supplier__sample {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__mapping .supplier__sample p {
+  margin: 0;
+  color: #646970;
+  font-size: 13px;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__mapping .supplier__preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__mapping .supplier__preview > div {
+  align-self: stretch;
 }
 
 :where(.cbc) .supplier .container .supplier__inner .supplier__soon {
@@ -3961,6 +4042,9 @@ body.post-type-product .tablenav .actions {
 }
 :where(.cbc) .supplier .container .supplier__inner .supplier__tabs li .supplier__tab--connection::before {
   content: "\f103";
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__tabs li .supplier__tab--mapping::before {
+  content: "\f495";
 }
 :where(.cbc) .supplier .container .supplier__inner .supplier__tabs li .supplier__tab--schedule::before {
   content: "\f469";

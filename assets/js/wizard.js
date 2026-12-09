@@ -19,15 +19,7 @@
 	const $ = ( selector ) => form.querySelector( selector );
 	const state = { step: 1, token: '', custom: false, probe: null, mapping: {}, map: '', tree: '' };
 
-	function el( tag, attrs, children ) {
-		const out = document.createElement( tag );
-
-		Object.keys( attrs || {} ).forEach( ( key ) => out.setAttribute( key, attrs[ key ] ) );
-		// 0 is a value to show; only a missing child is nothing.
-		[].concat( undefined === children || null === children ? [] : children ).forEach( ( child ) => out.append( child instanceof Node ? child : String( child ) ) );
-
-		return out;
-	}
+	const el = window.cbcAdmin.el;
 
 	function error( message ) {
 		const box = document.querySelector( '[data-wizard-error]' );
@@ -198,62 +190,13 @@
 				}
 
 				state.probe = probe;
-				scans( $( '[data-wizard-result]' ), probe );
+				map.scans( $( '[data-wizard-result]' ), probe );
 				panel.querySelector( '[data-wizard="next"]' ).disabled = false;
 			} )
 			.catch( ( e ) => {
 				$( '[data-wizard-busy]' ).hidden = true;
 				error( e.message );
 			} );
-	}
-
-	/* The first products, completed from every source (Probe::products()); only columns with a value. */
-	function productTable( products ) {
-		if ( ! products.length ) {
-			return el( 'p', { class: 'wizard__empty' }, text.none );
-		}
-
-		const value = ( row, key ) => {
-			if ( 'stock' === key && undefined === row.stock && undefined !== row.in_stock ) {
-				return row.in_stock ? text.yes : text.no;
-			}
-
-			return undefined === row[ key ] ? '' : String( row[ key ] );
-		};
-		const cols = [ 'sku', 'ean', 'name', 'brand', 'cost', 'msrp', 'stock', 'category', 'images' ].filter( ( key ) => products.some( ( row ) => '' !== value( row, key ) ) );
-
-		return el( 'div', { class: 'panel panel--spreadsheet' }, [
-			el( 'div', { class: 'panel__head' }, el( 'strong', {}, text.products ) ),
-			el( 'div', { class: 'panel__body' }, el( 'table', { class: 'table' }, [
-				el( 'thead', {}, el( 'tr', {}, cols.map( ( key ) => el( 'th', {}, text[ key ] ) ) ) ),
-				el( 'tbody', {}, products.map( ( row ) => el( 'tr', {}, cols.map( ( key ) => el( 'td', {}, value( row, key ) || '—' ) ) ) ) ),
-			] ) ),
-		] );
-	}
-
-	/* Seconds as "40 min" or "3 h 5 min". */
-	function duration( seconds ) {
-		const minutes = Math.max( 1, Math.ceil( ( seconds || 0 ) / 60 ) );
-		const hours = Math.floor( minutes / 60 );
-
-		return ( hours ? hours + ' h' : '' ) + ( minutes % 60 ? ( hours ? ' ' : '' ) + ( minutes % 60 ) + ' min' : '' );
-	}
-
-	/* Records of each source and one table of the first products: the probe (step 2) and the preview (step 3). */
-	function scans( out, probe ) {
-		const counts = Object.keys( probe.sources ).map( ( id ) => {
-			const scan = probe.sources[ id ];
-
-			return el( 'p', { class: 'wizard__count' }, [
-				el( 'strong', {}, text.source + ' ' + id + ' ' ),
-				el( 'span', { class: 'wizard__tag' }, String( scan.format ).toUpperCase() ),
-				' ' + text.records + ': ' + ( scan.cut ? text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) + ' ',
-				// A limited source answers from its last download instead of a new call.
-				scan.age ? el( 'span', { class: 'wizard__tag', title: text.keptTip }, text.kept.replace( '%1$s', duration( scan.age ) ).replace( '%2$s', duration( scan.wait ) ) ) : '',
-			] );
-		} );
-
-		out.replaceChildren( ...counts, productTable( probe.products || [] ) );
 	}
 
 	/* Step 3: the mapping of every source, from the template or the suggestion; a new probe starts it again. */
@@ -264,7 +207,7 @@
 			map.load( state.probe.map );
 			state.map = state.token;
 			$( '[data-wizard-template-note]' ).hidden = state.custom;
-			scans( $( '[data-wizard-preview]' ), state.probe );
+			map.scans( $( '[data-wizard-preview]' ), state.probe );
 		}
 	}
 
@@ -281,7 +224,7 @@
 			.then( ( result ) => {
 				Object.keys( result.sources ).forEach( ( id ) => Object.assign( state.probe.sources[ id ], result.sources[ id ] ) );
 				state.probe.products = result.products;
-				scans( $( '[data-wizard-preview]' ), state.probe );
+				map.scans( $( '[data-wizard-preview]' ), state.probe );
 			} )
 			.finally( () => busy( button, false ) );
 	}

@@ -56,6 +56,7 @@ use ConnectByCode\Admin\Supplier_List;
 use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Admin\Wizard;
 use ConnectByCode\Import\Rules;
+use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
@@ -153,6 +154,13 @@ $remove = static function () use ( $wpdb, $ids ): int {
 		}
 	}
 	update_option( 'cbc_withdraw', $pending, false );
+	// The supplier page's samples of the test suppliers and the template file the tab Mapiranje test adds.
+	foreach ( $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_cbc\\_sample\\_%test-ui-%'" ) as $name ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		delete_transient( substr( $name, strlen( '_transient_' ) ) );
+	}
+	if ( is_file( CBC_PATH . 'profiles/test-ui-tpl.json' ) ) {
+		wp_delete_file( CBC_PATH . 'profiles/test-ui-tpl.json' );
+	}
 	$user = get_user_by( 'login', 'cbc-test-korak7' );
 	if ( $user ) {
 		require_once ABSPATH . 'wp-admin/includes/user.php';
@@ -459,8 +467,8 @@ switch ( $phase ) {
 		$html = (string) ob_get_clean();
 		$check( 'pet koraka', 5, substr_count( $html, 'data-wizard-panel>' ) );
 		$check( 'korak 3: prazna komponenta mapiranja čeka probu (tablice stižu iz polla)', 'da/0/sku,name,cost', ( str_contains( $html, 'data-fieldmap>' ) ? 'da' : 'ne' ) . '/' . substr_count( $html, 'data-fieldmap-source=' ) . '/' . implode( ',', ( preg_match( '#<script type="application/json" data-fieldmap-data>(.*?)</script>#s', $html, $m ) ? json_decode( $m[1], true ) : array() )['required'] ?? array() ) );
-		$wdata = preg_match( '#<script type="application/json" data-wizard-data>(.*?)</script>#s', $html, $m ) ? json_decode( $m[1], true ) : array();
-		$check( 'korak 2: tekst za uzorak pod limitom', 'Koristim uzorak od prije %1$s (novi dohvat moguć za %2$s)', $wdata['text']['kept'] ?? '' );
+		$fdata = preg_match( '#<script type="application/json" data-fieldmap-data>(.*?)</script>#s', $html, $m ) ? json_decode( $m[1], true ) : array();
+		$check( 'korak 2: tekst za uzorak pod limitom (pregled uzorka u komponenti mapiranja)', 'Koristim uzorak od prije %1$s (novi dohvat moguć za %2$s)', $fdata['text']['kept'] ?? '' );
 		$check( 'korak 4: stablo kategorija otvoreno i za predloške (bez preklopnika)', 'da/ne', ( str_contains( $html, 'data-cattree>' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, 'data-wizard-detail' ) ? 'da' : 'ne' ) );
 		$item = static fn( string $name ): string => '#data-wizard-other>(?:<img[^>]*>|<span[^>]*>[^<]*</span>)' . preg_quote( $name, '#' );
 		$check( 'predlošci MSAN i ALSO se mogu odabrati ili su već dodani', 2, count( array_filter( array( 'msan', 'also' ), static fn( $id ) => str_contains( $html, 'name="template" value="' . $id . '"' ) || isset( Profiles::all()[ $id ] ) ) ) );
@@ -473,7 +481,7 @@ switch ( $phase ) {
 	case 'supplier':
 		$id    = 'test-ui-wizard';
 		$page  = array( Supplier_Page::class, 'save' );
-		$saved = static fn( array $r ) => str_contains( (string) $r['redirect'], 'cbc_saved=1' ) ? 'spremljeno' : ( $r['redirect'] ? 'odbijeno' : (string) $r['status'] );
+		$saved = static fn( array $r ) => str_contains( (string) $r['redirect'], 'cbc_saved=' ) ? 'spremljeno' : ( $r['redirect'] ? 'odbijeno' : (string) $r['status'] );
 		$form  = static fn( string $section, array $post, int $user = 0 ) => cbc_test_call( $page, array( 'cbc_supplier' => $id, 'cbc_section' => $section ) + $post, $user ?: $admin, true );
 		$html  = static function ( string $tab ) use ( $admin, $id ): string {
 			wp_set_current_user( $admin );
@@ -509,6 +517,93 @@ switch ( $phase ) {
 		$check( 'poruka o grešci jednom', 'da/ne', ( str_contains( $html( 'connection' ), 'http:// ili https://' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html( 'connection' ), 'http:// ili https://' ) ? 'da' : 'ne' ) );
 		$check( 'nova adresa', 'spremljeno/nova', $saved( $form( 'connection', array( 'values' => array( 'url' => "https://example.invalid/novi.json?token={$secret}2" ) ) ) ) . '/' . ( str_ends_with( Profiles::values( $id )['url'], 'novi.json?token=' . $secret . '2' ) ? 'nova' : 'stara' ) );
 		$check( 'nova tajna u HTML-u', 'nema', str_contains( $html( 'connection' ), $secret ) ? 'postoji' : 'nema' );
+		$check( 'izvor bez predloška: "bez ograničenja" se nudi', 'da', str_contains( $html( 'connection' ), 'name="sources[feed][min_interval]"' ) && str_contains( $html( 'connection' ), '<option value="0"' ) ? 'da' : 'ne' );
+		$state = Profiles::state( $id );
+		$state['sources']['feed']['etag'] = 'W/"cbc-test"';
+		Profiles::save_state( $id, $state );
+		$src  = static fn() => Profiles::all()[ $id ]['sources'][0];
+		$orig = $src();
+		$r   = $form( 'connection', array( 'sources' => array( 'feed' => array( 'format' => $src()['format'], 'record' => $src()['record'], 'decimal' => 'dot', 'min_interval' => 0 ) ) ) );
+		$check( 'decimalni separator: spremljen, sljedeći ciklus ponovno piše sadržaj (bez ETag-a, sadržaj za ponovno pisanje)', 'rewrite/dot/bez/da', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . $src()['decimal'] . '/' . ( isset( Profiles::state( $id )['sources']['feed']['etag'] ) ? 's' : 'bez' ) . '/' . ( (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = %s AND content_applied = ''", $id ) ) > 0 ? 'da' : 'ne' ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$check( 'nepoznat format odbijen', 'odbijeno/' . $orig['format'], $saved( $form( 'connection', array( 'sources' => array( 'feed' => array( 'format' => 'yaml', 'record' => '', 'decimal' => 'dot', 'min_interval' => 0 ) ) ) ) ) . '/' . $src()['format'] );
+		$r = $form( 'connection', array( 'sources' => array( 'feed' => array( 'format' => $src()['format'], 'record' => $src()['record'], 'decimal' => 'dot', 'min_interval' => 0 ) ) ) );
+		$check( 'spremanje bez izmjena izvora: samo spremljeno', 'saved', preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) );
+		$form( 'connection', array( 'sources' => array( 'feed' => array( 'format' => $orig['format'], 'record' => $orig['record'], 'decimal' => $orig['decimal'] ?? 'auto', 'min_interval' => 0 ) ) ) );
+
+		echo "== Mapiranje\n";
+		$tab   = $html( 'mapping' );
+		$tmap  = cbc_test_field_map( substr( $tab, (int) strpos( $tab, '<section class="fieldmap__source"' ) ) );
+		$check( 'bez uzorka: spremljeno mapiranje, bez drugih polja, pregled onemogućen', 'Spremljeno: sifra/2/da', ( $tmap['feed']['rows']['sku']['picks'][0][1] ?? '' ) . '/' . count( $tmap['feed']['options'] ?? array() ) . '/' . ( preg_match( '#data-supplier-preview-run disabled#', $tab ) ? 'da' : 'ne' ) );
+		$old   = Profiles::all()[ $id ];
+		$mform = static fn( array $map, array $change = array(), array $extra = array() ) => $form( 'mapping', array( 'mapping' => cbc_test_field_map_post( $map, $change ), 'sample' => '' ) + $extra );
+		$r     = $mform( $tmap );
+		$check( 'spremanje bez izmjena: mapiranje isto', 'saved/isto', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . ( Profiles::all()[ $id ]['sources'] === $old['sources'] ? 'isto' : 'promijenjeno' ) );
+		$less = $tmap;
+		unset( $less['feed']['rows']['ean'] );
+		$r = $mform( $less );
+		$check( 'EAN više nije povezan: spremljeno, sljedeći ciklus ponovno piše sadržaj', 'rewrite/ne', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . ( isset( Profiles::all()[ $id ]['sources'][0]['fields']['ean'] ) ? 'da' : 'ne' ) );
+		$_GET = array( 'supplier' => $id, 'tab' => 'mapping', 'cbc_saved' => 'rewrite' );
+		ob_start();
+		Supplier_Page::render();
+		$check( 'poruka: sljedeći ciklus ponovno piše sadržaj', 'da', str_contains( (string) ob_get_clean(), 'ponovno dohvaća cijeli feed i ponovno piše sadržaj proizvoda' ) ? 'da' : 'ne' );
+		$_GET = array();
+		$nosku = $tmap;
+		unset( $nosku['feed']['rows']['sku'] );
+		$check( 'bez šifre odbijeno', 'odbijeno', $saved( $mform( $nosku ) ) );
+		$wpdb->update( Schema::feed(), array( 'offer_applied' => 'x' ), array( 'supplier' => $id ) );
+		$r = $mform( $tmap, array(), array( 'only_in_stock' => '1' ) );
+		$check( 'Uvezi samo artikle na zalihi: uključeno, ponuda prolazi ponovno', 'da/0', ( Profiles::get( $id )->only_in_stock ? 'da' : 'ne' ) . '/' . (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = %s AND offer_applied = 'x'", $id ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$check( 'prekidač je zadano isključen i prikazuje stanje', 'checked', preg_match( '#name="only_in_stock" value="1"\s+checked#', $html( 'mapping' ) ) ? 'checked' : '-' );
+		Profiles::save( $old );
+		$check( 'bez predloška nema "Vrati na predložak"', 'ne', str_contains( $html( 'mapping' ), 'name="reset"' ) ? 'da' : 'ne' );
+
+		// A supplier made from a template (a template file only for this test): sample, mapping, reset, limits.
+		$tid = 'test-ui-tpl';
+		$tpl = Profiles::all()[ $tid ];
+		$tpl['sources'][0]['min_interval'] = 3600;
+		$tpl['sources'][0]['path']         = "{$work}/tpl.xml";
+		file_put_contents( // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			"{$work}/tpl.xml",
+			'<priceList><item key="CBC-TEST-UI-T1" isKit="false" tradeMark="Acme" group="Računala" subType="Laptopi" sp="10.50" quantityAvailable="5" availability="Dovoljno (5 kom)"><name>CBC test predložak 1</name></item>'
+			. '<item key="CBC-TEST-UI-T2" isKit="true" tradeMark="Acme" group="Računala" subType="Monitori - LCD" sp="20.00" quantityAvailable="0" availability="Po narudžbi"><name>CBC test predložak 2</name></item></priceList>'
+		);
+		file_put_contents( CBC_PATH . 'profiles/test-ui-tpl.json', wp_json_encode( $tpl ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		Profiles::save( $tpl );
+		$tform = static fn( string $section, array $post ) => cbc_test_call( $page, array( 'cbc_supplier' => $tid, 'cbc_section' => $section ) + $post, $admin, true );
+		$thtml = static function ( string $tab ) use ( $admin, $tid ): string {
+			wp_set_current_user( $admin );
+			set_current_screen( 'admin_page_connect-by-code-supplier' );
+			$_GET = array( 'supplier' => $tid, 'tab' => $tab );
+			ob_start();
+			Supplier_Page::render();
+			$_GET = array();
+
+			return (string) ob_get_clean();
+		};
+		$limit = static fn( int $every ) => $saved( $tform( 'connection', array( 'sources' => array( 'feed' => array( 'format' => $tpl['sources'][0]['format'], 'record' => $tpl['sources'][0]['record'], 'decimal' => $tpl['sources'][0]['decimal'] ?? 'auto', 'min_interval' => $every ) ) ) ) );
+		$check( 'najčešće: ispod predloška (1 h) se ne nudi', 'ne/ne/da', ( str_contains( $thtml( 'connection' ), '<option value="0"' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $thtml( 'connection' ), '<option value="1800"' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $thtml( 'connection' ), '<option value="7200"' ) ? 'da' : 'ne' ) );
+		$check( 'najčešće: 30 min odbijeno, 2 h prihvaćeno, natrag na 1 h prihvaćeno', 'odbijeno/spremljeno/7200/spremljeno/3600', $limit( 1800 ) . '/' . $limit( 7200 ) . '/' . Profiles::all()[ $tid ]['sources'][0]['min_interval'] . '/' . $limit( 3600 ) . '/' . Profiles::all()[ $tid ]['sources'][0]['min_interval'] );
+
+		$r     = cbc_test_call( array( Supplier_Page::class, 'sample' ), array( 'supplier' => $tid ), $admin, true );
+		$token = (string) ( $r['json']['data']['token'] ?? '' );
+		$check( 'Osvježi uzorak: proba zakazana', '200/da', $r['status'] . '/' . ( as_next_scheduled_action( Probe::HOOK, array( $token ) ) ? 'da' : 'ne' ) );
+		as_unschedule_all_actions( Probe::HOOK, array( $token ) );
+		Probe::handle( $token );
+		$poll = cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true )['json']['data'] ?? array();
+		$smap = cbc_test_field_map( (string) ( $poll['map'] ?? '' ) );
+		$check( 'uzorak: tablica sa spremljenim mapiranjem, polja iz feeda, nekorištena polja', 'done/Spremljeno: @key + @isKit (s pretvorbom)/da', ( $poll['status'] ?? '' ) . ( $poll['message'] ?? '' ) . '/' . ( $smap['feed']['rows']['sku']['picks'][0][1] ?? '' ) . '/' . ( count( $smap['feed']['options'] ?? array() ) > 2 ? 'da' : 'ne' ) );
+		$check( 'tab nakon uzorka: polja iz feeda i pregled omogućen', 'da/da', ( str_contains( $thtml( 'mapping' ), 'value="keep"' ) && substr_count( $thtml( 'mapping' ), '<option value="0"' ) > 0 ? 'da' : 'ne' ) . '/' . ( preg_match( '#data-supplier-preview-run disabled#', $thtml( 'mapping' ) ) ? 'ne' : 'da' ) );
+		$prev = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => cbc_test_field_map_post( $smap ) ), $admin, true );
+		$check( 'pregled iz uzorka: spojeni proizvodi', '200/2/CBC-TEST-UI-T1', $prev['status'] . '/' . count( $prev['json']['data']['products'] ?? array() ) . '/' . ( $prev['json']['data']['products'][0]['sku'] ?? '' ) );
+		$name = (int) ( $smap['feed']['options']['@tradeMark'] ?? -1 );
+		$r    = $tform( 'mapping', array( 'mapping' => cbc_test_field_map_post( $smap, array( 'feed' => array( 'name' => array( 'paths' => array( $name ) ) ) ) ), 'sample' => $token ) );
+		$check( 'novo polje za naziv iz uzorka spremljeno', 'rewrite/@tradeMark', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . ( Profiles::all()[ $tid ]['sources'][0]['fields']['name'] ?? '' ) );
+		$r = $tform( 'mapping', array( 'mapping' => cbc_test_field_map_post( $smap, array( 'feed' => array( 'name' => array( 'paths' => array( $name ) ) ) ) ), 'sample' => 'drugi' ) );
+		$check( 'polje iz feeda bez važećeg uzorka se ne sprema', 'odbijeno', $saved( $r ) );
+		$check( 'stranica nudi "Vrati na predložak" s potvrdom', 'da', preg_match( '#name="reset" value="1"\s+data-cbc-confirm-title#', $thtml( 'mapping' ) ) ? 'da' : 'ne' );
+		$r = $tform( 'mapping', array( 'reset' => '1' ) );
+		$check( 'Vrati na predložak: polja kao u predlošku', 'rewrite/isti', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . ( Profiles::all()[ $tid ]['sources'][0]['fields'] === $tpl['sources'][0]['fields'] ? 'isti' : 'različiti' ) );
+		wp_delete_file( CBC_PATH . 'profiles/test-ui-tpl.json' );
 
 		echo "== Raspored\n";
 		$check( 'interval koji nije na popisu', 'odbijeno', $saved( $form( 'schedule', array( 'enabled' => 1, 'offer' => 1234, 'content' => 86400 ) ) ) );
@@ -567,7 +662,7 @@ switch ( $phase ) {
 		$check( 'prioritet bez licence s ponudama ostaje cijena', 'spremljeno/price/0', $saved( $form( 'offer', array( 'winner_rule' => 'priority', 'priority' => '50' ) ) ) . '/' . Rules::for( Profiles::get( $id ) )->data['winner_rule'] . '/' . Rules::for( Profiles::get( $id ) )->data['priority'] );
 		$r = cbc_test_call( array( Supplier_List::class, 'pause' ), array( 'cbc_suppliers' => array( $id ), 'cbc_paused' => '1', 'cbc_back' => $id ), $admin, true );
 		$check( 'pauza sa stranice vraća na tab Postavke', 'da/ne', ( str_contains( (string) $r['redirect'], 'page=connect-by-code-supplier&supplier=test-ui-wizard&tab=settings' ) && str_contains( (string) $r['redirect'], 'cbc_done=paused' ) ? 'da' : 'ne' ) . '/' . ( Scheduler::settings( Profiles::get( $id ) )['enabled'] ? 'da' : 'ne' ) );
-		$check( 'zapisi o promjenama u logu', 9, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = 'settings'", $id ) ) );
+		$check( 'zapisi o promjenama u logu', 15, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = 'settings'", $id ) ) );
 
 		echo "== Logovi\n";
 		$logs = static function ( array $get ) use ( $admin ): string {

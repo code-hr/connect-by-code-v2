@@ -179,7 +179,8 @@ class Wizard {
 
 		$found = $draft['probe']['sources'];
 		$all   = self::sources( $draft );
-		$map   = 'done' === $draft['probe']['status'] ? Field_Map::html( array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), 1 === count( $all ), $draft['custom'] ), $all ) ) : '';
+		$from  = isset( $draft['supplier'] ) ? 'saved' : ( $draft['custom'] ? 'suggestion' : 'template' );
+		$map   = 'done' === $draft['probe']['status'] ? Field_Map::html( array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), 1 === count( $all ), $from ), $all ) ) : '';
 
 		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ), 'map' => $map ) + $draft['probe'] );
 	}
@@ -274,8 +275,15 @@ class Wizard {
 		return array( $token, $draft );
 	}
 
-	/** @return array[] The draft's sources with the fields step 3 starts from: the template's, or the suggestion. */
+	/**
+	 * @return array[] The draft's sources with the fields step 3 starts from: the template's, or the
+	 * suggestion; a sample of the supplier page starts from the supplier's saved sources.
+	 */
 	private static function sources( array $draft ): array {
+		if ( isset( $draft['supplier'] ) ) {
+			return (array) ( Profiles::all()[ $draft['supplier'] ]['sources'] ?? $draft['profile']['sources'] );
+		}
+
 		return array_map( static fn( $s ) => $draft['custom'] ? array_merge( $s, array( 'fields' => $draft['probe']['sources'][ $s['id'] ]['suggestion'] ?? array() ) ) : $s, $draft['profile']['sources'] );
 	}
 

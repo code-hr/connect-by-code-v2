@@ -14,7 +14,7 @@ defined( 'ABSPATH' ) || exit;
 			<div class="intro intro--tag">
 				<div>
 					<h2><?php echo esc_html__( 'Mapiranje polja', 'connect-by-code' ); ?></h2>
-					<p><?php echo esc_html__( 'Za svako polje trgovine odaberi polje iz feeda. Obavezno: šifra u svakom izvoru, te naziv, nabavna cijena i zaliha ili dostupnost.', 'connect-by-code' ); ?></p>
+					<p><?php echo esc_html__( 'Za svako polje trgovine odaberi polje iz feeda. Obavezno: šifra u svakom izvoru, te naziv, nabavna cijena i zaliha.', 'connect-by-code' ); ?></p>
 				</div>
 			</div>
 

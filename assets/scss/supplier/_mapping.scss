@@ -1,0 +1,49 @@
+// Dobavljač → Mapiranje (templates/single-supplier/mapping.php): the sample bar, the field mapping
+// (components/fieldmap), its preview and the import switch.
+@use "../variables" as *;
+
+:where(.cbc) {
+    .supplier {
+        .container {
+            .supplier__inner {
+                .supplier__mapping {
+                    margin-bottom: 20px;
+                    padding: 16px;
+                    border: 1px solid $border;
+                    border-radius: $radius;
+
+                    .supplier__sample {
+                        display: flex;
+                        flex-wrap: wrap;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 12px;
+                        margin-bottom: 16px;
+                        padding: 12px 16px;
+                        border: 1px solid $border;
+                        border-radius: $radius;
+                        background: $white;
+
+                        p {
+                            margin: 0;
+                            color: $text;
+                            font-size: 13px;
+                        }
+                    }
+
+                    .supplier__preview {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: flex-start;
+                        gap: 10px;
+                        margin-bottom: 8px;
+
+                        > div {
+                            align-self: stretch;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

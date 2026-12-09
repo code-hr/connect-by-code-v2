@@ -1,4 +1,5 @@
-// Dobavljač → Povezivanje (templates/single-supplier/connection.php): the access data fields.
+// Dobavljač → Povezivanje (templates/single-supplier/connection.php): per source format, record path,
+// decimal separator and limit in the table; the access data fields below.
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -6,6 +7,21 @@
     .supplier {
         .container {
             .supplier__inner {
+                tr[data-supplier-source] {
+                    td {
+                        select {
+                            @include select;
+                            width: 100%;
+                            min-width: 110px;
+                        }
+
+                        input[type="text"] {
+                            width: 100%;
+                            min-width: 120px;
+                        }
+                    }
+                }
+
                 .supplier__fields {
                     display: grid;
                     gap: 16px;

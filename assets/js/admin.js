@@ -33,6 +33,16 @@
 
 	cfg.post = post;
 
+	/* An element with attributes and children (nodes or text; 0 is a value to show, only a missing child is nothing). */
+	cfg.el = function ( tag, attrs, children ) {
+		const out = document.createElement( tag );
+
+		Object.keys( attrs || {} ).forEach( ( key ) => out.setAttribute( key, attrs[ key ] ) );
+		[].concat( undefined === children || null === children ? [] : children ).forEach( ( child ) => out.append( child instanceof Node ? child : String( child ) ) );
+
+		return out;
+	};
+
 	/* Flags of a redirect are shown once: a reload does not show them again. */
 	( function () {
 		const url = new URL( window.location.href );

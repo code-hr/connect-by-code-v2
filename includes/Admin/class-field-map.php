@@ -67,11 +67,11 @@ class Field_Map {
 	 *
 	 * @param array $source Source as in the profile JSON, with the fields to show.
 	 * @param array $scan   Its probe: detected fields, records, cut.
-	 * @param bool  $single The profile has only this source: every row is shown.
-	 * @param bool  $custom The fields are a suggestion, not a template's.
-	 * @return array{id: string, label: string, format: string, records: int, cut: bool, keep: string, fields: array, rows: array, unused: int[], vat: bool}
+	 * @param bool   $single The profile has only this source: every row is shown.
+	 * @param string $from   Where the fields come from: template, suggestion or saved.
+	 * @return array{id: string, label: string, format: string, records: int, cut: bool, keep: string, saved: bool, fields: array, rows: array, unused: int[], vat: bool}
 	 */
-	public static function view( array $source, array $scan, bool $single, bool $custom ): array {
+	public static function view( array $source, array $scan, bool $single, string $from ): array {
 		$found  = (array) ( $scan['fields'] ?? array() );
 		$fields = (array) $source['fields'];
 		$role   = $single ? '' : ( 'price_stock' === ( $source['role'] ?? '' ) ? 'price_stock' : 'catalog' );
@@ -98,8 +98,8 @@ class Field_Map {
 			'format'  => (string) ( $source['format'] ?? '' ),
 			'records' => (int) ( $scan['records'] ?? 0 ),
 			'cut'     => ! empty( $scan['cut'] ),
-			/* translators: %s: feed fields */
-			'keep'    => $custom ? __( 'Prema prijedlogu: %s', 'connect-by-code' ) : __( 'Prema predlošku: %s', 'connect-by-code' ),
+			'keep'    => self::from( $from ),
+			'saved'   => 'saved' === $from,
 			'fields'  => array_map( static fn( $f ) => array( 'label' => self::label( $f['path'] ), 'examples' => $f['examples'], 'fill' => $f['fill'] ), $found ),
 			'rows'    => $rows,
 			'unused'  => array_values( array_diff( array_keys( $found ), ...array_values( array_column( $rows, 'uses' ) ) ) ),
@@ -171,6 +171,12 @@ class Field_Map {
 		include CBC_PATH . 'templates/partials/field-map-sources.php';
 
 		return (string) ob_get_clean();
+	}
+
+	/** "Prema predlošku: %s" and its kin: the label of a kept spec. */
+	private static function from( string $from ): string {
+		/* translators: %s: feed fields */
+		return array( 'suggestion' => __( 'Prema prijedlogu: %s', 'connect-by-code' ), 'saved' => __( 'Spremljeno: %s', 'connect-by-code' ) )[ $from ] ?? __( 'Prema predlošku: %s', 'connect-by-code' );
 	}
 
 	public static function required(): string {

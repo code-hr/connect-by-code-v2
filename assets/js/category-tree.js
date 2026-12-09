@@ -18,14 +18,7 @@
 	const fold = ( value ) => String( value ).toLowerCase().normalize( 'NFD' ).replace( /[̀-ͯ]/g, '' ).replace( /đ/g, 'd' ).trim();
 	const format = ( value ) => Number( value ).toLocaleString( 'hr-HR' );
 
-	function el( tag, attrs, children ) {
-		const out = document.createElement( tag );
-
-		Object.keys( attrs || {} ).forEach( ( key ) => out.setAttribute( key, attrs[ key ] ) );
-		[].concat( undefined === children || null === children ? [] : children ).forEach( ( child ) => out.append( child instanceof Node ? child : String( child ) ) );
-
-		return out;
-	}
+	const el = window.cbcAdmin.el;
 
 	window.cbcCategoryTree = function ( root, options ) {
 		const data = JSON.parse( root.querySelector( '[data-cattree-data]' ).textContent );

@@ -174,18 +174,26 @@ class Staging {
 		}
 	}
 
-	/**
-	 * Rows apply still has to look at, from the cursor on: an offer or content not applied yet, or a
-	 * catalog row older than the last good run (left the feed). The mode narrows it down.
-	 *
-	 * @param string $mode Applier::MODES.
-	 */
 	/** Every staged row of the supplier goes through the next offer run again (its rules changed). */
 	public static function reapply( string $supplier ): void {
 		global $wpdb;
 
 		$wpdb->update( Schema::feed(), array( 'offer_applied' => '' ), array( 'supplier' => $supplier ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
+
+	/** Every staged row of the supplier writes its content again (its mapping changed). */
+	public static function rewrite( string $supplier ): void {
+		global $wpdb;
+
+		$wpdb->update( Schema::feed(), array( 'content_applied' => '' ), array( 'supplier' => $supplier ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/**
+	 * Rows apply still has to look at, from the cursor on: an offer or content not applied yet, or a
+	 * catalog row older than the last good run (left the feed). The mode narrows it down.
+	 *
+	 * @param string $mode Applier::MODES.
+	 */
 
 	public static function candidates( string $supplier, int $cursor, int $good_run, string $mode, int $limit ): array {
 		global $wpdb;

@@ -1,7 +1,8 @@
 <?php
 /**
  * Tab Povezivanje: sources and access data. A secret is never printed; an empty field keeps the
- * stored value.
+ * stored value. Per source: format, record path, decimal separator and how often it may be fetched
+ * (never more often than the template allows).
  *
  * @var Profile  $cbc_profile
  * @var string   $cbc_post_url
@@ -27,6 +28,17 @@ $cbc_transports = array(
 	'file' => __( 'Datoteka', 'connect-by-code' ),
 );
 $cbc_upload     = in_array( 'certificate', array_column( $cbc_profile->vars, 'type' ), true );
+$cbc_formats    = array(
+	''     => __( 'Prepoznaj sam', 'connect-by-code' ),
+	'xml'  => 'XML',
+	'csv'  => 'CSV',
+	'json' => 'JSON',
+);
+$cbc_decimals   = array(
+	'auto'  => __( 'Prepoznaj sam', 'connect-by-code' ),
+	'comma' => __( 'Zarez (1.234,56)', 'connect-by-code' ),
+	'dot'   => __( 'Točka (1,234.56)', 'connect-by-code' ),
+);
 ?>
 <div class="supplier__split">
 	<form class="supplier__main" method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" autocomplete="off"<?php echo $cbc_upload ? ' enctype="multipart/form-data"' : ''; ?>>
@@ -43,19 +55,51 @@ $cbc_upload     = in_array( 'certificate', array_column( $cbc_profile->vars, 'ty
 				<tr>
 					<th><?php echo esc_html__( 'Izvor', 'connect-by-code' ); ?></th>
 					<th><?php echo esc_html__( 'Uloga', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Prijenos i format', 'connect-by-code' ); ?></th>
+					<th><?php echo esc_html__( 'Prijenos', 'connect-by-code' ); ?></th>
 					<th><?php echo esc_html__( 'Poslužitelj', 'connect-by-code' ); ?></th>
+					<th><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></th>
+					<th><?php echo esc_html__( 'Putanja do zapisa', 'connect-by-code' ); ?></th>
+					<th><?php echo esc_html__( 'Decimalni separator', 'connect-by-code' ); ?></th>
 					<th><?php echo esc_html__( 'Najčešće', 'connect-by-code' ); ?></th>
 				</tr>
 			</thead>
 			<tbody>
-				<?php foreach ( $cbc_profile->sources as $cbc_source ) : ?>
-				<tr>
+				<?php
+				foreach ( $cbc_profile->sources as $cbc_source ) :
+					$cbc_name = 'sources[' . $cbc_source['id'] . ']';
+					?>
+				<tr data-supplier-source="<?php echo esc_attr( $cbc_source['id'] ); ?>">
 					<td><code><?php echo esc_html( $cbc_source['id'] ); ?></code></td>
 					<td><?php echo esc_html( $cbc_roles[ $cbc_source['role'] ] ?? $cbc_source['role'] ); ?></td>
-					<td><?php echo esc_html( ( $cbc_transports[ $cbc_source['transport'] ] ?? $cbc_source['transport'] ) . ' · ' . strtoupper( $cbc_source['format'] ? $cbc_source['format'] : 'auto' ) ); ?></td>
+					<td><?php echo esc_html( $cbc_transports[ $cbc_source['transport'] ] ?? $cbc_source['transport'] ); ?></td>
 					<td><?php echo esc_html( (string) ( wp_parse_url( $cbc_profile->expand( (string) ( $cbc_source['url'] ?? '' ) ), PHP_URL_HOST ) ?: '—' ) ); ?></td>
-					<td><?php echo esc_html( ! empty( $cbc_source['min_interval'] ) ? Format::duration( (int) $cbc_source['min_interval'] ) : '—' ); ?></td>
+					<td>
+						<select name="<?php echo esc_attr( $cbc_name . '[format]' ); ?>" aria-label="<?php echo esc_attr__( 'Format', 'connect-by-code' ); ?>">
+							<?php foreach ( $cbc_formats as $cbc_value => $cbc_label ) : ?>
+							<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['format'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</td>
+					<td><input type="text" name="<?php echo esc_attr( $cbc_name . '[record]' ); ?>" value="<?php echo esc_attr( $cbc_source['record'] ); ?>" placeholder="<?php echo esc_attr__( 'prepoznaj sam', 'connect-by-code' ); ?>" spellcheck="false" aria-label="<?php echo esc_attr__( 'Putanja do zapisa', 'connect-by-code' ); ?>"></td>
+					<td>
+						<select name="<?php echo esc_attr( $cbc_name . '[decimal]' ); ?>" aria-label="<?php echo esc_attr__( 'Decimalni separator', 'connect-by-code' ); ?>">
+							<?php foreach ( $cbc_decimals as $cbc_value => $cbc_label ) : ?>
+							<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['decimal'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</td>
+					<td>
+						<select name="<?php echo esc_attr( $cbc_name . '[min_interval]' ); ?>" aria-label="<?php echo esc_attr__( 'Najčešće', 'connect-by-code' ); ?>">
+							<?php foreach ( Supplier_Page::limits( $cbc_profile->id, $cbc_source ) as $cbc_every ) : ?>
+							<option value="<?php echo (int) $cbc_every; ?>"<?php selected( (int) $cbc_source['min_interval'], $cbc_every ); ?>>
+								<?php
+								/* translators: %s: interval, e.g. 1 h */
+								echo esc_html( $cbc_every ? sprintf( __( 'svakih %s', 'connect-by-code' ), Format::duration( $cbc_every ) ) : __( 'bez ograničenja', 'connect-by-code' ) );
+								?>
+							</option>
+							<?php endforeach; ?>
+						</select>
+					</td>
 				</tr>
 				<?php endforeach; ?>
 			</tbody>
@@ -94,7 +138,7 @@ $cbc_upload     = in_array( 'certificate', array_column( $cbc_profile->vars, 'ty
 		</div>
 
 		<div class="supplier__foot">
-			<button type="submit" class="btn btn--primary btn--saved"<?php disabled( ! $cbc_profile->vars ); ?>><?php echo esc_html__( 'Spremi', 'connect-by-code' ); ?></button>
+			<button type="submit" class="btn btn--primary btn--saved"><?php echo esc_html__( 'Spremi', 'connect-by-code' ); ?></button>
 		</div>
 	</form>
 
@@ -105,7 +149,11 @@ $cbc_upload     = in_array( 'certificate', array_column( $cbc_profile->vars, 'ty
 		</div>
 		<div class="tip tip--clock">
 			<h3><?php echo esc_html__( 'Najčešće', 'connect-by-code' ); ?></h3>
-			<p><?php echo esc_html__( 'Koliko često dobavljač dopušta dohvat izvora. Raspored ne nudi kraće intervale.', 'connect-by-code' ); ?></p>
+			<p><?php echo esc_html__( 'Koliko često se izvor smije dohvatiti. Može se produljiti, ali ne ispod onoga što dobavljač dopušta; raspored ne nudi kraće intervale.', 'connect-by-code' ); ?></p>
+		</div>
+		<div class="tip tip--search">
+			<h3><?php echo esc_html__( 'Format i putanja', 'connect-by-code' ); ?></h3>
+			<p><?php echo esc_html__( 'Prazno znači da plugin sam prepoznaje. Promjena formata, putanje ili separatora znači da sljedeći ciklus ponovno dohvaća cijeli feed i piše sadržaj proizvoda; provjeri i Mapiranje.', 'connect-by-code' ); ?></p>
 		</div>
 	</aside>
 </div>

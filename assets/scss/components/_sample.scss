@@ -1,0 +1,32 @@
+// Preview of a sample (field-map.js scans()): records of each source with its format and, for a
+// limited source, the age of the kept download; then one table of the first products.
+@use "../variables" as *;
+
+:where(.cbc) {
+    .sample__count {
+        margin: 0 0 8px;
+        color: $text;
+        font-size: 13px;
+
+        strong {
+            color: $heading;
+            font-weight: 600;
+        }
+    }
+
+    .sample__tag {
+        display: inline-block;
+        padding: 3px 10px;
+        border: 1px solid $border;
+        border-radius: $radius;
+        background: $white;
+        color: $heading;
+        font-size: 11px;
+    }
+
+    .sample__empty {
+        margin-top: 4px;
+        color: $text;
+        font-size: 12px;
+    }
+}

@@ -984,7 +984,7 @@ try {
 			}
 
 			$fm_found[ $fm_src['id'] ]  = ( new \ConnectByCode\Import\Detector() )->detect( $fm_file, $fm_src['format'], $fm_src['record'] )['fields'];
-			$fm_view                    = $fm::view( $fm_src, array( 'fields' => $fm_found[ $fm_src['id'] ] ), 1 === count( $fm_tpl['sources'] ), false );
+			$fm_view                    = $fm::view( $fm_src, array( 'fields' => $fm_found[ $fm_src['id'] ] ), 1 === count( $fm_tpl['sources'] ), 'template' );
 			$fm_posted[ $fm_src['id'] ] = $fm_post( $fm_view );
 			$fm_kept[ $fm_id ][ $fm_src['id'] ] = array( $fm_view, $fm_found[ $fm_src['id'] ] );
 		}

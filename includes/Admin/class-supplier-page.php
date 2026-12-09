@@ -1,7 +1,9 @@
 <?php
 /**
  * Screen Dobavljač: tabs for one supplier. Summary (numbers, cycles, warnings, recent log, run
- * now), connection (variables; secrets are never printed), schedule, categories and margins
+ * now), connection (variables, secrets never printed; per source format, record path, decimal
+ * separator and how often it may be fetched), field mapping (the wizard's component on a sample
+ * fetched by the wizard's probe), schedule, categories and margins
  * (brands and articles when the plan allows them), offer rule, and pause or delete. Every form
  * posts to cbc_supplier_save, which passes Admin::guard() and changes only what its section owns.
  *
@@ -12,6 +14,7 @@ namespace ConnectByCode\Admin;
 
 use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Rules;
+use ConnectByCode\Import\Staging;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
@@ -24,7 +27,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Supplier_Page {
 
-	public const TABS = array( 'summary', 'connection', 'schedule', 'categories', 'offer', 'settings' );
+	public const TABS = array( 'summary', 'connection', 'mapping', 'schedule', 'categories', 'offer', 'settings' );
 
 	/** Intervals offered for a schedule, in seconds; those below a source's min_interval are refused. */
 	public const INTERVALS = array( 600, 900, 1800, 3600, 7200, 21600, 43200, 86400, 604800 );
@@ -32,8 +35,12 @@ class Supplier_Page {
 	/** Error shown once after a refused save, per user. */
 	private const ERROR = 'cbc_supplier_error_';
 
+	/** Token of the user's sample of a supplier (a Probe draft), per user and supplier. */
+	private const SAMPLE = 'cbc_sample_';
+
 	public static function register(): void {
 		add_action( 'admin_post_cbc_supplier_save', array( self::class, 'save' ) );
+		add_action( 'wp_ajax_cbc_supplier_sample', array( self::class, 'sample' ) );
 	}
 
 	public static function url( string $id, string $tab = 'summary', array $args = array() ): string {
@@ -47,6 +54,7 @@ class Supplier_Page {
 			array(
 				__( 'Pregled', 'connect-by-code' ),
 				__( 'Povezivanje', 'connect-by-code' ),
+				__( 'Mapiranje', 'connect-by-code' ),
 				__( 'Raspored', 'connect-by-code' ),
 				__( 'Kategorije i marže', 'connect-by-code' ),
 				__( 'Ponuda', 'connect-by-code' ),
@@ -63,7 +71,7 @@ class Supplier_Page {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- display only.
 		$cbc_supplier_id  = sanitize_key( wp_unslash( $_GET['supplier'] ?? '' ) );
 		$cbc_supplier_tab = sanitize_key( wp_unslash( $_GET['tab'] ?? 'summary' ) );
-		$cbc_saved        = isset( $_GET['cbc_saved'] );
+		$cbc_saved        = sanitize_key( wp_unslash( $_GET['cbc_saved'] ?? '' ) );
 		// phpcs:enable
 
 		$cbc_supplier_tab = in_array( $cbc_supplier_tab, self::TABS, true ) ? $cbc_supplier_tab : 'summary';
@@ -105,6 +113,74 @@ class Supplier_Page {
 		return $out;
 	}
 
+	/**
+	 * The tab Mapiranje: each source of the saved profile with the user's sample, if it is done.
+	 * Without one the rows show what is saved and take no other field.
+	 *
+	 * @return array{0: array[], 1: string, 2: ?array} Field_Map::view() of each source, the sample's token, the sample draft.
+	 */
+	public static function mapping( Profile $profile ): array {
+		$token   = (string) get_transient( self::SAMPLE . get_current_user_id() . '_' . $profile->id );
+		$draft   = Probe::load( $token );
+		$draft   = $draft && $profile->id === ( $draft['supplier'] ?? '' ) ? $draft : null;
+		$found   = $draft && 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : array();
+		$sources = (array) Profiles::all()[ $profile->id ]['sources'];
+
+		return array( array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), 1 === count( $sources ), 'saved' ), $sources ), $draft ? $token : '', $draft );
+	}
+
+	/** The template the supplier was made from (same id), or null. */
+	public static function template( string $id ): ?array {
+		return Wizard::templates()[ $id ] ?? null;
+	}
+
+	/**
+	 * How often a source may be fetched at most: what the shop may choose. Never below the template's
+	 * limit (the supplier's rule); 0 is "no limit" for a source without one.
+	 *
+	 * @return int[] Seconds.
+	 */
+	public static function limits( string $id, array $source ): array {
+		$floor = 0;
+
+		foreach ( (array) ( self::template( $id )['sources'] ?? array() ) as $tpl ) {
+			$floor = $tpl['id'] === $source['id'] ? (int) ( $tpl['min_interval'] ?? 0 ) : $floor;
+		}
+
+		$out = array_merge( array( 0 ), self::INTERVALS, array( (int) ( $source['min_interval'] ?? 0 ) ) );
+		$out = array_unique( array_filter( $out, static fn( $s ) => $s >= $floor ) );
+		sort( $out );
+
+		return $out;
+	}
+
+	/**
+	 * AJAX: a new sample of the supplier for the tab Mapiranje, fetched by the wizard's probe (under
+	 * the supplier's limit it reuses the kept download). The page follows it with cbc_wizard_poll.
+	 */
+	public static function sample(): void {
+		Admin::ajax_guard();
+
+		$id      = sanitize_key( wp_unslash( $_POST['supplier'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$profile = self::profile( $id );
+
+		if ( ! $profile ) {
+			Admin::fail( __( 'Dobavljač ne postoji ili je obrisan.', 'connect-by-code' ), 400 );
+		}
+
+		[ , $old, $draft ] = self::mapping( $profile );
+
+		if ( $draft ) {
+			Probe::forget( $old, $draft );
+		}
+
+		$token = Probe::start( Profiles::all()[ $id ], Profiles::values( $id ), false, array( 'supplier' => $id, 'at' => time() ) );
+
+		set_transient( self::SAMPLE . get_current_user_id() . '_' . $id, $token, DAY_IN_SECONDS );
+
+		wp_send_json_success( array( 'token' => $token ) );
+	}
+
 	/** Where a stored certificate stands: valid until when, or why it cannot be read. */
 	public static function certificate( Profile $profile, string $name ): string {
 		$values = Profiles::values( $profile->id );
@@ -136,27 +212,123 @@ class Supplier_Page {
 
 		$profile = self::profile( $id );
 
-		if ( ! $profile || ! in_array( $section, array( 'connection', 'schedule', 'categories', 'offer' ), true ) ) {
+		if ( ! $profile || ! in_array( $section, array( 'connection', 'mapping', 'schedule', 'categories', 'offer' ), true ) ) {
 			wp_die( esc_html__( 'Dobavljač ne postoji ili je obrisan.', 'connect-by-code' ), '', array( 'response' => 400 ) );
 		}
 
 		try {
-			( array( self::class, $section ) )( $profile, $post );
+			$saved = ( array( self::class, "save_{$section}" ) )( $profile, $post );
 			Log::info( $id, 'settings', __( 'Postavke dobavljača su promijenjene u sučelju.', 'connect-by-code' ), array( 'section' => $section ) );
 		} catch ( \InvalidArgumentException $e ) {
 			set_transient( self::ERROR . get_current_user_id(), $e->getMessage(), MINUTE_IN_SECONDS );
-			self::back( $id, $section, false );
+			self::back( $id, $section, '' );
 		}
 
-		self::back( $id, $section, true );
+		self::back( $id, $section, is_string( $saved ) ? $saved : 'saved' );
+	}
+
+	/**
+	 * Field mapping from the tab Mapiranje (Field_Map), or the template's mapping back; and whether
+	 * only products in stock are created. A changed mapping makes the next cycle read the whole
+	 * feed again and write every product's content.
+	 *
+	 * @return string What the notice says: rewrite or saved.
+	 */
+	private static function save_mapping( Profile $profile, array $post ): string {
+		$data = Profiles::all()[ $profile->id ];
+		$old  = $data;
+		$tpl  = self::template( $profile->id );
+
+		if ( ! empty( $post['reset'] ) && $tpl ) {
+			$keys = array_flip( array( 'fields', 'msrp_vat_included', 'format', 'record', 'decimal' ) );
+
+			foreach ( $data['sources'] as &$source ) {
+				foreach ( $tpl['sources'] as $from ) {
+					if ( $from['id'] === $source['id'] ) {
+						$source = array_merge( array_diff_key( $source, $keys ), array_intersect_key( $from, $keys ) );
+					}
+				}
+			}
+			unset( $source );
+		} else {
+			[ , $token, $draft ] = self::mapping( $profile );
+			$posted              = json_decode( (string) ( $post['mapping'] ?? '' ), true );
+			$found               = $draft && $token === ( $post['sample'] ?? '' ) && 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : array();
+
+			$data['sources']       = Field_Map::apply( $data['sources'], array_map( static fn( $s ) => $s['fields'] ?? array(), $found ), is_array( $posted ) ? $posted : array() );
+			$data['only_in_stock'] = ! empty( $post['only_in_stock'] );
+		}
+
+		if ( $data === $old ) {
+			return 'saved';
+		}
+
+		Profiles::save( $data );
+
+		if ( ! empty( $data['only_in_stock'] ) !== ! empty( $old['only_in_stock'] ) ) {
+			Staging::reapply( $profile->id );
+		}
+
+		if ( $data['sources'] === $old['sources'] ) {
+			return 'saved';
+		}
+
+		self::rewrite( $profile->id );
+
+		return 'rewrite';
+	}
+
+	/** The next cycle fetches every source in full (no "not modified") and writes all content again. */
+	private static function rewrite( string $id ): void {
+		$state = Profiles::state( $id );
+
+		foreach ( $state['sources'] as &$source ) {
+			unset( $source['etag'], $source['modified'] );
+		}
+		unset( $source );
+
+		Profiles::save_state( $id, $state );
+		Staging::rewrite( $id );
 	}
 
 	/**
 	 * Variables: an empty field keeps the stored value, so a secret never has to be shown. An address
-	 * must suit its source's transport; a new certificate replaces the old file.
+	 * must suit its source's transport; a new certificate replaces the old file. Per source: format,
+	 * record path and decimal separator (a change rewrites the content, as a new mapping does) and
+	 * how often it may be fetched, never below the template's limit.
+	 *
+	 * @return string What the notice says: rewrite or saved.
 	 */
-	private static function connection( Profile $profile, array $post ): void {
+	private static function save_connection( Profile $profile, array $post ): string {
 		$data   = Profiles::all()[ $profile->id ];
+		$read   = array_map( static fn( $s ) => array( $s['format'] ?? '', $s['record'] ?? '', $s['decimal'] ?? 'auto' ), $data['sources'] );
+
+		foreach ( $data['sources'] as &$source ) {
+			$own = (array) ( $post['sources'][ $source['id'] ] ?? array() );
+
+			if ( ! $own ) {
+				continue;
+			}
+
+			$every = (int) ( $own['min_interval'] ?? 0 );
+
+			if ( ! in_array( $every, self::limits( $profile->id, $source ), true ) ) {
+				/* translators: %s: source id */
+				throw new \InvalidArgumentException( esc_html( sprintf( __( 'Izvor %s: dobavljač ne dopušta tako čest dohvat.', 'connect-by-code' ), $source['id'] ) ) );
+			}
+
+			$source = array_merge(
+				$source,
+				array(
+					'format'       => sanitize_key( (string) ( $own['format'] ?? '' ) ),
+					'record'       => sanitize_text_field( (string) ( $own['record'] ?? '' ) ),
+					'decimal'      => sanitize_key( (string) ( $own['decimal'] ?? 'auto' ) ),
+					'min_interval' => $every,
+				)
+			);
+		}
+		unset( $source );
+
 		$stored = Profiles::values( $profile->id );
 		$values = array();
 		$raw    = array();
@@ -201,6 +373,12 @@ class Supplier_Page {
 
 		Profiles::save( $data, $values );
 
+		$changed = $read !== array_map( static fn( $s ) => array( $s['format'] ?? '', $s['record'] ?? '', $s['decimal'] ?? 'auto' ), $data['sources'] );
+
+		if ( $changed ) {
+			self::rewrite( $profile->id );
+		}
+
 		foreach ( array_intersect_key( $stored, $values ) as $name => $old ) {
 			if ( Certs::is_name( $old ) && $old !== $values[ $name ] ) {
 				Certs::delete( $old );
@@ -219,6 +397,8 @@ class Supplier_Page {
 		}
 
 		Ftp::forget_keys( $hosts );
+
+		return $changed ? 'rewrite' : 'saved';
 	}
 
 	/** @return string[] Schemes a variable must use when a source's address starts with it; empty: not an address. */
@@ -232,7 +412,7 @@ class Supplier_Page {
 		return 'url' === $name ? Profile::SCHEMES['http'] : array();
 	}
 
-	private static function schedule( Profile $profile, array $post ): void {
+	private static function save_schedule( Profile $profile, array $post ): void {
 		$changes = array( 'enabled' => ! empty( $post['enabled'] ) );
 
 		foreach ( Scheduler::KINDS as $kind ) {
@@ -250,7 +430,7 @@ class Supplier_Page {
 	}
 
 	/** Default margin, unmapped rule, every category row (set or cleared), unticked categories, brands and articles. */
-	private static function categories( Profile $profile, array $post ): void {
+	private static function save_categories( Profile $profile, array $post ): void {
 		$rules = Rules::for( $profile );
 		$share = static fn( $v ) => '' === trim( (string) $v ) ? null : Rules::share( is_numeric( $v ) ? (float) $v / 100 : $v );
 		$tree  = Categories::tree( $profile->id ) + $rules->data['categories'];
@@ -303,7 +483,7 @@ class Supplier_Page {
 	}
 
 	/** Which offer goes on a product shared with other suppliers; priority needs the plan. */
-	private static function offer( Profile $profile, array $post ): void {
+	private static function save_offer( Profile $profile, array $post ): void {
 		$rules = Rules::for( $profile );
 		$rule  = sanitize_key( $post['winner_rule'] ?? 'price' );
 
@@ -320,8 +500,11 @@ class Supplier_Page {
 		}
 	}
 
-	private static function back( string $id, string $tab, bool $saved ): void {
-		wp_safe_redirect( self::url( $id, $tab, $saved ? array( 'cbc_saved' => 1 ) : array() ) );
+	/**
+	 * @param string $saved What the notice says (saved, rewrite), or '' after a refused save.
+	 */
+	private static function back( string $id, string $tab, string $saved ): void {
+		wp_safe_redirect( self::url( $id, $tab, '' !== $saved ? array( 'cbc_saved' => $saved ) : array() ) );
 		exit;
 	}
 }
