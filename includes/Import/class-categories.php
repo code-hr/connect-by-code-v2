@@ -138,6 +138,21 @@ class Categories {
 	}
 
 	/**
+	 * Shop categories the plugin made (mirror) for the levels above a path.
+	 *
+	 * @return int[]
+	 */
+	public function above( array $path ): array {
+		$ids = array();
+
+		for ( $depth = 1; $depth < count( $path ); $depth++ ) {
+			$ids[] = $this->rules->mirrored( Rules::key( array_slice( $path, 0, $depth ) ) );
+		}
+
+		return array_values( array_filter( $ids ) );
+	}
+
+	/**
 	 * A shop category by its path ("Računala > Laptopi").
 	 *
 	 * @param string[] $path   Levels.
@@ -172,7 +187,7 @@ class Categories {
 	 * Moves products from the category the plugin assigned before to the new one. The shop's default
 	 * category goes when a product gets one of ours, and comes back when it is left with none.
 	 *
-	 * @param array<int, array{0: int, 1: int}> $changes Old and new term id by product id.
+	 * @param array<int, array{0: int[], 1: int}> $changes Old term ids and the new one by product id.
 	 */
 	public function assign( array $changes ): void {
 		global $wpdb;
@@ -182,15 +197,17 @@ class Categories {
 		}
 
 		$default = (int) get_option( 'default_product_cat' );
-		$terms   = array_filter( array_unique( array_merge( array( $default ), ...array_values( $changes ) ) ) );
+		$terms   = array_filter( array_unique( array_merge( array( $default ), ...array_map( static fn( $c ) => array_merge( $c[0], array( $c[1] ) ), array_values( $changes ) ) ) ) );
 		$tt      = $this->taxonomy_ids( $terms );
 		$delete  = array();
 		$insert  = array();
 		$emptied = array();
 
-		foreach ( $changes as $id => [ $old, $new ] ) {
-			if ( $old && $old !== $new && isset( $tt[ $old ] ) ) {
-				$delete[] = '(' . (int) $id . ',' . $tt[ $old ] . ')';
+		foreach ( $changes as $id => [ $olds, $new ] ) {
+			foreach ( $olds as $old ) {
+				if ( $old && $old !== $new && isset( $tt[ $old ] ) ) {
+					$delete[] = '(' . (int) $id . ',' . $tt[ $old ] . ')';
+				}
 			}
 
 			if ( $new && isset( $tt[ $new ] ) ) {

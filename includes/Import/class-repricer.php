@@ -33,7 +33,7 @@ class Repricer {
 		'overwritten' => 0,
 	);
 
-	/** @var array<int, array{0: int, 1: int}> Category changes of the batch: old, new by product. */
+	/** @var array<int, array{0: int[], 1: int}> Category changes of the batch: old ones, new by product. */
 	private array $terms = array();
 
 	public function __construct( private Profile $profile, private Rules $rules, private Categories $categories, private Offer_Writer $offers, private Offers $winners ) {}
@@ -59,10 +59,17 @@ class Repricer {
 			return;
 		}
 
-		$term = $this->categories->resolve( (array) ( $data['category_path'] ?? array() ) );
+		$path = (array) ( $data['category_path'] ?? array() );
+		$term = $this->categories->resolve( $path );
+		$old  = (int) $link['term_id'];
 
-		if ( $term !== (int) $link['term_id'] ) {
-			$this->terms[ $id ] = array( (int) $link['term_id'], $term );
+		// Parents the plugin made for this path are its own too: a product left in one (a link made
+		// again after the supplier was deleted) leaves it. Categories added by hand elsewhere stay.
+		$above = array_diff( $this->categories->above( $path ), array( $term, $old ) );
+		$above = $above ? array_intersect( $above, array_map( 'intval', (array) wp_get_object_terms( $id, 'product_cat', array( 'fields' => 'ids' ) ) ) ) : array();
+
+		if ( $term !== $old || $above ) {
+			$this->terms[ $id ] = array( array_merge( array( $old ), $above ), $term );
 		}
 	}
 

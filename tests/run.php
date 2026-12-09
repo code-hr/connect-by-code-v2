@@ -30,6 +30,7 @@ use ConnectByCode\Reader\Xml;
 use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
@@ -829,6 +830,55 @@ try {
 	$off->save();
 	$r = $run();
 	$check( 1 === $r['created'] && 'publish/5/instock' === $stock( 'CBC-CAT-1' ) && 'publish/5/instock' === $stock( 'CBC-CAT-2' ), 'ponovno označeni: zaliha vraćena, novi proizvod kreiran', $r );
+
+	// Deleted with "keep" and added again, with a deeper category path and one product less (Microline).
+	$hand_product = static function ( string $title, string $owner ): int {
+		$product = new WC_Product_Simple();
+		$product->set_name( $title );
+		$product->set_sku( 'CBC-TEST-' . strtoupper( substr( md5( $title ), 0, 8 ) ) );
+		$product->set_manage_stock( true );
+		$product->set_stock_quantity( 3 );
+		$product->save();
+
+		if ( '' !== $owner ) {
+			update_post_meta( $product->get_id(), '_cbc_supplier', $owner );
+		}
+
+		return $product->get_id();
+	};
+	$hand    = $hand_product( 'CBC test ručno dodan', '' );
+	$foreign = $hand_product( 'CBC test drugog dobavljača', 'test-drugi' );
+	$p4      = (int) $cat_link( 'CBC-CAT-4' )['product_id'];
+	$p1      = (int) $cat_link( 'CBC-CAT-1' )['product_id'];
+
+	Withdrawal::start( 'test-cat', false );
+	for ( $i = 0; $i < 20 && isset( Withdrawal::pending()['test-cat'] ); $i++ ) {
+		Withdrawal::handle( 'test-cat' );
+	}
+	$check( ! $cat_link( 'CBC-CAT-1' ) && 'publish' === get_post_status( $p1 ) && 'instock' === wc_get_product( $p4 )->get_stock_status(), 'obrisan uz "ostavi proizvode": veze nema, proizvodi ostaju kakvi jesu' );
+
+	$again    = array_values( array_filter( $items, static fn( $i ) => 'CBC-CAT-4' !== $i[0] ) );
+	$again[0] = array( 'CBC-CAT-1', 'cbc-test Računala > Laptopi > Ultrabook', 100 );
+	$cat_profile = Profiles::save( $cat_data );
+	$set         = $rules();
+	$set->set_unmapped( 'mirror' );
+	$set->save();
+	( new Fetcher() )->run( $cat_profile, '', true, array( 'feed' => $cat_feed( $again ) ) );
+
+	$offer       = new Applier();
+	$offer->mode = 'offer';
+	$r           = $offer->run( Profiles::get( 'test-cat' ), 0, false, $rules() );
+	$ultra       = (int) $cat_link( 'CBC-CAT-1' )['term_id'];
+	$expected    = array( $ultra, $manual_cat );
+	sort( $expected );
+	$check( 'Ultrabook' === get_term( $ultra )->name && $laptop === (int) get_term( $ultra )->parent && $expected === $cats( 'CBC-CAT-1' ), 'ponovno dodan: proizvod u novoj podkategoriji, ne i u nadređenoj koju je plugin stvorio; ručna kategorija ostaje', $cats( 'CBC-CAT-1' ) );
+	$check( count( $again ) === $r['linked'] && count( $again ) === $r['content'] && 0 === (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = 'test-cat' AND content_hash <> content_applied" ), 'ciklus ponude: ponovno povezani dobivaju sadržaj odmah', $r ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$check( 1 === $r['gone'] && 'publish' === get_post_status( $p4 ) && 'outofstock' === wc_get_product( $p4 )->get_stock_status(), 'proizvod dobavljača bez veze i bez retka u feedu: nema na zalihi, ne briše se, broji se u nestalo iz feeda', $r );
+	$check( 'instock' === wc_get_product( $hand )->get_stock_status() && 'instock' === wc_get_product( $foreign )->get_stock_status(), 'ručno dodan proizvod i proizvod drugog dobavljača ostaju netaknuti' );
+	$again_r = $offer->run( Profiles::get( 'test-cat' ), 0, false, $rules() );
+	$check( 0 === $again_r['gone'] + $again_r['content'] + $again_r['categorized'], 'drugi ciklus ponude: 0 promjena', $again_r );
+	wp_delete_post( $hand, true );
+	wp_delete_post( $foreign, true );
 
 	WP_CLI::line( 'Više dobavljača (korak 5)' );
 

@@ -21,6 +21,7 @@
 
 namespace ConnectByCode\Import;
 
+use ConnectByCode\Database\Schema;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
@@ -155,6 +156,10 @@ class Applier {
 		$state['apply_cursor']  = $cursor;
 		$state['rate']['apply'] = $rate;
 
+		if ( $this->counts['done'] && 'content' !== $this->mode ) {
+			$this->orphans( $profile );
+		}
+
 		if ( $this->counts['done'] && 'content' !== $this->mode && ! empty( $state['released'] ) ) {
 			$this->offers->rejoin( $profile->id );
 			$this->commit();
@@ -183,6 +188,44 @@ class Applier {
 				'memory'  => memory_get_peak_usage( true ),
 			)
 		);
+	}
+
+	/**
+	 * Products this supplier made that nothing links to any more and its feed no longer has (left
+	 * from before the supplier was deleted and added again) go out of stock, like rows gone from the
+	 * feed. Other suppliers' products and products made by hand carry no or another owner mark.
+	 */
+	private function orphans( Profile $profile ): void {
+		global $wpdb;
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names.
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT p.ID FROM {$wpdb->posts} p
+				JOIN {$wpdb->postmeta} o ON o.post_id = p.ID AND o.meta_key = %s AND o.meta_value = %s
+				LEFT JOIN {$wpdb->postmeta} st ON st.post_id = p.ID AND st.meta_key = '_stock_status'
+				LEFT JOIN {$wpdb->postmeta} sk ON sk.post_id = p.ID AND sk.meta_key = '_sku'
+				WHERE p.post_type = 'product' AND p.post_status IN ('publish', 'private', 'draft', 'pending', 'future')
+				AND COALESCE(st.meta_value, '') <> 'outofstock'
+				AND NOT EXISTS (SELECT 1 FROM " . Schema::links() . ' l WHERE l.product_id = p.ID)
+				AND NOT EXISTS (SELECT 1 FROM ' . Schema::feed() . ' f WHERE f.supplier = %s AND f.sku = sk.meta_value)',
+				Product_Writer::OWNER_META,
+				$profile->id,
+				$profile->id
+			)
+		);
+		// phpcs:enable
+
+		foreach ( $ids as $id ) {
+			$product = wc_get_product( (int) $id );
+
+			if ( $product ) {
+				$product->set_stock_quantity( 0 );
+				$product->set_stock_status( 'outofstock' );
+				$product->save();
+				++$this->counts['gone'];
+			}
+		}
 	}
 
 	/**
@@ -296,6 +339,13 @@ class Applier {
 			$this->repricer->category( $place['id'], array( 'owner' => $place['owner'], 'term_id' => 0 ), $data );
 			$this->offers->touch( $place['id'] );
 			++$this->counts[ $place['as'] ];
+
+			// A product of ours linked again gets its content now, also in an offer run.
+			if ( $place['owner'] && $row['content_hash'] !== $row['content_applied'] && $writer->owned( $place['id'] ) ) {
+				$writer->update_content( $place['id'], $data );
+				++$this->counts['content'];
+				$done[0] = $row['content_hash'];
+			}
 
 			return $done;
 		}
