@@ -37,7 +37,7 @@
         "sku": { "path": "@key", "suffix": { "path": "@isKit", "map": { "true": "#kit", "*": "" } } },
         "name": "name",
         "brand": "@tradeMark",
-        "category_path": "@group",
+        "category_path": ["@group", "@subType"],
         "cost": "@sp",
         "stock": "@quantityAvailable",
         "in_stock": { "path": "@availability", "map": { "Dovoljno*": true, "Dov. zaliha*": true, "Nije na putu*": false, "Po narudžbi*": false, "*": false } }

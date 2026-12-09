@@ -338,6 +338,7 @@ try {
 
 		$item = $row( 'test-muk', 'BK650G2I/HR' );
 		$check( 125.0 === (float) $item['cost'] && 0 === $item['stock'] && false === $item['in_stock'] && 2 === count( $item['images'] ) && '731304792062' === $item['ean'], 'normalizirani redak: cijena, zaliha, slike, EAN', $item );
+		$check( array( 'Desktops' ) === ( $row( 'test-muk', '90PF0631-M009C0' )['category_path'] ?? null ) && array() === ( $item['category_path'] ?? array() ), 'MUK: kategorija u jednoj razini, artikl bez nje bez putanje', $row( 'test-muk', '90PF0631-M009C0' )['category_path'] ?? null );
 		$check( 339.0 === (float) $item['msrp'], 'MUK msrp_vat_included false: PPC kako jest', $item['msrp'] );
 		$check( ! isset( $item['_sources'] ) || array( 'feed' ) === $item['_sources'], 'redak pamti izvor (_sources)' );
 
@@ -363,6 +364,13 @@ try {
 		$check( 'skipped' === $skip['status'], 'min_interval poštovan bez --force', $skip );
 	}
 
+	$also = $fixture( 'also-catalog.xml' );
+
+	if ( $also ) {
+		( new Fetcher() )->run( $template( 'profiles/also.json', 'test-also' ), '', true, array( 'catalog' => $also ) );
+		$check( array( 'Mreža', 'Usmjerivači' ) === ( $row( 'test-also', 'ALS-00001' )['category_path'] ?? null ), 'ALSO: kategorija iz CategoryLevel1 + CategoryLevel2', $row( 'test-also', 'ALS-00001' )['category_path'] ?? null );
+	}
+
 	WP_CLI::line( 'Spajanje dvaju izvora (Microline, ASBIS)' );
 
 	$ml_catalog = $fixture( 'microline-catalog.xml' );
@@ -383,7 +391,7 @@ try {
 		$check( 5755 === $results[0]['new'] && 19 === $results[1]['new'], 'katalog 5755 + 19 kitova samo u cjeniku', $results );
 
 		$item = $row( 'test-microline', 'acr-dq.brdex.008' );
-		$check( 'Acer' === ( $item['brand'] ?? '' ) && array( 'Računala' ) === ( $item['category_path'] ?? null ) && 1108.31 === ( $item['cost'] ?? null ) && str_starts_with( $item['images'][0] ?? '', 'http://www.microline.hr/' ), 'brend i grupa iz cjenika, relativna slika + bazni URL', $item );
+		$check( 'Acer' === ( $item['brand'] ?? '' ) && array( 'Računala', 'Serija All in One' ) === ( $item['category_path'] ?? null ) && 1108.31 === ( $item['cost'] ?? null ) && str_starts_with( $item['images'][0] ?? '', 'http://www.microline.hr/' ), 'brend, grupa i podtip iz cjenika (dvije razine), relativna slika + bazni URL', $item );
 		$kit = $row( 'test-microline', 'cen-innova-3k-2ebm#kit' );
 		$check( array() !== $kit, 'kit ima vlastiti ključ (#kit)' );
 		$check( $profile->creatable( $item ) && ! $profile->creatable( $kit ), 'require_sources: redak samo iz cjenika ostaje, ali se ne kreira', $kit['_sources'] ?? null );
