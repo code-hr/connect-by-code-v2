@@ -22,7 +22,8 @@
 		const out = document.createElement( tag );
 
 		Object.keys( attrs || {} ).forEach( ( key ) => out.setAttribute( key, attrs[ key ] ) );
-		[].concat( children || [] ).forEach( ( child ) => out.append( child instanceof Node ? child : String( child ) ) );
+		// 0 is a value to show; only a missing child is nothing.
+		[].concat( undefined === children || null === children ? [] : children ).forEach( ( child ) => out.append( child instanceof Node ? child : String( child ) ) );
 
 		return out;
 	}
@@ -215,7 +216,7 @@
 				return row.in_stock ? text.yes : text.no;
 			}
 
-			return undefined === row[ key ] || null === row[ key ] ? '—' : row[ key ];
+			return undefined === row[ key ] || null === row[ key ] || '' === row[ key ] ? '—' : row[ key ];
 		};
 
 		return el( 'table', { class: 'table' }, [

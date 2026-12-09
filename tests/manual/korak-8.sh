@@ -149,7 +149,8 @@ $fresh = static function () use ( $work ): void {
 	$start = json_decode( (string) @file_get_contents( "{$work}/recent" ), true ) ?: array(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 	update_option( 'cbc_recent', $start, false );
 	foreach ( (array) glob( Certs::dir() . '/feed-*.bin' ) as $kept ) {
-		if ( ! in_array( basename( $kept ), explode( "\n", (string) file_get_contents( "{$work}/files" ) ), true ) ) {
+		// Only downloads this run kept: the shop's own (a wizard probe's sample) were listed at the start.
+		if ( ! in_array( basename( $kept ), explode( "\n", (string) file_get_contents( "{$work}/feeds" ) ), true ) ) {
 			wp_delete_file( $kept );
 		}
 	}
@@ -173,7 +174,7 @@ $probe_of = static function ( array $data, array $values ) use ( $admin ): array
 	return (array) ( $draft['probe'] ?? array() );
 };
 $fresh_phase = in_array( $phase, array( 'cert', 'ftp', 'sftp', 'wizard', 'supplier', 'limit' ), true );
-if ( $fresh_phase && is_readable( "{$work}/files" ) ) {
+if ( $fresh_phase && is_readable( "{$work}/feeds" ) ) {
 	$fresh();
 }
 
@@ -186,6 +187,9 @@ switch ( $phase ) {
 		}
 		file_put_contents( "{$work}/snapshot", $real() );
 		file_put_contents( "{$work}/files", implode( "\n", $files() ) );
+		// A stand-in for a sample a wizard probe kept for the shop: the test must leave it alone.
+		file_put_contents( Certs::dir( true ) . '/feed-' . md5( 'cbc-k8-shop' ) . '.bin', 'x' );
+		file_put_contents( "{$work}/feeds", implode( "\n", array_map( 'basename', (array) glob( Certs::dir() . '/feed-*.bin' ) ) ) );
 		file_put_contents( "{$work}/keys", wp_json_encode( get_option( 'cbc_host_keys', array() ) ) );
 		file_put_contents( "{$work}/recent", wp_json_encode( get_option( 'cbc_recent', array() ) ) );
 		file_put_contents( "{$work}/temps", (string) $temps() );
@@ -285,7 +289,9 @@ switch ( $phase ) {
 		$result  = ( new Fetcher() )->run( $profile, '', true );
 		$check( 'katalog i cjenik: status i broj zapisa', 'ok:30/ok:30', implode( '/', array_map( static fn( $r ) => $r['status'] . ':' . ( $r['records'] ?? 0 ), $result ) ) );
 		$row = (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$feed} WHERE supplier = %s AND sku = %s", 'test-k8-msan', 'TST-0001' ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$check( 'mapiranje po specifikaciji: naziv, brend, kategorija, PartNo, slika', 'Lenovo testni proizvod 1/Lenovo/Prijenosna računala/PN-LEN-001/1', implode( '/', array( $row['name'] ?? '', $row['brand'] ?? '', implode( ' > ', (array) ( $row['category_path'] ?? array() ) ), $row['attributes']['PartNo'] ?? '', count( (array) ( $row['images'] ?? array() ) ) ) ) );
+		$check( 'mapiranje po specifikaciji: naziv, brend, kategorija u dvije razine, PartNo, slika', 'Lenovo testni proizvod 1/Lenovo/Računalo > Prijenosnik/PN-LEN-001/1', implode( '/', array( $row['name'] ?? '', $row['brand'] ?? '', implode( ' > ', (array) ( $row['category_path'] ?? array() ) ), $row['attributes']['PartNo'] ?? '', count( (array) ( $row['images'] ?? array() ) ) ) ) );
+		$row3 = (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$feed} WHERE supplier = %s AND sku = %s", 'test-k8-msan', 'TST-0003' ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$check( 'opis: marketinški, a kad je prazan tehnički; kategorija bez " - " ostaje jedna razina', 'Marketinški opis 1./Tehnički opis 3./Miš', ( $row['description'] ?? '' ) . '/' . ( $row3['description'] ?? '' ) . '/' . implode( ' > ', (array) ( $row3['category_path'] ?? array() ) ) );
 		$check( 'nabavna = ProductPartnerPrice, zaliha iz ProductAvailability (1)', '291.53/1/da', ( $row['cost'] ?? '' ) . '/' . ( $row['stock'] ?? '' ) . '/' . ( ! empty( $row['in_stock'] ) ? 'da' : 'ne' ) );
 		$check( 'privremene datoteke certifikata obrisane', (int) file_get_contents( "{$work}/temps" ), $temps() );
 		foreach ( $stored as $label => [ $file, $pass ] ) {
@@ -634,6 +640,10 @@ switch ( $phase ) {
 		$fresh();
 		echo "== Pravi dobavljači\n";
 		$check( 'proizvodi i veze nepromijenjeni', (string) file_get_contents( "{$work}/snapshot" ), $real() );
+		$shop = array_filter( explode( "\n", (string) file_get_contents( "{$work}/feeds" ) ) );
+		$gone = array_filter( $shop, static fn( $f ) => ! is_file( Certs::dir() . '/' . $f ) );
+		$check( 'sačuvani uzorci shopa (proba čarobnjaka) netaknuti', count( $shop ) . ' od ' . count( $shop ), ( count( $shop ) - count( $gone ) ) . ' od ' . count( $shop ) );
+		wp_delete_file( Certs::dir() . '/feed-' . md5( 'cbc-k8-shop' ) . '.bin' );
 		$check( 'privremeni dobavljači, certifikati i pretplatnik uklonjeni', 0, count( $ours() ) + count( array_diff( $files(), array_filter( explode( "\n", (string) file_get_contents( "{$work}/files" ) ) ) ) ) + ( get_user_by( 'login', 'cbc-test-korak8' ) ? 1 : 0 ) );
 		break;
 }

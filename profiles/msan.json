@@ -38,8 +38,17 @@
       "fields": {
         "sku": "ProductCode",
         "name": "ProductName",
+        "description": {
+          "paths": [
+            "MarketingDescription",
+            "TechnicalDescription"
+          ]
+        },
         "brand": "Brand",
-        "category_path": "ProductType",
+        "category_path": {
+          "path": "ProductType",
+          "split": " - "
+        },
         "images": "ProductImageUrl",
         "attributes": {
           "path": "PartNo",
