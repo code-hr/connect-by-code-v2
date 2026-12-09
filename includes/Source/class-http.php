@@ -41,13 +41,14 @@ class Http implements Source_Interface {
 
 	/**
 	 * @param string $url  Full URL, variables already expanded.
-	 * @param array  $args timeout, auth (header value), etag, modified, max_bytes (a longer body is cut).
+	 * @param array  $args timeout, auth (header value), etag, modified, max_bytes (a longer body is cut),
+	 *                     cert (client certificate: file of a PKCS#12 bundle and its pass).
 	 */
 	public static function get( string $url, array $args = array() ): Fetched {
 		$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
 
 		if ( ! in_array( $scheme, array( 'http', 'https' ), true ) ) {
-			return Fetched::failed( __( 'URL mora počinjati s http:// ili https://.', 'connect-by-code' ) );
+			return Fetched::refused( __( 'URL mora počinjati s http:// ili https://.', 'connect-by-code' ) );
 		}
 
 		// A streamed body is written as received, so ask for it uncompressed.
@@ -69,7 +70,20 @@ class Http implements Source_Interface {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
 		$file = wp_tempnam( 'cbc-feed' );
 
+		$cert = static function ( $handle ) use ( $args ): void {
+			// phpcs:disable WordPress.WP.AlternativeFunctions.curl_curl_setopt -- the WP HTTP API has no client certificate option.
+			curl_setopt( $handle, CURLOPT_SSLCERT, $args['cert']['file'] );
+			curl_setopt( $handle, CURLOPT_SSLCERTTYPE, 'P12' );
+			curl_setopt( $handle, CURLOPT_SSLCERTPASSWD, $args['cert']['pass'] );
+			// phpcs:enable
+		};
+
+		if ( ! empty( $args['cert'] ) ) {
+			add_action( 'http_api_curl', $cert );
+		}
+
 		add_filter( 'http_request_host_is_external', array( self::class, 'allow_dev_host' ), 10, 2 );
+		add_filter( 'http_allowed_safe_ports', array( self::class, 'allow_dev_port' ), 10, 3 );
 
 		$response = wp_safe_remote_get(
 			$url,
@@ -81,11 +95,14 @@ class Http implements Source_Interface {
 				'filename'            => $file,
 				'limit_response_size' => (int) ( $args['max_bytes'] ?? self::MAX_BYTES ),
 				'headers'             => $headers,
+				'sslcertificates'     => self::ca_bundle(),
 				'user-agent'          => 'ConnectByCode/' . CBC_VERSION . '; ' . home_url(),
 			)
 		);
 
 		remove_filter( 'http_request_host_is_external', array( self::class, 'allow_dev_host' ), 10 );
+		remove_filter( 'http_allowed_safe_ports', array( self::class, 'allow_dev_port' ), 10 );
+		remove_action( 'http_api_curl', $cert );
 
 		$fail = static function ( string $error ) use ( $file ): Fetched {
 			wp_delete_file( $file );
@@ -138,6 +155,28 @@ class Http implements Source_Interface {
 		}
 
 		return $external;
+	}
+
+	/**
+	 * Any port of the developer's own .local sites, never in production (WordPress allows 80, 443 and 8080).
+	 *
+	 * @param int[]  $ports Allowed ports.
+	 * @param string $host  Host name.
+	 * @param string $url   The URL asked for.
+	 */
+	public static function allow_dev_port( $ports, $host, $url = '' ) {
+		if ( self::allow_dev_host( false, $host ) ) {
+			$ports[] = (int) wp_parse_url( (string) $url, PHP_URL_PORT );
+		}
+
+		return $ports;
+	}
+
+	/**
+	 * Certificate authorities that sign the suppliers' servers: WordPress's bundle unless a site needs its own.
+	 */
+	public static function ca_bundle(): string {
+		return (string) apply_filters( 'cbc_ca_bundle', ABSPATH . WPINC . '/certificates/ca-bundle.crt' );
 	}
 
 	private function auth( array $auth, Profile $profile ): string {

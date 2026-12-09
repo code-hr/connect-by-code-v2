@@ -1,7 +1,8 @@
 <?php
 /**
- * Step 1: the source. First "Gotov predložak" or "Vlastiti feed (URL)", then only that choice.
- * Templates already added and those not supported yet are listed in one row below.
+ * Step 1: the source. First "Gotov predložak" or "Vlastiti izvor", then only that choice. A custom
+ * source is a URL, FTP, SFTP (only where cURL speaks it) or HTTPS with a client certificate.
+ * Templates already added are listed in one row below.
  *
  * @var array<string, array> $cbc_templates
  * @var string               $cbc_list_url
@@ -11,16 +12,14 @@
 
 use ConnectByCode\Admin\Supplier_List;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Source\Ftp;
 
 defined( 'ABSPATH' ) || exit;
 
 $cbc_added_ids = Profiles::all();
 $cbc_open      = array_diff_key( $cbc_templates, $cbc_added_ids );
 $cbc_added     = array_intersect_key( $cbc_templates, $cbc_added_ids );
-$cbc_soon      = array(
-	'also' => array( 'ALSO', __( 'Treba SFTP za slike i opise', 'connect-by-code' ) ),
-	'msan' => array( 'MSAN', __( 'Treba klijentski certifikat', 'connect-by-code' ) ),
-);
+$cbc_sftp      = Ftp::sftp_supported();
 $cbc_mark      = static function ( string $id, string $name ): string {
 	$logo = Supplier_List::logo( $id );
 
@@ -33,12 +32,17 @@ $cbc_mark      = static function ( string $id, string $name ): string {
 
 	return '<span class="wizard__monogram" aria-hidden="true">' . esc_html( mb_strtoupper( $initials ) ) . '</span>';
 };
-$cbc_row       = static function ( string $form, string $name, string $label, bool $secret, bool $required, string $hint = '' ): void {
+// $show: transports of a custom source the field belongs to ('' = always).
+$cbc_row       = static function ( string $form, string $name, string $label, bool $secret, bool $required, string $hint = '', string $type = '', string $show = '' ): void {
 	$id = 'cbc-' . $form . '-' . $name;
 	?>
-	<div class="wizard__field">
+	<div class="wizard__field"<?php echo '' !== $show ? ' data-wizard-show="' . esc_attr( $show ) . '"' : ''; ?>>
 		<label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?><?php echo $required ? ' <span>*</span>' : ''; ?></label>
+		<?php if ( 'certificate' === $type ) : ?>
+		<input id="<?php echo esc_attr( $id ); ?>" name="values[<?php echo esc_attr( $name ); ?>]" type="file" accept=".p12,.pfx,.pem" data-wizard-cert<?php echo $required ? ' required' : ''; ?>>
+		<?php else : ?>
 		<input id="<?php echo esc_attr( $id ); ?>" name="values[<?php echo esc_attr( $name ); ?>]" type="<?php echo $secret ? 'password' : 'text'; ?>" autocomplete="off" spellcheck="false"<?php echo $required ? ' required' : ''; ?>>
+		<?php endif; ?>
 		<?php if ( '' !== $hint ) : ?>
 		<p><?php echo esc_html( $hint ); ?></p>
 		<?php endif; ?>
@@ -74,15 +78,20 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 				<input type="radio" name="cbc_source_mode" value="custom">
 				<span class="wizard__choice-body">
 					<span class="wizard__choice-logo wizard__choice-logo--custom" aria-hidden="true"></span>
-					<strong><?php echo esc_html__( 'Vlastiti feed (URL)', 'connect-by-code' ); ?></strong>
-					<span class="wizard__choice-text"><?php echo esc_html__( 'Adresa kataloga u XML, CSV ili JSON obliku, preko HTTPS-a.', 'connect-by-code' ); ?></span>
+					<strong><?php echo esc_html__( 'Vlastiti izvor', 'connect-by-code' ); ?></strong>
+					<span class="wizard__choice-text"><?php echo esc_html__( 'Katalog u XML, CSV ili JSON obliku: preko URL-a, FTP-a ili SFTP-a, ili HTTPS-a s klijentskim certifikatom.', 'connect-by-code' ); ?></span>
 					<span class="wizard__formats">
 						<span class="wizard__tag">XML</span>
 						<span class="wizard__tag">CSV</span>
 						<span class="wizard__tag">JSON</span>
 						<span class="wizard__tag">HTTPS</span>
-						<span class="wizard__tag" title="<?php echo esc_attr__( 'Uskoro', 'connect-by-code' ); ?>"><s>FTP / SFTP</s></span>
-						<span class="wizard__tag" title="<?php echo esc_attr__( 'Uskoro', 'connect-by-code' ); ?>"><s><?php echo esc_html__( 'Certifikat', 'connect-by-code' ); ?></s></span>
+						<span class="wizard__tag">FTP</span>
+						<?php if ( $cbc_sftp ) : ?>
+						<span class="wizard__tag">SFTP</span>
+						<?php else : ?>
+						<span class="wizard__tag" title="<?php echo esc_attr( Ftp::no_sftp() ); ?>"><s>SFTP</s></span>
+						<?php endif; ?>
+						<span class="wizard__tag"><?php echo esc_html__( 'Certifikat', 'connect-by-code' ); ?></span>
 					</span>
 				</span>
 			</label>
@@ -96,6 +105,7 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 					$cbc_sources = (array) ( $cbc_tpl['sources'] ?? array() );
 					$cbc_formats = implode( ' / ', array_unique( array_map( static fn( $s ) => strtoupper( (string) ( $s['format'] ?? '' ) ), $cbc_sources ) ) );
 					$cbc_needs   = count( (array) ( $cbc_tpl['vars'] ?? array() ) );
+					$cbc_cert    = in_array( 'cert', array_column( $cbc_sources, 'transport' ), true );
 					?>
 				<label class="wizard__choice">
 					<input type="radio" name="template" value="<?php echo esc_attr( $cbc_id ); ?>">
@@ -103,7 +113,7 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 						<span class="wizard__choice-logo"><?php echo $cbc_mark( $cbc_id, (string) $cbc_tpl['name'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?></span>
 						<strong><?php echo esc_html( (string) $cbc_tpl['name'] ); ?></strong>
 						<span class="wizard__choice-text"><?php echo esc_html( sprintf( /* translators: 1: feed formats, 2: number of sources */ _n( '%1$s, %2$d izvor', '%1$s, %2$d izvora', count( $cbc_sources ), 'connect-by-code' ), $cbc_formats, count( $cbc_sources ) ) ); ?></span>
-						<span class="wizard__choice-text"><?php echo esc_html( 1 === $cbc_needs ? __( 'Treba: adresu feeda s pristupnim podacima', 'connect-by-code' ) : sprintf( /* translators: %d: number of feed addresses to enter */ _n( 'Treba: %d adresu s pristupnim podacima', 'Treba: %d adrese s pristupnim podacima', $cbc_needs, 'connect-by-code' ), $cbc_needs ) ); ?></span>
+						<span class="wizard__choice-text"><?php echo esc_html( $cbc_cert ? __( 'Treba: adresu servisa, klijentski certifikat i PIN', 'connect-by-code' ) : ( 1 === $cbc_needs ? __( 'Treba: adresu feeda s pristupnim podacima', 'connect-by-code' ) : sprintf( /* translators: %d: number of feed addresses to enter */ _n( 'Treba: %d adresu s pristupnim podacima', 'Treba: %d adrese s pristupnim podacima', $cbc_needs, 'connect-by-code' ), $cbc_needs ) ) ); ?></span>
 					</span>
 				</label>
 				<?php endforeach; ?>
@@ -116,7 +126,7 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 		<fieldset class="wizard__fields" data-wizard-form="<?php echo esc_attr( $cbc_id ); ?>" hidden disabled>
 			<?php
 			foreach ( (array) ( $cbc_tpl['vars'] ?? array() ) as $cbc_var => $cbc_def ) {
-				$cbc_row( $cbc_id, (string) $cbc_var, (string) ( $cbc_def['label'] ?? $cbc_var ), ! empty( $cbc_def['secret'] ), true );
+				$cbc_row( $cbc_id, (string) $cbc_var, (string) ( $cbc_def['label'] ?? $cbc_var ), ! empty( $cbc_def['secret'] ), true, '', (string) ( $cbc_def['type'] ?? '' ) );
 			}
 			?>
 		</fieldset>
@@ -125,7 +135,21 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 		<fieldset class="wizard__fields" data-wizard-form="custom" hidden disabled>
 			<?php
 			$cbc_row( 'custom', 'name', __( 'Naziv dobavljača', 'connect-by-code' ), false, true );
-			$cbc_row( 'custom', 'url', __( 'Adresa feeda (URL)', 'connect-by-code' ), true, true, __( 'Ako je token ili lozinka u adresi, upiši cijelu adresu. Sprema se šifrirano i ne prikazuje se ponovno.', 'connect-by-code' ) );
+			?>
+			<div class="wizard__field">
+				<label for="cbc-custom-transport"><?php echo esc_html__( 'Vrsta izvora', 'connect-by-code' ); ?></label>
+				<select id="cbc-custom-transport" name="values[transport]" data-wizard-transport>
+					<option value="http"><?php echo esc_html__( 'URL (http:// ili https://)', 'connect-by-code' ); ?></option>
+					<option value="ftp"><?php echo esc_html__( 'FTP (ftp://, ili ftps:// za TLS)', 'connect-by-code' ); ?></option>
+					<option value="sftp"<?php disabled( ! $cbc_sftp ); ?>><?php echo esc_html( $cbc_sftp ? __( 'SFTP (sftp://)', 'connect-by-code' ) : __( 'SFTP: nije dostupan na ovom hostingu', 'connect-by-code' ) ); ?></option>
+					<option value="cert"><?php echo esc_html__( 'HTTPS s klijentskim certifikatom', 'connect-by-code' ); ?></option>
+				</select>
+				<?php if ( ! $cbc_sftp ) : ?>
+				<p><?php echo esc_html( Ftp::no_sftp() ); ?></p>
+				<?php endif; ?>
+			</div>
+			<?php
+			$cbc_row( 'custom', 'url', __( 'Adresa feeda', 'connect-by-code' ), true, true, __( 'Za FTP i SFTP cijela putanja do datoteke, npr. ftp://ftp.dobavljac.hr/izvoz/katalog.xml. Ako je token u adresi, upiši cijelu adresu. Sprema se šifrirano i ne prikazuje se ponovno.', 'connect-by-code' ) );
 			?>
 			<div class="wizard__field">
 				<label for="cbc-custom-format"><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></label>
@@ -137,8 +161,10 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 				</select>
 			</div>
 			<?php
-			$cbc_row( 'custom', 'user', __( 'Korisničko ime (Basic auth, neobavezno)', 'connect-by-code' ), false, false );
-			$cbc_row( 'custom', 'pass', __( 'Lozinka (Basic auth, neobavezno)', 'connect-by-code' ), true, false );
+			$cbc_row( 'custom', 'user', __( 'Korisničko ime (neobavezno za URL)', 'connect-by-code' ), false, false, '', '', 'http ftp sftp' );
+			$cbc_row( 'custom', 'pass', __( 'Lozinka (neobavezno za URL)', 'connect-by-code' ), true, false, '', '', 'http ftp sftp' );
+			$cbc_row( 'custom', 'cert', __( 'Klijentski certifikat (.p12, .pfx ili .pem)', 'connect-by-code' ), true, false, __( 'Sprema se šifrirano, izvan javne mape weba kad hosting to dopušta.', 'connect-by-code' ), 'certificate', 'cert' );
+			$cbc_row( 'custom', 'cert_pin', __( 'PIN certifikata', 'connect-by-code' ), true, false, '', '', 'cert' );
 			?>
 		</fieldset>
 
@@ -147,20 +173,12 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 			<?php echo esc_html__( 'Ostaju u tvojoj trgovini, spremljeni šifrirano, i služe samo za dohvat feeda dobavljača. Ne prikazuju se ponovno ni u logovima.', 'connect-by-code' ); ?></span>
 		</p>
 
-		<?php if ( $cbc_added || $cbc_soon ) : ?>
+		<?php if ( $cbc_added ) : ?>
 		<div class="wizard__others">
-			<?php if ( $cbc_added ) : ?>
 			<span class="wizard__others-group">
 				<strong><?php echo esc_html__( 'Već dodano:', 'connect-by-code' ); ?></strong>
 				<?php foreach ( $cbc_added as $cbc_id => $cbc_tpl ) : ?>
 				<span class="wizard__others-item" data-wizard-other><?php echo $cbc_mark( $cbc_id, (string) $cbc_tpl['name'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?><?php echo esc_html( (string) $cbc_tpl['name'] ); ?></span>
-				<?php endforeach; ?>
-			</span>
-			<?php endif; ?>
-			<span class="wizard__others-group">
-				<strong><?php echo esc_html__( 'Uskoro:', 'connect-by-code' ); ?></strong>
-				<?php foreach ( $cbc_soon as $cbc_id => $cbc_info ) : ?>
-				<span class="wizard__others-item" data-wizard-other><?php echo $cbc_mark( $cbc_id, $cbc_info[0] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_mark. ?><?php echo esc_html( $cbc_info[0] . ' (' . mb_strtolower( mb_substr( $cbc_info[1], 0, 1 ) ) . mb_substr( $cbc_info[1], 1 ) . ')' ); ?></span>
 				<?php endforeach; ?>
 			</span>
 		</div>

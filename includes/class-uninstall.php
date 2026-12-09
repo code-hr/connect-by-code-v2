@@ -31,6 +31,9 @@ class Uninstall {
 
 		Schema::drop();
 
+		// Client certificates and kept downloads: encrypted files outside the options table.
+		array_map( 'wp_delete_file', (array) glob( Source\Certs::dir() . '/*.bin' ) );
+
 		$wpdb->query(
 			$wpdb->prepare(
 				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",

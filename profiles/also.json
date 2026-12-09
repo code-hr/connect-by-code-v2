@@ -1,0 +1,29 @@
+{
+  "id": "also",
+  "name": "ALSO",
+  "vars": {
+    "catalog_url": { "secret": true, "label": "URL XML kataloga (s j_u i j_p)" }
+  },
+  "sources": [
+    {
+      "id": "catalog",
+      "role": "catalog",
+      "transport": "http",
+      "url": "{catalog_url}",
+      "format": "xml",
+      "record": "/Catalog/Product",
+      "decimal": "dot",
+      "min_interval": 300,
+      "timeout": 300,
+      "fields": {
+        "sku": "ProductID",
+        "ean": "EAN",
+        "name": "ShortDescription",
+        "brand": "Manufacturer",
+        "category_path": ["CategoryLevel1", "CategoryLevel2"],
+        "cost": "NetPrice",
+        "stock": "AvailableQuantity"
+      }
+    }
+  ]
+}

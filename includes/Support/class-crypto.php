@@ -1,6 +1,6 @@
 <?php
 /**
- * Encrypts values stored in options with a key derived from the WordPress salts.
+ * Encrypts values stored in options, and files chunk by chunk, with a key derived from the WordPress salts.
  *
  * @package ConnectByCode
  */
@@ -10,6 +10,8 @@ namespace ConnectByCode\Support;
 defined( 'ABSPATH' ) || exit;
 
 class Crypto {
+
+	private const CHUNK = 65536;
 
 	public static function encrypt( string $plain ): string {
 		$nonce = random_bytes( SODIUM_CRYPTO_SECRETBOX_NONCEBYTES );
@@ -34,6 +36,53 @@ class Crypto {
 		);
 
 		return false === $plain ? '' : $plain;
+	}
+
+	/** Encrypts a file of any size without holding it in memory. */
+	public static function encrypt_file( string $from, string $to ): bool {
+		// phpcs:disable WordPress.WP.AlternativeFunctions -- streamed files.
+		$in  = fopen( $from, 'rb' );
+		$out = fopen( $to, 'wb' );
+
+		[ $state, $header ] = sodium_crypto_secretstream_xchacha20poly1305_init_push( self::key() );
+		fwrite( $out, $header );
+
+		do {
+			$chunk = (string) fread( $in, self::CHUNK );
+			$tag   = feof( $in ) ? SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL : SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE;
+			fwrite( $out, sodium_crypto_secretstream_xchacha20poly1305_push( $state, $chunk, '', $tag ) );
+		} while ( SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL !== $tag );
+
+		fclose( $in );
+
+		return fclose( $out );
+		// phpcs:enable
+	}
+
+	/** False when the file is damaged, cut or was encrypted with other salts. */
+	public static function decrypt_file( string $from, string $to ): bool {
+		// phpcs:disable WordPress.WP.AlternativeFunctions -- streamed files.
+		$in    = fopen( $from, 'rb' );
+		$out   = fopen( $to, 'wb' );
+		$state = sodium_crypto_secretstream_xchacha20poly1305_init_pull( (string) fread( $in, SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES ), self::key() );
+		$tag   = null;
+
+		while ( SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL !== $tag && ! feof( $in ) ) {
+			$part = sodium_crypto_secretstream_xchacha20poly1305_pull( $state, (string) fread( $in, self::CHUNK + SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_ABYTES ) );
+
+			if ( false === $part ) {
+				break;
+			}
+
+			[ $plain, $tag ] = $part;
+			fwrite( $out, $plain );
+		}
+
+		fclose( $in );
+		fclose( $out );
+
+		return SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL === $tag;
+		// phpcs:enable
 	}
 
 	private static function key(): string {

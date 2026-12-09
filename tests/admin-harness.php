@@ -106,3 +106,22 @@ function cbc_test_call( callable $handler, array $post, int $user, bool $add_non
 		'body'     => $body,
 	);
 }
+
+/**
+ * Forgets the calls a test supplier's sources made (Recent), before the supplier is deleted: the
+ * records of real suppliers stay.
+ */
+function cbc_test_forget_calls( string $id ): void {
+	$profile = \ConnectByCode\Profile\Profiles::get( $id );
+	$recent  = get_option( 'cbc_recent', array() );
+
+	if ( ! $profile || ! is_array( $recent ) ) {
+		return;
+	}
+
+	foreach ( $profile->sources as $source ) {
+		unset( $recent[ \ConnectByCode\Source\Recent::key( $source, $profile ) ] );
+	}
+
+	update_option( 'cbc_recent', $recent, false );
+}

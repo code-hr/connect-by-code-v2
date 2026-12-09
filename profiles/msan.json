@@ -1,0 +1,61 @@
+{
+  "id": "msan",
+  "name": "MSAN",
+  "vars": {
+    "base_url": { "label": "Adresa MSAN servisa (https://…, bez / na kraju)" },
+    "cert": { "secret": true, "type": "certificate", "label": "Klijentski certifikat (.p12 od MSAN-a)" },
+    "cert_pin": { "secret": true, "label": "PIN certifikata" }
+  },
+  "require_sources": ["catalog"],
+  "sources": [
+    {
+      "id": "catalog",
+      "role": "catalog",
+      "transport": "cert",
+      "url": "{base_url}/GetProductsList.aspx",
+      "cert": { "file": "{cert}", "pin": "{cert_pin}" },
+      "format": "xml",
+      "record": "/NewDataSet/Table",
+      "decimal": "dot",
+      "min_interval": 600,
+      "timeout": 300,
+      "fields": {
+        "sku": "ProductCode",
+        "name": "ProductName",
+        "brand": "Manufacturer",
+        "category_path": ["CategoryName", "SubCategoryName"],
+        "description": "Description"
+      }
+    },
+    {
+      "id": "prices",
+      "role": "price_stock",
+      "transport": "cert",
+      "url": "{base_url}/GetProductsPriceList.aspx",
+      "cert": { "file": "{cert}", "pin": "{cert_pin}" },
+      "format": "xml",
+      "record": "/NewDataSet/Table",
+      "decimal": "dot",
+      "min_interval": 600,
+      "fields": {
+        "sku": "ProductCode",
+        "cost": "Price"
+      }
+    },
+    {
+      "id": "availability",
+      "role": "price_stock",
+      "transport": "cert",
+      "url": "{base_url}/GetProductsAvailability.aspx",
+      "cert": { "file": "{cert}", "pin": "{cert_pin}" },
+      "format": "xml",
+      "record": "/NewDataSet/Table",
+      "min_interval": 600,
+      "fields": {
+        "sku": "ProductCode",
+        "stock": { "path": "Availability", "map": { "0": 0, "1": 1, "2": 3, "3": 10, "4": 50, "*": null } },
+        "in_stock": { "path": "Availability", "map": { "0": false, "1": true, "2": true, "3": true, "4": true, "*": null } }
+      }
+    }
+  ]
+}

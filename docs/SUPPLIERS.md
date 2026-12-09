@@ -64,3 +64,11 @@ Pokrivaju JSON (ravan i ugniježđen) i CSV. XML i SOAP testiramo uzorcima iz do
 ## Redoslijed izvora (nakon koraka 2)
 
 Generički `Http` + `Xml/Json/Csv` prvo (ASBIS, Microline, 4D, MUK, ALSO preko URL-a), zatim `Cert` (MSAN) i `Ftp`/SFTP (ALSO, MSAN slike), zatim `Soap` (Microline varijanta 1, MSAN SOAP).
+
+## Izvori iz koraka 8 (FTP/SFTP, certifikat)
+
+- **Predlošci `msan.json` i `also.json` napravljeni su po ovom dokumentu i sintetičkim uzorcima** (`tests/fixtures/msan-*.xml`, `also-catalog.xml`, nisu u repou). Nazivi polja (MSAN `ProductCode`, `ProductName`, `Price`, `Availability`…, ALSO `ProductID`, `NetPrice`…) su pretpostavka: provjeravaju se i ispravljaju pri prvom stvarnom dohvatu.
+- **MSAN .p12 može biti star (RC2-40).** OpenSSL 3 (PHP na većini hostinga) takav ne otvara; čarobnjak tada javlja "zastarjelo šifriranje". Pretvorba bez gubitka: `openssl pkcs12 -legacy -in stari.p12 -nodes -out tmp.pem` pa `openssl pkcs12 -export -in tmp.pem -out novi.p12` (isti ili novi PIN), `tmp.pem` odmah obrisati.
+- **FTPS** je eksplicitni TLS (`ftps://` u adresi, port 21). Poslužitelji koji traže ponovnu upotrebu TLS sesije na podatkovnoj vezi (vsftpd zadano) rade s cURL-om na OpenSSL-u (Linux hosting), ali ne s cURL-om na macOS-u (LibreSSL), pa lokalni test to isključuje.
+- **SFTP** radi samo gdje PHP cURL ima SFTP (libssh2) i PHP 8.1+; inače je u sučelju onemogućen. Ključ poslužitelja pamti se pri prvom spajanju (`cbc_host_keys`), a nova adresa ili lozinka na kartici Povezivanje ga zaboravlja.
+

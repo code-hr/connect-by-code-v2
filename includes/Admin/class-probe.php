@@ -98,7 +98,7 @@ class Probe {
 			$profile = self::profile( $draft );
 
 			foreach ( $profile->sources as $source ) {
-				$fetched = Sources::make( $source['transport'] )->fetch( $source, $profile, array( 'max_bytes' => self::MAX_BYTES, 'timeout' => self::TIMEOUT ) );
+				$fetched = Sources::fetch( $source, $profile, array( 'max_bytes' => self::MAX_BYTES, 'timeout' => self::TIMEOUT ), false );
 
 				if ( ! $fetched->ok() ) {
 					/* translators: 1: source id, 2: reason */
@@ -115,7 +115,7 @@ class Probe {
 				}
 
 				$draft['probe']['sources'][ $source['id'] ] = array_intersect_key( $found, array_flip( array( 'format', 'fields', 'suggestion' ) ) )
-					+ array( 'role' => $source['role'] ) + self::scan( $fetched->file, $profile, $source, filesize( $fetched->file ) >= self::MAX_BYTES );
+					+ array( 'role' => $source['role'], 'age' => $fetched->age ) + self::scan( $fetched->file, $profile, $source, filesize( $fetched->file ) >= self::MAX_BYTES );
 
 				if ( ! $draft['custom'] ) {
 					$fetched->cleanup();

@@ -16,7 +16,15 @@ defined( 'ABSPATH' ) || exit;
 class Profile {
 
 	public const ROLES      = array( 'catalog', 'price_stock' );
-	public const TRANSPORTS = array( 'http', 'file' );
+	public const TRANSPORTS = array( 'http', 'ftp', 'sftp', 'cert', 'file' );
+
+	/** URL schemes of each transport, checked once the variables are known. */
+	public const SCHEMES = array(
+		'http' => array( 'http', 'https' ),
+		'ftp'  => array( 'ftp', 'ftps' ),
+		'sftp' => array( 'sftp' ),
+		'cert' => array( 'https' ),
+	);
 	public const FORMATS    = array( '', 'xml', 'csv', 'json' );
 	public const DECIMALS   = array( 'auto', 'comma', 'dot' );
 
@@ -29,7 +37,7 @@ class Profile {
 	public string $id;
 	public string $name;
 
-	/** @var array<string, array{secret: bool, label: string}> */
+	/** @var array<string, array{secret: bool, label: string, type: string}> type: '' or certificate (the value is a stored file's name). */
 	public array $vars;
 
 	/** @var array<int, array> Sources, catalog first. */
@@ -81,6 +89,7 @@ class Profile {
 			$profile->vars[ $name ] = array(
 				'secret' => ! empty( $var['secret'] ),
 				'label'  => sanitize_text_field( (string) ( $var['label'] ?? $name ) ),
+				'type'   => 'certificate' === ( $var['type'] ?? '' ) ? 'certificate' : '',
 			);
 		}
 
@@ -163,6 +172,7 @@ class Profile {
 			'url'          => (string) ( $s['url'] ?? '' ),
 			'path'         => (string) ( $s['path'] ?? '' ),
 			'auth'         => is_array( $s['auth'] ?? null ) ? $s['auth'] : array(),
+			'cert'         => is_array( $s['cert'] ?? null ) ? $s['cert'] : array(),
 			'timeout'      => max( 5, min( 600, (int) ( $s['timeout'] ?? 120 ) ) ),
 			'min_interval' => max( 0, (int) ( $s['min_interval'] ?? 0 ) ),
 			'format'       => (string) ( $s['format'] ?? '' ),
@@ -183,9 +193,22 @@ class Profile {
 			}
 		}
 
-		if ( 'http' === $source['transport'] && '' === $source['url'] ) {
+		if ( 'file' !== $source['transport'] && '' === $source['url'] ) {
 			/* translators: %s: source label */
 			self::fail( sprintf( __( '%s nema URL.', 'connect-by-code' ), $label ) );
+		}
+
+		$url    = $profile->expand( $source['url'] );
+		$scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
+
+		if ( isset( self::SCHEMES[ $source['transport'] ] ) && '' !== $url && ! str_contains( $url, '{' ) && ! in_array( $scheme, self::SCHEMES[ $source['transport'] ], true ) ) {
+			/* translators: 1: source label, 2: allowed schemes, e.g. ftp:// ili ftps:// */
+			self::fail( sprintf( __( '%1$s: adresa mora počinjati s %2$s.', 'connect-by-code' ), $label, implode( ' ili ', array_map( static fn( $x ) => $x . '://', self::SCHEMES[ $source['transport'] ] ) ) ) );
+		}
+
+		if ( 'cert' === $source['transport'] && ( empty( $source['cert']['file'] ) || ! isset( $source['cert']['pin'] ) ) ) {
+			/* translators: %s: source label */
+			self::fail( sprintf( __( '%s treba certifikat (cert.file) i PIN (cert.pin).', 'connect-by-code' ), $label ) );
 		}
 
 		if ( ! isset( $source['fields']['sku'] ) ) {
@@ -200,7 +223,7 @@ class Profile {
 			self::fail( sprintf( __( '%1$s: nepoznata polja %2$s.', 'connect-by-code' ), $label, implode( ', ', $unknown ) ) );
 		}
 
-		preg_match_all( '/\{([a-z0-9_-]+)\}/', $source['url'] . wp_json_encode( $source['auth'] ), $used );
+		preg_match_all( '/\{([a-z0-9_-]+)\}/', $source['url'] . wp_json_encode( $source['auth'] ) . wp_json_encode( $source['cert'] ), $used );
 
 		foreach ( array_unique( $used[1] ) as $name ) {
 			if ( ! isset( $profile->vars[ $name ] ) ) {

@@ -1,6 +1,6 @@
 <?php
 /**
- * What a transport brought: a file, nothing new, or an error.
+ * What a transport brought: a file, nothing new, an error, or a wait (the supplier's min_interval).
  *
  * @package ConnectByCode
  */
@@ -14,6 +14,13 @@ class Fetched {
 	public const OK           = 'ok';
 	public const NOT_MODIFIED = 'not_modified';
 	public const FAILED       = 'failed';
+	public const WAIT         = 'wait';
+
+	/** Seconds since the download, when it is the one kept from an earlier call. */
+	public int $age = 0;
+
+	/** False when the request never left the shop (refused before it was sent). */
+	public bool $called = true;
 
 	/**
 	 * @param string $status    One of the constants.
@@ -34,6 +41,14 @@ class Fetched {
 
 	public static function failed( string $error ): self {
 		return new self( self::FAILED, '', false, $error );
+	}
+
+	/** Refused before anything was sent, so the supplier's limit is not spent. */
+	public static function refused( string $error ): self {
+		$out         = self::failed( $error );
+		$out->called = false;
+
+		return $out;
 	}
 
 	public function ok(): bool {

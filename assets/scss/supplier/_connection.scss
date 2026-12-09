@@ -21,6 +21,10 @@
                             font-weight: 500;
                         }
 
+                        input[type="file"] {
+                            @include file-input;
+                        }
+
                         // A secret with the eye button that shows what was typed.
                         .supplier__secret {
                             position: relative;

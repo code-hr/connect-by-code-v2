@@ -311,6 +311,11 @@
                                     flex-direction: column;
                                     gap: 6px;
 
+                                    // A field of another custom source type.
+                                    &[hidden] {
+                                        display: none;
+                                    }
+
                                     label {
                                         color: $heading;
                                         font-size: 13px;
@@ -323,6 +328,10 @@
 
                                     select {
                                         @include select;
+                                    }
+
+                                    input[type="file"] {
+                                        @include file-input;
                                     }
 
                                     p {

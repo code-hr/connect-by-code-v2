@@ -16,6 +16,8 @@ use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Source\Certs;
+use ConnectByCode\Source\Ftp;
 use ConnectByCode\Support\Log;
 
 defined( 'ABSPATH' ) || exit;
@@ -93,12 +95,32 @@ class Supplier_Page {
 				'name'   => (string) $name,
 				'label'  => (string) ( $def['label'] ?? $name ),
 				'secret' => ! empty( $def['secret'] ),
+				'type'   => (string) ( $def['type'] ?? '' ),
 				'value'  => empty( $def['secret'] ) ? $value : '',
 				'set'    => '' !== $value,
 			);
 		}
 
 		return $out;
+	}
+
+	/** Where a stored certificate stands: valid until when, or why it cannot be read. */
+	public static function certificate( Profile $profile, string $name ): string {
+		$values = Profiles::values( $profile->id );
+		$pin    = '';
+
+		foreach ( $profile->sources as $source ) {
+			if ( '{' . $name . '}' === ( $source['cert']['file'] ?? '' ) ) {
+				$pin = (string) ( $values[ trim( (string) $source['cert']['pin'], '{}' ) ] ?? '' );
+			}
+		}
+
+		$end = Certs::expiry( (string) ( $values[ $name ] ?? '' ), $pin );
+
+		return $end
+			/* translators: %s: date */
+			? sprintf( __( 'Spremljen šifrirano, vrijedi do %s. Odaberi datoteku samo ako ga mijenjaš.', 'connect-by-code' ), wp_date( 'j.n.Y.', $end ) )
+			: __( 'Spremljeni certifikat se ne može pročitati. Učitaj ga ponovno.', 'connect-by-code' );
 	}
 
 	/** admin-post: saves one section of the supplier page and goes back to its tab. */
@@ -128,23 +150,80 @@ class Supplier_Page {
 		self::back( $id, $section, true );
 	}
 
-	/** Variables: an empty field keeps the stored value, so a secret never has to be shown. */
+	/**
+	 * Variables: an empty field keeps the stored value, so a secret never has to be shown. An address
+	 * must suit its source's transport; a new certificate replaces the old file.
+	 */
 	private static function connection( Profile $profile, array $post ): void {
+		$data   = Profiles::all()[ $profile->id ];
+		$stored = Profiles::values( $profile->id );
 		$values = array();
+		$raw    = array();
 
-		foreach ( array_keys( $profile->vars ) as $name ) {
-			$value = trim( (string) ( $post['values'][ $name ] ?? '' ) );
+		foreach ( $profile->vars as $name => $def ) {
+			if ( 'certificate' === $def['type'] ) {
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput -- checked in guard(); a file's bytes, checked by Certs.
+				$tmp          = (string) ( $_FILES['cbc_cert']['tmp_name'][ $name ] ?? '' );
+				$raw[ $name ] = '' !== $tmp && is_uploaded_file( $tmp ) ? (string) file_get_contents( $tmp ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+				continue;
+			}
 
-			if ( '' !== $value ) {
-				$values[ $name ] = 'url' === $name ? esc_url_raw( $value, array( 'http', 'https' ) ) : sanitize_text_field( $value );
+			$value   = trim( (string) ( $post['values'][ $name ] ?? '' ) );
+			$schemes = self::schemes( $profile, $name );
+
+			if ( '' === $value ) {
+				continue;
+			}
+
+			$values[ $name ] = $schemes ? esc_url_raw( $value, $schemes ) : sanitize_text_field( $value );
+
+			if ( '' === $values[ $name ] ) {
+				/* translators: 1: field label, 2: allowed address beginnings */
+				throw new \InvalidArgumentException( esc_html( sprintf( __( '%1$s mora počinjati s %2$s.', 'connect-by-code' ), $def['label'], implode( ' ili ', array_map( static fn( $x ) => $x . '://', $schemes ) ) ) ) );
 			}
 		}
 
-		if ( isset( $values['url'] ) && '' === $values['url'] ) {
-			throw new \InvalidArgumentException( esc_html__( 'Adresa feeda mora počinjati s http:// ili https://.', 'connect-by-code' ) );
+		foreach ( $profile->sources as $source ) {
+			$pin = trim( (string) ( $source['cert']['pin'] ?? '' ), '{}' );
+
+			if ( '' !== $pin && isset( $values[ $pin ] ) && '' === ( $raw[ trim( (string) $source['cert']['file'], '{}' ) ] ?? '' ) ) {
+				throw new \InvalidArgumentException( esc_html__( 'Uz novi PIN ponovno učitaj i certifikat.', 'connect-by-code' ) );
+			}
 		}
 
-		Profiles::save( Profiles::all()[ $profile->id ], $values );
+		$values = Certs::accept( $data, $values, $raw, $stored );
+
+		Profiles::save( $data, $values );
+
+		foreach ( array_intersect_key( $stored, $values ) as $name => $old ) {
+			if ( Certs::is_name( $old ) && $old !== $values[ $name ] ) {
+				Certs::delete( $old );
+			}
+		}
+
+		// New access data may point to a new server: its SFTP key is learned again.
+		$hosts = array();
+
+		foreach ( $profile->sources as $source ) {
+			$url = wp_parse_url( strtr( $source['url'], array_combine( array_map( static fn( $n ) => '{' . $n . '}', array_keys( $stored ) ), $stored ) ?: array() ) );
+
+			if ( 'sftp' === ( $url['scheme'] ?? '' ) && $values ) {
+				$hosts[] = ( $url['host'] ?? '' ) . ':' . ( $url['port'] ?? 22 );
+			}
+		}
+
+		Ftp::forget_keys( $hosts );
+	}
+
+	/** @return string[] Schemes a variable must use when a source's address starts with it; empty: not an address. */
+	private static function schemes( Profile $profile, string $name ): array {
+		foreach ( $profile->sources as $source ) {
+			if ( isset( Profile::SCHEMES[ $source['transport'] ] ) && str_starts_with( (string) $source['url'], '{' . $name . '}' ) ) {
+				return Profile::SCHEMES[ $source['transport'] ];
+			}
+		}
+
+		return 'url' === $name ? Profile::SCHEMES['http'] : array();
 	}
 
 	private static function schedule( Profile $profile, array $post ): void {

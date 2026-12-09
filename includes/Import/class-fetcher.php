@@ -108,21 +108,18 @@ class Fetcher {
 		if ( $resume ) {
 			$fetched = new Fetched( Fetched::OK, (string) $resume['file'], (bool) $resume['temporary'] );
 		} else {
-			$wait = (int) ( $own['fetched'] ?? 0 ) + $source['min_interval'] - time();
+			$fetched = '' !== $file ? File::open( $file ) : Sources::fetch( $source, $profile, $force ? array() : $own, true, $force );
 
-			if ( ! $force && $wait > 0 && '' === $file ) {
-				/* translators: %d: seconds */
-				return array_merge( $result, array( 'status' => 'skipped', 'message' => sprintf( __( 'min_interval: sljedeći dohvat za %d s', 'connect-by-code' ), $wait ) ) );
+			if ( Fetched::WAIT === $fetched->status ) {
+				return array_merge( $result, array( 'status' => 'skipped', 'message' => $fetched->error ) );
 			}
-
-			$fetched = '' !== $file ? File::open( $file ) : Sources::make( $source['transport'] )->fetch( $source, $profile, $force ? array() : $own );
 
 			$own['fetched'] = time();
 		}
 
 		try {
 			if ( Fetched::NOT_MODIFIED === $fetched->status ) {
-				$result = array_merge( $result, array( 'status' => 'not_modified', 'message' => __( 'Feed se nije promijenio (304).', 'connect-by-code' ) ) );
+				$result = array_merge( $result, array( 'status' => 'not_modified', 'message' => __( 'Feed se nije promijenio od zadnjeg dohvata.', 'connect-by-code' ) ) );
 			} elseif ( ! $fetched->ok() ) {
 				$result = $this->stop( $profile->id, $source, $own, $result, 'fetch_failed', $fetched->error );
 			} else {

@@ -15,6 +15,7 @@ namespace ConnectByCode\Schedule;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Source\Certs;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Log;
 
@@ -314,11 +315,13 @@ class Scheduler {
 	}
 
 	/**
-	 * Daily: log retention, and temp files of downloads that were never cleaned up.
+	 * Daily: log retention, temp files of downloads that were never cleaned up, and certificates of
+	 * wizards left halfway.
 	 */
 	public static function prune(): void {
 		Log::prune();
 		self::sweep();
+		Certs::sweep( Profiles::certificates() );
 	}
 
 	/**
@@ -329,7 +332,7 @@ class Scheduler {
 	public static function sweep(): int {
 		$deleted = 0;
 
-		foreach ( array_merge( (array) glob( get_temp_dir() . 'cbc-feed*' ), (array) glob( get_temp_dir() . 'cbc-utf8*' ) ) as $file ) {
+		foreach ( array_merge( (array) glob( get_temp_dir() . 'cbc-feed*' ), (array) glob( get_temp_dir() . 'cbc-utf8*' ), (array) glob( get_temp_dir() . 'cbc-cert*' ) ) as $file ) {
 			if ( is_file( $file ) && filemtime( $file ) < time() - DAY_IN_SECONDS ) {
 				wp_delete_file( $file );
 				++$deleted;

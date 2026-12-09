@@ -11,6 +11,7 @@ use ConnectByCode\Import\Rules;
 use ConnectByCode\License\License;
 use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Source\Certs;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Crypto;
 
@@ -68,6 +69,8 @@ class Profiles {
 	}
 
 	public static function delete( string $id ): void {
+		array_map( array( Certs::class, 'delete' ), self::values( $id ) );
+
 		$profiles = self::all();
 		$vars     = get_option( self::VARS, array() );
 
@@ -176,6 +179,17 @@ class Profiles {
 
 		/* translators: 1: supplier currency, 2: shop currency */
 		return sprintf( __( 'Dobavljač ima cijene u valuti %1$s, a trgovina u %2$s. Cijene se ne preračunavaju.', 'connect-by-code' ), $profile->currency, $shop );
+	}
+
+	/** @return string[] Certificate files the profiles use. */
+	public static function certificates(): array {
+		$used = array();
+
+		foreach ( array_keys( self::all() ) as $id ) {
+			$used = array_merge( $used, array_filter( self::values( $id ), array( Certs::class, 'is_name' ) ) );
+		}
+
+		return array_values( $used );
 	}
 
 	/** @return array<string, string> The supplier's variable values, decrypted. Never print a secret one. */

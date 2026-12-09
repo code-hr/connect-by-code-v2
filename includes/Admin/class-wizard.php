@@ -16,6 +16,8 @@ use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
+use ConnectByCode\Source\Certs;
+use ConnectByCode\Source\Ftp;
 use ConnectByCode\Support\Crypto;
 use ConnectByCode\Support\Log;
 
@@ -89,27 +91,71 @@ class Wizard {
 			}
 		}
 
+		// A certificate comes in as base64 (read in the browser) and leaves as a stored file's name.
+		$raw = array();
+
+		foreach ( (array) ( $data['vars'] ?? array() ) as $name => $var ) {
+			if ( 'certificate' === ( $var['type'] ?? '' ) ) {
+				$raw[ $name ] = (string) base64_decode( (string) ( $values[ $name ] ?? '' ), true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
+				unset( $values[ $name ] );
+			}
+		}
+
+		try {
+			$values = Certs::accept( $data, $values, $raw );
+		} catch ( \InvalidArgumentException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
+		}
+
+		foreach ( array_keys( $raw ) as $name ) {
+			if ( ! Certs::is_name( (string) ( $values[ $name ] ?? '' ) ) ) {
+				Admin::fail( __( 'Odaberi datoteku klijentskog certifikata.', 'connect-by-code' ), 400 );
+			}
+		}
+
+		foreach ( (array) ( $data['sources'] ?? array() ) as $source ) {
+			if ( 'sftp' === ( $source['transport'] ?? '' ) && ! Ftp::sftp_supported() ) {
+				Admin::fail( Ftp::no_sftp(), 400 );
+			}
+		}
+
 		wp_send_json_success( array( 'token' => Probe::start( $data, $values, 'custom' === $pick ) ) );
 	}
 
-	/** @return array{0: array, 1: array} Profile data and values of a custom source: one secret URL, optional Basic auth. */
+	/**
+	 * Profile data and values of a custom source: one secret address, by URL, FTP, SFTP or HTTPS with
+	 * a client certificate; a user name and password are optional (Basic auth, or the FTP login).
+	 *
+	 * @return array{0: array, 1: array}
+	 */
 	private static function custom( array $posted ): array {
-		$url    = esc_url_raw( $posted['url'] ?? '', array( 'http', 'https' ) );
-		$name   = sanitize_text_field( $posted['name'] ?? '' );
-		$format = in_array( $posted['format'] ?? '', Profile::FORMATS, true ) ? (string) ( $posted['format'] ?? '' ) : '';
+		$transport = in_array( $posted['transport'] ?? '', array( 'http', 'ftp', 'sftp', 'cert' ), true ) ? (string) $posted['transport'] : 'http';
+		$url       = esc_url_raw( $posted['url'] ?? '', Profile::SCHEMES[ $transport ] );
+		$name      = sanitize_text_field( $posted['name'] ?? '' );
+		$format    = in_array( $posted['format'] ?? '', Profile::FORMATS, true ) ? (string) ( $posted['format'] ?? '' ) : '';
 
 		if ( '' === $url || '' === $name ) {
-			Admin::fail( __( 'Upiši naziv dobavljača i adresu feeda koja počinje s http:// ili https://.', 'connect-by-code' ), 400 );
+			/* translators: %s: allowed address beginnings, e.g. ftp:// ili ftps:// */
+			Admin::fail( sprintf( __( 'Upiši naziv dobavljača i adresu koja počinje s %s.', 'connect-by-code' ), implode( ' ili ', array_map( static fn( $x ) => $x . '://', Profile::SCHEMES[ $transport ] ) ) ), 400 );
 		}
 
-		$source = array( 'id' => 'feed', 'role' => 'catalog', 'transport' => 'http', 'url' => '{url}', 'format' => $format, 'fields' => array() );
+		$source = array( 'id' => 'feed', 'role' => 'catalog', 'transport' => $transport, 'url' => '{url}', 'format' => $format, 'fields' => array() );
 		$vars   = array( 'url' => array( 'secret' => true, 'label' => __( 'Adresa feeda', 'connect-by-code' ) ) );
 		$values = array( 'url' => $url );
 
-		if ( '' !== ( $posted['user'] ?? '' ) ) {
+		if ( '' !== ( $posted['user'] ?? '' ) && 'cert' !== $transport ) {
 			$source['auth'] = array( 'type' => 'basic', 'user' => '{user}', 'pass' => '{pass}' );
 			$vars          += array( 'user' => array( 'label' => __( 'Korisničko ime', 'connect-by-code' ) ), 'pass' => array( 'secret' => true, 'label' => __( 'Lozinka', 'connect-by-code' ) ) );
 			$values        += array( 'user' => $posted['user'], 'pass' => (string) ( $posted['pass'] ?? '' ) );
+		}
+
+		if ( 'cert' === $transport ) {
+			$source['cert'] = array( 'file' => '{cert}', 'pin' => '{cert_pin}' );
+			$vars          += array(
+				'cert'     => array( 'secret' => true, 'type' => 'certificate', 'label' => __( 'Klijentski certifikat (.p12, .pfx ili .pem)', 'connect-by-code' ) ),
+				'cert_pin' => array( 'secret' => true, 'label' => __( 'PIN certifikata', 'connect-by-code' ) ),
+			);
+			$values        += array( 'cert' => (string) ( $posted['cert'] ?? '' ), 'cert_pin' => (string) ( $posted['cert_pin'] ?? '' ) );
 		}
 
 		return array( array( 'id' => self::new_id( $name ), 'name' => $name, 'vars' => $vars, 'sources' => array( $source ) ), $values );

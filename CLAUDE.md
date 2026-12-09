@@ -15,7 +15,7 @@ WooCommerce plugin koji povezuje webshop s dobavljačima (XML/CSV/JSON preko URL
 2c. **Generički konektor.** Plugin se spaja na bilo kojeg dobavljača putem URL-a (XML/CSV/JSON), FTP/SFTP, HTTPS s certifikatom ili SOAP-a. Nikad se ne piše kod za jednog dobavljača. Asbis, Also, Microline i MSAN su samo gotovi profili (predlošci) za brzo povezivanje.
 3. **Stara logika se briše i piše ispočetka**, kratko i jasno. Stari kod ostaje samo na git grani `legacy` kao referenca (npr. za marže i pravila pobjednika). Ne kopiraj ga slijepo.
 4. **Brzina:** cijene i zalihe pišu se bulk SQL-om u serijama; `WC_Product::save()` samo za nove proizvode i promjene sadržaja. Obrađuju se samo promijenjeni redovi (hash).
-5. **Veličina:** okvir za cijeli plugin oko 11 000 linija PHP-a (oko 7000 bez komentara i praznih redaka); nakon koraka 6 je oko 8900 (5400), nakon koraka 7 je 10 398 (6304). Nijedna klasa preko ~400 linija. Svaki korak navodi koliko je dodao.
+5. **Kod je što kraći, jasniji i funkcionalan:** bez mrtvog koda, dupliciranja, nepotrebnih apstrakcija i funkcija koje nitko ne koristi. Veličina nije cilj; svaka linija mora imati razlog.
 
 ## Što ostaje (ne diraj bez razloga)
 
@@ -60,10 +60,11 @@ Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji)
 7. GOTOVO. Sučelje po ekranima: popis dobavljača → wizard (kraći) → stranica dobavljača → logovi.
    Wizard: (1) izvor: vrsta i podaci, ili odabir gotovog predloška; (2) test i uzorak: broj zapisa i prva 3 proizvoda; (3) mapiranje polja s automatskim prijedlogom (minimum: šifra, naziv, nabavna cijena, zaliha); (4) kategorije dobavljača → kategorije shopa + marža po kategoriji; (5) sažetak i prvi uvoz. Predložak preskače korake 3 i 4 gdje je moguće.
 8. Izvori: SFTP/FTP, certifikat (p12/pem). SOAP samo ako neki stvarni dobavljač nema HTTP varijantu (Microline i MSAN je imaju).
-8b. Prolaz skraćivanja prije koraka 9: klase na granici ili blizu nje (Normalizer 400, Command i Applier blizu) i ponavljanja među klasama; ponašanje i testovi ostaju isti. Licenca se ne skraćuje jer je prepisuje korak 1b. Popis:
+8b. Čišćenje nepotrebnog prije koraka 9: pronađi mrtvi kod, dupliciranje, nekorištene metode, preopćenite apstrakcije i suvišne provjere te ih ukloni ili pojednostavi bez promjene ponašanja (testovi ostaju zeleni). Postojeće stavke vrijede samo ako stvarno čiste kod:
    - (a) poruka na popisu dobavljača uz ciklus ponuda ("Kreirano / cijena/zaliha / sadržaj") ne broji promjenu pobjednika: prikaži je ili preformuliraj poruku;
-   - (b) Normalizer je na 400 linija: razdvoji ga;
-   - (c) License (537 linija) se ne dira, prepisuje je korak 1b.
+   - (b) Normalizer: pojednostavi ili razdvoji samo ako se time uklanja dupliciranje ili nejasnoća;
+   - (c) Certs: provjeri ima li suvišnih grana ili provjera;
+   - License se ne dira, prepisuje je korak 1b.
 9. Slike, zatim čvrstoća i testovi.
 
 ## Pravila koda

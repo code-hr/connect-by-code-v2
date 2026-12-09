@@ -231,6 +231,34 @@
 }
 
 // A native <select> with a grey chevron on the right.
+// A file field (client certificate): the field as a text input, its button as a quiet control.
+@mixin file-input {
+    width: 100%;
+    padding: 4px;
+    border: 1px solid $border-input;
+    border-radius: $radius-small;
+    background: $white;
+    color: $heading;
+    font-size: 13px;
+    cursor: pointer;
+
+    &::file-selector-button {
+        margin-right: 10px;
+        padding: 4px 12px;
+        border: 1px solid $border-control;
+        border-radius: $radius-small;
+        background: $surface;
+        color: $heading;
+        font-size: 13px;
+        cursor: pointer;
+    }
+
+    &:hover,
+    &:focus {
+        border-color: $brand;
+    }
+}
+
 @mixin select {
     appearance: none;
     -webkit-appearance: none;

@@ -64,12 +64,44 @@
 		$( '[data-wizard-note]' ).hidden = ! value;
 	}
 
+	/* A custom source: its type picks the address schemes and which access fields are sent. */
+	const schemes = { http: [ 'http:', 'https:' ], ftp: [ 'ftp:', 'ftps:' ], sftp: [ 'sftp:' ], cert: [ 'https:' ] };
+	const transport = () => ( $( '[data-wizard-transport]' ) || {} ).value || 'http';
+
 	function validUrl( value ) {
 		try {
-			return /^https?:$/.test( new URL( value ).protocol );
+			const url = new URL( value );
+
+			return schemes[ transport() ].includes( url.protocol ) && !! url.hostname;
 		} catch ( e ) {
 			return false;
 		}
+	}
+
+	function fields() {
+		form.querySelectorAll( '[data-wizard-show]' ).forEach( ( field ) => {
+			const on = field.dataset.wizardShow.split( ' ' ).includes( transport() );
+
+			field.hidden = ! on;
+			field.querySelectorAll( 'input' ).forEach( ( input ) => ( input.disabled = ! on ) );
+		} );
+	}
+
+	/* A certificate travels as base64; the server checks it with its PIN and keeps only a file name. */
+	function read( input ) {
+		const file = input.files && input.files[ 0 ];
+
+		if ( ! file ) {
+			return Promise.resolve( '' );
+		}
+
+		return new Promise( ( resolve, reject ) => {
+			const reader = new FileReader();
+
+			reader.onload = () => resolve( String( reader.result ).replace( /^data:[^,]*,/, '' ) );
+			reader.onerror = () => reject( new Error( text.certRead ) );
+			reader.readAsDataURL( file );
+		} );
 	}
 
 	function ready() {
@@ -82,6 +114,8 @@
 			message = mode && 'template' === mode.value ? text.pickTemplate : text.pick;
 		} else if ( 'custom' === pick.value && ! ( $( '[data-wizard-form="custom"] [name="values[name]"]' ).value.trim() && validUrl( $( '[data-wizard-form="custom"] [name="values[url]"]' ).value.trim() ) ) ) {
 			message = text.needUrl;
+		} else if ( 'custom' === pick.value && 'cert' === transport() && ! $( '[data-wizard-form="custom"] [data-wizard-cert]' ).files.length ) {
+			message = text.needCert;
 		}
 
 		$( '[data-wizard="start"]' ).disabled = !! message;
@@ -105,10 +139,13 @@
 			creds( custom ? 'custom' : '' );
 		} else if ( 'template' === event.target.name ) {
 			creds( event.target.value );
+		} else if ( event.target.matches( '[data-wizard-transport]' ) ) {
+			fields();
 		}
 
 		ready();
 	} );
+	fields();
 	form.addEventListener( 'input', ( event ) => event.target.closest( '[data-wizard-form="custom"]' ) && ready() );
 	ready();
 
@@ -120,12 +157,15 @@
 			return error( text.pick );
 		}
 
-		form.querySelectorAll( '[data-wizard-form="' + pick.value + '"] [name^="values["]' ).forEach( ( input ) => {
-			values[ 'values[' + input.name.slice( 7, -1 ) + ']' ] = input.value;
-		} );
+		const inputs = [ ...form.querySelectorAll( '[data-wizard-form="' + pick.value + '"] [name^="values["]' ) ].filter( ( input ) => ! input.disabled );
 
 		busy( button, true );
-		post( 'cbc_wizard_start', Object.assign( { template: pick.value }, values ) )
+		Promise.all( inputs.map( ( input ) => ( 'file' === input.type ? read( input ) : Promise.resolve( input.value ) ) ) )
+			.then( ( read ) => {
+				inputs.forEach( ( input, i ) => ( values[ 'values[' + input.name.slice( 7, -1 ) + ']' ] = read[ i ] ) );
+
+				return post( 'cbc_wizard_start', Object.assign( { template: pick.value }, values ) );
+			} )
 			.then( ( result ) => {
 				state.token = result.token;
 				state.custom = 'custom' === pick.value;
@@ -201,7 +241,12 @@
 
 			return el( 'div', { class: 'panel panel--spreadsheet' }, [
 				el( 'div', { class: 'panel__head' }, [
-					el( 'div', {}, [ el( 'strong', {}, text.source + ' ' + id + ' ' ), el( 'span', { class: 'wizard__tag' }, String( scan.format ).toUpperCase() ) ] ),
+					el( 'div', {}, [
+						el( 'strong', {}, text.source + ' ' + id + ' ' ),
+						el( 'span', { class: 'wizard__tag' }, String( scan.format ).toUpperCase() ),
+						// A limited source answers from its last download instead of a new call.
+						scan.age ? el( 'span', { class: 'wizard__tag', title: text.keptTip }, text.kept.replace( '%d', Math.max( 1, Math.round( scan.age / 60 ) ) ) ) : '',
+					] ),
 				] ),
 				el( 'div', { class: 'panel__body' }, [ count( scan ), sampleTable( scan ) ] ),
 			] );

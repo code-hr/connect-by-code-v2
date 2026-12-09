@@ -102,8 +102,11 @@ $row = static function ( string $supplier, string $sku ): array {
 $cleanup = static function (): void {
 	global $wpdb;
 
+	require_once __DIR__ . '/admin-harness.php';
+
 	foreach ( array_keys( Profiles::all() ) as $id ) {
 		if ( str_starts_with( (string) $id, 'test-' ) ) {
+			cbc_test_forget_calls( (string) $id );
 			Profiles::delete( (string) $id );
 		}
 	}
@@ -350,7 +353,10 @@ try {
 		$back = ( new Fetcher() )->run( $profile, '', true, array( 'feed' => $muk ) )[0];
 		$check( 'ok' === $back['status'] && '' === Profiles::state( 'test-muk' )['sources']['feed']['blocked'], 'oporavak feeda skida blokadu', $back );
 
-		$skip = ( new Fetcher() )->run( Profiles::get( 'test-muk' ), '', false )[0];
+		// A local file is not a call to the supplier; a real call within min_interval is.
+		$muk_profile = Profiles::get( 'test-muk' );
+		\ConnectByCode\Source\Recent::mark( \ConnectByCode\Source\Recent::key( $muk_profile->sources[0], $muk_profile ), new \ConnectByCode\Source\Fetched( 'ok' ) );
+		$skip = ( new Fetcher() )->run( $muk_profile, '', false )[0];
 		$check( 'skipped' === $skip['status'], 'min_interval poštovan bez --force', $skip );
 	}
 
@@ -1166,6 +1172,7 @@ try {
 	$check( 7200 === Scheduler::settings( Profiles::get( 'test-cycle' ) )['offer'], 'interval nije manji od min_interval izvora' );
 	Scheduler::save_settings( Profiles::get( 'test-cycle' ), array( 'enabled' => false ) );
 	$check( 0 === $s6_pend( 'offer' ) + $s6_pend( 'content' ), 'isključivanje uklanja zakazane cikluse' );
+	cbc_test_forget_calls( 'test-cycle' );
 	Profiles::delete( 'test-cycle' );
 	$check( ! isset( Alerts::all()['test-cycle'] ) && ! get_option( 'cbc_cycle_test-cycle' ), 'brisanje dobavljača briše stanje rasporeda i upozorenja' );
 
@@ -1198,7 +1205,7 @@ try {
 
 	WP_CLI::line( 'Sučelje: zaštita akcija (korak 7)' );
 
-	require __DIR__ . '/admin-harness.php';
+	require_once __DIR__ . '/admin-harness.php';
 
 	Profiles::save( array( 'id' => 'test-ui', 'sources' => array( array( 'id' => 'feed', 'transport' => 'file', 'path' => 'x.json', 'format' => 'json', 'fields' => array( 'sku' => 'id' ) ) ) ) );
 

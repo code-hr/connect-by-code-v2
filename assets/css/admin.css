@@ -2865,6 +2865,9 @@ body.post-type-product .tablenav .actions {
   flex-direction: column;
   gap: 6px;
 }
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field[hidden] {
+  display: none;
+}
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field label {
   color: #333;
   font-size: 13px;
@@ -2892,6 +2895,29 @@ body.post-type-product .tablenav .actions {
   cursor: pointer;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field select:hover, :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field select:focus {
+  border-color: #f84525;
+}
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field input[type=file] {
+  width: 100%;
+  padding: 4px;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  background: #fff;
+  color: #333;
+  font-size: 13px;
+  cursor: pointer;
+}
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field input[type=file]::file-selector-button {
+  margin-right: 10px;
+  padding: 4px 12px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  background: #f6f7f7;
+  color: #333;
+  font-size: 13px;
+  cursor: pointer;
+}
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field input[type=file]:hover, :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field input[type=file]:focus {
   border-color: #f84525;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field p {
@@ -3285,6 +3311,29 @@ body.post-type-product .tablenav .actions {
   color: #333;
   font-size: 13px;
   font-weight: 500;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__fields .supplier__field input[type=file] {
+  width: 100%;
+  padding: 4px;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  background: #fff;
+  color: #333;
+  font-size: 13px;
+  cursor: pointer;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__fields .supplier__field input[type=file]::file-selector-button {
+  margin-right: 10px;
+  padding: 4px 12px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  background: #f6f7f7;
+  color: #333;
+  font-size: 13px;
+  cursor: pointer;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__fields .supplier__field input[type=file]:hover, :where(.cbc) .supplier .container .supplier__inner .supplier__fields .supplier__field input[type=file]:focus {
+  border-color: #f84525;
 }
 :where(.cbc) .supplier .container .supplier__inner .supplier__fields .supplier__field .supplier__secret {
   position: relative;

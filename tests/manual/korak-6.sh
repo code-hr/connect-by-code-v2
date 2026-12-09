@@ -54,6 +54,8 @@ use ConnectByCode\Support\Log;
 
 global $wpdb;
 
+require_once CBC_PATH . 'tests/admin-harness.php';
+
 $phase    = $args[0] ?? '';
 $snapshot = $args[1] ?? '';
 $id       = 'test-live-fakestore';
@@ -70,6 +72,7 @@ $check = static function ( string $label, $expected, $actual ): bool {
 $info    = static fn( string $text ) => print( "      {$text}\n" );
 $var     = static fn( string $sql ) => $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 $profile = static function ( string $feed_url ) use ( $id ): void {
+	cbc_test_forget_calls( $id ); // The address changes: its calls are the test's.
 	Profiles::save(
 		array(
 			'id'      => $id,
@@ -103,6 +106,7 @@ $remove = static function () use ( $wpdb, $links, $id ): int {
 	foreach ( $owned as $product ) {
 		wp_delete_post( (int) $product, true );
 	}
+	cbc_test_forget_calls( $id );
 	Profiles::delete( $id );
 	foreach ( array( 'cbc_links', 'cbc_feed', 'cbc_log' ) as $table ) {
 		$wpdb->delete( $wpdb->prefix . $table, array( 'supplier' => $id ) );
