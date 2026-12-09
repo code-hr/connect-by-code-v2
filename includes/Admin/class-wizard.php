@@ -41,7 +41,6 @@ class Wizard {
 
 		$cbc_blocked   = Profiles::can_add();
 		$cbc_templates = self::templates();
-		$cbc_shop_cats = self::shop_categories();
 
 		include CBC_PATH . 'templates/wizard.php';
 	}
@@ -193,7 +192,7 @@ class Wizard {
 			Admin::fail( __( 'Uzorak više nije dostupan. Vrati se na prvi korak.', 'connect-by-code' ), 410 );
 		}
 
-		wp_send_json_success( Probe::scan( $file, $profile, array_merge( $profile->sources[0], $source ) ) );
+		wp_send_json_success( array_diff_key( Probe::scan( $file, $profile, array_merge( $profile->sources[0], $source ) ), array_flip( array( '_stocked', '_leaf' ) ) ) );
 	}
 
 	/** Step 5: profile, rules, schedule on, first import; the draft goes. */
@@ -203,6 +202,7 @@ class Wizard {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
 		$margin = sanitize_text_field( wp_unslash( $_POST['margin'] ?? '' ) );
 		$cats   = json_decode( (string) wp_unslash( $_POST['categories'] ?? '[]' ), true );
+		$off    = json_decode( (string) wp_unslash( $_POST['excluded'] ?? '[]' ), true );
 		$run    = ! empty( $_POST['run'] );
 		$mode   = sanitize_key( wp_unslash( $_POST['unmapped'] ?? 'skip' ) );
 		// phpcs:enable
@@ -248,6 +248,7 @@ class Wizard {
 		}
 
 		$rules->set_unmapped( $mode );
+		$rules->set_excluded( array_values( array_filter( array_map( static fn( $key ) => $known[ (string) $key ]['path'] ?? null, is_array( $off ) ? $off : array() ) ) ) );
 		$rules->save();
 		Scheduler::save_settings( $profile, array( 'enabled' => true ) );
 		Log::info( $profile->id, 'created', __( 'Dobavljač je dodan kroz čarobnjak.', 'connect-by-code' ) );
@@ -295,15 +296,15 @@ class Wizard {
 		return array( 'fields' => $fields );
 	}
 
-	/** @return array<int, string> Shop categories by id, children under parents, indented. */
+	/** @return array<int, array{0: int, 1: string, 2: int}> Shop categories: id, name, depth; children under parents. */
 	public static function shop_categories( int $parent = 0, int $depth = 0 ): array {
 		$out = array();
 
 		$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false, 'parent' => $parent ) );
 
 		foreach ( is_array( $terms ) ? $terms : array() as $term ) {
-			$out[ $term->term_id ] = str_repeat( '— ', $depth ) . $term->name;
-			$out                  += self::shop_categories( $term->term_id, $depth + 1 );
+			$out[] = array( $term->term_id, $term->name, $depth );
+			array_push( $out, ...self::shop_categories( $term->term_id, $depth + 1 ) );
 		}
 
 		return $out;

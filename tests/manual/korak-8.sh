@@ -74,6 +74,9 @@ use ConnectByCode\Support\Crypto;
 global $wpdb;
 
 require $args[2] . '/tests/admin-harness.php';
+require $args[2] . '/tests/private-dir.php';
+// Certificates and kept downloads of the test live in its own folder: the shop's are out of reach.
+$shop_dir = cbc_test_private_dir( $args[1] . '/private' );
 
 [ $phase, $work, $plugin ] = $args;
 $ports  = array_map( 'intval', explode( ',', $args[3] ?? '0,0,0,0,0' ) );
@@ -187,8 +190,7 @@ switch ( $phase ) {
 		}
 		file_put_contents( "{$work}/snapshot", $real() );
 		file_put_contents( "{$work}/files", implode( "\n", $files() ) );
-		// A stand-in for a sample a wizard probe kept for the shop: the test must leave it alone.
-		file_put_contents( Certs::dir( true ) . '/feed-' . md5( 'cbc-k8-shop' ) . '.bin', 'x' );
+		file_put_contents( "{$work}/shopdir", cbc_test_private_state( $shop_dir ) );
 		file_put_contents( "{$work}/feeds", implode( "\n", array_map( 'basename', (array) glob( Certs::dir() . '/feed-*.bin' ) ) ) );
 		file_put_contents( "{$work}/keys", wp_json_encode( get_option( 'cbc_host_keys', array() ) ) );
 		file_put_contents( "{$work}/recent", wp_json_encode( get_option( 'cbc_recent', array() ) ) );
@@ -242,8 +244,8 @@ switch ( $phase ) {
 		$name   = $store( $raw( 'client.p12' ), $pin );
 		$path   = Certs::dir() . '/' . $name;
 		$check( '.p12 s ispravnim PIN-om', 'spremljeno', Certs::is_name( $name ) ? 'spremljeno' : $name );
-		$check( 'mapa izvan javnog weba (ili zaštićena)', 'da', ( ! str_starts_with( Certs::dir(), untrailingslashit( ABSPATH ) ) || is_file( Certs::dir() . '/.htaccess' ) ) ? 'da' : 'ne' );
-		$info( 'mapa certifikata: ' . Certs::dir() );
+		$check( 'mapa shopa izvan javnog weba (ili zaštićena)', 'da', ( ! str_starts_with( $shop_dir, untrailingslashit( ABSPATH ) ) || is_file( $shop_dir . '/.htaccess' ) ) ? 'da' : 'ne' );
+		$info( 'mapa certifikata shopa: ' . $shop_dir . '; test koristi zasebnu: ' . Certs::dir() );
 		$check( 'datoteka šifrirana i samo za vlasnika', 'šifrirano/0600', ( '' === Crypto::decrypt( 'x' . file_get_contents( $path ) ) && false === strpos( (string) file_get_contents( $path ), "\x30\x82" ) ? 'šifrirano' : 'čitljivo' ) . '/' . substr( sprintf( '%o', fileperms( $path ) ), -4 ) );
 		$check( 'rok valjanosti pročitan', gmdate( 'Y-m-d', time() + 400 * DAY_IN_SECONDS ), gmdate( 'Y-m-d', Certs::expiry( $name, $pin ) ) );
 		$check( 'pogrešan PIN', 'odbijeno: PIN ne odgovara', str_contains( $store( $raw( 'client.p12' ), 'krivi' ), 'PIN ne odgovara' ) ? 'odbijeno: PIN ne odgovara' : 'spremljeno' );
@@ -640,10 +642,7 @@ switch ( $phase ) {
 		$fresh();
 		echo "== Pravi dobavljači\n";
 		$check( 'proizvodi i veze nepromijenjeni', (string) file_get_contents( "{$work}/snapshot" ), $real() );
-		$shop = array_filter( explode( "\n", (string) file_get_contents( "{$work}/feeds" ) ) );
-		$gone = array_filter( $shop, static fn( $f ) => ! is_file( Certs::dir() . '/' . $f ) );
-		$check( 'sačuvani uzorci shopa (proba čarobnjaka) netaknuti', count( $shop ) . ' od ' . count( $shop ), ( count( $shop ) - count( $gone ) ) . ' od ' . count( $shop ) );
-		wp_delete_file( Certs::dir() . '/feed-' . md5( 'cbc-k8-shop' ) . '.bin' );
+		$check( 'privatna mapa shopa (certifikati i sačuvani uzorci pravih dobavljača) netaknuta', 'da', (string) file_get_contents( "{$work}/shopdir" ) === cbc_test_private_state( $shop_dir ) ? 'da' : 'ne' );
 		$check( 'privremeni dobavljači, certifikati i pretplatnik uklonjeni', 0, count( $ours() ) + count( array_diff( $files(), array_filter( explode( "\n", (string) file_get_contents( "{$work}/files" ) ) ) ) ) + ( get_user_by( 'login', 'cbc-test-korak8' ) ? 1 : 0 ) );
 		break;
 }

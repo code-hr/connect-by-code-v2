@@ -1,8 +1,9 @@
 <?php
 /**
  * Tab Kategorije i marže: default margin, the rule for unmapped categories, the supplier's
- * categories (from staging) with a shop category and a margin, and margins per brand and article
- * when the plan allows them. supplier.js sends the category table as one JSON field (max_input_vars).
+ * categories (from staging) as a tree (partials/category-tree.php: which go into the shop, shop
+ * category, margin), and margins per brand and article when the plan allows them. supplier.js sends
+ * the tree as two JSON fields (max_input_vars).
  *
  * @var string   $cbc_supplier_id
  * @var Rules    $cbc_rules
@@ -13,25 +14,36 @@
  * @package ConnectByCode
  */
 
-use ConnectByCode\Admin\Wizard;
 use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Rules;
 
 defined( 'ABSPATH' ) || exit;
 
 $cbc_pct  = static fn( $v ): string => null === $v ? '' : rtrim( rtrim( number_format( (float) $v * 100, 2, '.', '' ), '0' ), '.' );
-$cbc_tree = Categories::tree( $cbc_supplier_id );
-$cbc_shop = Wizard::shop_categories();
+$cbc_nodes = array();
+
+foreach ( Categories::tree( $cbc_supplier_id ) as $cbc_key => $cbc_node ) {
+	$cbc_own     = $cbc_rules->data['categories'][ $cbc_key ] ?? array();
+	$cbc_nodes[] = array(
+		'key'       => $cbc_key,
+		'path'      => $cbc_node['path'],
+		'count'     => $cbc_node['count'],
+		'available' => $cbc_node['available'],
+		'term'      => (int) ( $cbc_own['term'] ?? 0 ),
+		'margin'    => $cbc_pct( $cbc_own['margin'] ?? null ),
+		'off'       => isset( $cbc_rules->data['excluded'][ $cbc_key ] ),
+	);
+}
 $cbc_more = array(
 	'brands' => array( $cbc_rules->brand_level, __( 'Marže po brendu', 'connect-by-code' ), __( 'Brend', 'connect-by-code' ), array_map( static fn( $b ) => array( $b['name'], $b['margin'] ), $cbc_rules->data['brands'] ) ),
 	'skus'   => array( $cbc_rules->article_level, __( 'Marže po artiklu', 'connect-by-code' ), __( 'Šifra artikla', 'connect-by-code' ), array_map( null, array_keys( $cbc_rules->data['skus'] ), array_values( $cbc_rules->data['skus'] ) ) ),
 );
 ?>
-<script type="application/json" data-supplier-shop-cats><?php echo wp_json_encode( array_map( null, array_keys( $cbc_shop ), array_values( $cbc_shop ) ), JSON_HEX_TAG | JSON_UNESCAPED_UNICODE ); ?></script>
 <form class="supplier__split" method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" data-supplier-categories>
 	<div class="supplier__main">
 		<?php $cbc_hidden( 'categories' ); ?>
 		<input type="hidden" name="categories" value="[]" data-supplier-json>
+		<input type="hidden" name="excluded" value="[]" data-supplier-excluded disabled>
 
 		<div class="intro intro--category">
 			<div>
@@ -61,52 +73,10 @@ $cbc_more = array(
 			</div>
 		</div>
 
-		<div class="supplier__tools">
-			<div class="search">
-				<input type="search" placeholder="<?php echo esc_attr__( 'Pretraži kategorije…', 'connect-by-code' ); ?>" aria-label="<?php echo esc_attr__( 'Pretraži kategorije', 'connect-by-code' ); ?>" autocomplete="off" data-supplier-search>
-			</div>
-		</div>
-
-		<table class="table supplier__categories">
-			<thead>
-				<tr>
-					<th><?php echo esc_html__( 'Kategorija dobavljača', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Artikala', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Kategorija trgovine', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Marža %', 'connect-by-code' ); ?> <?php echo $cbc_hint( __( 'Prazno: marža nadređene kategorije ili zadana marža (siva brojka).', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_hint. ?></th>
-				</tr>
-			</thead>
-			<tbody>
-				<tr class="supplier__empty"<?php echo $cbc_tree ? ' hidden' : ''; ?> data-supplier-empty><td colspan="4"><?php echo esc_html( $cbc_tree ? __( 'Nijedna kategorija ne odgovara pretrazi.', 'connect-by-code' ) : __( 'Kategorije se pojave nakon prvog uvoza sadržaja kataloga.', 'connect-by-code' ) ); ?></td></tr>
-				<?php
-				foreach ( $cbc_tree as $cbc_key => $cbc_node ) :
-					$cbc_own  = $cbc_rules->data['categories'][ $cbc_key ] ?? array();
-					$cbc_term = (int) ( $cbc_own['term'] ?? 0 );
-					?>
-				<tr data-key="<?php echo esc_attr( $cbc_key ); ?>" data-depth="<?php echo count( $cbc_node['path'] ); ?>" data-path="<?php echo esc_attr( Rules::fold( implode( ' ', $cbc_node['path'] ) ) ); ?>">
-					<td style="padding-left:<?php echo (int) ( count( $cbc_node['path'] ) * 16 - 4 ); ?>px"><?php echo esc_html( end( $cbc_node['path'] ) ); ?></td>
-					<td><?php echo esc_html( number_format_i18n( $cbc_node['count'] ) ); ?></td>
-					<td>
-						<select aria-label="<?php echo esc_attr__( 'Kategorija trgovine', 'connect-by-code' ); ?>" data-term>
-							<option value=""><?php echo esc_html__( 'Automatski', 'connect-by-code' ); ?></option>
-							<?php if ( $cbc_term ) : ?>
-							<option value="<?php echo esc_attr( (string) $cbc_term ); ?>" selected><?php echo esc_html( trim( $cbc_shop[ $cbc_term ] ?? '#' . $cbc_term, '— ' ) ); ?></option>
-							<?php endif; ?>
-						</select>
-					</td>
-					<td><input type="number" min="0" max="999" step="any" aria-label="<?php echo esc_attr__( 'Marža %', 'connect-by-code' ); ?>" value="<?php echo esc_attr( $cbc_pct( $cbc_own['margin'] ?? null ) ); ?>" data-margin></td>
-				</tr>
-				<?php endforeach; ?>
-			</tbody>
-		</table>
-		<div class="supplier__count">
-			<span data-supplier-count data-total="<?php echo count( $cbc_tree ); ?>">
-				<?php
-				/* translators: %s: number of categories */
-				echo esc_html( sprintf( __( 'Kategorija: %s', 'connect-by-code' ), number_format_i18n( count( $cbc_tree ) ) ) );
-				?>
-			</span>
-		</div>
+		<?php
+		$cbc_empty = __( 'Kategorije se pojave nakon prvog uvoza sadržaja kataloga.', 'connect-by-code' );
+		include CBC_PATH . 'templates/partials/category-tree.php';
+		?>
 
 		<?php foreach ( $cbc_more as $cbc_field => [ $cbc_allowed, $cbc_title, $cbc_label, $cbc_items ] ) : ?>
 		<h3 class="supplier__subtitle"><?php echo esc_html( $cbc_title ); ?></h3>

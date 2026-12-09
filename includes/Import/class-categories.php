@@ -37,8 +37,8 @@ class Categories {
 	public function __construct( private Rules $rules ) {}
 
 	/**
-	 * @return array<string, array{path: string[], count: int}> Nodes by key, parents before children;
-	 *         count includes the products of descendants.
+	 * @return array<string, array{path: string[], count: int, available: int}> Nodes by key, parents
+	 *         before children; count and available (in stock) include the products of descendants.
 	 */
 	public static function tree( string $supplier ): array {
 		global $wpdb;
@@ -53,23 +53,46 @@ class Categories {
 
 			foreach ( $rows as $row ) {
 				$cursor = (int) $row['id'];
-				$path   = (array) ( json_decode( (string) $row['data'], true )['category_path'] ?? array() );
+				$data   = (array) json_decode( (string) $row['data'], true );
 
-				for ( $depth = 1; $depth <= count( $path ); $depth++ ) {
-					$key = Rules::key( array_slice( $path, 0, $depth ) );
-
-					$nodes[ $key ] ??= array(
-						'path'  => array_slice( $path, 0, $depth ),
-						'count' => 0,
-					);
-					++$nodes[ $key ]['count'];
-				}
+				self::count( $nodes, (array) ( $data['category_path'] ?? array() ), self::available( $data ) );
 			}
 		} while ( $rows );
 
 		ksort( $nodes );
 
 		return $nodes;
+	}
+
+	/**
+	 * Adds one product to its category and every parent.
+	 *
+	 * @param array    $nodes     Nodes by key (tree()).
+	 * @param string[] $path      Supplier path.
+	 * @param bool     $available In stock.
+	 * @param int      $limit     Most nodes kept; a new one past it is left out.
+	 */
+	public static function count( array &$nodes, array $path, bool $available, int $limit = PHP_INT_MAX ): void {
+		for ( $depth = 1; $depth <= count( $path ); $depth++ ) {
+			$key = Rules::key( array_slice( $path, 0, $depth ) );
+
+			if ( ! isset( $nodes[ $key ] ) && count( $nodes ) >= $limit ) {
+				return;
+			}
+
+			$nodes[ $key ] ??= array(
+				'path'      => array_slice( $path, 0, $depth ),
+				'count'     => 0,
+				'available' => 0,
+			);
+			++$nodes[ $key ]['count'];
+			$nodes[ $key ]['available'] += $available ? 1 : 0;
+		}
+	}
+
+	/** Whether a staged or normalized row is in stock. */
+	public static function available( array $data ): bool {
+		return true === ( $data['in_stock'] ?? null ) || ( null === ( $data['in_stock'] ?? null ) && (int) ( $data['stock'] ?? 0 ) > 0 );
 	}
 
 	/**

@@ -207,6 +207,15 @@ class Applier {
 		$content = 'offer' !== $this->mode;
 		$offer   = 'content' !== $this->mode;
 
+		// An unticked category is treated as gone from the feed: out of stock, never deleted.
+		if ( $listed && $this->rules->excluded( (array) ( $data['category_path'] ?? array() ) ) ) {
+			$listed = false;
+
+			if ( ! $link && $offer ) {
+				$this->skip( 'excluded' );
+			}
+		}
+
 		if ( ! $listed ) {
 			if ( ! $offer || ! $link || self::GONE === $row['offer_applied'] ) {
 				return null;

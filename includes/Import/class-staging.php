@@ -180,6 +180,13 @@ class Staging {
 	 *
 	 * @param string $mode Applier::MODES.
 	 */
+	/** Every staged row of the supplier goes through the next offer run again (its rules changed). */
+	public static function reapply( string $supplier ): void {
+		global $wpdb;
+
+		$wpdb->update( Schema::feed(), array( 'offer_applied' => '' ), array( 'supplier' => $supplier ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
 	public static function candidates( string $supplier, int $cursor, int $good_run, string $mode, int $limit ): array {
 		global $wpdb;
 

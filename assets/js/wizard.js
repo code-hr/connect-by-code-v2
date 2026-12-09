@@ -16,7 +16,7 @@
 	const text = data.text;
 	const post = window.cbcAdmin.post;
 	const $ = ( selector ) => form.querySelector( selector );
-	const state = { step: 1, token: '', custom: false, probe: null, mapping: {} };
+	const state = { step: 1, token: '', custom: false, probe: null, mapping: {}, tree: '' };
 
 	function el( tag, attrs, children ) {
 		const out = document.createElement( tag );
@@ -309,51 +309,31 @@
 			.finally( () => busy( button, false ) );
 	}
 
-	/* Step 4: categories of every source, with a shop category and an own margin. */
+	/* Step 4: the categories of every source as a tree (category-tree.js). */
+	const tree = window.cbcCategoryTree( $( '[data-cattree]' ), {
+		margin: () => $( '[data-wizard-margin]' ).value.trim(),
+		unmapped: () => $( '[data-wizard-unmapped]' ).value,
+	} );
+
 	function renderCategories() {
-		const rows = $( '[data-wizard-categories]' );
 		const cats = {};
 
 		Object.values( state.probe.sources ).forEach( ( scan ) => Object.assign( cats, scan.categories ) );
-		$( '[data-wizard-detail]' ).checked = state.custom;
-		$( '[data-wizard-detail-toggle]' ).hidden = state.custom;
-		$( '[data-wizard-detail-table]' ).hidden = ! state.custom;
 
-		if ( ! Object.keys( cats ).length ) {
-			return rows.replaceChildren( el( 'tr', {}, el( 'td', { colspan: 4 }, text.noCats ) ) );
+		// A new sample or mapping brings other categories; back and forward keep the ticks and choices.
+		const keys = Object.keys( cats ).sort();
+
+		if ( state.tree !== state.token + keys.join( '|' ) ) {
+			state.tree = state.token + keys.join( '|' );
+			$( '[data-wizard-detail]' ).checked = state.custom;
+			$( '[data-wizard-detail-toggle]' ).hidden = state.custom;
+			$( '[data-wizard-detail-table]' ).hidden = ! state.custom;
+			tree.load( keys.map( ( key ) => Object.assign( { key }, cats[ key ] ) ) );
 		}
-
-		rows.replaceChildren( ...Object.keys( cats ).map( ( key ) => {
-			const cat = cats[ key ];
-			const select = el( 'select', { 'data-term': '' }, data.shopCats.map( ( c ) => el( 'option', { value: c[ 0 ] }, c[ 1 ] ) ) );
-
-			return el( 'tr', { 'data-key': key, 'data-depth': cat.path.length }, [
-				el( 'td', { style: 'padding-left:' + ( cat.path.length * 16 - 4 ) + 'px' }, cat.path[ cat.path.length - 1 ] ),
-				el( 'td', {}, cat.count.toLocaleString( 'hr-HR' ) ),
-				el( 'td', {}, select ),
-				el( 'td', {}, el( 'input', { type: 'number', min: '0', max: '999', step: 'any', 'data-margin': '' } ) ),
-			] );
-		} ) );
-		placeholders();
-	}
-
-	/* The grey number in an empty margin field: the nearest parent's margin, else the default. */
-	function placeholders() {
-		const inherited = [];
-
-		form.querySelectorAll( '[data-wizard-categories] tr[data-key]' ).forEach( ( row ) => {
-			const depth = Number( row.dataset.depth );
-			const input = row.querySelector( '[data-margin]' );
-
-			input.placeholder = inherited[ depth - 1 ] || $( '[data-wizard-margin]' ).value.trim();
-			inherited[ depth ] = input.value.trim() || input.placeholder;
-		} );
 	}
 
 	function readCategories() {
-		return Array.from( form.querySelectorAll( '[data-wizard-categories] tr[data-key]' ) )
-			.map( ( row ) => ( { key: row.dataset.key, term: row.querySelector( '[data-term]' ).value, margin: row.querySelector( '[data-margin]' ).value.trim() } ) )
-			.filter( ( cat ) => cat.term || '' !== cat.margin );
+		return tree.read().categories.filter( ( cat ) => cat.term || '' !== cat.margin );
 	}
 
 	/* Step 5: summary of what will be saved. */
@@ -366,6 +346,7 @@
 			[ text.defaultMargin, $( '[data-wizard-margin]' ).value + ' %' ],
 			[ text.categories, cats.length + ' ' + text.mapped ],
 			[ text.unmapped, text[ $( '[data-wizard-unmapped]' ).value ] ],
+			[ text.excluded, tree.read().excluded.length ],
 		];
 
 		$( '[data-wizard-summary]' ).replaceChildren( ...lines.flatMap( ( line ) => [ el( 'dt', {}, line[ 0 ] ), el( 'dd', {}, line[ 1 ] ) ] ) );
@@ -378,6 +359,7 @@
 			margin: $( '[data-wizard-margin]' ).value,
 			unmapped: $( '[data-wizard-unmapped]' ).value,
 			categories: JSON.stringify( readCategories() ),
+			excluded: JSON.stringify( tree.read().excluded ),
 			mapping: JSON.stringify( state.mapping ),
 			run: button.dataset.run,
 		} )
@@ -443,6 +425,7 @@
 	$( '[data-wizard-detail]' ).addEventListener( 'change', ( event ) => {
 		$( '[data-wizard-detail-table]' ).hidden = ! event.target.checked;
 	} );
-	form.addEventListener( 'input', ( event ) => event.target.matches( '[data-wizard-margin], [data-margin]' ) && placeholders() );
+	form.addEventListener( 'input', ( event ) => event.target.matches( '[data-wizard-margin]' ) && tree.refresh() );
+	form.addEventListener( 'change', ( event ) => event.target.matches( '[data-wizard-unmapped]' ) && tree.refresh() );
 	form.addEventListener( 'submit', ( event ) => event.preventDefault() );
 } )();

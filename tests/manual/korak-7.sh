@@ -63,6 +63,8 @@ use ConnectByCode\Support\Log;
 global $wpdb;
 
 require_once $args[2] . '/tests/admin-harness.php';
+require_once $args[2] . '/tests/private-dir.php';
+cbc_test_private_dir( $args[1] . '/private' );
 
 $phase  = $args[0];
 $work   = $args[1];
@@ -343,7 +345,7 @@ switch ( $phase ) {
 		$check( 'broj zapisa i uzorak', '4/3', ( $found['records'] ?? 0 ) . '/' . count( $found['sample'] ?? array() ) );
 		$check( 'prvi proizvod uzorka', 'CBC-TEST-UI-W1/100/4', ( $found['sample'][0]['sku'] ?? '' ) . '/' . ( $found['sample'][0]['cost'] ?? '' ) . '/' . ( $found['sample'][0]['stock'] ?? '' ) );
 		$check( 'prijedlog mapiranja', 'sifra/naziv/nabavna_cijena/kolicina', implode( '/', array( $found['suggestion']['sku'] ?? '-', $found['suggestion']['name'] ?? '-', $found['suggestion']['cost'] ?? '-', $found['suggestion']['stock'] ?? '-' ) ) );
-		$check( 'kategorije uzorka', 'Laptopi:2/Monitori:2', implode( '/', array_map( static fn( $c ) => $c['path'][0] . ':' . $c['count'], $found['categories'] ?? array() ) ) );
+		$check( 'kategorije uzorka (artikala/dostupno)', 'Laptopi:2/1/Monitori:2/2', implode( '/', array_map( static fn( $c ) => $c['path'][0] . ':' . $c['count'] . '/' . $c['available'], $found['categories'] ?? array() ) ) );
 		$check( 'proba ne puni staging', 0, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$feed} WHERE supplier LIKE 'test-ui-wizard%'" ) );
 		$check( 'tajna u odgovoru poll', 'nema', str_contains( (string) $poll['body'] . wp_json_encode( $probe ), $secret ) ? 'postoji' : 'nema' );
 
@@ -362,11 +364,12 @@ switch ( $phase ) {
 		$check( 'spremanje s neispravnom maržom', 400, $save( array( 'margin' => 'abc', 'categories' => $cats ) )['status'] );
 		$check( 'spremanje s negativnom maržom kategorije', 400, $save( array( 'margin' => '25', 'categories' => wp_json_encode( array( array( 'key' => Rules::key( array( 'Laptopi' ) ), 'margin' => '-5' ) ) ) ) )['status'] );
 		$check( 'odbijeno spremanje ne stvara dobavljača', 'ne', isset( Profiles::all()['test-ui-wizard'] ) ? 'da' : 'ne' );
-		$r = $save( array( 'margin' => '25', 'categories' => $cats ) );
+		$r = $save( array( 'margin' => '25', 'categories' => $cats, 'excluded' => wp_json_encode( array( 'nepostoji' ) ) ) );
 		$check( 'spremanje', '200/cbc_done=added&cbc_count=1', $r['status'] . '/' . preg_replace( '/^.*\?page=connect-by-code&/', '', (string) ( $r['json']['data']['redirect'] ?? '' ) ) );
 		$profile = Profiles::get( 'test-ui-wizard' );
 		$check( 'profil: mapiranje polja', 'sifra/naziv/nabavna_cijena/kolicina', $profile ? implode( '/', array( $profile->sources[0]['fields']['sku'], $profile->sources[0]['fields']['name'], $profile->sources[0]['fields']['cost'], $profile->sources[0]['fields']['stock'] ) ) : '-' );
 		$check( 'adresa s tokenom u profilu samo šifrirano', 'nema', str_contains( (string) wp_json_encode( get_option( 'cbc_profile_vars' ) ) . wp_json_encode( get_option( 'cbc_profiles' ) ), $secret ) ? 'postoji' : 'nema' );
+		$check( 'nepoznata isključena kategorija se ne sprema', 0, $profile ? count( Rules::for( $profile )->data['excluded'] ) : -1 );
 		$check( 'raspored uključen', 'da', $profile && Scheduler::settings( $profile )['enabled'] ? 'da' : 'ne' );
 		$check( 'nacrt i datoteka uzorka obrisani', 'ne/ne', ( false !== get_transient( Probe::DRAFT . $token ) ? 'da' : 'ne' ) . '/' . ( file_exists( "{$work}/probe.json" ) ? 'da' : 'ne' ) );
 		$check( 'drugo spremanje istim tokenom', 410, $save( array( 'margin' => '25', 'categories' => $cats ) )['status'] );
@@ -420,7 +423,9 @@ switch ( $phase ) {
 			$check( "tab {$tab}", 'prikazan, bez tajne', ( str_contains( $out, 'data-supplier-tab="' . $tab . '" aria-current="page"' ) ? 'prikazan' : 'nije prikazan' ) . ', ' . ( str_contains( $out, $secret ) ? 's tajnom' : 'bez tajne' ) );
 		}
 		$check( 'pregled: zadnji događaji iz loga', 'da', str_contains( $html( 'summary' ), '<code>created</code>' ) ? 'da' : 'ne' );
-		$check( 'kategorije: obje kategorije uzorka', 2, substr_count( $html( 'categories' ), '<tr data-key=' ) );
+		$tree = preg_match( '#<script type="application/json" data-cattree-data>(.*?)</script>#s', $html( 'categories' ), $m ) ? json_decode( $m[1], true ) : array();
+		$check( 'kategorije: stablo iz uzorka (artikala/dostupno/za uvoz)', 'Laptopi:2/1/da,Monitori:2/2/da', implode( ',', array_map( static fn( $n ) => $n['path'][0] . ':' . $n['count'] . '/' . $n['available'] . '/' . ( $n['off'] ? 'ne' : 'da' ), $tree['nodes'] ?? array() ) ) );
+		$check( 'kategorije: popis kategorija trgovine u stablu', 'da', ! empty( $tree['shop'] ) && isset( $tree['shop'][0][0], $tree['shop'][0][1], $tree['shop'][0][2] ) ? 'da' : 'ne' );
 
 		echo "== Povezivanje\n";
 		$before = Profiles::values( $id )['url'];
@@ -472,12 +477,22 @@ switch ( $phase ) {
 		$check( 'nova cijena Laptopi: zadana 40 % (100 × 1,4)', '140', (string) (float) $product( 'CBC-TEST-UI-W1' )->get_regular_price() );
 		$check( 'nova cijena Monitori: 10 % (50 × 1,1)', '55', (string) (float) $product( 'CBC-TEST-UI-W3' )->get_regular_price() );
 		$check( 'proizvod iz Laptopa prebačen u Monitori', 'Monitori', implode( ',', wp_get_post_terms( $product( 'CBC-TEST-UI-W1' )->get_id(), 'product_cat', array( 'fields' => 'names' ) ) ) );
+		$keep = array( 'margin' => '40', 'unmapped' => 'mirror', 'categories' => $cats( array( array( 'key' => $monitori, 'term' => '', 'margin' => '10' ) ) ) );
+		$check( 'isključi Monitori (nepoznati ključ se odbacuje)', 'spremljeno/' . $monitori, $saved( $form( 'categories', $keep + array( 'excluded' => wp_json_encode( array( $monitori, 'nepostoji' ) ) ) ) ) . '/' . implode( ',', array_keys( Rules::for( Profiles::get( $id ) )->data['excluded'] ) ) );
+		$check( 'spremanje bez polja excluded ne mijenja isključene', 1, $saved( $form( 'categories', $keep ) ) === 'spremljeno' ? count( Rules::for( Profiles::get( $id ) )->data['excluded'] ) : -1 );
+		cbc_test_call( array( Supplier_List::class, 'run' ), array( 'supplier' => $id, 'kind' => 'offer' ), $admin, true );
+		$info( sprintf( 'ciklus cijena i zaliha: izvršeno zadataka %d', $run_ours() ) );
+		$check( 'isključena kategorija: proizvodi ostaju, nema na zalihi', '2/outofstock,outofstock/instock', count( array_filter( array( $product( 'CBC-TEST-UI-W3' ), $product( 'CBC-TEST-UI-W4' ) ) ) ) . '/' . $product( 'CBC-TEST-UI-W3' )->get_stock_status() . ',' . $product( 'CBC-TEST-UI-W4' )->get_stock_status() . '/' . $product( 'CBC-TEST-UI-W1' )->get_stock_status() );
+		$check( 'ponovno označi sve', 'spremljeno/0', $saved( $form( 'categories', $keep + array( 'excluded' => '[]' ) ) ) . '/' . count( Rules::for( Profiles::get( $id ) )->data['excluded'] ) );
+		cbc_test_call( array( Supplier_List::class, 'run' ), array( 'supplier' => $id, 'kind' => 'offer' ), $admin, true );
+		$info( sprintf( 'ciklus cijena i zaliha: izvršeno zadataka %d', $run_ours() ) );
+		$check( 'ponovno označena kategorija: zaliha vraćena', '9/instock', $product( 'CBC-TEST-UI-W3' )->get_stock_quantity() . '/' . $product( 'CBC-TEST-UI-W3' )->get_stock_status() );
 
 		echo "== Ponuda i postavke\n";
 		$check( 'prioritet bez licence s ponudama ostaje cijena', 'spremljeno/price/0', $saved( $form( 'offer', array( 'winner_rule' => 'priority', 'priority' => '50' ) ) ) . '/' . Rules::for( Profiles::get( $id ) )->data['winner_rule'] . '/' . Rules::for( Profiles::get( $id ) )->data['priority'] );
 		$r = cbc_test_call( array( Supplier_List::class, 'pause' ), array( 'cbc_suppliers' => array( $id ), 'cbc_paused' => '1', 'cbc_back' => $id ), $admin, true );
 		$check( 'pauza sa stranice vraća na tab Postavke', 'da/ne', ( str_contains( (string) $r['redirect'], 'page=connect-by-code-supplier&supplier=test-ui-wizard&tab=settings' ) && str_contains( (string) $r['redirect'], 'cbc_done=paused' ) ? 'da' : 'ne' ) . '/' . ( Scheduler::settings( Profiles::get( $id ) )['enabled'] ? 'da' : 'ne' ) );
-		$check( 'zapisi o promjenama u logu', 6, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = 'settings'", $id ) ) );
+		$check( 'zapisi o promjenama u logu', 9, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = 'settings'", $id ) ) );
 
 		echo "== Logovi\n";
 		$logs = static function ( array $get ) use ( $admin ): string {

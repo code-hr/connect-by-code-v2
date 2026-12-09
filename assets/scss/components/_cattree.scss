@@ -1,0 +1,257 @@
+// Supplier categories as a tree (templates/partials/category-tree.php, category-tree.js): one row
+// per category, indented by --cattree-depth; a parent opens with its toggle. States: is-open (row
+// or option opened), is-off (not ticked for import), is-inherited (shop category from the parent).
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+  .cattree {
+    .cattree__tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .cattree__table {
+      margin-bottom: 0;
+      border-bottom-right-radius: 0;
+      border-bottom-left-radius: 0;
+
+      thead {
+        tr {
+          th {
+            &.cattree__margin {
+              position: relative;
+              width: 1%;
+              white-space: nowrap;
+
+              .hint {
+                width: 18px;
+                height: 18px;
+                margin-left: 2px;
+                font-size: 18px;
+                vertical-align: middle;
+
+                &:hover,
+                &:focus-visible {
+                  &::after {
+                    right: 0;
+                    left: auto;
+                  }
+                }
+
+                &::before {
+                  width: 18px;
+                  height: 18px;
+                  font-size: 18px;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      .cattree__check {
+        width: 1%;
+
+        input {
+          @include check;
+        }
+      }
+
+      .cattree__row {
+        td {
+          vertical-align: middle;
+
+          &.cattree__label {
+            padding-left: calc(12px + var(--cattree-depth, 0) * 20px);
+            font-weight: 600;
+          }
+
+          &.cattree__count-cell {
+            white-space: nowrap;
+          }
+
+          input[type="number"] {
+            width: 90px;
+            height: 30px;
+
+            &::placeholder {
+              color: $muted;
+            }
+
+            &::-webkit-outer-spin-button,
+            &::-webkit-inner-spin-button {
+              display: none;
+            }
+          }
+        }
+
+        .cattree__toggle,
+        .cattree__name {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          color: $heading;
+          font: inherit;
+        }
+
+        .cattree__name {
+          padding-left: 20px; // lines up with the names behind a toggle
+        }
+
+        .cattree__toggle {
+          padding: 0;
+          border: 0;
+          background: none;
+          text-align: left;
+          cursor: pointer;
+
+          &::before {
+            @include mask($icon-chevron, 14px);
+            color: $text;
+            transform: rotate(-0.25turn);
+            transition: transform 0.2s;
+          }
+
+          &:hover {
+            color: $brand;
+          }
+        }
+
+        .cattree__available {
+          display: block;
+          color: $text;
+          font-size: 12px;
+        }
+
+        .cattree__term {
+          width: 100%;
+          max-width: 260px;
+
+          .dropdown__trigger {
+            height: 30px;
+
+            span {
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+            }
+
+            &.is-inherited {
+              color: $muted;
+              font-weight: 400;
+            }
+          }
+        }
+
+        &.is-open {
+          .cattree__toggle {
+            &::before {
+              transform: none;
+            }
+          }
+        }
+
+        &.is-off {
+          td {
+            &:not(.cattree__check) {
+              opacity: 0.45;
+            }
+          }
+        }
+      }
+
+      .cattree__none {
+        td {
+          padding: 24px 12px;
+          color: $text;
+          font-size: 13px;
+          font-weight: 300;
+          text-align: center;
+        }
+      }
+    }
+
+    .cattree__count {
+      margin: 0;
+      padding: 10px 12px;
+      border: 1px solid $border;
+      border-top: 0;
+      border-radius: 0 0 $radius $radius;
+      background: $surface-head;
+      color: $text;
+      font-size: 12px;
+    }
+
+    // One listbox for all rows: category-tree.js moves it into the opened row's dropdown.
+    .cattree__picker {
+      width: 320px;
+      overflow: visible;
+
+      .search {
+        padding: 8px;
+        border-bottom: 1px solid $border;
+
+        input {
+          width: 100%;
+        }
+      }
+
+      ul {
+        max-height: 280px;
+        margin: 0;
+        padding: 4px 0;
+        overflow-y: auto;
+
+        .cattree__option {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          padding-left: calc(12px + var(--cattree-depth, 0) * 16px + 20px);
+
+          &[hidden] {
+            display: none;
+          }
+
+          &.is-parent {
+            padding-left: calc(12px + var(--cattree-depth, 0) * 16px);
+          }
+
+          .cattree__branch {
+            display: inline-flex;
+            width: 16px;
+            height: 16px;
+            padding: 0;
+            border: 0;
+            background: none;
+            color: inherit;
+            cursor: pointer;
+
+            &::before {
+              @include mask($icon-chevron, 14px);
+              transform: rotate(-0.25turn);
+              transition: transform 0.2s;
+            }
+          }
+
+          &.is-open {
+            .cattree__branch {
+              &::before {
+                transform: none;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // The picker waits hidden in the tree until a row opens it.
+    > .cattree__picker {
+      display: none;
+    }
+  }
+}

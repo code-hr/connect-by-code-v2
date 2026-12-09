@@ -308,6 +308,7 @@ class Command {
 			'other_supplier'  => __( 'isti SKU/EAN već ima proizvod drugog dobavljača, a plan licence ne dopušta dijeljenje', 'connect-by-code' ),
 			'sku_taken'       => __( 'istu šifru (SKU) u shopu već ima drugi proizvod drugog dobavljača', 'connect-by-code' ),
 			'deleted_in_shop' => __( 'obrisan u shopu', 'connect-by-code' ),
+			'excluded'        => __( 'kategorija nije označena za uvoz', 'connect-by-code' ),
 			'manual'          => __( 'cijena ručno promijenjena u shopu (--force je prepisuje)', 'connect-by-code' ),
 		);
 

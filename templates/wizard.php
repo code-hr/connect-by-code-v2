@@ -4,7 +4,6 @@
  *
  * @var string                $cbc_blocked   Why a supplier cannot be added now, or ''.
  * @var array<string, array>  $cbc_templates Wizard::templates().
- * @var array<int, string>    $cbc_shop_cats Shop categories, indented.
  *
  * @package ConnectByCode
  */
@@ -26,7 +25,6 @@ $cbc_steps         = array(
 	5 => __( 'Sažetak i uvoz', 'connect-by-code' ),
 );
 $cbc_wizard_data   = array(
-	'shopCats' => array( array( '', __( 'Automatski (prema pravilu ispod)', 'connect-by-code' ) ) ),
 	'targets'  => array(
 		''              => __( '— ne preuzimaj —', 'connect-by-code' ),
 		'sku'           => __( 'Šifra (SKU)', 'connect-by-code' ),
@@ -53,7 +51,6 @@ $cbc_wizard_data   = array(
 		'kept'          => __( 'uzorak od prije %d min', 'connect-by-code' ),
 		'keptTip'       => __( 'Dobavljač ograničava broj poziva, pa se koristi zadnje preuzimanje (vrijedi sat vremena). Prvi uvoz ga koristi bez novog poziva.', 'connect-by-code' ),
 		'none'          => __( 'U uzorku nema zapisa sa šifrom. Provjeri mapiranje polja.', 'connect-by-code' ),
-		'noCats'        => __( 'Uzorak nema kategorija; svi proizvodi idu prema pravilu za nepreslikane kategorije.', 'connect-by-code' ),
 		'required'      => __( 'Poveži barem šifru, naziv, nabavnu cijenu i zalihu (ili dostupnost).', 'connect-by-code' ),
 		'margin'        => __( 'Upiši zadanu maržu (0 ili više).', 'connect-by-code' ),
 		'yes'           => __( 'da', 'connect-by-code' ),
@@ -75,12 +72,9 @@ $cbc_wizard_data   = array(
 		'defaultMargin' => __( 'Zadana marža', 'connect-by-code' ),
 		'categories'    => __( 'Kategorije s vlastitim postavkama', 'connect-by-code' ),
 		'unmapped'      => __( 'Ostale kategorije', 'connect-by-code' ),
+		'excluded'      => __( 'Kategorije izvan uvoza', 'connect-by-code' ),
 	),
 );
-
-foreach ( $cbc_shop_cats as $cbc_cat_id => $cbc_cat_name ) {
-	$cbc_wizard_data['shopCats'][] = array( (string) $cbc_cat_id, $cbc_cat_name );
-}
 ?>
 <div class="wrap cbc" data-cbc-root>
 	<div class="wizard">

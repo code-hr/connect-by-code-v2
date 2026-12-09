@@ -1,7 +1,7 @@
 <?php
 /**
- * Step 4: supplier categories → shop categories, a margin per category, the default margin and the
- * rule for unmapped categories. For a template the table is folded behind "Detaljno po kategorijama".
+ * Step 4: the default margin, the rule for unmapped categories and the category tree (which go into
+ * the shop, shop category, margin). For a template the tree is folded behind "Detaljno po kategorijama".
  *
  * @var callable $cbc_hint
  *
@@ -46,17 +46,13 @@ defined( 'ABSPATH' ) || exit;
 				<?php echo esc_html__( 'Detaljno po kategorijama', 'connect-by-code' ); ?>
 			</label>
 
-			<table class="table wizard__categories" data-wizard-detail-table>
-				<thead>
-					<tr>
-						<th class="wizard__wrap"><?php echo esc_html__( 'Kategorija dobavljača', 'connect-by-code' ); ?></th>
-						<th><?php echo esc_html__( 'Artikala u uzorku', 'connect-by-code' ); ?></th>
-						<th class="wizard__wrap"><?php echo esc_html__( 'Kategorija trgovine', 'connect-by-code' ); ?></th>
-						<th class="wizard__margin"><?php echo esc_html__( 'Marža %', 'connect-by-code' ); ?> <?php echo $cbc_hint( __( 'Prazno: marža nadređene kategorije ili zadana marža.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_hint. ?></th>
-					</tr>
-				</thead>
-				<tbody data-wizard-categories></tbody>
-			</table>
+			<div data-wizard-detail-table>
+				<?php
+				$cbc_nodes = null;
+				$cbc_empty = __( 'Uzorak nema kategorija; svi proizvodi idu prema pravilu za nepreslikane kategorije.', 'connect-by-code' );
+				include CBC_PATH . 'templates/partials/category-tree.php';
+				?>
+			</div>
 		</div>
 
 		<div class="wizard__footer">

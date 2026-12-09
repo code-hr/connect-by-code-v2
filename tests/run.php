@@ -34,6 +34,9 @@ use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
 
+require_once __DIR__ . '/private-dir.php';
+cbc_test_private_dir();
+
 defined( 'WP_CLI' ) || exit;
 
 $cbc_dir    = dirname( __DIR__ ) . '/';
@@ -800,6 +803,25 @@ try {
 	Schema::migrate_to_3();
 	$check( 39.0 === (float) $cat_link( 'CBC-CAT-6' )['price'] && 13.0 === (float) $cat_link( 'CBC-CAT-4' )['price'] && 1 === (int) $cat_link( 'CBC-CAT-1' )['owner'], 'migracija v3: price iz _regular_price, owner iz _cbc_supplier' );
 
+	// Categories left out of the import: a parent covers its branch; nothing is deleted.
+	$off = $rules();
+	$off->set_excluded( array( $lap ) );
+	$check( $off->excluded( $game ) && $off->excluded( array( 'CBC-TEST racunala', 'LAPTOPI' ) ) && ! $off->excluded( array( 'cbc-test Računala', 'Monitori' ) ) && ! $off->excluded( array() ), 'isključena kategorija: vrijedi za cijelu granu, bez razlike u slovima; bez putanje nikad' );
+	$off->save();
+	$stock   = static fn( string $sku ): string => ( $p = wc_get_product( (int) $cat_link( $sku )['product_id'] ) ) ? $p->get_status() . '/' . $p->get_stock_quantity() . '/' . $p->get_stock_status() : '-';
+	$items[] = array( 'CBC-CAT-7', 'cbc-test Računala > Laptopi', 40 );
+	( new Fetcher() )->run( $cat_profile, '', true, array( 'feed' => $cat_feed( $items ) ) );
+
+	$r = $run();
+	$check( 2 === $r['gone'] && 1 === ( $r['skipped']['excluded'] ?? 0 ) && 0 === $r['created'] && 'publish/0/outofstock' === $stock( 'CBC-CAT-1' ) && 'publish/0/outofstock' === $stock( 'CBC-CAT-2' ) && 'publish/5/instock' === $stock( 'CBC-CAT-3' ) && empty( $cat_link( 'CBC-CAT-7' ) ), 'isključeni Laptopi: Laptopi i Gaming nema na zalihi (ne brišu se), novi iz grane preskočen', $r );
+	$check( 0 === $run()['gone'], 'isključeni: drugi apply 0 promjena' );
+
+	$off = $rules();
+	$off->set_excluded( array() );
+	$off->save();
+	$r = $run();
+	$check( 1 === $r['created'] && 'publish/5/instock' === $stock( 'CBC-CAT-1' ) && 'publish/5/instock' === $stock( 'CBC-CAT-2' ), 'ponovno označeni: zaliha vraćena, novi proizvod kreiran', $r );
+
 	WP_CLI::line( 'Više dobavljača (korak 5)' );
 
 	$check( '0036000291452' === Normalizer::gtin( '036000291452' ) && Normalizer::gtin( '036000291452' ) === Normalizer::gtin( '0036000291452' ) && Normalizer::gtin( '036000291452' ) === Normalizer::gtin( '00036000291452' ), 'EAN: UPC-12 = EAN-13 s vodećom nulom = GTIN-14 s nulom' );
@@ -845,11 +867,12 @@ try {
 				'record'    => '/r/p',
 				'decimal'   => 'dot',
 				'fields'    => array(
-					'sku'   => 'sku',
-					'ean'   => 'ean',
-					'name'  => 'name',
-					'cost'  => 'cost',
-					'stock' => 'stock',
+					'sku'           => 'sku',
+					'ean'           => 'ean',
+					'name'          => 'name',
+					'cost'          => 'cost',
+					'stock'         => 'stock',
+					'category_path' => 'cat',
 				),
 			),
 		),
@@ -866,7 +889,7 @@ try {
 
 		$xml = '';
 		foreach ( $s5_items[ $id ] as $sku => [ $ean, $cost, $stock ] ) {
-			$xml .= "<p><sku>CBC-TEST-{$sku}</sku><ean>{$ean}</ean><name>CBC test S5 {$id} {$sku}</name><cost>{$cost}</cost><stock>{$stock}</stock></p>";
+			$xml .= "<p><sku>CBC-TEST-{$sku}</sku><ean>{$ean}</ean><name>CBC test S5 {$id} {$sku}</name><cost>{$cost}</cost><stock>{$stock}</stock><cat>cbc-test S5</cat></p>";
 		}
 
 		$profile = Profiles::save( array_merge( $s5_base, array( 'id' => $id ), $extra ) );
@@ -969,6 +992,18 @@ try {
 	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 80, 3 ) ) );
 	$r = $s5_apply( 'test-s2' );
 	$check( 'test-s2' === $s5_winner( $p1 ) && '96' === $s5_price( $p1 ), 'povratak: ponovno pobjeđuje', $r );
+
+	$s5_off = static function ( array $paths ): void {
+		$rules = Rules::for( Profiles::get( 'test-s2' ) );
+		$rules->set_excluded( $paths );
+		$rules->save();
+	};
+	$s5_off( array( array( 'cbc-test S5' ) ) );
+	$r = $s5_apply( 'test-s2' );
+	$check( 'test-s1' === $s5_winner( $p1 ) && '120' === $s5_price( $p1 ) && 5 === wc_get_product( $p1 )->get_stock_quantity() && 'outofstock' === wc_get_product( $s5_pid( 'test-s2', 'B6' ) )->get_stock_status(), 'isključena kategorija kod pobjednika: prelazi na drugog dobavljača, vlastiti nema na zalihi', $r );
+	$s5_off( array() );
+	$r = $s5_apply( 'test-s2' );
+	$check( 'test-s2' === $s5_winner( $p1 ) && '96' === $s5_price( $p1 ) && 'instock' === wc_get_product( $s5_pid( 'test-s2', 'B6' ) )->get_stock_status(), 'ponovno označena: ponovno pobjeđuje', $r );
 
 	$state                              = Profiles::state( 'test-s2' );
 	$state['sources']['feed']['blocked'] = 'test';

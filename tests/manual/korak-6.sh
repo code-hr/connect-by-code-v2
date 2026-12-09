@@ -55,6 +55,8 @@ use ConnectByCode\Support\Log;
 global $wpdb;
 
 require_once CBC_PATH . 'tests/admin-harness.php';
+require_once CBC_PATH . 'tests/private-dir.php';
+cbc_test_private_dir();
 
 $phase    = $args[0] ?? '';
 $snapshot = $args[1] ?? '';

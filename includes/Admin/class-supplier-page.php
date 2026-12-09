@@ -249,12 +249,13 @@ class Supplier_Page {
 		Scheduler::save_settings( $profile, $changes );
 	}
 
-	/** Default margin, unmapped rule, every category row (set or cleared), brands and articles. */
+	/** Default margin, unmapped rule, every category row (set or cleared), unticked categories, brands and articles. */
 	private static function categories( Profile $profile, array $post ): void {
 		$rules = Rules::for( $profile );
 		$share = static fn( $v ) => '' === trim( (string) $v ) ? null : Rules::share( is_numeric( $v ) ? (float) $v / 100 : $v );
 		$tree  = Categories::tree( $profile->id ) + $rules->data['categories'];
 		$cats  = json_decode( (string) ( $post['categories'] ?? '[]' ), true );
+		$off   = isset( $post['excluded'] ) ? json_decode( (string) $post['excluded'], true ) : null;
 
 		$rules->set_default( $share( $post['margin'] ?? '' ) );
 		$rules->set_unmapped( sanitize_key( $post['unmapped'] ?? 'skip' ) );
@@ -267,6 +268,20 @@ class Supplier_Page {
 				$path = is_array( $node['path'] ) ? $node['path'] : Rules::split( (string) $node['path'] );
 				$rules->set_category( $path, array( 'term' => $term && term_exists( $term, 'product_cat' ) ? $term : null, 'margin' => $share( $cat['margin'] ?? '' ) ) );
 			}
+		}
+
+		// Sent by the tree (category-tree.js); unticked categories the table no longer lists stay unticked.
+		if ( is_array( $off ) ) {
+			$paths = array_map( array( Rules::class, 'split' ), array_diff_key( $rules->data['excluded'], $tree ) );
+
+			foreach ( $off as $key ) {
+				if ( isset( $tree[ (string) $key ] ) ) {
+					$path    = $tree[ (string) $key ]['path'];
+					$paths[] = is_array( $path ) ? $path : Rules::split( (string) $path );
+				}
+			}
+
+			$rules->set_excluded( array_values( $paths ) );
 		}
 
 		foreach ( array( 'brands' => 'brand', 'skus' => 'sku' ) as $field => $setter ) {

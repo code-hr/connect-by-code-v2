@@ -11,6 +11,7 @@
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Detector;
 use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Rules;
@@ -122,6 +123,7 @@ class Probe {
 				}
 			}
 
+			self::availability( $draft['probe']['sources'] );
 			$draft['probe']['status'] = 'done';
 		} catch ( \Throwable $e ) {
 			$draft['probe']['status']  = 'failed';
@@ -132,13 +134,48 @@ class Probe {
 	}
 
 	/**
+	 * In stock per category when stock comes from another source than the categories (MSAN: the
+	 * catalog has them, the price list has the stock): matched by sku. Drops the scans' sku lists.
+	 *
+	 * @param array $scans Scans by source id.
+	 */
+	private static function availability( array &$scans ): void {
+		$stocked = array();
+
+		foreach ( $scans as $scan ) {
+			$stocked += array_flip( $scan['_stocked'] );
+		}
+
+		foreach ( $scans as &$scan ) {
+			if ( count( $scans ) > 1 && $scan['_leaf'] ) {
+				$nodes = array_map( static fn( $n ) => array_merge( $n, array( 'available' => 0 ) ), $scan['categories'] );
+
+				foreach ( $scan['_leaf'] as $sku => $key ) {
+					if ( isset( $stocked[ (string) $sku ] ) ) {
+						$path = $nodes[ $key ]['path'];
+
+						for ( $depth = 1; $depth <= count( $path ); $depth++ ) {
+							++$nodes[ Rules::key( array_slice( $path, 0, $depth ) ) ]['available'];
+						}
+					}
+				}
+
+				$scan['categories'] = $nodes;
+			}
+
+			unset( $scan['_stocked'], $scan['_leaf'] );
+		}
+	}
+
+	/**
 	 * Counts the records (within SCAN_SECONDS), keeps the first three normalized and the category tree.
 	 *
 	 * @param bool $cut The download was cut at MAX_BYTES.
 	 * @return array{records: int, cut: bool, sample: array[], categories: array}
 	 */
 	public static function scan( string $file, Profile $profile, array $source, bool $cut = false ): array {
-		$out   = array( 'records' => 0, 'cut' => $cut, 'sample' => array(), 'categories' => array() );
+		// _stocked (in-stock skus) and _leaf (sku → its category) are for availability() only.
+		$out   = array( 'records' => 0, 'cut' => $cut, 'sample' => array(), 'categories' => array(), '_stocked' => array(), '_leaf' => array() );
 		$norm  = new Normalizer( $source, $profile );
 		$until = microtime( true ) + self::SCAN_SECONDS;
 
@@ -152,9 +189,15 @@ class Probe {
 					$out['sample'][] = array_intersect_key( $row, array_flip( array( 'sku', 'name', 'cost', 'stock', 'in_stock' ) ) ) + array( 'category' => implode( Rules::SEPARATOR, $path ) );
 				}
 
-				for ( $depth = 1; $depth <= count( $path ) && count( $out['categories'] ) < self::MAX_CATEGORIES; $depth++ ) {
-					$key                       = Rules::key( array_slice( $path, 0, $depth ) );
-					$out['categories'][ $key ] = array( 'path' => array_slice( $path, 0, $depth ), 'count' => ( $out['categories'][ $key ]['count'] ?? 0 ) + 1 );
+				Categories::count( $out['categories'], $path, Categories::available( $row ), self::MAX_CATEGORIES );
+				$sku = (string) ( $row['sku'] ?? '' );
+
+				if ( '' !== $sku && Categories::available( $row ) ) {
+					$out['_stocked'][] = $sku;
+				}
+
+				if ( '' !== $sku && $path && isset( $out['categories'][ Rules::key( $path ) ] ) ) {
+					$out['_leaf'][ $sku ] = Rules::key( $path );
 				}
 
 				if ( microtime( true ) > $until ) {

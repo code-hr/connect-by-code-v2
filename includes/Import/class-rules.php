@@ -1,8 +1,9 @@
 <?php
 /**
  * A supplier's own settings, kept apart from its profile so importing a template again never
- * wipes them: category mapping, margins per category, brand and article, the default margin and
- * what happens to unmapped categories. Option cbc_rules_<supplier>.
+ * wipes them: category mapping, margins per category, brand and article, the default margin,
+ * what happens to unmapped categories and which categories stay out of the shop. Option
+ * cbc_rules_<supplier>.
  *
  * Paths are matched folded (lower case, no diacritics, single spaces), so "Računala" and
  * "racunala" are one category. A child takes its parent's mapping and margin unless it has its
@@ -30,8 +31,11 @@ class Rules {
 	/** Rules for the offer that goes on a product several suppliers share (Offers). */
 	public const WINNER_RULES = array( 'price', 'priority' );
 
-	/** @var array{unmapped: string, default_margin: ?float, categories: array, brands: array, skus: array, mirrored: array, winner_rule: string, priority: int, enabled: bool, offer_interval: int, content_interval: int} */
+	/** @var array{unmapped: string, default_margin: ?float, categories: array, excluded: array, brands: array, skus: array, mirrored: array, winner_rule: string, priority: int, enabled: bool, offer_interval: int, content_interval: int} */
 	public array $data;
+
+	/** The unticked categories changed: save() sends the staged rows through the next offer run. */
+	private bool $reapply = false;
 
 	private function __construct( public string $supplier, private ?float $fallback, public bool $brand_level, public bool $article_level ) {
 		$stored     = get_option( self::OPTION . $supplier, array() );
@@ -40,6 +44,8 @@ class Rules {
 				'unmapped'       => 'skip',
 				'default_margin' => null,
 				'categories'     => array(),
+				// Unticked categories by key (with their descendants): their products stay out of the shop.
+				'excluded'       => array(),
 				'brands'         => array(),
 				'skus'           => array(),
 				'mirrored'       => array(),
@@ -65,6 +71,11 @@ class Rules {
 
 	public function save(): void {
 		update_option( self::OPTION . $this->supplier, $this->data, false );
+
+		if ( $this->reapply ) {
+			Staging::reapply( $this->supplier );
+			$this->reapply = false;
+		}
 	}
 
 	public static function delete( string $supplier ): void {
@@ -189,6 +200,36 @@ class Rules {
 		} else {
 			$this->data['categories'][ $key ] = $rule;
 		}
+	}
+
+	/** Whether a supplier path stays out of the shop: it or one of its parents is unticked. */
+	public function excluded( array $path ): bool {
+		for ( $depth = count( $path ); $depth > 0; $depth-- ) {
+			if ( isset( $this->data['excluded'][ self::key( array_slice( $path, 0, $depth ) ) ] ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Replaces the unticked categories. Rows are applied only when their hash changes, so a change
+	 * here makes the next offer run go over every staged row once: an unticked category's offers go
+	 * out of stock (never deleted) and a ticked one's come back.
+	 *
+	 * @param string[][] $paths Paths of the unticked categories.
+	 */
+	public function set_excluded( array $paths ): void {
+		$set = array();
+
+		foreach ( $paths as $path ) {
+			$set[ self::key( $path ) ] = implode( self::SEPARATOR, $path );
+		}
+
+		ksort( $set );
+		$this->reapply          = $this->reapply || array_keys( $set ) !== array_keys( (array) $this->data['excluded'] );
+		$this->data['excluded'] = $set;
 	}
 
 	public function set_brand( string $brand, ?float $margin ): void {
