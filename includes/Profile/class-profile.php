@@ -28,11 +28,6 @@ class Profile {
 	public const FORMATS    = array( '', 'xml', 'csv', 'json' );
 	public const DECIMALS   = array( 'auto', 'comma', 'dot' );
 
-	/** Normalized fields a source may map. */
-	public const FIELDS = array( 'sku', 'ean', 'name', 'description', 'brand', 'category_path', 'cost', 'msrp', 'stock', 'in_stock', 'images', 'attributes', 'weight', 'length', 'width', 'height' );
-
-	/** Fields whose change takes the fast price and stock path; the rest is content. */
-	public const OFFER = array( 'cost', 'stock', 'in_stock', 'msrp' );
 
 	public string $id;
 	public string $name;
@@ -221,7 +216,7 @@ class Profile {
 			self::fail( sprintf( __( '%s mora mapirati šifru (sku).', 'connect-by-code' ), $label ) );
 		}
 
-		$unknown = array_diff( array_keys( $source['fields'] ), self::FIELDS );
+		$unknown = array_diff( array_keys( $source['fields'] ), self::fields() );
 
 		if ( $unknown ) {
 			/* translators: 1: source label, 2: field names */
@@ -272,6 +267,112 @@ class Profile {
 		}
 
 		return ! array_diff( $this->require_sources, (array) ( $data['_sources'] ?? array() ) );
+	}
+
+	/**
+	 * The normalized fields a source may map, by stable id (the keys of a source's "fields"), in the
+	 * order the suggestion ranks them. One place for what the mapping, the normalizer, staging and
+	 * the writers share; each keeps its own rules for what a field means.
+	 *
+	 *   label     the field's name (a kept rule shows it)
+	 *   group     menu group of its choices
+	 *   type      how a value is read (Normalizer): id, gtin, text, html, price, quantity,
+	 *             availability, levels, weight, dimension, urls, pairs
+	 *   part      offer (the bulk price and stock path, its own hash) or content (WC_Product::save)
+	 *   gather    values from repeated rows of one sku are collected, not replaced (Staging)
+	 *   choices   "Uvozi kao": choice id => [label, more than one key may take it]; none: the field
+	 *             is filled with another one (in_stock with stock)
+	 *   required  what the mapping misses when no source fills it ('' when not required)
+	 *   names     feed names the suggestion matches, best first (Detector)
+	 *   kinds     kinds of detected values the suggestion accepts (Detector)
+	 *   license   licence capability a target needs ('' for every field now)
+	 *
+	 * @return array<string, array{label: string, group: string, type: string, part: string, gather: bool, choices: array, required: string, names: string[], kinds: string[], license: string}>
+	 */
+	public static function targets(): array {
+		static $cache = array();
+
+		$locale = determine_locale();
+
+		if ( isset( $cache[ $locale ] ) ) {
+			return $cache[ $locale ];
+		}
+
+		$product = __( 'Proizvod', 'connect-by-code' );
+		$tree    = __( 'Kategorija', 'connect-by-code' );
+		$offer   = __( 'Cijena i zaliha', 'connect-by-code' );
+		$size    = __( 'Težina i mjere', 'connect-by-code' );
+		$more    = __( 'Slike i svojstva', 'connect-by-code' );
+		$number  = array( 'int', 'decimal' );
+		$field   = static fn( string $label, string $group, string $type, array $choices, array $names = array(), array $kinds = array(), array $extra = array() ) => array_merge(
+			array(
+				'label'    => $label,
+				'group'    => $group,
+				'type'     => $type,
+				'part'     => 'content',
+				'gather'   => false,
+				'choices'  => $choices,
+				'required' => '',
+				'names'    => $names,
+				'kinds'    => $kinds,
+				'license'  => '',
+			),
+			$extra
+		);
+
+		$cache[ $locale ] = array(
+			'sku'           => $field( __( 'Šifra', 'connect-by-code' ), $product, 'id', array( 'sku' => array( __( 'Šifra', 'connect-by-code' ), false ) ), array( 'sku', 'izdelekid', 'productcode', 'wic', 'key', 'sifra', 'itemcode', 'productid', 'articleid', 'artikl', 'partno', 'code', 'id' ), array( 'text', 'int', 'ean' ) ),
+			'ean'           => $field( __( 'EAN', 'connect-by-code' ), $product, 'gtin', array( 'ean' => array( __( 'EAN', 'connect-by-code' ), false ) ), array( 'ean', 'bar', 'barcode', 'gtin', 'ean13', 'upc', 'eancode', 'crtnikod' ), array( 'ean' ) ),
+			'name'          => $field( __( 'Naziv', 'connect-by-code' ), $product, 'text', array( 'name' => array( __( 'Naziv', 'connect-by-code' ), false ) ), array( 'name', 'naziv', 'izdelekime', 'ime', 'title', 'productname', 'nazivproizvoda', 'productdescription', 'description' ), array( 'text' ), array( 'required' => __( 'naziv', 'connect-by-code' ) ) ),
+			'description'   => $field(
+				__( 'Opis', 'connect-by-code' ),
+				$product,
+				'html',
+				array(
+					'description'  => array( __( 'Opis', 'connect-by-code' ), false ),
+					'description2' => array( __( 'Opis (rezerva)', 'connect-by-code' ), false ),
+				),
+				array( 'longdescription', 'opis', 'description', 'marketinginfo', 'dugiopis', 'fulldescription', 'body', 'details' ),
+				array( 'text', 'html' )
+			),
+			'brand'         => $field( __( 'Brend', 'connect-by-code' ), $product, 'text', array( 'brand' => array( __( 'Brend', 'connect-by-code' ), false ) ), array( 'brand', 'blagovnaznamka', 'znamka', 'vendor', 'vendorname', 'trademark', 'manufacturer', 'manufacturername', 'proizvodjac', 'proizvodac', 'marka' ), array( 'text' ) ),
+			'category_path' => $field(
+				__( 'Kategorija', 'connect-by-code' ),
+				$tree,
+				'levels',
+				array(
+					'cat1' => array( __( 'Kategorija – razina 1', 'connect-by-code' ), false ),
+					'cat2' => array( __( 'Kategorija – razina 2', 'connect-by-code' ), false ),
+					'cat3' => array( __( 'Kategorija – razina 3', 'connect-by-code' ), false ),
+				),
+				array( 'kategorija', 'category', 'categoryname', 'productcategory', 'producttype', 'maincategory', 'group', 'groupname', 'grupa', 'skupina', 'vrsta', 'type' ),
+				array( 'text' )
+			),
+			'cost'          => $field( __( 'Nabavna cijena', 'connect-by-code' ), $offer, 'price', array( 'cost' => array( __( 'Nabavna cijena', 'connect-by-code' ), false ) ), array( 'nabavnacena', 'nabavnacijena', 'cost', 'myprice', 'dc', 'nabavna', 'purchaseprice', 'netprice', 'dealerprice', 'vpc', 'sp', 'price', 'cijena', 'cena', 'unitprice', 'baseprice' ), $number, array( 'part' => 'offer', 'required' => __( 'nabavnu cijenu', 'connect-by-code' ) ) ),
+			'msrp'          => $field( __( 'Preporučena cijena', 'connect-by-code' ), $offer, 'price', array( 'msrp' => array( __( 'Preporučena cijena', 'connect-by-code' ), false ) ), array( 'ppc', 'msrp', 'mpc', 'retailprice', 'rrp', 'preporucenacijena', 'recommendedprice', 'listprice' ), $number, array( 'part' => 'offer' ) ),
+			'stock'         => $field( __( 'Zaliha', 'connect-by-code' ), $offer, 'quantity', array( 'stock' => array( __( 'Zaliha', 'connect-by-code' ), false ) ), array( 'zaloga', 'zaliha', 'stock', 'kolicina', 'quantity', 'qty', 'avail', 'quantityavailable', 'stanje', 'onhand' ), array( 'int' ), array( 'part' => 'offer', 'required' => __( 'zalihu', 'connect-by-code' ) ) ),
+			'in_stock'      => $field( __( 'Dostupnost', 'connect-by-code' ), $offer, 'availability', array(), array( 'availability', 'availabilitystatus', 'dostupnost', 'raspolozivost', 'instock', 'available' ), array( 'text', 'bool' ), array( 'part' => 'offer' ) ),
+			'weight'        => $field( __( 'Težina', 'connect-by-code' ), $size, 'weight', array( 'weight' => array( __( 'Težina', 'connect-by-code' ), false ) ) ),
+			'length'        => $field( __( 'Dužina', 'connect-by-code' ), $size, 'dimension', array( 'length' => array( __( 'Dužina', 'connect-by-code' ), false ) ) ),
+			'width'         => $field( __( 'Širina', 'connect-by-code' ), $size, 'dimension', array( 'width' => array( __( 'Širina', 'connect-by-code' ), false ) ) ),
+			'height'        => $field( __( 'Visina', 'connect-by-code' ), $size, 'dimension', array( 'height' => array( __( 'Visina', 'connect-by-code' ), false ) ) ),
+			'images'        => $field( __( 'Slike', 'connect-by-code' ), $more, 'urls', array( 'image' => array( __( 'Slika', 'connect-by-code' ), true ) ), array( 'slikavelika', 'dodatnaslika', 'image', 'images', 'slika', 'picture', 'pictureurl', 'pictureurlhighresolution', 'gallery', 'photo', 'foto', 'img', 'thumbnail' ), array( 'image', 'url' ), array( 'gather' => true ) ),
+			'attributes'    => $field( __( 'Svojstva', 'connect-by-code' ), $more, 'pairs', array( 'attribute' => array( __( 'Svojstvo', 'connect-by-code' ), true ) ), array( 'lastnost', 'dodatnelastnosti', 'attributes', 'attribute', 'attrlist', 'property', 'properties', 'specs', 'specifications', 'parametri', 'svojstva' ), array( 'pairs' ), array( 'gather' => true ) ),
+		);
+
+		return $cache[ $locale ];
+	}
+
+	/**
+	 * Ids of the fields whose $key is $value, or of every field.
+	 *
+	 * @param mixed $value Compared strictly.
+	 * @return string[]
+	 */
+	public static function fields( string $key = '', $value = true ): array {
+		$targets = self::targets();
+
+		return '' === $key ? array_keys( $targets ) : array_keys( array_filter( $targets, static fn( $t ) => $t[ $key ] === $value ) );
 	}
 
 	/**

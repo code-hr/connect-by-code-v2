@@ -22,9 +22,6 @@ class Staging {
 	/** Bytes of one INSERT, well under the smallest usual max_allowed_packet. */
 	private const MAX_SQL = 4 * 1024 * 1024;
 
-	/** Fields whose values from repeated rows of the same sku are collected, not replaced. */
-	private const LISTS = array( 'images', 'attributes' );
-
 	public array $counts = array(
 		'new'       => 0,
 		'content'   => 0,
@@ -268,7 +265,7 @@ class Staging {
 	public static function hashes( array $data ): array {
 		// Bookkeeping keys (_sources) are not data.
 		$data    = array_filter( $data, static fn( $key ) => '_' !== $key[0], ARRAY_FILTER_USE_KEY );
-		$offer   = array_intersect_key( $data, array_flip( Profile::OFFER ) );
+		$offer   = array_intersect_key( $data, array_flip( Profile::fields( 'part', 'offer' ) ) );
 		$content = array_diff_key( $data, $offer );
 
 		ksort( $offer );
@@ -297,8 +294,10 @@ class Staging {
 	 * Merges a later row of the same sku: lists are added to, other fields take the later value.
 	 */
 	private static function collect( array $into, array $record ): array {
+		$gather = Profile::fields( 'gather' );
+
 		foreach ( $record as $field => $value ) {
-			if ( in_array( $field, self::LISTS, true ) && is_array( $value ) ) {
+			if ( in_array( $field, $gather, true ) && is_array( $value ) ) {
 				$merged         = array_merge( (array) ( $into[ $field ] ?? array() ), $value );
 				$into[ $field ] = 'images' === $field ? array_values( array_unique( $merged ) ) : $merged;
 			} elseif ( null !== $value && '' !== $value && array() !== $value ) {

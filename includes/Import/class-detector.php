@@ -2,13 +2,16 @@
 /**
  * Detection over a sample: where the records are, which fields they have (with examples, fill rate
  * and kind of value), and a suggested mapping onto the normalized fields by Croatian, Slovenian and
- * English names. The result is plain data for WP-CLI now and the wizard later.
+ * English names. The names and the kinds of value each field accepts are in Profile::targets();
+ * names under six letters match a whole word (unitsInStock, nabavnaCena, VENDOR_NAME), longer ones
+ * also inside a name. The result is plain data for WP-CLI now and the wizard later.
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Import;
 
+use ConnectByCode\Profile\Profile;
 use ConnectByCode\Reader\Readers;
 
 defined( 'ABSPATH' ) || exit;
@@ -17,41 +20,6 @@ class Detector {
 
 	/** Same-named elements told apart by an attribute with at most this many values become separate fields. */
 	private const MAX_VARIANTS = 10;
-
-	/**
-	 * Names per field, best first. Compared lowercased without separators. Names under six letters
-	 * match a whole word (unitsInStock, nabavnaCena, VENDOR_NAME); longer ones also inside a name.
-	 */
-	private const NAMES = array(
-		'sku'           => array( 'sku', 'izdelekid', 'productcode', 'wic', 'key', 'sifra', 'itemcode', 'productid', 'articleid', 'artikl', 'partno', 'code', 'id' ),
-		'ean'           => array( 'ean', 'bar', 'barcode', 'gtin', 'ean13', 'upc', 'eancode', 'crtnikod' ),
-		'name'          => array( 'name', 'naziv', 'izdelekime', 'ime', 'title', 'productname', 'nazivproizvoda', 'productdescription', 'description' ),
-		'description'   => array( 'longdescription', 'opis', 'description', 'marketinginfo', 'dugiopis', 'fulldescription', 'body', 'details' ),
-		'brand'         => array( 'brand', 'blagovnaznamka', 'znamka', 'vendor', 'vendorname', 'trademark', 'manufacturer', 'manufacturername', 'proizvodjac', 'proizvodac', 'marka' ),
-		'category_path' => array( 'kategorija', 'category', 'categoryname', 'productcategory', 'producttype', 'maincategory', 'group', 'groupname', 'grupa', 'skupina', 'vrsta', 'type' ),
-		'cost'          => array( 'nabavnacena', 'nabavnacijena', 'cost', 'myprice', 'dc', 'nabavna', 'purchaseprice', 'netprice', 'dealerprice', 'vpc', 'sp', 'price', 'cijena', 'cena', 'unitprice', 'baseprice' ),
-		'msrp'          => array( 'ppc', 'msrp', 'mpc', 'retailprice', 'rrp', 'preporucenacijena', 'recommendedprice', 'listprice' ),
-		'stock'         => array( 'zaloga', 'zaliha', 'stock', 'kolicina', 'quantity', 'qty', 'avail', 'quantityavailable', 'stanje', 'onhand' ),
-		'in_stock'      => array( 'availability', 'availabilitystatus', 'dostupnost', 'raspolozivost', 'instock', 'available' ),
-		'images'        => array( 'slikavelika', 'dodatnaslika', 'image', 'images', 'slika', 'picture', 'pictureurl', 'pictureurlhighresolution', 'gallery', 'photo', 'foto', 'img', 'thumbnail' ),
-		'attributes'    => array( 'lastnost', 'dodatnelastnosti', 'attributes', 'attribute', 'attrlist', 'property', 'properties', 'specs', 'specifications', 'parametri', 'svojstva' ),
-	);
-
-	/** Kinds of value each field accepts. */
-	private const KINDS = array(
-		'sku'           => array( 'text', 'int', 'ean' ),
-		'ean'           => array( 'ean' ),
-		'name'          => array( 'text' ),
-		'description'   => array( 'text', 'html' ),
-		'brand'         => array( 'text' ),
-		'category_path' => array( 'text' ),
-		'cost'          => array( 'int', 'decimal' ),
-		'msrp'          => array( 'int', 'decimal' ),
-		'stock'         => array( 'int' ),
-		'in_stock'      => array( 'text', 'bool' ),
-		'images'        => array( 'image', 'url' ),
-		'attributes'    => array( 'pairs' ),
-	);
 
 	/**
 	 * @param string $file   Local file.
@@ -244,8 +212,10 @@ class Detector {
 			$name  = self::key( $field['path'] );
 			$words = self::words( $field['path'] );
 
-			foreach ( self::NAMES as $target => $names ) {
-				if ( ! in_array( $field['kind'], self::KINDS[ $target ], true ) ) {
+			foreach ( Profile::targets() as $target => $def ) {
+				$names = $def['names'];
+
+				if ( ! $names || ! in_array( $field['kind'], $def['kinds'], true ) ) {
 					continue;
 				}
 
@@ -291,7 +261,7 @@ class Detector {
 			}
 		}
 
-		$order = array_flip( array_keys( self::NAMES ) );
+		$order = array_flip( Profile::fields() );
 
 		uksort( $suggestion, static fn( $a, $b ) => $order[ $a ] <=> $order[ $b ] );
 

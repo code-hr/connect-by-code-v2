@@ -3,8 +3,8 @@
  * Turns one record into the normalized fields a source maps:
  * sku, ean, name, description, brand, category_path[], cost, msrp, stock, in_stock, images[], attributes{},
  * weight, length, width, height (in the shop's units).
- * These are the "core" targets of Field_Map::targets(); other kinds (taxonomies, meta fields) will
- * share one part of the record, keyed by target id, written only on the content path.
+ * The fields and how each is read (its type) come from Profile::targets(); what a type means for
+ * a field (VAT of msrp, stock levels, units) stays here.
  *
  * A field spec is a path, a list of specs, or an object:
  *   path | paths   where the value is
@@ -43,14 +43,14 @@ class Normalizer {
 
 	/** Factors to a base unit (kg, m) of weights and of lengths. */
 	private const UNITS = array(
-		'weight' => array(
+		'weight'    => array(
 			'g'   => 0.001,
 			'kg'  => 1,
 			'lb'  => 0.45359237,
 			'lbs' => 0.45359237,
 			'oz'  => 0.028349523125,
 		),
-		'size'   => array(
+		'dimension' => array(
 			'mm' => 0.001,
 			'cm' => 0.01,
 			'm'  => 1,
@@ -63,6 +63,10 @@ class Normalizer {
 	public bool $msrp_vat_unknown = false;
 
 	private array $fields;
+
+	/** @var array<string, string> Type of each field (Profile::targets()). */
+	private array $types;
+
 	private string $decimal;
 	private ?bool $msrp_vat;
 
@@ -71,6 +75,7 @@ class Normalizer {
 
 	public function __construct( array $source, private Profile $profile ) {
 		$this->fields   = $source['fields'];
+		$this->types    = array_map( static fn( $t ) => $t['type'], Profile::targets() );
 		$this->decimal  = $source['decimal'];
 		$this->msrp_vat = $source['msrp_vat'] ?? null;
 		$this->vat_rate = $source['vat_rate'] ?? 25;
@@ -106,39 +111,36 @@ class Normalizer {
 		$out = array( 'sku' => mb_substr( $sku, 0, 191 ) );
 
 		foreach ( $this->fields as $field => $spec ) {
-			switch ( $field ) {
-				case 'sku':
+			switch ( $this->types[ $field ] ?? 'text' ) {
+				case 'id':
 					break;
-				case 'ean':
-					$ean          = preg_replace( '/\D/', '', $this->text( $node, 'ean' ) );
-					$out['ean']   = in_array( strlen( $ean ), array( 8, 12, 13, 14 ), true ) ? $ean : '';
+				case 'gtin':
+					$ean           = preg_replace( '/\D/', '', $this->text( $node, $field ) );
+					$out[ $field ] = in_array( strlen( $ean ), array( 8, 12, 13, 14 ), true ) ? $ean : '';
 					break;
-				case 'description':
+				case 'html':
 					$out[ $field ] = $this->text( $node, $field );
 					break;
-				case 'cost':
-				case 'msrp':
+				case 'price':
 					$out[ $field ] = $this->number( $node, $field );
 					break;
-				case 'stock':
-					$out['stock'] = $this->stock( $node );
+				case 'quantity':
+					$out[ $field ] = $this->stock( $node );
 					break;
-				case 'in_stock':
-					$out['in_stock'] = self::boolean( $this->raw( $node, $spec )[0] ?? null );
+				case 'availability':
+					$out[ $field ] = self::boolean( $this->raw( $node, $spec )[0] ?? null );
 					break;
-				case 'images':
-					$out['images'] = $this->images( $node );
+				case 'urls':
+					$out[ $field ] = $this->images( $node );
 					break;
-				case 'category_path':
-					$out['category_path'] = array_values( array_filter( array_map( array( self::class, 'plain' ), $this->raw( $node, $spec, true ) ) ) );
+				case 'levels':
+					$out[ $field ] = array_values( array_filter( array_map( array( self::class, 'plain' ), $this->raw( $node, $spec, true ) ) ) );
 					break;
-				case 'attributes':
-					$out['attributes'] = $this->attributes( $node, $spec );
+				case 'pairs':
+					$out[ $field ] = $this->attributes( $node, $spec );
 					break;
 				case 'weight':
-				case 'length':
-				case 'width':
-				case 'height':
+				case 'dimension':
 					$out[ $field ] = $this->size( $node, $field, $spec );
 					break;
 				default:
@@ -362,7 +364,7 @@ class Normalizer {
 			return null;
 		}
 
-		$kind  = 'weight' === $field ? 'weight' : 'size';
+		$kind  = $this->types[ $field ];
 		$table = self::UNITS[ $kind ];
 		$shop  = strtolower( (string) get_option( 'weight' === $kind ? 'woocommerce_weight_unit' : 'woocommerce_dimension_unit', 'weight' === $kind ? 'kg' : 'cm' ) );
 		$unit  = is_array( $spec ) && isset( $spec['unit'] ) ? strtolower( trim( (string) ( $node->values( (string) $spec['unit'] )[0] ?? '' ), " .\t" ) ) : '';

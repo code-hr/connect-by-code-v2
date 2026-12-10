@@ -162,8 +162,8 @@ class Product_Writer {
 
 		$product->set_attributes( $attributes );
 
-		// Only what a source maps; one that a feed leaves empty is emptied.
-		foreach ( array( 'weight', 'length', 'width', 'height' ) as $size ) {
+		// Weight and sizes (Profile::targets()), only what a source maps; one a feed leaves empty is emptied.
+		foreach ( array_merge( Profile::fields( 'type', 'weight' ), Profile::fields( 'type', 'dimension' ) ) as $size ) {
 			if ( array_key_exists( $size, $data ) ) {
 				$product->{'set_' . $size}( null === $data[ $size ] ? '' : wc_format_decimal( $data[ $size ] ) );
 			}

@@ -14,12 +14,12 @@ use ConnectByCode\Admin\Field_Map;
 defined( 'ABSPATH' ) || exit;
 
 $cbc_map ??= array();
-// For field-map.js: the field each target fills, the targets more than one key may take.
-$cbc_map_targets = Field_Map::targets();
+// For field-map.js: the field each choice fills, the choices more than one key may take.
+$cbc_map_choices = Field_Map::choices();
 $cbc_map_data    = array(
-	'choices'  => array_map( static fn( $t ) => $t['field'], $cbc_map_targets ),
-	'multi'    => array_keys( array_filter( $cbc_map_targets, static fn( $t ) => $t['multi'] ) ),
-	'required' => Field_Map::REQUIRED,
+	'choices'  => array_map( static fn( $t ) => $t['field'], $cbc_map_choices ),
+	'multi'    => array_keys( array_filter( $cbc_map_choices, static fn( $t ) => $t['multi'] ) ),
+	'required' => Field_Map::required(),
 	'parts'    => Field_Map::parts(),
 );
 ?>

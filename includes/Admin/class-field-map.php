@@ -25,65 +25,46 @@ defined( 'ABSPATH' ) || exit;
 
 class Field_Map {
 
-	/** Fields some source must fill; the main source also fills sku, every other one is joined. */
-	public const REQUIRED = array( 'name', 'cost', 'stock' );
-
-	/** Fields a choice fills, in the order a new mapping writes them ("stock" also stands for in_stock). */
-	private const TARGETS = array( 'sku', 'ean', 'name', 'description', 'brand', 'category_path', 'images', 'cost', 'msrp', 'stock', 'weight', 'length', 'width', 'height', 'attributes' );
-
 	/** A key that is the unit of the element it belongs to: mass/@uom. */
 	private const UNIT = '#^(.+)/@(?:uom|unit|units)$#i';
 
 	private const NUMERIC = array( 'int', 'decimal' );
 
 	/**
-	 * The targets of "Uvozi kao", in the order the menu shows them: id => label, group (an optgroup),
-	 * kind, field, multi and write. Every target is "core" for now: it fills a normalized field
-	 * (Normalizer). Taxonomies and meta fields of the product join this registry later as other
-	 * kinds; their values go into one shared part of the normalized record and are written only on
-	 * the content path (WC_Product::save). write says which path a target takes: offer (the bulk
-	 * price and stock write) or content. multi: more than one key may take it.
+	 * The choices of "Uvozi kao" from the fields' registry (Profile::targets()), in menu order:
+	 * id => label, group (an optgroup), kind, field, multi and write. Every choice is "core" for
+	 * now: it fills a normalized field. write is the field's part: offer (the bulk price and stock
+	 * write) or content. multi: more than one key may take it.
 	 *
 	 * @return array<string, array{label: string, group: string, kind: string, field: string, multi: bool, write: string}>
 	 */
-	public static function targets(): array {
-		$product = __( 'Proizvod', 'connect-by-code' );
-		$tree    = __( 'Kategorija', 'connect-by-code' );
-		$offer   = __( 'Cijena i zaliha', 'connect-by-code' );
-		$size    = __( 'Težina i mjere', 'connect-by-code' );
-		$more    = __( 'Slike i svojstva', 'connect-by-code' );
-		$list    = array(
-			'sku'          => array( __( 'Šifra', 'connect-by-code' ), $product, 'sku' ),
-			'ean'          => array( __( 'EAN', 'connect-by-code' ), $product, 'ean' ),
-			'name'         => array( __( 'Naziv', 'connect-by-code' ), $product, 'name' ),
-			'description'  => array( __( 'Opis', 'connect-by-code' ), $product, 'description' ),
-			'description2' => array( __( 'Opis (rezerva)', 'connect-by-code' ), $product, 'description' ),
-			'brand'        => array( __( 'Brend', 'connect-by-code' ), $product, 'brand' ),
-			'cat1'         => array( __( 'Kategorija – razina 1', 'connect-by-code' ), $tree, 'category_path' ),
-			'cat2'         => array( __( 'Kategorija – razina 2', 'connect-by-code' ), $tree, 'category_path' ),
-			'cat3'         => array( __( 'Kategorija – razina 3', 'connect-by-code' ), $tree, 'category_path' ),
-			'cost'         => array( __( 'Nabavna cijena', 'connect-by-code' ), $offer, 'cost' ),
-			'msrp'         => array( __( 'Preporučena cijena', 'connect-by-code' ), $offer, 'msrp' ),
-			'stock'        => array( __( 'Zaliha', 'connect-by-code' ), $offer, 'stock' ),
-			'weight'       => array( __( 'Težina', 'connect-by-code' ), $size, 'weight' ),
-			'length'       => array( __( 'Dužina', 'connect-by-code' ), $size, 'length' ),
-			'width'        => array( __( 'Širina', 'connect-by-code' ), $size, 'width' ),
-			'height'       => array( __( 'Visina', 'connect-by-code' ), $size, 'height' ),
-			'image'        => array( __( 'Slika', 'connect-by-code' ), $more, 'images', true ),
-			'attribute'    => array( __( 'Svojstvo', 'connect-by-code' ), $more, 'attributes', true ),
-		);
+	public static function choices(): array {
+		$out = array();
 
-		return array_map(
-			static fn( $t ) => array(
-				'label' => $t[0],
-				'group' => $t[1],
-				'kind'  => 'core',
-				'field' => $t[2],
-				'multi' => ! empty( $t[3] ),
-				'write' => in_array( $t[2], Profile::OFFER, true ) ? 'offer' : 'content',
-			),
-			$list
-		);
+		foreach ( Profile::targets() as $field => $target ) {
+			foreach ( $target['choices'] as $id => [ $label, $multi ] ) {
+				$out[ $id ] = array(
+					'label' => $label,
+					'group' => $target['group'],
+					'kind'  => 'core',
+					'field' => $field,
+					'multi' => $multi,
+					'write' => $target['part'],
+				);
+			}
+		}
+
+		return $out;
+	}
+
+	/** @return string[] Fields some source must fill; the main source also fills sku, every other one is joined. */
+	public static function required(): array {
+		return array_keys( array_filter( Profile::targets(), static fn( $t ) => '' !== $t['required'] ) );
+	}
+
+	/** @return string[] Fields a choice fills, in the order a new mapping writes them ("stock" also stands for in_stock). */
+	private static function fields(): array {
+		return array_keys( array_filter( Profile::targets(), static fn( $t ) => (bool) $t['choices'] ) );
 	}
 
 	/**
@@ -190,7 +171,7 @@ class Field_Map {
 			$chosen = self::chosen( (array) ( $posted[ $id ] ?? array() ), $keys, $id === $main );
 			$fields = array();
 
-			foreach ( self::TARGETS as $target ) {
+			foreach ( self::fields() as $target ) {
 				$picks = $chosen[ $target ] ?? array();
 
 				if ( 'keep' === $picks || ( $picks && array_key_exists( $target, $was ) && $picks === $was[ $target ] ) ) {
@@ -217,7 +198,7 @@ class Field_Map {
 		unset( $source );
 
 		// The main sku first, then the fields no source fills, then the joins.
-		$missing = array_merge( array_intersect( array( 'sku' ), $missing ), array_diff( self::REQUIRED, array_keys( $all ) ), array_diff( $missing, array( 'sku' ) ) );
+		$missing = array_merge( array_intersect( array( 'sku' ), $missing ), array_diff( self::required(), array_keys( $all ) ), array_diff( $missing, array( 'sku' ) ) );
 
 		if ( $missing ) {
 			throw new \InvalidArgumentException( self::missing( $missing ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
@@ -238,18 +219,15 @@ class Field_Map {
 		return str_replace( '%s', implode( ', ', $names ), $parts['sentence'] );
 	}
 
-	/** @return array<string, string> The sentence and the names of what can be missing. */
+	/** @return array<string, string> The sentence and the names of what can be missing (required fields from the registry). */
 	public static function parts(): array {
 		return array(
 			/* translators: %s: what is missing, comma-separated */
 			'sentence' => __( 'Za nastavak odaberi još: %s.', 'connect-by-code' ),
 			'sku'      => __( 'šifru u glavnom izvoru', 'connect-by-code' ),
-			'name'     => __( 'naziv', 'connect-by-code' ),
-			'cost'     => __( 'nabavnu cijenu', 'connect-by-code' ),
-			'stock'    => __( 'zalihu', 'connect-by-code' ),
 			/* translators: %s: source id */
 			'join'     => __( 'ključ spajanja izvora %s', 'connect-by-code' ),
-		);
+		) + array_map( static fn( $t ) => $t['required'], array_intersect_key( Profile::targets(), array_flip( self::required() ) ) );
 	}
 
 	/**
@@ -319,13 +297,7 @@ class Field_Map {
 
 	/** Label of a normalized field, for a kept spec. */
 	private static function name( string $target ): string {
-		$extra = array(
-			'category_path' => __( 'Kategorija', 'connect-by-code' ),
-			'images'        => __( 'Slike', 'connect-by-code' ),
-			'attributes'    => __( 'Svojstva', 'connect-by-code' ),
-		);
-
-		return $extra[ $target ] ?? self::targets()[ $target ]['label'];
+		return Profile::targets()[ $target ]['label'];
 	}
 
 	/**
@@ -339,7 +311,7 @@ class Field_Map {
 	private static function groups( array $fields, array $keys ): array {
 		$out = array();
 
-		foreach ( self::TARGETS as $target ) {
+		foreach ( self::fields() as $target ) {
 			$specs = self::specs( $fields, $target );
 
 			if ( $specs ) {
@@ -461,14 +433,14 @@ class Field_Map {
 				continue;
 			}
 
-			$target = self::targets()[ $as ]['field'] ?? null;
+			$target = self::choices()[ $as ]['field'] ?? null;
 
 			// One key per choice, besides images and attributes; a pairs field is only an attribute; the sku only in the main source.
 			if ( null === $target || isset( $used[ $as ] ) || ( is_array( $keys[ $i ]['path'] ) && 'attribute' !== $as ) || ( 'sku' === $as && ! $main ) || 'keep' === ( $out[ $target ] ?? null ) ) {
 				continue;
 			}
 
-			if ( ! self::targets()[ $as ]['multi'] ) {
+			if ( ! self::choices()[ $as ]['multi'] ) {
 				$used[ $as ] = true;
 			}
 

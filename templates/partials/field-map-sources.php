@@ -20,8 +20,8 @@ defined( 'ABSPATH' ) || exit;
 
 $cbc_map_groups = array();
 
-// The menu "Uvozi kao": the registry's targets, one optgroup per group.
-foreach ( Field_Map::targets() as $cbc_choice => $cbc_target ) {
+// The menu "Uvozi kao": the registry's choices (Profile::targets()), one optgroup per group.
+foreach ( Field_Map::choices() as $cbc_choice => $cbc_target ) {
 	$cbc_map_groups[ $cbc_target['group'] ][ $cbc_choice ] = $cbc_target['label'];
 }
 
