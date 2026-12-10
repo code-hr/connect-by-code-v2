@@ -1,13 +1,17 @@
 <?php
 /**
- * Field mapping of a profile's sources, shared by the wizard (step 3) and the supplier page: the
- * view gives each normalized field its feed fields (indexes into the detected fields) or, when the
- * spec is more than a plain choice (a suffix, a prefix, a fallback list…), keeps it as it is with a
- * summary. A source shows the rows of its role (catalog or price list) and whatever it already maps;
- * one row "Zaliha" stands for stock and in_stock. Conversions are edited in the same place: the
- * values that mean "in stock", the separator of category levels and whether the recommended price
- * includes VAT. Unchanged rows give back the spec they came from, so a template saved without
- * changes stays the template.
+ * Field mapping of a profile's sources, shared by the wizard (step 3) and the supplier page: every
+ * key of a source (the detected fields, and the paths its mapping uses that the sample lacks) gets
+ * one choice "Uvozi kao". Within a source a choice goes to one key only, besides images and
+ * attributes. A spec that is more than such choices (a suffix, a fallback, a value map…) stays as it
+ * is and shows as one choice on its first key ("Zaliha: … · prema predlošku"). The main source (the first
+ * catalog) picks the sku; every other source is joined to it by its own key, its sku spec, which
+ * the probe finds (Probe::join()). A group of choices that did not change gives back the spec it
+ * came from, so a template saved without changes stays the template.
+ *
+ * Keys show without a leading "@" (an XML attribute); "(atribut)" only where an element of that
+ * name is there too. A unit beside a value (mass/@uom next to mass) joins its row: the example
+ * reads "9,1 kg" and the value is mapped with its unit (an attribute "2 year", a weight converted).
  *
  * @package ConnectByCode
  */
@@ -21,76 +25,132 @@ defined( 'ABSPATH' ) || exit;
 
 class Field_Map {
 
-	/** Fields every profile needs (besides stock or in_stock), from any of its sources. */
-	public const REQUIRED = array( 'sku', 'name', 'cost' );
+	/** Fields some source must fill; the main source also fills sku, every other one is joined. */
+	public const REQUIRED = array( 'name', 'cost', 'stock' );
 
-	/** Fields that take several feed fields: category levels, images. */
-	public const LISTS = array( 'category_path', 'images' );
+	/** Fields a choice fills, in the order a new mapping writes them ("stock" also stands for in_stock). */
+	private const TARGETS = array( 'sku', 'ean', 'name', 'description', 'brand', 'category_path', 'images', 'cost', 'msrp', 'stock', 'weight', 'length', 'width', 'height', 'attributes' );
 
-	/** Rows of each role; a profile with one source shows them all. */
-	public const ROLES = array(
-		'catalog'     => array( 'sku', 'name', 'category_path', 'images', 'description', 'brand', 'ean', 'attributes' ),
-		'price_stock' => array( 'sku', 'cost', 'stock', 'msrp' ),
-	);
-
-	/** Rows marked required, by role ('' is a profile with one source). */
-	private const NEEDED = array(
-		'catalog'     => array( 'sku', 'name' ),
-		'price_stock' => array( 'sku', 'cost', 'stock' ),
-		''            => array( 'sku', 'name', 'cost', 'stock' ),
-	);
-
-	/** Rows shown even when not mapped, besides the required ones; the rest folds under "Dodatna polja". */
-	private const SHOWN = array( 'category_path', 'images' );
+	/** A key that is the unit of the element it belongs to: mass/@uom. */
+	private const UNIT = '#^(.+)/@(?:uom|unit|units)$#i';
 
 	private const NUMERIC = array( 'int', 'decimal' );
 
-	/** @return array<string, string> The rows: normalized fields with their labels; "Zaliha" is stock and in_stock. */
-	public static function labels(): array {
-		return array(
-			'sku'           => __( 'Šifra (SKU)', 'connect-by-code' ),
-			'name'          => __( 'Naziv', 'connect-by-code' ),
-			'category_path' => __( 'Kategorija', 'connect-by-code' ),
-			'images'        => __( 'Slike', 'connect-by-code' ),
-			'cost'          => __( 'Nabavna cijena', 'connect-by-code' ),
-			'stock'         => __( 'Zaliha', 'connect-by-code' ),
-			'description'   => __( 'Opis', 'connect-by-code' ),
-			'brand'         => __( 'Brend', 'connect-by-code' ),
-			'ean'           => __( 'EAN / barkod', 'connect-by-code' ),
-			'msrp'          => __( 'Preporučena MPC', 'connect-by-code' ),
-			'attributes'    => __( 'Svojstva', 'connect-by-code' ),
+	/**
+	 * The targets of "Uvozi kao", in the order the menu shows them: id => label, group (an optgroup),
+	 * kind, field, multi and write. Every target is "core" for now: it fills a normalized field
+	 * (Normalizer). Taxonomies and meta fields of the product join this registry later as other
+	 * kinds; their values go into one shared part of the normalized record and are written only on
+	 * the content path (WC_Product::save). write says which path a target takes: offer (the bulk
+	 * price and stock write) or content. multi: more than one key may take it.
+	 *
+	 * @return array<string, array{label: string, group: string, kind: string, field: string, multi: bool, write: string}>
+	 */
+	public static function targets(): array {
+		$product = __( 'Proizvod', 'connect-by-code' );
+		$tree    = __( 'Kategorija', 'connect-by-code' );
+		$offer   = __( 'Cijena i zaliha', 'connect-by-code' );
+		$size    = __( 'Težina i mjere', 'connect-by-code' );
+		$more    = __( 'Slike i svojstva', 'connect-by-code' );
+		$list    = array(
+			'sku'          => array( __( 'Šifra', 'connect-by-code' ), $product, 'sku' ),
+			'ean'          => array( __( 'EAN', 'connect-by-code' ), $product, 'ean' ),
+			'name'         => array( __( 'Naziv', 'connect-by-code' ), $product, 'name' ),
+			'description'  => array( __( 'Opis', 'connect-by-code' ), $product, 'description' ),
+			'description2' => array( __( 'Opis (rezerva)', 'connect-by-code' ), $product, 'description' ),
+			'brand'        => array( __( 'Brend', 'connect-by-code' ), $product, 'brand' ),
+			'cat1'         => array( __( 'Kategorija – razina 1', 'connect-by-code' ), $tree, 'category_path' ),
+			'cat2'         => array( __( 'Kategorija – razina 2', 'connect-by-code' ), $tree, 'category_path' ),
+			'cat3'         => array( __( 'Kategorija – razina 3', 'connect-by-code' ), $tree, 'category_path' ),
+			'cost'         => array( __( 'Nabavna cijena', 'connect-by-code' ), $offer, 'cost' ),
+			'msrp'         => array( __( 'Preporučena cijena', 'connect-by-code' ), $offer, 'msrp' ),
+			'stock'        => array( __( 'Zaliha', 'connect-by-code' ), $offer, 'stock' ),
+			'weight'       => array( __( 'Težina', 'connect-by-code' ), $size, 'weight' ),
+			'length'       => array( __( 'Dužina', 'connect-by-code' ), $size, 'length' ),
+			'width'        => array( __( 'Širina', 'connect-by-code' ), $size, 'width' ),
+			'height'       => array( __( 'Visina', 'connect-by-code' ), $size, 'height' ),
+			'image'        => array( __( 'Slika', 'connect-by-code' ), $more, 'images', true ),
+			'attribute'    => array( __( 'Svojstvo', 'connect-by-code' ), $more, 'attributes', true ),
+		);
+
+		return array_map(
+			static fn( $t ) => array(
+				'label' => $t[0],
+				'group' => $t[1],
+				'kind'  => 'core',
+				'field' => $t[2],
+				'multi' => ! empty( $t[3] ),
+				'write' => in_array( $t[2], Profile::OFFER, true ) ? 'offer' : 'content',
+			),
+			$list
 		);
 	}
 
 	/**
 	 * One source for the component.
 	 *
-	 * @param array $source Source as in the profile JSON, with the fields to show.
-	 * @param array $scan   Its probe: detected fields, records, cut.
-	 * @param bool   $single The profile has only this source: every row is shown.
-	 * @param string $from   Where the fields come from: template, suggestion or saved.
-	 * @return array{id: string, label: string, format: string, records: int, cut: bool, keep: string, saved: bool, fields: array, rows: array, unused: int[], vat: bool}
+	 * @param array  $source Source as in the profile JSON.
+	 * @param array  $scan   Its probe: detected fields, records, cut, join.
+	 * @param bool   $main   The main source: it picks the sku; another one is joined by a key.
+	 * @param string $from   Where the mapping comes from: template, suggestion or saved.
+	 * @return array{id: string, label: string, format: string, records: int, cut: bool, main: bool, saved: bool, from: string, vat: bool, keys: array[], join: int|string|null, keep: string}
+	 *         keys: label (the path, which the form sends back), name (shown), example, pairs, unit (a unit's row), as, keep, split, stock, levels.
 	 */
-	public static function view( array $source, array $scan, bool $single, string $from ): array {
-		$found  = (array) ( $scan['fields'] ?? array() );
-		$fields = (array) $source['fields'];
-		$role   = $single ? '' : ( 'price_stock' === ( $source['role'] ?? '' ) ? 'price_stock' : 'catalog' );
-		$mapped = array_map( static fn( $t ) => 'in_stock' === $t ? 'stock' : $t, array_keys( $fields ) );
-		$rows   = array();
+	public static function view( array $source, array $scan, bool $main, string $from ): array {
+		$fields  = (array) $source['fields'];
+		$keys    = self::keys( $fields, (array) ( $scan['fields'] ?? array() ) );
+		$example = static fn( $k ) => (string) ( $k['examples'][0] ?? '' );
+		$rows    = array_map(
+			static fn( $k ) => array(
+				'label'   => $k['label'],
+				'name'    => $k['name'],
+				'example' => trim( $example( $k ) . ( null === $k['unit'] || '' === $example( $k ) ? '' : ' ' . $example( $keys[ $k['unit'] ] ) ) ),
+				'pairs'   => is_array( $k['path'] ),
+				'unit'    => null !== $k['of'],
+				'as'      => '',
+				'keep'    => '',
+				'split'   => '',
+				'stock'   => '',
+				'levels'  => '',
+			),
+			$keys
+		);
+		$kept   = '';
+		$join   = null;
 
-		foreach ( array_keys( self::labels() ) as $target ) {
-			if ( '' !== $role && ! in_array( $target, self::ROLES[ $role ], true ) && ! in_array( $target, $mapped, true ) ) {
+		foreach ( self::groups( $fields, $keys ) as $target => $picks ) {
+			if ( 'sku' === $target && ! $main ) {
+				$join = null === $picks ? 'keep' : $picks[0][0];
+				$kept = null === $picks ? self::describe( $fields['sku'] ) : '';
 				continue;
 			}
 
-			$row      = 'stock' === $target ? self::stock_row( $fields, $found ) : self::row( $target, $fields[ $target ] ?? null, $found );
-			$required = in_array( $target, self::NEEDED[ $role ], true );
+			if ( null !== $picks ) {
+				foreach ( $picks as [ $i, $choice, $setting ] ) {
+					$rows[ $i ] = array_merge( $rows[ $i ], array( 'as' => $choice ), 'stock' === $choice ? array( 'stock' => $setting ) : array( 'split' => $setting ) );
+				}
+				continue;
+			}
 
-			$rows[ $target ] = $row + array(
-				'required' => $required,
-				'open'     => $required || in_array( $target, self::SHOWN, true ) || in_array( $target, $mapped, true ),
+			$specs = self::specs( $fields, $target );
+			$i     = (int) self::find( self::paths( $specs )[0] ?? '', $keys );
+
+			$rows[ $i ] = array_merge(
+				$rows[ $i ],
+				array(
+					'as'     => 'keep:' . $target,
+					'keep'   => self::name( $target ) . ': ' . self::describe( 'stock' === $target ? array_values( $specs ) : reset( $specs ) ),
+					'levels' => 'stock' === $target ? self::levels( $fields['stock'] ?? null ) : '',
+				)
 			);
 		}
+
+		if ( ! $main && null === $join && isset( $scan['join'] ) ) {
+			$join = (int) $scan['join'];
+		}
+
+		// A unit shows in its element's row, unless a spec of its own uses it.
+		$rows = array_filter( $rows, static fn( $r ) => ! $r['unit'] || '' !== $r['as'] );
 
 		return array(
 			'id'      => (string) $source['id'],
@@ -98,12 +158,13 @@ class Field_Map {
 			'format'  => (string) ( $source['format'] ?? '' ),
 			'records' => (int) ( $scan['records'] ?? 0 ),
 			'cut'     => ! empty( $scan['cut'] ),
-			'keep'    => self::from( $from ),
+			'main'    => $main,
 			'saved'   => 'saved' === $from,
-			'fields'  => array_map( static fn( $f ) => array( 'label' => self::label( $f['path'] ), 'examples' => $f['examples'], 'fill' => $f['fill'] ), $found ),
-			'rows'    => $rows,
-			'unused'  => array_values( array_diff( array_keys( $found ), ...array_values( array_column( $rows, 'uses' ) ) ) ),
+			'from'    => self::from( $from ),
 			'vat'     => (bool) ( $source['msrp_vat_included'] ?? true ),
+			'keys'    => $rows,
+			'join'    => $join,
+			'keep'    => $kept,
 		);
 	}
 
@@ -112,36 +173,38 @@ class Field_Map {
 	 *
 	 * @param array[] $sources Sources as in the profile JSON.
 	 * @param array[] $found   Detected fields by source id.
-	 * @param array   $posted  By source id: fields (target → keep or paths, split, stock) and vat.
+	 * @param array   $posted  By source id: keys (index → key, as, split, stock), vat, join (index or keep).
 	 * @return array[] The sources with their new fields.
-	 * @throws \InvalidArgumentException When a required field is missing.
+	 * @throws \InvalidArgumentException When a required field or a join is missing, or the keys are not the ones the form showed.
 	 */
 	public static function apply( array $sources, array $found, array $posted ): array {
-		$all = array();
+		$main    = Profile::main( $sources );
+		$all     = array();
+		$missing = array();
 
 		foreach ( $sources as &$source ) {
 			$id     = (string) $source['id'];
+			$old    = (array) $source['fields'];
+			$keys   = self::keys( $old, $found[ $id ] ?? array() );
+			$was    = self::groups( $old, $keys );
+			$chosen = self::chosen( (array) ( $posted[ $id ] ?? array() ), $keys, $id === $main );
 			$fields = array();
 
-			foreach ( array_intersect_key( (array) ( $posted[ $id ]['fields'] ?? array() ), self::labels() ) as $target => $choice ) {
-				if ( 'stock' === $target ) {
-					$fields += self::stock_specs( (array) $choice, (array) $source['fields'], $found[ $id ] ?? array() );
-					continue;
-				}
+			foreach ( self::TARGETS as $target ) {
+				$picks = $chosen[ $target ] ?? array();
 
-				$spec = self::spec( (string) $target, (array) $choice, $source['fields'][ $target ] ?? null, $found[ $id ] ?? array() );
-
-				if ( null !== $spec ) {
-					$fields[ $target ] = $spec;
+				if ( 'keep' === $picks || ( $picks && array_key_exists( $target, $was ) && $picks === $was[ $target ] ) ) {
+					$fields += self::specs( $old, $target );
+				} elseif ( $picks ) {
+					$fields += self::build( $target, $picks, $keys );
 				}
 			}
 
 			// Fields the source had keep their place, so an unchanged template is the same JSON.
-			$fields = array_replace( array_intersect_key( (array) $source['fields'], $fields ), $fields );
+			$fields = array_replace( array_intersect_key( $old, $fields ), $fields );
 
 			if ( ! isset( $fields['sku'] ) ) {
-				/* translators: %s: source id */
-				throw new \InvalidArgumentException( sprintf( __( 'Izvor %s: poveži šifru.', 'connect-by-code' ), $id ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+				$missing[] = $id === $main ? 'sku' : 'join:' . $id;
 			}
 
 			if ( isset( $fields['msrp'] ) ) {
@@ -149,14 +212,44 @@ class Field_Map {
 			}
 
 			$source['fields'] = $fields;
-			$all             += $fields;
+			$all             += $fields + ( isset( $fields['in_stock'] ) ? array( 'stock' => 1 ) : array() );
 		}
+		unset( $source );
 
-		if ( array_diff( self::REQUIRED, array_keys( $all ) ) || ! array_intersect( array( 'stock', 'in_stock' ), array_keys( $all ) ) ) {
-			throw new \InvalidArgumentException( self::required() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		// The main sku first, then the fields no source fills, then the joins.
+		$missing = array_merge( array_intersect( array( 'sku' ), $missing ), array_diff( self::REQUIRED, array_keys( $all ) ), array_diff( $missing, array( 'sku' ) ) );
+
+		if ( $missing ) {
+			throw new \InvalidArgumentException( self::missing( $missing ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 		}
 
 		return $sources;
+	}
+
+	/**
+	 * The one sentence that says what is missing (field-map.js builds the same from parts()).
+	 *
+	 * @param string[] $missing sku, name, cost, stock or join:<source id>.
+	 */
+	private static function missing( array $missing ): string {
+		$parts = self::parts();
+		$names = array_map( static fn( $m ) => str_starts_with( $m, 'join:' ) ? str_replace( '%s', substr( $m, 5 ), $parts['join'] ) : $parts[ $m ], $missing );
+
+		return str_replace( '%s', implode( ', ', $names ), $parts['sentence'] );
+	}
+
+	/** @return array<string, string> The sentence and the names of what can be missing. */
+	public static function parts(): array {
+		return array(
+			/* translators: %s: what is missing, comma-separated */
+			'sentence' => __( 'Za nastavak odaberi još: %s.', 'connect-by-code' ),
+			'sku'      => __( 'šifru u glavnom izvoru', 'connect-by-code' ),
+			'name'     => __( 'naziv', 'connect-by-code' ),
+			'cost'     => __( 'nabavnu cijenu', 'connect-by-code' ),
+			'stock'    => __( 'zalihu', 'connect-by-code' ),
+			/* translators: %s: source id */
+			'join'     => __( 'ključ spajanja izvora %s', 'connect-by-code' ),
+		);
 	}
 
 	/**
@@ -173,197 +266,315 @@ class Field_Map {
 		return (string) ob_get_clean();
 	}
 
-	/** "Prema predlošku: %s" and its kin: the label of a kept spec. */
-	private static function from( string $from ): string {
-		/* translators: %s: feed fields */
-		return array( 'suggestion' => __( 'Prema prijedlogu: %s', 'connect-by-code' ), 'saved' => __( 'Spremljeno: %s', 'connect-by-code' ) )[ $from ] ?? __( 'Prema predlošku: %s', 'connect-by-code' );
-	}
-
-	public static function required(): string {
-		return __( 'Poveži barem šifru, naziv, nabavnu cijenu i zalihu.', 'connect-by-code' );
-	}
-
 	/**
-	 * @param mixed $spec The field's spec, or null when it is not mapped.
-	 * @return array{paths: int[], keep: string, examples: string[], split: string, stock: string, levels: string, uses: int[]}
-	 */
-	private static function row( string $target, $spec, array $found ): array {
-		$row = array( 'paths' => array(), 'keep' => '', 'examples' => array(), 'split' => '', 'stock' => '', 'levels' => '', 'uses' => array() );
-
-		if ( null === $spec ) {
-			return $row;
-		}
-
-		[ $plain, $split, $stock ] = self::plain( $target, $spec );
-
-		$index = array_map( static fn( $p ) => self::find( $p, $found ), $plain ?? array( null ) );
-
-		if ( null === $plain || in_array( null, $index, true ) ) {
-			return self::kept( $spec, $found, array( 'split' => $split, 'stock' => $stock ) + $row );
-		}
-
-		return array_merge( $row, array( 'paths' => $index, 'split' => $split, 'stock' => $stock, 'uses' => $index ) );
-	}
-
-	/**
-	 * A row that keeps its spec: its summary, the examples of its first field, the fields it uses.
-	 *
-	 * @param mixed $spec The field's spec.
-	 */
-	private static function kept( $spec, array $found, array $row ): array {
-		$uses  = array_values( array_filter( array_map( static fn( $p ) => self::find( $p, $found, true ), array_unique( self::paths( $spec ) ) ), 'is_int' ) );
-		$first = $uses[0] ?? null;
-
-		return array_merge( $row, array( 'keep' => self::describe( $spec ), 'examples' => null === $first ? array() : $found[ $first ]['examples'], 'uses' => $uses ) );
-	}
-
-	/**
-	 * The row "Zaliha": a quantity (stock), an availability (in_stock) or both, which a template keeps.
-	 *
-	 * @return array Like row(), with as: the field a plain choice fills (stock or in_stock).
-	 */
-	private static function stock_row( array $fields, array $found ): array {
-		$stock = $fields['stock'] ?? null;
-		$avail = $fields['in_stock'] ?? null;
-
-		if ( null === $avail ) {
-			$row = self::row( 'stock', $stock, $found );
-		} elseif ( null === $stock ) {
-			$row = self::row( 'in_stock', $avail, $found );
-		} else {
-			$row = self::kept( array( $stock, $avail ), $found, array_merge( self::row( 'stock', null, $found ), array( 'stock' => self::plain( 'in_stock', $avail )[2] ) ) );
-		}
-
-		if ( is_array( $stock ) && isset( $stock['map'] ) ) {
-			$row['levels'] = implode( ', ', array_map( static fn( $k, $v ) => ( '*' === $k ? __( 'ostalo', 'connect-by-code' ) : $k ) . ' → ' . ( null === $v ? '—' : $v ), array_keys( $stock['map'] ), $stock['map'] ) );
-		}
-
-		return $row + array( 'as' => null === $stock ? 'in_stock' : 'stock' );
-	}
-
-	/**
-	 * Stock and in_stock from the posted row "Zaliha". A new field fills stock when it holds numbers,
-	 * in_stock otherwise; the values that mean "in stock" make an availability map.
+	 * The keys of a source: the detected fields, then the paths its specs use that the sample lacks.
 	 *
 	 * @param array $fields The source's specs.
-	 * @return array{stock?: mixed, in_stock?: mixed}
+	 * @param array $found  Detected fields.
+	 * @return array[] path, label, name (shown), examples, kind, unit (index of its unit), of (index of the element it is the unit of).
 	 */
-	private static function stock_specs( array $choice, array $fields, array $found ): array {
-		$values = sanitize_text_field( (string) ( $choice['stock'] ?? '' ) );
-		$stock  = $fields['stock'] ?? null;
-		$avail  = $fields['in_stock'] ?? null;
-		$map    = static fn( $path ) => '' !== $values && is_string( $path ) ? array( 'path' => $path, 'map' => self::stock_map( $values ) ) : $path;
+	private static function keys( array $fields, array $found ): array {
+		$keys = array_map( static fn( $f ) => array( 'path' => $f['path'], 'label' => self::label( $f['path'] ), 'examples' => (array) $f['examples'], 'kind' => (string) ( $f['kind'] ?? '' ) ), array_values( $found ) );
 
-		if ( ! empty( $choice['keep'] ) && ( null !== $stock || null !== $avail ) ) {
-			$out = null === $stock ? array() : array( 'stock' => $stock );
+		foreach ( self::paths( $fields ) as $path ) {
+			if ( null === self::find( $path, $keys ) ) {
+				$keys[] = array( 'path' => $path, 'label' => $path, 'examples' => array(), 'kind' => '' );
+			}
+		}
 
-			if ( null !== $avail ) {
-				$out['in_stock'] = self::spec( 'in_stock', array( 'keep' => 1, 'stock' => $values ), $avail, $found );
-			} elseif ( '' !== $values && is_string( $stock ) ) {
-				$out['in_stock'] = $map( $stock );
+		$labels = array_column( $keys, 'label' );
+		$bare   = array_map( array( self::class, 'bare' ), $labels );
+		$keys   = array_map( static fn( $k ) => $k + array( 'unit' => null, 'of' => null ), $keys );
+
+		foreach ( $keys as $i => $key ) {
+			$element = is_string( $key['path'] ) && preg_match( self::UNIT, $key['path'], $m ) ? array_search( $m[1], $labels, true ) : false;
+
+			if ( false !== $element && is_string( $keys[ $element ]['path'] ) && null === $keys[ $element ]['unit'] ) {
+				$keys[ $element ]['unit'] = $i;
+				$keys[ $i ]['of']         = $element;
 			}
 
-			return $out;
+			// "(atribut)" only where the bare name is also an element's.
+			$keys[ $i ]['name'] = $bare[ $i ] . ( $bare[ $i ] !== $key['label'] && in_array( $bare[ $i ], $labels, true ) ? ' ' . __( '(atribut)', 'connect-by-code' ) : '' );
 		}
 
-		$i = (array) ( $choice['paths'] ?? array() );
-		$i = is_numeric( $i[0] ?? null ) ? (int) $i[0] : null;
+		return $keys;
+	}
 
-		if ( null === $i || ! isset( $found[ $i ] ) ) {
-			return array();
-		}
+	/** A path as shown: without the "@" of an attribute (@sp → sp, width/@uom → width/uom). */
+	private static function bare( string $path ): string {
+		return (string) preg_replace( '#(^|/)@#', '$1', $path );
+	}
 
-		$path = $found[ $i ]['path'];
-		$was  = self::stock_row( $fields, $found );
-		$as   = array( $i ) === $was['paths'] ? $was['as'] : ( in_array( $found[ $i ]['kind'] ?? '', self::NUMERIC, true ) ? 'stock' : 'in_stock' );
+	/** @return string|null The path of a key's unit. */
+	private static function unit( array $key, array $keys ): ?string {
+		return null === $key['unit'] ? null : $keys[ $key['unit'] ]['path'];
+	}
 
-		if ( 'in_stock' === $as ) {
-			return array( 'in_stock' => $map( $path ) );
-		}
+	/** "%s · prema predlošku" and its kin: the label of a kept spec. */
+	private static function from( string $from ): string {
+		/* translators: %s: shop field and feed fields */
+		return array( 'suggestion' => __( '%s · prema prijedlogu', 'connect-by-code' ), 'saved' => __( '%s · spremljeno', 'connect-by-code' ) )[ $from ] ?? __( '%s · prema predlošku', 'connect-by-code' );
+	}
 
-		return array( 'stock' => $path ) + ( '' !== $values ? array( 'in_stock' => $map( $path ) ) : array() );
+	/** Label of a normalized field, for a kept spec. */
+	private static function name( string $target ): string {
+		$extra = array(
+			'category_path' => __( 'Kategorija', 'connect-by-code' ),
+			'images'        => __( 'Slike', 'connect-by-code' ),
+			'attributes'    => __( 'Svojstva', 'connect-by-code' ),
+		);
+
+		return $extra[ $target ] ?? self::targets()[ $target ]['label'];
 	}
 
 	/**
-	 * The spec as plain feed fields and its conversions; null fields when it is more than that.
+	 * The source's mapped fields as choices on keys: per target its picks [key, choice, setting]
+	 * sorted, or null when the spec is more than that (kept as it is).
 	 *
-	 * @param mixed $spec The field's spec.
-	 * @return array{0: array|null, 1: string, 2: string} Paths, category separator, in-stock values.
+	 * @param array   $fields The source's specs.
+	 * @param array[] $keys   self::keys().
+	 * @return array<string, array|null>
 	 */
-	private static function plain( string $target, $spec ): array {
-		$items   = self::items( $spec );
-		$allowed = array( 'category_path' => array( 'path', 'split' ), 'in_stock' => array( 'path', 'map' ) )[ $target ] ?? null;
-		$plain   = 1 === count( $items ) || in_array( $target, self::LISTS, true );
-		$splits  = array();
-		$stock   = '';
-		$paths   = array();
+	private static function groups( array $fields, array $keys ): array {
+		$out = array();
 
-		foreach ( $items as $item ) {
-			$path = $item;
+		foreach ( self::TARGETS as $target ) {
+			$specs = self::specs( $fields, $target );
 
-			if ( 'category_path' === $target ) {
-				$splits[] = is_array( $item ) ? (string) ( $item['split'] ?? '' ) : '';
+			if ( $specs ) {
+				$picks          = 'stock' === $target ? self::stock_picks( $specs, $keys ) : self::picks( $target, reset( $specs ), $keys );
+				$out[ $target ] = null === $picks ? null : self::sort( $picks );
 			}
-
-			if ( 'in_stock' === $target && is_array( $item ) && isset( $item['map'] ) ) {
-				$stock = implode( ', ', array_keys( array_filter( (array) $item['map'], static fn( $v, $k ) => true === $v && '*' !== $k, ARRAY_FILTER_USE_BOTH ) ) );
-				$plain = $plain && self::stock_map( $stock ) === $item['map'];
-			}
-
-			if ( $allowed && is_array( $item ) && isset( $item['path'] ) && ! array_diff_key( $item, array_flip( $allowed ) ) ) {
-				$path = $item['path'];
-			}
-
-			$paths[] = $path;
 		}
 
-		$plain = $plain && count( array_unique( $splits ) ) <= 1;
-
-		return array( $plain ? $paths : null, (string) ( $splits[0] ?? '' ), $stock );
+		return $out;
 	}
 
 	/**
-	 * A row's spec from what was posted: the kept spec (with changed conversions) or the chosen fields.
-	 *
-	 * @param mixed $old The source's spec of this field, or null.
-	 * @return mixed Null when the field is not mapped.
+	 * @param mixed $spec The target's spec.
+	 * @return array|null Picks, or null when the spec is more than choices on keys.
 	 */
-	private static function spec( string $target, array $choice, $old, array $found ) {
-		// A separator keeps its spaces (" - "): only tags and control characters go.
-		$split = mb_substr( (string) preg_replace( '/[\x00-\x1F<>]/', '', (string) ( $choice['split'] ?? '' ) ), 0, 10 );
-		$stock = sanitize_text_field( (string) ( $choice['stock'] ?? '' ) );
+	private static function picks( string $target, $spec, array $keys ): ?array {
+		$items = is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
+		$key   = static fn( $path ) => is_string( $path ) ? self::find( $path, $keys ) : null;
 
-		if ( ! empty( $choice['keep'] ) && null !== $old ) {
-			[ , $old_split, $old_stock ] = self::plain( $target, $old );
+		switch ( $target ) {
+			case 'description':
+				$items = is_array( $spec ) && array( 'paths' ) === array_keys( $spec ) ? (array) $spec['paths'] : $items;
 
-			if ( 'category_path' === $target && $split !== $old_split ) {
-				$old = self::each( $old, static fn( $item ) => '' === $split ? array_diff_key( $item, array( 'split' => 1 ) ) : array_merge( $item, array( 'split' => $split ) ) );
-			}
+				return count( $items ) <= 2 ? self::valid( array_map( static fn( $p, $n ) => array( $key( $p ), $n ? 'description2' : 'description', '' ), $items, array_keys( $items ) ) ) : null;
 
-			if ( 'in_stock' === $target && $stock !== $old_stock ) {
-				$old = self::each( $old, static fn( $item ) => '' === $stock ? array_diff_key( $item, array( 'map' => 1 ) ) : array_merge( $item, array( 'map' => self::stock_map( $stock ) ) ) );
-			}
+			case 'category_path':
+				$picks = array();
 
-			return $old;
+				foreach ( $items as $n => $item ) {
+					$plain   = is_string( $item ) || ( is_array( $item ) && isset( $item['path'] ) && ! array_diff_key( $item, array( 'path' => 1, 'split' => 1 ) ) );
+					$picks[] = $plain ? array( $key( is_array( $item ) ? $item['path'] : $item ), 'cat' . ( $n + 1 ), is_array( $item ) ? (string) ( $item['split'] ?? '' ) : '' ) : array( null );
+				}
+
+				return count( $items ) <= 3 ? self::valid( $picks ) : null;
+
+			case 'images':
+				return self::valid( array_map( static fn( $p ) => array( $key( $p ), 'image', '' ), $items ) );
+
+			case 'attributes':
+				$picks = array();
+
+				foreach ( $items as $item ) {
+					if ( is_array( $item ) && isset( $item['name'] ) ) {
+						$i       = array_search( $item, array_column( $keys, 'path' ), true );
+						$picks[] = array( false === $i ? null : $i, 'attribute', '' );
+					} elseif ( is_array( $item ) && isset( $item['path'], $item['label'] ) && ! array_diff_key( $item, array( 'path' => 1, 'label' => 1, 'unit' => 1 ) ) ) {
+						$i       = $key( $item['path'] );
+						$named   = null !== $i && in_array( $item['label'], array( $keys[ $i ]['name'], $keys[ $i ]['label'] ), true );
+						$unit    = ! isset( $item['unit'] ) || ( null !== $i && self::unit( $keys[ $i ], $keys ) === $item['unit'] );
+						$picks[] = array( $i, $named && $unit ? 'attribute' : null, '' );
+					} else {
+						$picks[] = array( null );
+					}
+				}
+
+				return self::valid( $picks );
+
+			case 'weight':
+			case 'length':
+			case 'width':
+			case 'height':
+				$plain = is_array( $spec ) && isset( $spec['path'] ) && ! array_diff_key( $spec, array( 'path' => 1, 'unit' => 1 ) );
+
+				return self::valid( array( array( $key( $plain ? $spec['path'] : $spec ), $target, '' ) ) );
+
+			default:
+				return self::valid( array( array( $key( $spec ), $target, '' ) ) );
 		}
+	}
 
-		$paths = array_values( array_filter( array_map( static fn( $i ) => is_numeric( $i ) ? ( $found[ (int) $i ]['path'] ?? null ) : null, (array) ( $choice['paths'] ?? array() ) ) ) );
+	/**
+	 * "Zaliha": a quantity (stock), an availability (in_stock, plain or with values that mean "in
+	 * stock") or a quantity with those values on one key; anything else is kept.
+	 *
+	 * @param array $specs stock and in_stock.
+	 */
+	private static function stock_picks( array $specs, array $keys ): ?array {
+		$stock = $specs['stock'] ?? null;
+		$avail = $specs['in_stock'] ?? null;
+		$path  = is_array( $avail ) ? ( $avail['path'] ?? null ) : $avail;
+		$map   = is_array( $avail ) ? (array) ( $avail['map'] ?? array() ) : array();
+		$text  = implode( ', ', array_keys( array_filter( $map, static fn( $v, $k ) => true === $v && '*' !== $k, ARRAY_FILTER_USE_BOTH ) ) );
 
-		if ( ! $paths ) {
+		if ( is_array( $avail ) && ( ! is_string( $path ) || array_diff_key( $avail, array( 'path' => 1, 'map' => 1 ) ) || self::stock_map( $text ) !== $map ) ) {
 			return null;
 		}
 
-		if ( 'category_path' === $target ) {
-			$paths = '' === $split ? $paths : array_map( static fn( $p ) => is_string( $p ) ? array( 'path' => $p, 'split' => $split ) : $p, $paths );
+		if ( null !== $stock && ( ! is_string( $stock ) || ( null !== $avail && $stock !== $path ) ) ) {
+			return null;
 		}
 
-		if ( ! in_array( $target, self::LISTS, true ) || 1 === count( $paths ) ) {
-			$path = $paths[0];
+		return self::valid( array( array( self::find( $stock ?? $path, $keys ), 'stock', $text ) ) );
+	}
 
-			return 'in_stock' === $target && '' !== $stock && is_string( $path ) ? array( 'path' => $path, 'map' => self::stock_map( $stock ) ) : $path;
+	/**
+	 * Picks from what was posted for one source.
+	 *
+	 * @param array $posted keys (index → key, as, split, stock), join.
+	 * @return array<string, array|string> Per target its picks sorted, or "keep".
+	 */
+	private static function chosen( array $posted, array $keys, bool $main ): array {
+		$out  = array();
+		$used = array();
+
+		foreach ( (array) ( $posted['keys'] ?? array() ) as $i => $choice ) {
+			$as = (string) ( $choice['as'] ?? '' );
+
+			// The form names each key, so a list of keys that changed since it was drawn is not misread.
+			if ( ! isset( $keys[ $i ] ) || $keys[ $i ]['label'] !== (string) ( $choice['key'] ?? '' ) ) {
+				throw new \InvalidArgumentException( esc_html__( 'Ključevi izvora promijenili su se u međuvremenu. Učitaj mapiranje ponovno.', 'connect-by-code' ) );
+			}
+
+			if ( '' === $as ) {
+				continue;
+			}
+
+			if ( str_starts_with( $as, 'keep:' ) ) {
+				$out[ substr( $as, 5 ) ] = 'keep';
+				continue;
+			}
+
+			$target = self::targets()[ $as ]['field'] ?? null;
+
+			// One key per choice, besides images and attributes; a pairs field is only an attribute; the sku only in the main source.
+			if ( null === $target || isset( $used[ $as ] ) || ( is_array( $keys[ $i ]['path'] ) && 'attribute' !== $as ) || ( 'sku' === $as && ! $main ) || 'keep' === ( $out[ $target ] ?? null ) ) {
+				continue;
+			}
+
+			if ( ! self::targets()[ $as ]['multi'] ) {
+				$used[ $as ] = true;
+			}
+
+			// A separator keeps its spaces (" - "): only tags and control characters go.
+			$setting = 'stock' === $as ? sanitize_text_field( (string) ( $choice['stock'] ?? '' ) ) : ( str_starts_with( $as, 'cat' ) ? mb_substr( (string) preg_replace( '/[\x00-\x1F<>]/', '', (string) ( $choice['split'] ?? '' ) ), 0, 10 ) : '' );
+
+			$out[ $target ][] = array( (int) $i, $as, $setting );
 		}
 
-		return $paths;
+		if ( ! $main ) {
+			$join = $posted['join'] ?? null;
+
+			unset( $out['sku'] );
+
+			if ( 'keep' === $join ) {
+				$out['sku'] = 'keep';
+			} elseif ( is_numeric( $join ) && is_string( $keys[ (int) $join ]['path'] ?? null ) ) {
+				$out['sku'] = array( array( (int) $join, 'sku', '' ) );
+			}
+		}
+
+		return array_map( static fn( $p ) => is_array( $p ) ? self::sort( $p ) : $p, $out );
+	}
+
+	/**
+	 * The specs of a target from its picks.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function build( string $target, array $picks, array $keys ): array {
+		$path = static fn( $pick ) => $keys[ $pick[0] ]['path'];
+		$one  = static fn( array $list ) => 1 === count( $list ) ? $list[0] : $list;
+
+		switch ( $target ) {
+			case 'description':
+			case 'images':
+				return array( $target => $one( array_map( $path, $picks ) ) );
+
+			case 'category_path':
+				return array( $target => $one( array_map( static fn( $p ) => '' === $p[2] ? $path( $p ) : array( 'path' => $path( $p ), 'split' => $p[2] ), $picks ) ) );
+
+			case 'stock':
+				$pick = $picks[0];
+				$map  = '' === $pick[2] ? $path( $pick ) : array( 'path' => $path( $pick ), 'map' => self::stock_map( $pick[2] ) );
+
+				// A field of numbers is the quantity; text is the availability.
+				if ( in_array( $keys[ $pick[0] ]['kind'], self::NUMERIC, true ) ) {
+					return array( 'stock' => $path( $pick ) ) + ( '' === $pick[2] ? array() : array( 'in_stock' => $map ) );
+				}
+
+				return array( 'in_stock' => $map );
+
+			case 'attributes':
+				return array( $target => $one( array_map( static fn( $p ) => is_array( $path( $p ) ) ? $path( $p ) : array_filter( array( 'path' => $path( $p ), 'label' => $keys[ $p[0] ]['name'], 'unit' => self::unit( $keys[ $p[0] ], $keys ) ) ), $picks ) ) );
+
+			case 'weight':
+			case 'length':
+			case 'width':
+			case 'height':
+				$unit = self::unit( $keys[ $picks[0][0] ], $keys );
+
+				return array( $target => null === $unit ? $path( $picks[0] ) : array( 'path' => $path( $picks[0] ), 'unit' => $unit ) );
+
+			default:
+				return array( $target => $path( $picks[0] ) );
+		}
+	}
+
+	/**
+	 * @param array $picks [key, choice, setting]; a key or choice of null: the spec is more than choices.
+	 */
+	private static function valid( array $picks ): ?array {
+		foreach ( $picks as $pick ) {
+			if ( null === ( $pick[0] ?? null ) || null === ( $pick[1] ?? null ) ) {
+				return null;
+			}
+		}
+
+		return $picks;
+	}
+
+	private static function sort( array $picks ): array {
+		usort( $picks, static fn( $a, $b ) => array( $a[1], $a[0] ) <=> array( $b[1], $b[0] ) );
+
+		return $picks;
+	}
+
+	/**
+	 * @param array $fields The source's specs.
+	 * @return array The specs of a target: "stock" also gives in_stock.
+	 */
+	private static function specs( array $fields, string $target ): array {
+		return array_intersect_key( $fields, array_flip( 'stock' === $target ? array( 'stock', 'in_stock' ) : array( $target ) ) );
+	}
+
+	/**
+	 * "1 → 1, 4 → 50, ostalo → —": the quantity map of a kept stock spec.
+	 *
+	 * @param mixed $stock The stock spec.
+	 */
+	private static function levels( $stock ): string {
+		if ( ! is_array( $stock ) || ! isset( $stock['map'] ) ) {
+			return '';
+		}
+
+		return implode( ', ', array_map( static fn( $k, $v ) => ( '*' === $k ? __( 'ostalo', 'connect-by-code' ) : $k ) . ' → ' . ( null === $v ? '—' : $v ), array_keys( $stock['map'] ), $stock['map'] ) );
 	}
 
 	/** "da, Dovoljno*" → {"da": true, "Dovoljno*": true, "*": false}. */
@@ -374,30 +585,8 @@ class Field_Map {
 	}
 
 	/**
-	 * Changes every item of a spec (a path becomes {path}).
-	 *
-	 * @param mixed $spec A field spec.
-	 * @return mixed
-	 */
-	private static function each( $spec, callable $change ) {
-		if ( is_array( $spec ) && array_is_list( $spec ) ) {
-			return array_map( static fn( $item ) => self::each( $item, $change ), $spec );
-		}
-
-		return $change( is_string( $spec ) ? array( 'path' => $spec ) : (array) $spec );
-	}
-
-	/**
-	 * @param mixed $spec A field spec.
-	 * @return array Its items: the list, or the spec itself.
-	 */
-	private static function items( $spec ): array {
-		return is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
-	}
-
-	/**
-	 * @param mixed $spec A field spec.
-	 * @return string[] Every path in it, also suffix and fallback paths.
+	 * @param mixed $spec A field spec, a list of them, or a source's fields.
+	 * @return string[] Every path in it, also suffix and fallback paths, once.
 	 */
 	private static function paths( $spec ): array {
 		if ( is_string( $spec ) ) {
@@ -408,36 +597,70 @@ class Field_Map {
 			return array();
 		}
 
-		if ( array_is_list( $spec ) ) {
-			return array_merge( array(), ...array_map( array( self::class, 'paths' ), $spec ) );
+		if ( ! isset( $spec['path'] ) && ! isset( $spec['paths'] ) ) {
+			return array_values( array_unique( array_merge( array(), ...array_values( array_map( array( self::class, 'paths' ), $spec ) ) ) ) );
 		}
 
-		return array_merge( array_map( 'strval', (array) ( $spec['paths'] ?? $spec['path'] ?? array() ) ), isset( $spec['suffix'] ) ? self::paths( $spec['suffix'] ) : array() );
+		return array_values( array_unique( array_merge( array_map( 'strval', (array) ( $spec['paths'] ?? $spec['path'] ) ), isset( $spec['suffix'] ) ? self::paths( $spec['suffix'] ) : array() ) ) );
 	}
 
 	/**
-	 * @param mixed $spec A field spec.
+	 * What a kept spec reads: its keys, "key (kad je isKit = true, dodaje se #kit)" for a sku with a
+	 * suffix, otherwise ", s pretvorbom" when the spec is more than keys.
+	 *
+	 * @param mixed $spec A field spec, or a list of them.
 	 */
 	private static function describe( $spec ): string {
+		$suffix = is_array( $spec ) && is_string( $spec['path'] ?? null ) && array( 'path', 'suffix' ) === array_keys( $spec ) ? self::suffix( $spec['suffix'] ) : '';
+
+		if ( '' !== $suffix ) {
+			return self::bare( $spec['path'] ) . ' (' . $suffix . ')';
+		}
+
 		$plain = is_string( $spec ) || ( is_array( $spec ) && array_is_list( $spec ) && array_filter( $spec, 'is_string' ) === $spec );
 
-		return implode( ' + ', array_unique( self::paths( $spec ) ) ) . ( $plain ? '' : ' ' . __( '(s pretvorbom)', 'connect-by-code' ) );
+		return implode( ' + ', array_map( array( self::class, 'bare' ), self::paths( $spec ) ) ) . ( $plain ? '' : ', ' . __( 's pretvorbom', 'connect-by-code' ) );
 	}
 
 	/**
-	 * Index of a path among the detected fields, or null.
+	 * "kad je isKit = true, dodaje se #kit": a suffix a map adds for some values and no other value
+	 * ("*" gives ""); '' for any other suffix.
 	 *
-	 * @param mixed $path    A path or a detected spec (pairs).
-	 * @param bool  $by_name Compare only the path's text (a kept spec's first path).
+	 * @param mixed $suffix The sku's suffix spec.
 	 */
-	private static function find( $path, array $found, bool $by_name = false ): ?int {
-		foreach ( $found as $i => $field ) {
-			if ( $by_name ? self::label( $field['path'] ) === $path : $field['path'] === $path ) {
-				return (int) $i;
+	private static function suffix( $suffix ): string {
+		$map = is_array( $suffix ) && is_string( $suffix['path'] ?? null ) && array( 'path', 'map' ) === array_keys( $suffix ) && is_array( $suffix['map'] ) ? $suffix['map'] : array();
+
+		if ( ! $map || '' !== ( $map['*'] ?? null ) ) {
+			return '';
+		}
+
+		$parts = array();
+
+		foreach ( $map as $value => $add ) {
+			if ( ! is_string( $add ) ) {
+				return '';
+			}
+
+			if ( '' !== $add ) {
+				/* translators: 1: feed key, 2: its value, 3: what is appended to the sku */
+				$parts[] = sprintf( __( 'kad je %1$s = %2$s, dodaje se %3$s', 'connect-by-code' ), self::bare( $suffix['path'] ), $value, $add );
 			}
 		}
 
-		return null;
+		return implode( '; ', $parts );
+	}
+
+	/**
+	 * Index of a key: the same path, or a detected field with that path's text (a pairs field).
+	 *
+	 * @param mixed $path A path or a detected spec (pairs).
+	 */
+	private static function find( $path, array $keys ): ?int {
+		$i = array_search( $path, array_column( $keys, 'path' ), true );
+		$i = false === $i ? array_search( self::label( $path ), array_column( $keys, 'label' ), true ) : $i;
+
+		return false === $i ? null : (int) $i;
 	}
 
 	/**

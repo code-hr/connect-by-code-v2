@@ -44,6 +44,26 @@ $cbc_wizard_data   = array(
 		'categories'    => __( 'Kategorije s vlastitim postavkama', 'connect-by-code' ),
 		'unmapped'      => __( 'Ostale kategorije', 'connect-by-code' ),
 		'excluded'      => __( 'Kategorije izvan uvoza', 'connect-by-code' ),
+		// Step 2: records of each source and the first products.
+		'source'        => __( 'Izvor', 'connect-by-code' ),
+		/* translators: 1: how old the sample is, 2: time until a new call is allowed */
+		'kept'          => __( 'Koristim uzorak od prije %1$s (novi dohvat moguć za %2$s)', 'connect-by-code' ),
+		'keptTip'       => __( 'Dobavljač ograničava broj poziva, pa se koristi zadnje preuzimanje (vrijedi 24 sata). Prvi uvoz ga koristi bez novog poziva.', 'connect-by-code' ),
+		'none'          => __( 'U uzorku nema zapisa sa šifrom. Provjeri mapiranje polja.', 'connect-by-code' ),
+		'products'      => __( 'Prvi proizvodi iz svih izvora, kako će se uvesti', 'connect-by-code' ),
+		'yes'           => __( 'da', 'connect-by-code' ),
+		'no'            => __( 'ne', 'connect-by-code' ),
+		'col'           => array(
+			'sku'      => __( 'Šifra', 'connect-by-code' ),
+			'ean'      => __( 'EAN', 'connect-by-code' ),
+			'name'     => __( 'Naziv', 'connect-by-code' ),
+			'brand'    => __( 'Brend', 'connect-by-code' ),
+			'cost'     => __( 'Nabavna cijena', 'connect-by-code' ),
+			'msrp'     => __( 'MPC', 'connect-by-code' ),
+			'stock'    => __( 'Zaliha', 'connect-by-code' ),
+			'category' => __( 'Kategorija', 'connect-by-code' ),
+			'images'   => __( 'Slika', 'connect-by-code' ),
+		),
 	),
 );
 ?>

@@ -63,7 +63,7 @@ class Product_Writer {
 	}
 
 	/**
-	 * Content only: name, description, EAN, brand, attributes. Never price, stock or SKU.
+	 * Content only: name, description, EAN, brand, attributes, weight and sizes. Never price, stock or SKU.
 	 */
 	public function update_content( int $id, array $data ): bool {
 		$product = wc_get_product( $id );
@@ -161,6 +161,13 @@ class Product_Writer {
 		}
 
 		$product->set_attributes( $attributes );
+
+		// Only what a source maps; one that a feed leaves empty is emptied.
+		foreach ( array( 'weight', 'length', 'width', 'height' ) as $size ) {
+			if ( array_key_exists( $size, $data ) ) {
+				$product->{'set_' . $size}( null === $data[ $size ] ? '' : wc_format_decimal( $data[ $size ] ) );
+			}
+		}
 	}
 
 	/**

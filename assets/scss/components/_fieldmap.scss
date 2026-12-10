@@ -1,6 +1,6 @@
-// Field mapping (templates/partials/field-map.php, field-map.js): a table per source, one row per shop
-// field with its feed fields (several for category levels and images), examples and the conversion;
-// optional rows fold under "Dodatna polja", unused feed fields are listed below the source.
+// Field mapping (templates/partials/field-map.php, field-map.js): a table per source, one row per feed
+// key with its example and "Uvozi kao"; the settings of a choice under its select. Another source than
+// the main one shows its join key (or asks for it) above the table; a long table gets a search.
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -8,17 +8,20 @@
     .fieldmap {
         display: flex;
         flex-direction: column;
-        gap: 20px;
+        gap: 24px;
         margin-bottom: 20px;
 
         .fieldmap__source {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
             min-width: 0;
 
             h3 {
                 display: flex;
                 align-items: center;
                 gap: 8px;
-                margin: 0 0 10px;
+                margin: 0;
                 color: $heading;
                 font-size: 14px;
                 font-weight: 600;
@@ -40,55 +43,54 @@
                 }
             }
 
-            details {
-                margin-top: 10px;
+            .fieldmap__join {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
 
-                summary {
+                .fieldmap__joined {
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-items: center;
+                    gap: 6px;
+                    margin: 0;
+                    color: $text;
+                    font-size: 12px;
+
+                    strong {
+                        color: $heading;
+                        font-weight: 600;
+                    }
+
+                    &[hidden] {
+                        display: none;
+                    }
+                }
+
+                .alert {
+                    margin: 0;
+                }
+
+                .fieldmap__pick {
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-items: center;
+                    gap: 8px;
                     color: $heading;
                     font-size: 13px;
-                    font-weight: 600;
-                    cursor: pointer;
-                }
 
-                > .fieldmap__table,
-                > ul {
-                    margin-top: 8px;
-                }
-            }
-
-            .fieldmap__unused {
-                ul {
-                    margin-bottom: 0;
-                    padding: 0;
-                    list-style: none;
-
-                    li {
-                        display: grid;
-                        grid-template-columns: minmax(120px, 1fr) 2fr auto;
-                        align-items: center;
-                        gap: 10px;
-                        padding: 6px 0;
-                        border-bottom: 1px solid $border;
-                        font-size: 12px;
-
-                        &[hidden] {
-                            display: none;
-                        }
-
-                        strong {
-                            color: $heading;
-                            word-break: break-word;
-                        }
-
-                        span {
-                            color: $text;
-                            word-break: break-word;
-                        }
-
-                        select {
-                            @include select;
-                        }
+                    select {
+                        @include select;
+                        min-width: 220px;
                     }
+
+                    &[hidden] {
+                        display: none;
+                    }
+                }
+
+                [hidden] {
+                    display: none;
                 }
             }
 
@@ -96,75 +98,55 @@
                 margin-bottom: 0;
                 table-layout: fixed;
 
-                // Fixed columns, so the folded table lines up with the one above it.
                 tr > :nth-child(1) {
-                    width: 20%;
+                    width: 28%;
                 }
 
-                tr > :nth-child(2) {
-                    width: 32%;
-                }
-
-                tr > :nth-child(4) {
-                    width: 22%;
+                tr > :nth-child(3) {
+                    width: 300px;
                 }
 
                 tbody {
                     tr {
+                        &[hidden] {
+                            display: none;
+                        }
+
                         th {
                             color: $heading;
                             font-size: 13px;
                             font-weight: 600;
                             text-align: left;
-                            white-space: nowrap;
                             vertical-align: top;
-
-                            span {
-                                color: $danger;
-                            }
+                            word-break: break-word;
                         }
 
                         td {
                             vertical-align: top;
 
-                            select {
-                                @include select;
-                                width: 100%;
-                                max-width: 280px;
-                            }
-
-                            &.fieldmap__examples {
-                                max-width: 280px;
+                            &.fieldmap__example {
                                 color: $text;
                                 font-size: 12px;
                                 word-break: break-word;
                             }
 
-                            .fieldmap__picks {
-                                display: flex;
-                                flex-direction: column;
-                                align-items: flex-start;
-                                gap: 6px;
-
-                                .fieldmap__dropped {
-                                    margin: 0;
-                                    color: $text;
-                                    font-size: 12px;
-
-                                    &[hidden] {
-                                        display: none;
-                                    }
-                                }
+                            select {
+                                @include select;
+                                width: 100%;
                             }
 
-                            .fieldmap__convert {
+                            .fieldmap__settings {
                                 display: flex;
                                 flex-direction: column;
                                 gap: 6px;
                                 color: $text;
                                 font-size: 12px;
 
-                                &[hidden] {
+                                &:has(> :not([hidden])) {
+                                    margin-top: 6px;
+                                }
+
+                                > [hidden] {
                                     display: none;
                                 }
 
@@ -176,7 +158,6 @@
 
                                 input {
                                     width: 100%;
-                                    max-width: 180px;
                                 }
 
                                 p {

@@ -44,8 +44,13 @@ class Staging {
 	 * @param int      $run      The run this write belongs to.
 	 * @param bool     $catalog  Catalog sources mark rows with the run; price sources do not.
 	 * @param string[] $fields   Fields the source maps.
+	 * @param string   $main     The main source, when this is another one: counts its skus the main source has (joined).
 	 */
-	public function __construct( private string $supplier, private string $source, private int $run, private bool $catalog, private array $fields ) {}
+	public function __construct( private string $supplier, private string $source, private int $run, private bool $catalog, private array $fields, private string $main = '' ) {
+		if ( '' !== $main ) {
+			$this->counts['joined'] = 0;
+		}
+	}
 
 	public function add( array $record ): void {
 		$sku = $record['sku'];
@@ -93,6 +98,10 @@ class Staging {
 			$sku  = (string) $sku;
 			$old  = $existing[ $sku ] ?? null;
 			$data = $old ? (array) json_decode( $old['data'], true ) : array();
+
+			if ( '' !== $this->main && ! isset( $this->touched[ $sku ] ) && in_array( $this->main, (array) ( $data['_sources'] ?? array() ), true ) ) {
+				++$this->counts['joined'];
+			}
 
 			// A sku seen again in this run (rows split across batches) adds to what it wrote before.
 			$data = isset( $this->touched[ $sku ] ) ? self::collect( $data, $record ) : array_merge( $data, array_intersect_key( $record, array_flip( $this->fields ) ) );

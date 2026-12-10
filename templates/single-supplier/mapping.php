@@ -1,8 +1,8 @@
 <?php
 /**
  * Tab Mapiranje: the supplier's field mapping in the wizard's component (partials/field-map.php).
- * The feed fields come from a sample ("Osvježi uzorak", the wizard's probe; under the supplier's
- * limit it reuses the kept download); without one the rows show what is saved. A saved change makes
+ * The feed keys come from a sample ("Osvježi uzorak", the wizard's probe; under the supplier's
+ * limit it reuses the kept download); without one the tables show only the keys that are saved. A saved change makes
  * the next cycle write every product's content again. "Vrati na predložak" brings the template's
  * mapping back; "Uvezi samo artikle na zalihi" creates only products in stock.
  *
@@ -24,9 +24,9 @@ $cbc_status = $cbc_draft ? $cbc_draft['probe']['status'] : '';
 $cbc_text   = array(
 	'loading' => __( 'Dohvaćam uzorak…', 'connect-by-code' ),
 	/* translators: %s: how long ago */
-	'loaded'  => __( 'Uzorak učitan prije %s. Polja iz feeda možeš mijenjati.', 'connect-by-code' ),
-	'fresh'   => __( 'Uzorak je učitan. Polja iz feeda možeš mijenjati.', 'connect-by-code' ),
-	'none'    => __( 'Uzorak nije učitan: vidiš spremljeno mapiranje. Za odabir drugih polja iz feeda osvježi uzorak.', 'connect-by-code' ),
+	'loaded'  => __( 'Uzorak učitan prije %s. Vidiš sve ključeve iz feeda.', 'connect-by-code' ),
+	'fresh'   => __( 'Uzorak je učitan. Vidiš sve ključeve iz feeda.', 'connect-by-code' ),
+	'none'    => __( 'Uzorak nije učitan: vidiš samo spremljene ključeve. Za sve ključeve iz feeda osvježi uzorak.', 'connect-by-code' ),
 );
 ?>
 <form class="supplier__mapping" method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" data-supplier-mapping data-supplier="<?php echo esc_attr( $cbc_supplier_id ); ?>" data-token="<?php echo esc_attr( $cbc_sample ); ?>">
@@ -38,7 +38,7 @@ $cbc_text   = array(
 	<div class="intro">
 		<div>
 			<h2><?php echo esc_html__( 'Mapiranje polja', 'connect-by-code' ); ?></h2>
-			<p><?php echo esc_html__( 'Koje polje iz feeda puni koje polje proizvoda. Promjena znači da sljedeći ciklus ponovno dohvaća cijeli feed i piše sadržaj proizvoda.', 'connect-by-code' ); ?></p>
+			<p><?php echo esc_html__( 'Kako se uvozi koji ključ iz feeda. Promjena znači da sljedeći ciklus ponovno dohvaća cijeli feed i piše sadržaj proizvoda.', 'connect-by-code' ); ?></p>
 		</div>
 	</div>
 
@@ -61,12 +61,6 @@ $cbc_text   = array(
 	</div>
 
 	<?php include CBC_PATH . 'templates/partials/field-map.php'; ?>
-
-	<div class="supplier__preview">
-		<h3 class="supplier__subtitle"><?php echo esc_html__( 'Pregled s ovim mapiranjem', 'connect-by-code' ); ?></h3>
-		<div data-supplier-preview></div>
-		<button type="button" class="btn btn--ghost btn--update" data-supplier-preview-run<?php disabled( 'done' !== $cbc_status ); ?>><?php echo esc_html__( 'Osvježi pregled', 'connect-by-code' ); ?></button>
-	</div>
 
 	<h3 class="supplier__subtitle"><?php echo esc_html__( 'Uvoz', 'connect-by-code' ); ?></h3>
 	<label class="toggle">

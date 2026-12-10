@@ -5,8 +5,9 @@
  * Scheduler task: each source is fetched with a size and time cap, Detector finds the records and
  * fields, and a scan counts the records, keeps the first three normalized and collects categories.
  * The first three products of the first source are completed from the other sources (by sku), so
- * the wizard shows one product as it will be imported. Nothing reaches cbc_feed. Every source keeps its sample file for the mapping preview (step 3), so
- * the preview never calls the supplier again.
+ * the wizard shows one product as it will be imported. Every other source than the main one gets
+ * its join key, when its profile does not map one (join()). Nothing reaches cbc_feed. Every source
+ * keeps its sample file, so step 3 reads it again (categories, joins) without calling the supplier.
  *
  * @package ConnectByCode
  */
@@ -39,6 +40,12 @@ class Probe {
 	private const SCAN_SECONDS = 20;
 
 	private const MAX_CATEGORIES = 2000;
+
+	/** Records of another source whose keys are matched against the main source's skus. */
+	private const JOIN_RECORDS = 300;
+
+	/** Share of those values that must be skus of the main source. */
+	private const JOIN_SHARE = 0.9;
 
 	/** Normalized fields a sample product shows (besides its category and number of images). */
 	private const BRIEF = array( 'sku', 'ean', 'name', 'brand', 'cost', 'msrp', 'stock', 'in_stock' );
@@ -142,6 +149,11 @@ class Probe {
 
 			self::availability( $draft['probe']['sources'] );
 			$draft['probe']['products'] = self::products( $draft['probe']['sources'] );
+
+			foreach ( self::join( $draft, $profile->sources ) as $id => $key ) {
+				$draft['probe']['sources'][ $id ]['join'] = $key;
+			}
+
 			$draft['probe']['status'] = 'done';
 		} catch ( \Throwable $e ) {
 			$draft['probe']['status']  = 'failed';
@@ -157,7 +169,7 @@ class Probe {
 	 * The kept samples read again with other field mappings (step 3): no call to the supplier.
 	 *
 	 * @param array $data The profile with the mapping to try.
-	 * @return array{sources: array<string, array>, products: array[]} Scans by source id (records, cut, sample, categories) and the products.
+	 * @return array<string, array> Scans by source id: records, cut, sample, categories.
 	 * @throws \InvalidArgumentException When the profile is not usable.
 	 * @throws \RuntimeException When a sample is gone.
 	 */
@@ -172,12 +184,150 @@ class Probe {
 				throw new \RuntimeException( __( 'Uzorak više nije dostupan. Vrati se na prvi korak.', 'connect-by-code' ), 410 ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 			}
 
-			$scans[ $source['id'] ] = self::scan( $file, $profile, $source, filesize( $file ) >= self::MAX_BYTES, self::wanted( $scans ) );
+			$scans[ $source['id'] ] = array_diff_key( self::scan( $file, $profile, $source, filesize( $file ) >= self::MAX_BYTES ), array( '_matched' => 1 ) );
 		}
 
 		self::availability( $scans );
 
-		return array( 'products' => self::products( $scans ), 'sources' => $scans );
+		return $scans;
+	}
+
+	/**
+	 * The key that joins each other source to the main one, from the kept samples: a key with the
+	 * same name as the main source's sku, or else one whose values are (at least JOIN_SHARE of them)
+	 * skus of the main source; only keys of short, nearly unique values count. A source whose sku
+	 * the profile already maps (to a key of its sample, or with a conversion) keeps it, unless $again.
+	 *
+	 * @param array[] $sources The sources, the main one with the sku spec to match.
+	 * @param bool    $again   Look again also where the profile maps a sku (the main sku changed).
+	 * @return array<string, int|null> Index into each other source's detected fields, or null.
+	 */
+	public static function join( array $draft, array $sources, bool $again = false ): array {
+		$main    = Profile::main( $sources );
+		$found   = $draft['probe']['sources'];
+		$out     = array();
+		$values  = null;
+		$sources = array_map( static fn( $s ) => array_merge( $s, array( 'format' => (string) ( $found[ $s['id'] ]['format'] ?? $s['format'] ?? '' ) ) ), $sources );
+
+		foreach ( $sources as $source ) {
+			$fields = (array) ( $found[ $source['id'] ]['fields'] ?? array() );
+			$paths  = array_column( $fields, 'path' );
+			$own    = $source['fields']['sku'] ?? null;
+
+			if ( $source['id'] === $main || ( ! $again && null !== $own && ( ! is_string( $own ) || in_array( $own, $paths, true ) ) ) ) {
+				continue;
+			}
+
+			$sku  = self::by_id( $sources, $main )['fields']['sku'] ?? null;
+			$same = is_string( $sku ) ? array_search( $sku, $paths, true ) : false;
+
+			if ( false !== $same ) {
+				$out[ $source['id'] ] = (int) $same;
+				continue;
+			}
+
+			$values ??= self::values( $draft, self::by_id( $sources, $main ) );
+			$out[ $source['id'] ] = self::match( $draft, $source, $fields, $values );
+		}
+
+		return $out;
+	}
+
+	private static function by_id( array $sources, string $id ): array {
+		foreach ( $sources as $source ) {
+			if ( $source['id'] === $id ) {
+				return $source;
+			}
+		}
+
+		return array();
+	}
+
+	/**
+	 * The main source's skus in its sample (within SCAN_SECONDS).
+	 *
+	 * @return array<string, true>
+	 */
+	private static function values( array $draft, array $main ): array {
+		$file   = (string) ( $draft['files'][ $main['id'] ] ?? '' );
+		$values = array();
+
+		if ( ! is_readable( $file ) || ! isset( $main['fields']['sku'] ) ) {
+			return $values;
+		}
+
+		$norm  = new Normalizer( array_merge( $main, array( 'fields' => array( 'sku' => $main['fields']['sku'] ), 'decimal' => $main['decimal'] ?? 'auto' ) ), self::profile( $draft ) );
+		$until = microtime( true ) + self::SCAN_SECONDS;
+
+		try {
+			foreach ( Readers::make( $main['format'] )->records( $file, $main ) as $node ) {
+				$sku = (string) ( $norm->normalize( $node )['sku'] ?? '' );
+
+				if ( '' !== $sku ) {
+					$values[ $sku ] = true;
+				}
+
+				if ( microtime( true ) > $until ) {
+					break;
+				}
+			}
+		} catch ( \Throwable $e ) {
+			// A cut sample ends mid-record; the skus read before still count.
+			unset( $e );
+		}
+
+		return $values;
+	}
+
+	/**
+	 * The key of a source whose values are skus of the main source, or null.
+	 *
+	 * @param array[]             $fields Its detected fields.
+	 * @param array<string, true> $skus   The main source's skus.
+	 */
+	private static function match( array $draft, array $source, array $fields, array $skus ): ?int {
+		$file  = (string) ( $draft['files'][ $source['id'] ] ?? '' );
+		$seen  = array();
+		$tried = array_filter( $fields, static fn( $f ) => is_string( $f['path'] ) && ! $f['list'] && in_array( $f['kind'], array( 'text', 'int', 'ean' ), true ) && $f['fill'] >= 90 );
+
+		if ( ! $skus || ! $tried || ! is_readable( $file ) ) {
+			return null;
+		}
+
+		try {
+			foreach ( Readers::make( $source['format'] )->records( $file, $source ) as $n => $node ) {
+				foreach ( $tried as $i => $field ) {
+					$seen[ $i ][] = trim( (string) ( $node->values( $field['path'] )[0] ?? '' ) );
+				}
+
+				if ( $n + 1 >= self::JOIN_RECORDS ) {
+					break;
+				}
+			}
+		} catch ( \Throwable $e ) {
+			unset( $e );
+		}
+
+		$best = null;
+		$top  = self::JOIN_SHARE;
+
+		foreach ( $seen as $i => $list ) {
+			$list = array_filter( $list, 'strlen' );
+
+			// A key is short and nearly unique: a name or a price never is.
+			if ( ! $list || max( array_map( 'mb_strlen', $list ) ) > 40 || count( array_unique( $list ) ) < 0.95 * count( $list ) ) {
+				continue;
+			}
+
+			$share = count( array_filter( $list, static fn( $v ) => isset( $skus[ $v ] ) ) ) / count( $list );
+
+			if ( $share >= $top ) {
+				$best = (int) $i;
+				$top  = $share;
+			}
+		}
+
+		return $best;
 	}
 
 	/**

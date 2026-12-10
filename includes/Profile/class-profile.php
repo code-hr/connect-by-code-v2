@@ -29,7 +29,7 @@ class Profile {
 	public const DECIMALS   = array( 'auto', 'comma', 'dot' );
 
 	/** Normalized fields a source may map. */
-	public const FIELDS = array( 'sku', 'ean', 'name', 'description', 'brand', 'category_path', 'cost', 'msrp', 'stock', 'in_stock', 'images', 'attributes' );
+	public const FIELDS = array( 'sku', 'ean', 'name', 'description', 'brand', 'category_path', 'cost', 'msrp', 'stock', 'in_stock', 'images', 'attributes', 'weight', 'length', 'width', 'height' );
 
 	/** Fields whose change takes the fast price and stock path; the rest is content. */
 	public const OFFER = array( 'cost', 'stock', 'in_stock', 'msrp' );
@@ -272,6 +272,22 @@ class Profile {
 		}
 
 		return ! array_diff( $this->require_sources, (array) ( $data['_sources'] ?? array() ) );
+	}
+
+	/**
+	 * Id of the main source: the first catalog, or the first source. It gives the sku; every other
+	 * source is joined to it by its own sku.
+	 *
+	 * @param array[] $sources Sources as in the profile JSON.
+	 */
+	public static function main( array $sources ): string {
+		foreach ( $sources as $source ) {
+			if ( 'price_stock' !== ( $source['role'] ?? 'catalog' ) ) {
+				return (string) $source['id'];
+			}
+		}
+
+		return (string) ( $sources[0]['id'] ?? '' );
 	}
 
 	/**

@@ -133,10 +133,10 @@ function cbc_test_forget_calls( string $id ): void {
 
 /**
  * The field mapping tables (partials/field-map-sources.php) as the browser shows them: per source
- * the selected feed fields of every row (value and text), the conversions, examples and VAT choice.
+ * every key with its example, the selected "Uvozi kao" (value and text), the offered choices and
+ * the settings; the join of another source than the main one.
  *
- * @return array<string, array{rows: array, vat: string, options: array<string, string>}> By source id;
- *         options: field label → value, from the first row.
+ * @return array<string, array> By source id: main, keys (by index; label is the path, name what the row shows), by (label → index), join, joined, ask, pick, name, vat, search, count.
  */
 function cbc_test_field_map( string $html ): array {
 	$doc = new DOMDocument();
@@ -144,61 +144,48 @@ function cbc_test_field_map( string $html ): array {
 	$doc->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>' );
 	libxml_clear_errors();
 
-	$xp  = new DOMXPath( $doc );
-	$out = array();
+	$xp   = new DOMXPath( $doc );
+	$out  = array();
+	$text = static fn( $node ) => trim( preg_replace( '/\s+/u', ' ', (string) $node?->textContent ) );
 
 	foreach ( $xp->query( '//section[@data-fieldmap-source]' ) as $section ) {
-		$rows = array();
+		$keys = array();
 
-		foreach ( $xp->query( './/tr[@data-fieldmap-target]', $section ) as $tr ) {
-			$picks = array();
+		foreach ( $xp->query( './/tr[@data-fieldmap-key]', $section ) as $tr ) {
+			$select = $xp->query( './/select[@data-fieldmap-as]', $tr )->item( 0 );
+			$option = $xp->query( './/option[@selected]', $select )->item( 0 ) ?? $xp->query( './/option', $select )->item( 0 );
+			$input  = static fn( string $hook ) => $xp->query( ".//input[@{$hook}]", $tr )->item( 0 )?->getAttribute( 'value' );
 
-			foreach ( $xp->query( './/select[@data-fieldmap-pick]', $tr ) as $select ) {
-				$option  = $xp->query( './/option[@selected]', $select )->item( 0 ) ?? $xp->query( './/option', $select )->item( 0 );
-				$picks[] = array( $option->getAttribute( 'value' ), trim( preg_replace( '/\s+/u', ' ', $option->textContent ) ) );
-			}
-
-			$input = static function ( string $hook ) use ( $xp, $tr ): ?string {
-				$node = $xp->query( ".//input[@{$hook}]", $tr )->item( 0 );
-
-				return $node ? $node->getAttribute( 'value' ) : null;
-			};
-
-			$convert = $xp->query( './/*[@data-fieldmap-convert]', $tr )->item( 0 );
-
-			$rows[ $tr->getAttribute( 'data-fieldmap-target' ) ] = array(
-				'picks'    => $picks,
-				'split'    => $input( 'data-fieldmap-split' ),
-				'stock'    => $input( 'data-fieldmap-stock' ),
-				'examples' => trim( (string) $xp->query( './/td[@data-fieldmap-examples]', $tr )->item( 0 )?->textContent ),
-				'required' => (bool) $xp->query( './th/span', $tr )->length,
-				'more'     => (bool) $xp->query( 'ancestor::details', $tr )->length,
-				'convert'  => $convert ? ! $convert->hasAttribute( 'hidden' ) : null,
-				'levels'   => trim( (string) $xp->query( './/*[@data-fieldmap-convert]/p', $tr )->item( 0 )?->textContent ),
+			$keys[ (int) $tr->getAttribute( 'data-fieldmap-key' ) ] = array(
+				'label'   => $tr->getAttribute( 'data-fieldmap-path' ),
+				'name'    => $text( $xp->query( './th', $tr )->item( 0 ) ),
+				'example' => $text( $xp->query( './td', $tr )->item( 0 ) ),
+				'as'      => $option->getAttribute( 'value' ),
+				'text'    => $text( $option ),
+				'options' => array_map( static fn( $o ) => $o->getAttribute( 'value' ), iterator_to_array( $xp->query( './/option', $select ) ) ),
+				'split'   => $input( 'data-fieldmap-split' ),
+				'stock'   => $input( 'data-fieldmap-stock' ),
+				'levels'  => $text( $xp->query( './/p[@data-fieldmap-setting="keep:stock"]', $tr )->item( 0 ) ),
+				'shown'   => array_map( static fn( $n ) => $n->getAttribute( 'data-fieldmap-setting' ), iterator_to_array( $xp->query( './/*[@data-fieldmap-setting][not(@hidden)]', $tr ) ) ),
 			);
 		}
 
-		$unused = array();
-
-		foreach ( $xp->query( './/li[@data-fieldmap-field][not(@hidden)]', $section ) as $li ) {
-			$unused[ $li->getAttribute( 'data-fieldmap-field' ) ] = trim( (string) $xp->query( './strong', $li )->item( 0 )?->textContent );
-		}
-
-		$options = array();
-
-		foreach ( $xp->query( './/tr[@data-fieldmap-target][1]//select[@data-fieldmap-pick][1]/option', $section ) as $option ) {
-			$options[ preg_replace( '/ \(\d+ %\)$/', '', trim( $option->textContent ) ) ] = $option->getAttribute( 'value' );
-		}
-
-		$vat = $xp->query( './/select[@data-fieldmap-vat]/option[@selected]', $section )->item( 0 );
+		$join = $xp->query( './/select[@data-fieldmap-join-select]/option[@selected]', $section )->item( 0 );
+		$vat  = $xp->query( './/label[@data-fieldmap-setting="msrp"][not(@hidden)]//option[@selected]', $section )->item( 0 );
 
 		$out[ $section->getAttribute( 'data-fieldmap-source' ) ] = array(
-			'rows'    => $rows,
-			'vat'     => $vat ? $vat->getAttribute( 'value' ) : '0',
-			'options' => $options,
-			'unused'  => $unused,
-			'count'   => trim( (string) $xp->query( './/*[@data-fieldmap-unused-count]', $section )->item( 0 )?->textContent ),
-			'records' => trim( preg_replace( '/\s+/u', ' ', (string) $xp->query( './/*[@data-fieldmap-records]', $section )->item( 0 )?->textContent ) ),
+			'main'   => $section->hasAttribute( 'data-fieldmap-main' ),
+			'keys'   => $keys,
+			'order'  => array_keys( $keys ),
+			'by'     => array_combine( array_column( $keys, 'label' ), array_keys( $keys ) ),
+			'join'   => $join ? $join->getAttribute( 'value' ) : ( $xp->query( './/select[@data-fieldmap-join-select]', $section )->length ? '' : null ),
+			'joined' => (bool) $xp->query( './/*[@data-fieldmap-joined][not(@hidden)]', $section )->length,
+			'ask'    => (bool) $xp->query( './/*[@data-fieldmap-join-ask][not(@hidden)]', $section )->length,
+			'pick'   => (bool) $xp->query( './/*[@data-fieldmap-join-pick][not(@hidden)]', $section )->length,
+			'name'   => $text( $xp->query( './/*[@data-fieldmap-join-name]', $section )->item( 0 ) ),
+			'vat'    => $vat ? $vat->getAttribute( 'value' ) : '1',
+			'search' => (bool) $xp->query( './/*[@data-fieldmap-search]', $section )->length,
+			'count'  => $text( $xp->query( './/*[contains(@class,"fieldmap__count")]', $section )->item( 0 ) ),
 		);
 	}
 
@@ -206,24 +193,30 @@ function cbc_test_field_map( string $html ): array {
 }
 
 /**
- * What field-map.js read() sends for these tables, with changes merged in by source and field.
+ * What field-map.js read() sends for these tables, with changes by source: a key's label → its
+ * choice (or as, split, stock; '' empties it), and join.
  */
 function cbc_test_field_map_post( array $map, array $change = array() ): string {
 	$out = array();
 
 	foreach ( $map as $id => $source ) {
-		$fields = array();
+		$keys = array();
 
-		foreach ( $source['rows'] as $target => $row ) {
-			$picks = array_values( array_filter( array_column( $row['picks'], 0 ), 'strlen' ) );
+		foreach ( $source['keys'] as $i => $key ) {
+			$keys[ $i ] = array( 'key' => $key['label'], 'as' => $key['as'], 'split' => (string) $key['split'], 'stock' => (string) $key['stock'] );
+		}
 
-			if ( $picks ) {
-				$fields[ $target ] = ( 'keep' === $picks[0] ? array( 'keep' => 1 ) : array( 'paths' => array_map( 'intval', $picks ) ) )
-					+ array_filter( array( 'split' => $row['split'], 'stock' => $row['stock'] ), static fn( $v ) => null !== $v );
+		foreach ( $change[ $id ] ?? array() as $label => $to ) {
+			if ( 'join' !== $label ) {
+				$keys[ $source['by'][ $label ] ] = array_merge( array( 'key' => $label, 'split' => '', 'stock' => '' ), is_array( $to ) ? $to : array( 'as' => $to ) );
 			}
 		}
 
-		$out[ $id ] = array( 'fields' => array_replace_recursive( $fields, $change[ $id ] ?? array() ), 'vat' => (int) $source['vat'] );
+		$out[ $id ] = array(
+			'keys' => array_filter( $keys, static fn( $k ) => '' !== $k['as'] ),
+			'vat'  => (int) $source['vat'],
+			'join' => (string) ( $change[ $id ]['join'] ?? $source['join'] ?? '' ),
+		);
 	}
 
 	return (string) wp_json_encode( $out );

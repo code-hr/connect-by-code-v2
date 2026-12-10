@@ -496,22 +496,24 @@ switch ( $phase ) {
 		if ( $ports[0] && is_file( "{$work}/www/GetProductsList.aspx" ) ) {
 			[ $token, $data ] = $probe( $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert' => $b64, 'cert_pin' => $pin ) ), $admin ) );
 			$check( 'predložak MSAN (.p12): proba katalog i cjenik', 'done 30/30', ( $data['status'] ?? '' ) . ( $data['message'] ?? '' ) . ' ' . implode( '/', array_map( static fn( $s ) => $s['records'] ?? 0, (array) ( $data['sources'] ?? array() ) ) ) );
-			// Step 3 of the template: both sources as tables with the template's fields, the preview from the kept samples.
-			$map   = cbc_test_field_map( (string) ( $data['map'] ?? '' ) );
-			$field = static fn( string $id, string $target ) => implode( ',', array_map( static fn( $p ) => preg_replace( '/ \(\d+ %\)$/', '', $p[1] ), $map[ $id ]['rows'][ $target ]['picks'] ?? array() ) );
-			$check( 'MSAN korak 3: tablice obaju izvora', 'catalog,prices', implode( ',', array_keys( $map ) ) );
-			$check( 'MSAN korak 3: polja predloška (šifra, kategorija s " - ", nabavna, zaliha)', 'ProductCode/ProductType/ - /ProductCode/ProductPartnerPrice/Prema predlošku: ProductAvailability (s pretvorbom)', implode( '/', array( $field( 'catalog', 'sku' ), $field( 'catalog', 'category_path' ), $map['catalog']['rows']['category_path']['split'] ?? '-', $field( 'prices', 'sku' ), $field( 'prices', 'cost' ), $field( 'prices', 'stock' ) ) ) );
-			$keys  = static fn( string $id, ?callable $only = null ) => implode( ',', array_keys( $only ? array_filter( $map[ $id ]['rows'] ?? array(), $only ) : ( $map[ $id ]['rows'] ?? array() ) ) );
-			$check( 'MSAN korak 3: retci po ulozi (katalog | cjenik/zaliha)', 'sku,name,category_path,images,description,brand,attributes,ean|sku,cost,stock,msrp', $keys( 'catalog' ) . '|' . $keys( 'prices' ) );
-			$check( 'MSAN korak 3: obavezno unutar uloge', 'sku,name|sku,cost,stock', $keys( 'catalog', static fn( $r ) => $r['required'] ) . '|' . $keys( 'prices', static fn( $r ) => $r['required'] ) );
-			$check( 'MSAN korak 3: Dodatna polja (sklopljeno)', 'ean|msrp', $keys( 'catalog', static fn( $r ) => $r['more'] ) . '|' . $keys( 'prices', static fn( $r ) => $r['more'] ) );
-			$check( 'MSAN korak 3: Zaliha s razinama u količine', 'da', str_contains( $map['prices']['rows']['stock']['levels'] ?? '', '4 → 50' ) ? 'da' : 'ne' );
-			$check( 'MSAN korak 3: polja cjenika koja se ne koriste', 'ProductListPrice,RecommendedRetailPrice/2', implode( ',', $map['prices']['unused'] ?? array() ) . '/' . ( $map['prices']['count'] ?? '' ) );
-			$seen  = $hits( 'https' );
-			$prev  = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => cbc_test_field_map_post( $map ) ), $admin, true );
-			$check( 'MSAN pregled iz zadržanih uzoraka: oba izvora, bez novog poziva', '200/3/3/0', $prev['status'] . '/' . count( $prev['json']['data']['sources']['catalog']['sample'] ?? array() ) . '/' . count( $prev['json']['data']['sources']['prices']['sample'] ?? array() ) . '/' . ( $hits( 'https' ) - $seen ) );
-			$items = (array) ( $prev['json']['data']['products'] ?? array() );
-			$check( 'MSAN spojeni pregled: 3 proizvoda s nazivom i kategorijom iz kataloga, cijenom i zalihom iz cjenika', '3/3', count( $items ) . '/' . count( array_filter( $items, static fn( $p ) => '' !== ( $p['name'] ?? '' ) && '' !== ( $p['category'] ?? '' ) && isset( $p['cost'], $p['in_stock'] ) ) ) );
+			// Step 3 of the template: both sources as tables of their keys with the template's choices; the samples are read again without a call.
+			$map = cbc_test_field_map( (string) ( $data['map'] ?? '' ) );
+			$key = static fn( string $id, string $label ) => $map[ $id ]['keys'][ $map[ $id ]['by'][ $label ] ?? -1 ] ?? array();
+			$check( 'MSAN korak 3: tablice obaju izvora, katalog je glavni', 'catalog,prices/da/ne', implode( ',', array_keys( $map ) ) . '/' . ( ( $map['catalog']['main'] ?? false ) ? 'da' : 'ne' ) . '/' . ( ( $map['prices']['main'] ?? true ) ? 'da' : 'ne' ) );
+			$check( 'MSAN korak 3: izbori predloška (šifra, kategorija s " - ", nabavna, zaliha)', 'sku/cat1/ - /cost/keep:stock', implode( '/', array( $key( 'catalog', 'ProductCode' )['as'] ?? '-', $key( 'catalog', 'ProductType' )['as'] ?? '-', $key( 'catalog', 'ProductType' )['split'] ?? '-', $key( 'prices', 'ProductPartnerPrice' )['as'] ?? '-', $key( 'prices', 'ProductAvailability' )['as'] ?? '-' ) ) );
+			$check( 'MSAN korak 3: cjenik spojen preko ProductCode (linija, bez pitanja i izbornika), bez opcije Šifra', 'ProductCode/da/ne/ne/0', ( $map['prices']['name'] ?? '' ) . '/' . ( ( $map['prices']['joined'] ?? false ) ? 'da' : 'ne' ) . '/' . ( ( $map['prices']['ask'] ?? true ) ? 'da' : 'ne' ) . '/' . ( ( $map['prices']['pick'] ?? true ) ? 'da' : 'ne' ) . '/' . count( array_filter( $map['prices']['keys'] ?? array(), static fn( $k ) => in_array( 'sku', $k['options'], true ) ) ) );
+			$check( 'MSAN korak 3: Zaliha prema predlošku s razinama u količine', 'Zaliha: ProductAvailability, s pretvorbom · prema predlošku/da', ( $key( 'prices', 'ProductAvailability' )['text'] ?? '' ) . '/' . ( str_contains( $key( 'prices', 'ProductAvailability' )['levels'] ?? '', '4 → 50' ) ? 'da' : 'ne' ) );
+			$check( 'MSAN korak 3: nepovezani ključevi cjenika ispod povezanih', 'ProductListPrice,RecommendedRetailPrice', implode( ',', array_map( static fn( $i ) => $map['prices']['keys'][ $i ]['label'], array_slice( $map['prices']['order'] ?? array(), -2 ) ) ) );
+			$seen = $hits( 'https' );
+			$prev = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => cbc_test_field_map_post( $map ) ), $admin, true );
+			$check( 'MSAN ponovno čitanje zadržanih uzoraka: oba izvora, bez novog poziva', '200/3/3/0', $prev['status'] . '/' . count( $prev['json']['data']['sources']['catalog']['sample'] ?? array() ) . '/' . count( $prev['json']['data']['sources']['prices']['sample'] ?? array() ) . '/' . ( $hits( 'https' ) - $seen ) );
+			$items = (array) ( $data['products'] ?? array() );
+			$check( 'MSAN korak 2: 3 proizvoda s nazivom i kategorijom iz kataloga, cijenom i zalihom iz cjenika', '3/3', count( $items ) . '/' . count( array_filter( $items, static fn( $p ) => '' !== ( $p['name'] ?? '' ) && '' !== ( $p['category'] ?? '' ) && isset( $p['cost'], $p['in_stock'] ) ) ) );
+			$join = static fn( string $label ) => cbc_test_call( array( Wizard::class, 'join' ), array( 'token' => $token, 'key' => $map['catalog']['by'][ $label ] ?? -1 ), $admin, true )['json']['data']['joins'] ?? array();
+			$out  = $join( 'ProductCode' );
+			$check( 'promjena šifre glavnog izvora ponovno traži spajanje: ProductCode', 'ProductCode/0', ( $map['prices']['keys'][ $out['prices'] ?? -1 ]['label'] ?? 'pitanje' ) . '/' . ( $hits( 'https' ) - $seen ) );
+			$out = $join( 'PartNo' );
+			$check( 'šifra glavnog izvora PartNo: cjenik nema takav ključ, pitanje', 'pitanje', array_key_exists( 'prices', $out ) && null === $out['prices'] ? 'pitanje' : wp_json_encode( $out ) );
 			$draft = (array) get_transient( Probe::DRAFT . $token );
 			$check( 'u nacrtu samo ime datoteke certifikata, šifrirano', 'da', Certs::is_name( Crypto::decrypt( (string) ( $draft['values']['cert'] ?? '' ) ) ) && ! str_contains( wp_json_encode( $draft ), $pin ) ? 'da' : 'ne' );
 			$done( $token );

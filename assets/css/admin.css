@@ -2025,17 +2025,20 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .fieldmap {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
   margin-bottom: 20px;
 }
 :where(.cbc) .fieldmap .fieldmap__source {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   min-width: 0;
 }
 :where(.cbc) .fieldmap .fieldmap__source h3 {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 10px;
+  margin: 0;
   color: #333;
   font-size: 14px;
   font-weight: 600;
@@ -2054,45 +2057,39 @@ body.post-type-product .tablenav .actions {
   font-size: 12px;
   font-weight: 400;
 }
-:where(.cbc) .fieldmap .fieldmap__source details {
-  margin-top: 10px;
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-:where(.cbc) .fieldmap .fieldmap__source details summary {
-  color: #333;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-:where(.cbc) .fieldmap .fieldmap__source details > .fieldmap__table,
-:where(.cbc) .fieldmap .fieldmap__source details > ul {
-  margin-top: 8px;
-}
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul {
-  margin-bottom: 0;
-  padding: 0;
-  list-style: none;
-}
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li {
-  display: grid;
-  grid-template-columns: minmax(120px, 1fr) 2fr auto;
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .fieldmap__joined {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 6px 0;
-  border-bottom: 1px solid #e2e4e7;
+  gap: 6px;
+  margin: 0;
+  color: #646970;
   font-size: 12px;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li[hidden] {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .fieldmap__joined strong {
+  color: #333;
+  font-weight: 600;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .fieldmap__joined[hidden] {
   display: none;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li strong {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .alert {
+  margin: 0;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .fieldmap__pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   color: #333;
-  word-break: break-word;
+  font-size: 13px;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li span {
-  color: #646970;
-  word-break: break-word;
-}
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li select {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .fieldmap__pick select {
   appearance: none;
   -webkit-appearance: none;
   padding: 6px 32px 6px 10px;
@@ -2110,35 +2107,46 @@ body.post-type-product .tablenav .actions {
   box-shadow: none;
   cursor: pointer;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li select:hover, :where(.cbc) .fieldmap .fieldmap__source .fieldmap__unused ul li select:focus {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .fieldmap__pick select:hover, :where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .fieldmap__pick select:focus {
   border-color: #f84525;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .fieldmap__pick select {
+  min-width: 220px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join .fieldmap__pick[hidden] {
+  display: none;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__join [hidden] {
+  display: none;
 }
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table {
   margin-bottom: 0;
   table-layout: fixed;
 }
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tr > :nth-child(1) {
-  width: 20%;
+  width: 28%;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tr > :nth-child(2) {
-  width: 32%;
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tr > :nth-child(3) {
+  width: 300px;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tr > :nth-child(4) {
-  width: 22%;
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr[hidden] {
+  display: none;
 }
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr th {
   color: #333;
   font-size: 13px;
   font-weight: 600;
   text-align: left;
-  white-space: nowrap;
   vertical-align: top;
-}
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr th span {
-  color: #d63638;
+  word-break: break-word;
 }
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td {
   vertical-align: top;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td.fieldmap__example {
+  color: #646970;
+  font-size: 12px;
+  word-break: break-word;
 }
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td select {
   appearance: none;
@@ -2163,48 +2171,29 @@ body.post-type-product .tablenav .actions {
 }
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td select {
   width: 100%;
-  max-width: 280px;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td.fieldmap__examples {
-  max-width: 280px;
-  color: #646970;
-  font-size: 12px;
-  word-break: break-word;
-}
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__picks {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__picks .fieldmap__dropped {
-  margin: 0;
-  color: #646970;
-  font-size: 12px;
-}
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__picks .fieldmap__dropped[hidden] {
-  display: none;
-}
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings {
   display: flex;
   flex-direction: column;
   gap: 6px;
   color: #646970;
   font-size: 12px;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert[hidden] {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings:has(> :not([hidden])) {
+  margin-top: 6px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings > [hidden] {
   display: none;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert label {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings label {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert input {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings input {
   width: 100%;
-  max-width: 180px;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__convert p {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings p {
   margin: 0;
   word-break: break-word;
 }
@@ -3826,16 +3815,6 @@ body.post-type-product .tablenav .actions {
   margin: 0;
   color: #646970;
   font-size: 13px;
-}
-:where(.cbc) .supplier .container .supplier__inner .supplier__mapping .supplier__preview {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-:where(.cbc) .supplier .container .supplier__inner .supplier__mapping .supplier__preview > div {
-  align-self: stretch;
 }
 
 :where(.cbc) .supplier .container .supplier__inner .supplier__soon {

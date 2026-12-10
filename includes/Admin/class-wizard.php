@@ -28,7 +28,7 @@ defined( 'ABSPATH' ) || exit;
 class Wizard {
 
 	public static function register(): void {
-		foreach ( array( 'start', 'poll', 'preview', 'save' ) as $action ) {
+		foreach ( array( 'start', 'poll', 'preview', 'join', 'save' ) as $action ) {
 			add_action( "wp_ajax_cbc_wizard_{$action}", array( self::class, $action ) );
 		}
 	}
@@ -177,15 +177,26 @@ class Wizard {
 	public static function poll(): void {
 		[ $token, $draft ] = self::draft();
 
-		$found = $draft['probe']['sources'];
-		$all   = self::sources( $draft );
-		$from  = isset( $draft['supplier'] ) ? 'saved' : ( $draft['custom'] ? 'suggestion' : 'template' );
-		$map   = 'done' === $draft['probe']['status'] ? Field_Map::html( array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), 1 === count( $all ), $from ), $all ) ) : '';
+		$map = 'done' === $draft['probe']['status'] ? Field_Map::html( self::views( $draft, self::sources( $draft ), isset( $draft['supplier'] ) ? 'saved' : ( $draft['custom'] ? 'suggestion' : 'template' ) ) ) : '';
 
 		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ), 'map' => $map ) + $draft['probe'] );
 	}
 
-	/** Step 3: first records and categories of the kept samples with the chosen mapping. */
+	/**
+	 * Field_Map::view() of each source.
+	 *
+	 * @param array[] $sources The sources with the fields to show.
+	 * @param string  $from    Where the fields come from: template, suggestion or saved.
+	 * @return array[]
+	 */
+	public static function views( array $draft, array $sources, string $from ): array {
+		$found = 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : array();
+		$main  = Profile::main( $sources );
+
+		return array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), $s['id'] === $main, $from ), $sources );
+	}
+
+	/** Step 3 → 4: records and categories of the kept samples with the chosen mapping. */
 	public static function preview(): void {
 		[ , $draft ] = self::draft();
 
@@ -195,7 +206,30 @@ class Wizard {
 			Admin::fail( $e->getMessage(), $e->getCode() ? $e->getCode() : 400 );
 		}
 
-		wp_send_json_success( $out );
+		wp_send_json_success( array( 'sources' => $out ) );
+	}
+
+	/** Step 3: the main source's sku changed, so every other source looks for its join key again. */
+	public static function join(): void {
+		[ , $draft ] = self::draft();
+
+		$key     = (int) ( $_POST['key'] ?? -1 ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$sources = self::sources( $draft );
+		$main    = Profile::main( $sources );
+		$path    = $draft['probe']['sources'][ $main ]['fields'][ $key ]['path'] ?? null;
+
+		if ( 'done' !== $draft['probe']['status'] || ! is_string( $path ) ) {
+			Admin::fail( __( 'Odaberi šifru u glavnom izvoru.', 'connect-by-code' ), 400 );
+		}
+
+		foreach ( $sources as &$source ) {
+			if ( $source['id'] === $main ) {
+				$source['fields']['sku'] = $path;
+			}
+		}
+		unset( $source );
+
+		wp_send_json_success( array( 'joins' => Probe::join( $draft, $sources, true ) ) );
 	}
 
 	/** Step 5: profile, rules, schedule on, first import; the draft goes. */

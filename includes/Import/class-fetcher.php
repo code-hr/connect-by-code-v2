@@ -2,8 +2,9 @@
 /**
  * Fetches a supplier's sources and stages them: transport → reader → normalizer → staging.
  *
- * Guard: a failed or empty response, a parse error, or a record count under half of the last good
- * run stops the source with a log entry and marks it blocked. Staging never deletes, and step 3
+ * Guard: a failed or empty response, a parse error, a record count under half of the last good
+ * run, or another source than the main one whose skus the main source has (its join) fall under
+ * half of the last good share, or to none, stops the source with a log entry and marks it blocked. Staging never deletes, and step 3
  * does not apply a blocked source, so the shop's catalog is never removed or hidden.
  *
  * With a time budget a large feed is staged over several tasks: the downloaded file stays in the
@@ -150,7 +151,8 @@ class Fetcher {
 		$catalog    = 'catalog' === $source['role'];
 		$run        = (int) ( $resume['run'] ?? ( $catalog ? (int) $state['run'] + 1 : max( 1, (int) $state['run'] ) ) );
 		$normalizer = new Normalizer( $source, $profile );
-		$staging    = new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped() );
+		$main       = Profile::main( $profile->sources );
+		$staging    = new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped(), $main !== $source['id'] && ! empty( $state['sources'][ $main ]['good_count'] ) ? $main : '' );
 		$file       = $fetched->file;
 		$offset     = (int) ( $resume['offset'] ?? 0 );
 		$index      = 0;
@@ -230,6 +232,11 @@ class Fetcher {
 			);
 		}
 
+		foreach ( $normalizer->units as $field => $units ) {
+			/* translators: 1: source id, 2: field, 3: units */
+			Log::warning( $profile->id, 'unknown_unit', sprintf( __( 'Izvor %1$s, polje %2$s: nepoznata jedinica %3$s. Vrijednosti su upisane bez pretvorbe.', 'connect-by-code' ), $source['id'], $field, implode( ', ', array_keys( $units ) ) ) );
+		}
+
 		$staged = $result['records'] - $result['skipped'];
 		$last   = (int) ( $own['good_count'] ?? 0 );
 
@@ -240,6 +247,20 @@ class Fetcher {
 		if ( $last > 0 && $staged < $last * self::MIN_SHARE ) {
 			/* translators: 1: previous count, 2: current count */
 			return $this->stop( $profile->id, $source, $own, $result, 'count_drop', sprintf( __( 'Broj zapisa pao je s %1$d na %2$d. Uvoz je zaustavljen, katalog se ne mijenja dok se feed ne oporavi.', 'connect-by-code' ), $last, $staged ) );
+		}
+
+		if ( isset( $result['joined'] ) ) {
+			$share = $result['joined'] / $staged;
+			$was   = (float) ( $own['good_join'] ?? 0 );
+
+			if ( 0 === $result['joined'] || $share < $was * self::MIN_SHARE ) {
+				/* translators: 1: share now, 2: share of the last good fetch */
+				$why = 0 === $result['joined'] ? __( 'Nijedna šifra ovog izvora ne postoji u glavnom izvoru.', 'connect-by-code' ) : sprintf( __( 'Samo %1$d %% šifri ovog izvora postoji u glavnom izvoru (prije %2$d %%).', 'connect-by-code' ), round( 100 * $share ), round( 100 * $was ) );
+
+				return $this->stop( $profile->id, $source, $own, $result, 'join_drop', $why . ' ' . __( 'Uvoz je zaustavljen i cijene se ne pišu; provjeri ključ spajanja na tabu Mapiranje.', 'connect-by-code' ) );
+			}
+
+			$own['good_join'] = $share;
 		}
 
 		$own['good_count'] = $staged;

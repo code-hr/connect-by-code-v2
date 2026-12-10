@@ -1,7 +1,8 @@
 /**
- * Novi dobavljač: five steps over cbc_wizard_start, _poll, _preview and _save. Every step is shown,
- * also for a template: step 3 maps the fields (field-map.js), step 4 the categories
- * (category-tree.js). Vanilla JS; uses cbcAdmin.post.
+ * Novi dobavljač: five steps over cbc_wizard_start, _poll, _preview, _join and _save. Every step is
+ * shown, also for a template: step 2 the records and first products of the sample, step 3 maps the
+ * fields (field-map.js; going on reads the samples again with that mapping, for the categories),
+ * step 4 the categories (category-tree.js). Vanilla JS; uses cbcAdmin.post.
  */
 ( function () {
 	'use strict';
@@ -190,7 +191,7 @@
 				}
 
 				state.probe = probe;
-				map.scans( $( '[data-wizard-result]' ), probe );
+				scans( $( '[data-wizard-result]' ), probe );
 				panel.querySelector( '[data-wizard="next"]' ).disabled = false;
 			} )
 			.catch( ( e ) => {
@@ -199,18 +200,67 @@
 			} );
 	}
 
+	/* The first products, completed from every source (Probe::products()); only columns with a value. */
+	function productTable( products ) {
+		if ( ! products.length ) {
+			return el( 'p', { class: 'sample__empty' }, text.none );
+		}
+
+		const value = ( row, key ) => {
+			if ( 'stock' === key && undefined === row.stock && undefined !== row.in_stock ) {
+				return row.in_stock ? text.yes : text.no;
+			}
+
+			return undefined === row[ key ] ? '' : String( row[ key ] );
+		};
+		const cols = Object.keys( text.col ).filter( ( key ) => products.some( ( row ) => '' !== value( row, key ) ) );
+
+		return el( 'div', { class: 'panel panel--spreadsheet' }, [
+			el( 'div', { class: 'panel__head' }, el( 'strong', {}, text.products ) ),
+			el( 'div', { class: 'panel__body' }, el( 'table', { class: 'table' }, [
+				el( 'thead', {}, el( 'tr', {}, cols.map( ( key ) => el( 'th', {}, text.col[ key ] ) ) ) ),
+				el( 'tbody', {}, products.map( ( row ) => el( 'tr', {}, cols.map( ( key ) => el( 'td', {}, value( row, key ) || '—' ) ) ) ) ),
+			] ) ),
+		] );
+	}
+
+	/* Seconds as "40 min" or "3 h 5 min". */
+	function duration( seconds ) {
+		const minutes = Math.max( 1, Math.ceil( ( seconds || 0 ) / 60 ) );
+		const hours = Math.floor( minutes / 60 );
+
+		return ( hours ? hours + ' h' : '' ) + ( minutes % 60 ? ( hours ? ' ' : '' ) + ( minutes % 60 ) + ' min' : '' );
+	}
+
+	/* Step 2: records of each source and one table of the first products. */
+	function scans( out, probe ) {
+		const counts = Object.keys( probe.sources ).map( ( id ) => {
+			const scan = probe.sources[ id ];
+
+			return el( 'p', { class: 'sample__count' }, [
+				el( 'strong', {}, text.source + ' ' + id + ' ' ),
+				el( 'span', { class: 'sample__tag' }, String( scan.format ).toUpperCase() ),
+				' ' + text.records + ': ' + ( scan.cut ? text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) + ' ',
+				// A limited source answers from its last download instead of a new call.
+				scan.age ? el( 'span', { class: 'sample__tag', title: text.keptTip }, text.kept.replace( '%1$s', duration( scan.age ) ).replace( '%2$s', duration( scan.wait ) ) ) : '',
+			] );
+		} );
+
+		out.replaceChildren( ...counts, productTable( probe.products || [] ) );
+	}
+
 	/* Step 3: the mapping of every source, from the template or the suggestion; a new probe starts it again. */
-	const map = window.cbcFieldMap( $( '[data-fieldmap]' ) );
+	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key ) => post( 'cbc_wizard_join', { token: state.token, key: key } ) } );
 
 	function renderFields() {
 		if ( state.map !== state.token ) {
 			map.load( state.probe.map );
 			state.map = state.token;
 			$( '[data-wizard-template-note]' ).hidden = state.custom;
-			map.scans( $( '[data-wizard-preview]' ), state.probe );
 		}
 	}
 
+	/* Step 3 → 4: the samples read again with the mapping, for their categories. */
 	function preview( button ) {
 		try {
 			state.mapping = map.read();
@@ -221,11 +271,7 @@
 		busy( button, true );
 
 		return post( 'cbc_wizard_preview', { token: state.token, mapping: JSON.stringify( state.mapping ) } )
-			.then( ( result ) => {
-				Object.keys( result.sources ).forEach( ( id ) => Object.assign( state.probe.sources[ id ], result.sources[ id ] ) );
-				state.probe.products = result.products;
-				map.scans( $( '[data-wizard-preview]' ), state.probe );
-			} )
+			.then( ( result ) => Object.keys( result.sources ).forEach( ( id ) => Object.assign( state.probe.sources[ id ], result.sources[ id ] ) ) )
 			.finally( () => busy( button, false ) );
 	}
 
@@ -295,7 +341,7 @@
 		}
 
 		if ( 3 === state.step ) {
-			return preview( $( '[data-step="3"] [data-wizard="preview"]' ) )
+			return preview( $( '[data-step="3"] [data-wizard="next"]' ) )
 				.then( () => {
 					renderCategories();
 					show( 4 );
@@ -326,7 +372,6 @@
 			start: () => start( button ),
 			next: next,
 			back: back,
-			preview: () => preview( button ).catch( ( e ) => error( e.message ) ),
 			save: () => save( button ),
 		};
 

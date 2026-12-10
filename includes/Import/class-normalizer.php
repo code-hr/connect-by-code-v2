@@ -1,7 +1,10 @@
 <?php
 /**
  * Turns one record into the normalized fields a source maps:
- * sku, ean, name, description, brand, category_path[], cost, msrp, stock, in_stock, images[], attributes{}.
+ * sku, ean, name, description, brand, category_path[], cost, msrp, stock, in_stock, images[], attributes{},
+ * weight, length, width, height (in the shop's units).
+ * These are the "core" targets of Field_Map::targets(); other kinds (taxonomies, meta fields) will
+ * share one part of the record, keyed by target id, written only on the content path.
  *
  * A field spec is a path, a list of specs, or an object:
  *   path | paths   where the value is
@@ -16,6 +19,9 @@
  * msrp follows the source's msrp_vat_included (true or false). Without it msrp is not stored.
  *   suffix         sku only: a spec whose value is appended, e.g. {"path": "@isKit", "map": {"true": "#kit", "*": ""}}
  *   name, value    attributes only: paths to the pair inside the repeated element
+ *   unit           attributes {path, label, unit} and sizes {path, unit}: the path of the value's unit;
+ *                  an attribute reads "2 year", a size is converted to the shop's unit (g, kg, lb, oz;
+ *                  mm, cm, m, in, yd). An unknown unit leaves the number as it is (Normalizer::$units).
  *
  * @package ConnectByCode
  */
@@ -31,6 +37,27 @@ class Normalizer {
 
 	/** @var array<string, array{count: int, examples: string[]}> Ambiguous decimals by field. */
 	public array $ambiguous = array();
+
+	/** @var array<string, array<string, true>> Units a size could not be converted from, by field. */
+	public array $units = array();
+
+	/** Factors to a base unit (kg, m) of weights and of lengths. */
+	private const UNITS = array(
+		'weight' => array(
+			'g'   => 0.001,
+			'kg'  => 1,
+			'lb'  => 0.45359237,
+			'lbs' => 0.45359237,
+			'oz'  => 0.028349523125,
+		),
+		'size'   => array(
+			'mm' => 0.001,
+			'cm' => 0.01,
+			'm'  => 1,
+			'in' => 0.0254,
+			'yd' => 0.9144,
+		),
+	);
 
 	/** Set when msrp is mapped but the source does not say whether it includes VAT. */
 	public bool $msrp_vat_unknown = false;
@@ -107,6 +134,12 @@ class Normalizer {
 					break;
 				case 'attributes':
 					$out['attributes'] = $this->attributes( $node, $spec );
+					break;
+				case 'weight':
+				case 'length':
+				case 'width':
+				case 'height':
+					$out[ $field ] = $this->size( $node, $field, $spec );
 					break;
 				default:
 					$out[ $field ] = self::plain( $this->text( $node, $field ) );
@@ -297,8 +330,10 @@ class Normalizer {
 
 		foreach ( $specs as $item ) {
 			$item  = is_string( $item ) ? array( 'path' => $item ) : (array) $item;
+			$value = trim( (string) ( $node->values( (string) ( $item['path'] ?? '' ) )[0] ?? '' ) );
+			$unit  = '' !== $value && isset( $item['unit'] ) ? trim( (string) ( $node->values( (string) $item['unit'] )[0] ?? '' ) ) : '';
 			$found = isset( $item['label'] )
-				? array( (string) $item['label'] => (string) ( $node->values( (string) ( $item['path'] ?? '' ) )[0] ?? '' ) )
+				? array( (string) $item['label'] => trim( $value . ' ' . $unit ) )
 				: $node->pairs( (string) ( $item['path'] ?? '' ), (string) ( $item['name'] ?? '@name' ), (string) ( $item['value'] ?? '.' ) );
 
 			foreach ( $found as $name => $value ) {
@@ -311,6 +346,36 @@ class Normalizer {
 		}
 
 		return $pairs;
+	}
+
+	/**
+	 * A weight or length in the shop's unit (woocommerce_weight_unit, woocommerce_dimension_unit),
+	 * converted from the unit beside it; without a unit the number is taken as it is.
+	 *
+	 * @param mixed $spec A path or {path, unit}.
+	 */
+	private function size( Node_Interface $node, string $field, $spec ): ?float {
+		$value  = $this->raw( $node, $spec )[0] ?? null;
+		$number = is_string( $value ) ? $this->decimal( $value, $field ) : ( is_numeric( $value ) ? (float) $value : null );
+
+		if ( null === $number ) {
+			return null;
+		}
+
+		$kind  = 'weight' === $field ? 'weight' : 'size';
+		$table = self::UNITS[ $kind ];
+		$shop  = strtolower( (string) get_option( 'weight' === $kind ? 'woocommerce_weight_unit' : 'woocommerce_dimension_unit', 'weight' === $kind ? 'kg' : 'cm' ) );
+		$unit  = is_array( $spec ) && isset( $spec['unit'] ) ? strtolower( trim( (string) ( $node->values( (string) $spec['unit'] )[0] ?? '' ), " .\t" ) ) : '';
+
+		if ( '' !== $unit && $unit !== $shop ) {
+			if ( isset( $table[ $unit ], $table[ $shop ] ) ) {
+				$number = $number * $table[ $unit ] / $table[ $shop ];
+			} else {
+				$this->units[ $field ][ $unit ] = true;
+			}
+		}
+
+		return round( $number, 4 );
 	}
 
 	/**

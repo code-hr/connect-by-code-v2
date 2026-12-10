@@ -961,6 +961,7 @@ try {
 	WP_CLI::line( 'Mapiranje polja (korak 8)' );
 
 	$fm       = \ConnectByCode\Admin\Field_Map::class;
+	$fm_tpls  = \ConnectByCode\Admin\Wizard::templates();
 	$fm_files = array(
 		'microline' => array( 'catalog' => 'microline-catalog.xml', 'prices' => 'microline-price-full.xml' ),
 		'asbis'     => array( 'catalog' => 'asbis-itemList.xml', 'prices' => 'asbis-PriceAvail.xml' ),
@@ -969,12 +970,34 @@ try {
 		'also'      => array( 'catalog' => 'also-catalog.xml' ),
 	);
 	// What the component sends back when nothing was changed.
-	$fm_post = static fn( array $view ) => array( 'vat' => $view['vat'], 'fields' => array_filter( array_map( static fn( $r ) => $r['keep'] ? array( 'keep' => 1, 'split' => $r['split'], 'stock' => $r['stock'] ) : ( $r['paths'] ? array( 'paths' => $r['paths'], 'split' => $r['split'], 'stock' => $r['stock'] ) : null ), $view['rows'] ) ) );
+	$fm_post = static fn( array $view ) => array(
+		'vat'  => $view['vat'] ? 1 : 0,
+		'join' => null === $view['join'] ? '' : $view['join'],
+		'keys' => array_filter( array_map( static fn( $k ) => '' === $k['as'] ? null : array( 'key' => $k['label'], 'as' => $k['as'], 'split' => $k['split'], 'stock' => $k['stock'] ), $view['keys'] ) ),
+	);
 	$fm_kept  = array();
+	$fm_views = static function ( array $sources, array $found ) use ( $fm ): array {
+		$main = Profile::main( $sources );
 
-	foreach ( \ConnectByCode\Admin\Wizard::templates() as $fm_id => $fm_tpl ) {
-		$fm_found  = array();
-		$fm_posted = array();
+		return array_combine( array_column( $sources, 'id' ), array_map( static fn( $s ) => $fm::view( $s, array( 'fields' => $found[ $s['id'] ] ?? array() ), $s['id'] === $main, 'template' ), $sources ) );
+	};
+	$fm_error = static function ( callable $call ): string {
+		try {
+			$call();
+		} catch ( \InvalidArgumentException $e ) {
+			return $e->getMessage();
+		}
+
+		return '';
+	};
+	$fm_index = static fn( array $view, string $label ) => array_search( $label, array_map( static fn( $k ) => $k['label'], $view['keys'] ), true );
+
+	$fm_targets = $fm::targets();
+	$check( ! array_diff( array_column( $fm_targets, 'field' ), Profile::FIELDS ) && array( 'core' ) === array_values( array_unique( array_column( $fm_targets, 'kind' ) ) ), 'registar ciljeva: svaki cilj puni normalizirano polje, vrsta core', array_column( $fm_targets, 'field', 'label' ) );
+	$check( array( 'cost', 'msrp', 'stock' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => 'offer' === $t['write'] ) ) && array( 'image', 'attribute' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => $t['multi'] ) ), 'registar: brzi put samo cijena i zaliha; Slika i Svojstvo na više ključeva' );
+
+	foreach ( $fm_tpls as $fm_id => $fm_tpl ) {
+		$fm_found = array();
 
 		foreach ( $fm_tpl['sources'] as $fm_src ) {
 			$fm_file = $fixture( $fm_files[ $fm_id ][ $fm_src['id'] ] ?? "{$fm_id}-{$fm_src['id']}" );
@@ -983,69 +1006,195 @@ try {
 				continue 2;
 			}
 
-			$fm_found[ $fm_src['id'] ]  = ( new \ConnectByCode\Import\Detector() )->detect( $fm_file, $fm_src['format'], $fm_src['record'] )['fields'];
-			$fm_view                    = $fm::view( $fm_src, array( 'fields' => $fm_found[ $fm_src['id'] ] ), 1 === count( $fm_tpl['sources'] ), 'template' );
-			$fm_posted[ $fm_src['id'] ] = $fm_post( $fm_view );
-			$fm_kept[ $fm_id ][ $fm_src['id'] ] = array( $fm_view, $fm_found[ $fm_src['id'] ] );
+			$fm_found[ $fm_src['id'] ] = ( new \ConnectByCode\Import\Detector() )->detect( $fm_file, $fm_src['format'], $fm_src['record'] )['fields'];
 		}
 
-		$fm_out = $fm::apply( $fm_tpl['sources'], $fm_found, $fm_posted );
+		$fm_view = $fm_views( $fm_tpl['sources'], $fm_found );
+		$fm_out  = $fm::apply( $fm_tpl['sources'], $fm_found, array_map( $fm_post, $fm_view ) );
 		$check( $fm_out === $fm_tpl['sources'], "predložak {$fm_id}: bez izmjena u mapiranju profil ostaje isti", array_map( static fn( $s ) => $s['fields'], $fm_out ) );
+
+		$fm_kept[ $fm_id ] = array( $fm_view, $fm_found );
 	}
 
-	if ( isset( $fm_kept['asbis']['catalog'] ) ) {
-		[ $fm_view, $fm_found ] = $fm_kept['asbis']['catalog'];
-		$fm_change              = $fm_post( $fm_view );
-		$fm_change['fields']['category_path']['split'] = ' / ';
-		$fm_out = $fm::apply( \ConnectByCode\Admin\Wizard::templates()['asbis']['sources'], array( 'catalog' => $fm_found, 'prices' => $fm_kept['asbis']['prices'][1] ), array( 'catalog' => $fm_change, 'prices' => $fm_post( $fm_kept['asbis']['prices'][0] ) ) )[0]['fields']['category_path'];
-		$check( 'keep' === ( $fm_view['rows']['category_path']['keep'] ? 'keep' : '' ) && array( array( 'path' => 'ProductCategory', 'split' => ' / ' ), array( 'path' => 'ProductType', 'split' => ' / ' ) ) === $fm_out, 'kategorija prema predlošku: novi separator (s razmacima) vrijedi za sve razine', $fm_out );
+	if ( isset( $fm_kept['asbis'] ) ) {
+		[ $fm_view, $fm_found ] = $fm_kept['asbis'];
+		$fm_post_all            = array_map( $fm_post, $fm_view );
+		$fm_type                = $fm_index( $fm_view['catalog'], 'ProductType' );
+		$check( 'cat2/ - ' === $fm_view['catalog']['keys'][ $fm_type ]['as'] . '/' . $fm_view['catalog']['keys'][ $fm_type ]['split'], 'ASBIS: druga razina kategorije sa svojim razdvajačem, na svom ključu', $fm_view['catalog']['keys'][ $fm_type ] );
+		$fm_post_all['catalog']['keys'][ $fm_type ]['split'] = ' / ';
+		$fm_out = $fm::apply( $fm_tpls['asbis']['sources'], $fm_found, $fm_post_all )[0]['fields']['category_path'];
+		$check( array( 'ProductCategory', array( 'path' => 'ProductType', 'split' => ' / ' ) ) === $fm_out, 'novi razdvajač (s razmacima) samo za tu razinu', $fm_out );
+		$check( 'keep:images' === ( $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'Images/Image' ) ]['as'] ?? '' ), 'slike sa zamjenskom putanjom: Prema predlošku na prvom ključu', $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'Images/Image' ) ] ?? null );
+		$check( 'attribute' === ( $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'AttrList/element' ) ]['as'] ?? '' ), 'parovi naziv–vrijednost su Svojstvo', $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'AttrList/element' ) ] ?? null );
 	}
 
-	if ( isset( $fm_kept['microline']['prices'] ) ) {
-		[ $fm_view, $fm_found ] = $fm_kept['microline']['prices'];
-		$fm_change              = $fm_post( $fm_view );
-		$fm_change['fields']['stock']['stock'] = 'Dovoljno*';
-		unset( $fm_change['fields']['cost'] );
-		$fm_tpl = \ConnectByCode\Admin\Wizard::templates()['microline']['sources'];
-		try {
-			$fm::apply( $fm_tpl, array( 'catalog' => $fm_kept['microline']['catalog'][1], 'prices' => $fm_found ), array( 'catalog' => $fm_post( $fm_kept['microline']['catalog'][0] ), 'prices' => $fm_change ) );
-			$fm_err = '';
-		} catch ( \InvalidArgumentException $e ) {
-			$fm_err = $e->getMessage();
-		}
-		$check( str_starts_with( $fm_err, 'Poveži barem šifru' ), 'bez nabavne cijene ni u jednom izvoru: mapiranje odbijeno', $fm_err );
-		$fm_change['fields']['cost'] = $fm_post( $fm_view )['fields']['cost'];
-		$fm_out                      = $fm::apply( $fm_tpl, array( 'catalog' => $fm_kept['microline']['catalog'][1], 'prices' => $fm_found ), array( 'catalog' => $fm_post( $fm_kept['microline']['catalog'][0] ), 'prices' => $fm_change ) )[1]['fields']['in_stock'];
-		$check( array( 'path' => '@availability', 'map' => array( 'Dovoljno*' => true, '*' => false ) ) === $fm_out, 'zaliha prema predlošku: nove vrijednosti za na zalihi', $fm_out );
+	if ( isset( $fm_kept['microline'] ) ) {
+		[ $fm_view, $fm_found ] = $fm_kept['microline'];
+		$fm_post_all            = array_map( $fm_post, $fm_view );
+		$check( 'keep' === $fm_view['prices']['join'] && 'key (kad je isKit = true, dodaje se #kit)' === $fm_view['prices']['keep'], 'Microline: cjenik se spaja prema predlošku (šifra sa sufiksom kompleta, razumljiv opis)', array( $fm_view['prices']['join'], $fm_view['prices']['keep'] ) );
+		$fm_line = cbc_test_field_map( $fm::html( array_values( $fm_view ) ) )['prices'] ?? array();
+		$check( 'key (kad je isKit = true, dodaje se #kit) · prema predlošku' === ( $fm_line['name'] ?? '' ) && $fm_line['joined'] && ! $fm_line['pick'], 'Microline: linija spajanja "key (kad je isKit = true, dodaje se #kit) · prema predlošku", bez izbornika', $fm_line['name'] ?? '' );
+		$check( ! array_filter( $fm_view['prices']['keys'], static fn( $k ) => 'sku' === $k['as'] ), 'sporedni izvor nema opciju Šifra' );
+		unset( $fm_post_all['prices']['keys'][ $fm_index( $fm_view['prices'], '@sp' ) ] );
+		$fm_err = $fm_error( static fn() => $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_post_all ) );
+		$check( 'Za nastavak odaberi još: nabavnu cijenu.' === $fm_err, 'bez nabavne cijene ni u jednom izvoru: jedna rečenica što fali', $fm_err );
+		$fm_post_all             = array_map( $fm_post, $fm_view );
+		$fm_post_all['prices']['join'] = '';
+		$fm_err                  = $fm_error( static fn() => $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_post_all ) );
+		$check( 'Za nastavak odaberi još: ključ spajanja izvora prices.' === $fm_err, 'sporedni izvor bez ključa spajanja: odbijeno', $fm_err );
+		$fm_post_all = array_map( $fm_post, $fm_view );
+		$fm_post_all['catalog']['keys'] = array_filter( $fm_post_all['catalog']['keys'], static fn( $k ) => 'sku' !== $k['as'] );
+		$fm_post_all['prices']['keys'][0] = array( 'key' => $fm_view['prices']['keys'][0]['label'], 'as' => 'sku' );
+		$fm_err = $fm_error( static fn() => $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_post_all ) );
+		$check( 'Za nastavak odaberi još: šifru u glavnom izvoru.' === $fm_err, 'šifra samo u glavnom izvoru (Šifra u cjeniku se ne prima)', $fm_err );
 	}
 
-	if ( isset( $fm_kept['msan']['prices'] ) ) {
-		$fm_views = array_map( static fn( $k ) => $k[0], $fm_kept['msan'] );
-		$fm_rows  = static fn( string $id ) => implode( ',', array_keys( $fm_views[ $id ]['rows'] ) );
-		$fm_req   = static fn( string $id ) => implode( ',', array_keys( array_filter( $fm_views[ $id ]['rows'], static fn( $r ) => $r['required'] ) ) );
-		$fm_more  = static fn( string $id ) => implode( ',', array_keys( array_filter( $fm_views[ $id ]['rows'], static fn( $r ) => ! $r['open'] ) ) );
-		$check( 'sku,name,category_path,images,description,brand,ean,attributes' === $fm_rows( 'catalog' ) && 'sku,cost,stock,msrp' === $fm_rows( 'prices' ), 'retci po ulozi izvora: katalog i cjenik/zaliha', array( $fm_rows( 'catalog' ), $fm_rows( 'prices' ) ) );
-		$check( 'sku,name/sku,cost,stock' === $fm_req( 'catalog' ) . '/' . $fm_req( 'prices' ), 'obavezno samo unutar uloge', array( $fm_req( 'catalog' ), $fm_req( 'prices' ) ) );
-		$check( 'ean/msrp' === $fm_more( 'catalog' ) . '/' . $fm_more( 'prices' ), 'nepovezana opcionalna polja su pod Dodatna polja', array( $fm_more( 'catalog' ), $fm_more( 'prices' ) ) );
-		$check( 'ProductAvailability (s pretvorbom)' === $fm_views['prices']['rows']['stock']['keep'] && str_contains( $fm_views['prices']['rows']['stock']['levels'], '4 → 50' ) && '1, 2, 3, 4' === $fm_views['prices']['rows']['stock']['stock'], 'jedan redak Zaliha: razine u količine i vrijednosti za na zalihi', $fm_views['prices']['rows']['stock'] );
+	if ( isset( $fm_kept['msan'] ) ) {
+		[ $fm_view, $fm_found ] = $fm_kept['msan'];
+		$fm_avail               = $fm_index( $fm_view['prices'], 'ProductAvailability' );
+		$fm_row                 = $fm_view['prices']['keys'][ $fm_avail ];
+		$check( 'keep:stock' === $fm_row['as'] && str_contains( $fm_row['levels'], '4 → 50' ) && str_starts_with( $fm_row['keep'], 'Zaliha: ProductAvailability' ), 'MSAN: zaliha s razinama u količine je jedan izbor Prema predlošku', $fm_row );
+		$check( 'description/description2' === $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'MarketingDescription' ) ]['as'] . '/' . $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'TechnicalDescription' ) ]['as'], 'opis i rezervni opis na dva ključa' );
+		$check( 'attribute' === $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'PartNo' ) ]['as'], 'PartNo kao Svojstvo' );
+		$check( array_search( 'ProductCode', array_column( $fm_view['catalog']['keys'], 'label' ), true ) === array_key_first( array_filter( $fm_view['catalog']['keys'], static fn( $k ) => 'sku' === $k['as'] ) ), 'šifra glavnog izvora na ključu ProductCode' );
 
-		$fm_names  = static fn( string $id ) => array_map( static fn( $i ) => $fm_views[ $id ]['fields'][ $i ]['label'], $fm_views[ $id ]['unused'] );
-		$fm_used   = array( 'ProductCode', 'ProductPartnerPrice', 'ProductAvailability' );
-		$check( $fm_names( 'prices' ) && ! array_intersect( $fm_used, $fm_names( 'prices' ) ), 'polja u feedu koja se ne koriste: bez povezanih', $fm_names( 'prices' ) );
+		// "Zaliha" on another key: numbers are the quantity, text the availability with the values for "in stock".
+		$fm_try = static function ( string $label, string $stock ) use ( $fm, $fm_view, $fm_found, $fm_post, $fm_index, $fm_tpls ) {
+			$change = array_map( $fm_post, $fm_view );
+			unset( $change['prices']['keys'][ $fm_index( $fm_view['prices'], 'ProductAvailability' ) ] );
+			$change['prices']['keys'][ $fm_index( $fm_view['prices'], $label ) ] = array( 'key' => $label, 'as' => 'stock', 'stock' => $stock );
 
-		// A new field for "Zaliha": numbers fill stock, text fills in_stock with the values for "in stock".
-		$fm_found = $fm_kept['msan']['prices'][1];
-		$fm_idx   = static fn( string $path ) => array_search( $path, array_column( $fm_found, 'path' ), true );
-		$fm_try   = static function ( array $stock ) use ( $fm, $fm_kept, $fm_found, $fm_post ) {
-			$change                    = $fm_post( $fm_kept['msan']['prices'][0] );
-			$change['fields']['stock'] = $stock;
-
-			return $fm::apply( \ConnectByCode\Admin\Wizard::templates()['msan']['sources'], array( 'catalog' => $fm_kept['msan']['catalog'][1], 'prices' => $fm_found ), array( 'catalog' => $fm_post( $fm_kept['msan']['catalog'][0] ), 'prices' => $change ) )[1]['fields'];
+			return $fm::apply( $fm_tpls['msan']['sources'], $fm_found, $change )[1]['fields'];
 		};
-		$fm_out = $fm_try( array( 'paths' => array( $fm_idx( 'ProductPartnerPrice' ) ), 'stock' => '' ) );
-		$check( 'ProductPartnerPrice' === ( $fm_out['stock'] ?? '' ) && ! isset( $fm_out['in_stock'] ), 'Zaliha: brojčano polje puni količinu', $fm_out );
-		$fm_out = $fm_try( array( 'paths' => array( $fm_idx( 'ProductCode' ) ), 'stock' => 'da, Ima*' ) );
-		$check( ! isset( $fm_out['stock'] ) && array( 'da' => true, 'Ima*' => true, '*' => false ) === ( $fm_out['in_stock']['map'] ?? null ), 'Zaliha: tekstualno polje puni dostupnost s vrijednostima za na zalihi', $fm_out );
+		$fm_out = $fm_try( 'ProductListPrice', '' );
+		$check( 'ProductListPrice' === ( $fm_out['stock'] ?? '' ) && ! isset( $fm_out['in_stock'] ), 'Zaliha: brojčani ključ puni količinu', $fm_out );
+		$fm_out = $fm_try( 'ProductCode', 'da, Ima*' );
+		$check( ! isset( $fm_out['stock'] ) && array( 'da' => true, 'Ima*' => true, '*' => false ) === ( $fm_out['in_stock']['map'] ?? null ), 'Zaliha: tekstualni ključ puni dostupnost s vrijednostima za na zalihi', $fm_out );
+
+		// One key per choice: a second key for the same choice is not taken; images and attributes take several.
+		$change = array_map( $fm_post, $fm_view );
+		$change['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'ProductType' ) ] = array( 'key' => 'ProductType', 'as' => 'weight' );
+		$change['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'Brand' ) ]       = array( 'key' => 'Brand', 'as' => 'length' );
+		$fm_out = $fm::apply( $fm_tpls['msan']['sources'], $fm_found, $change )[0]['fields'];
+		$check( 'ProductName' === $fm_out['name'] && ! isset( $fm_out['brand'] ) && ! isset( $fm_out['category_path'] ) && 'ProductType' === ( $fm_out['weight'] ?? '' ) && 'Brand' === ( $fm_out['length'] ?? '' ) && array( 'path' => 'PartNo', 'label' => 'PartNo' ) === $fm_out['attributes'], 'Težina i dužina su prava polja, ne svojstva; PartNo je svojstvo', $fm_out );
+		$change['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'ProductImageUrl' ) ] = array( 'key' => 'ProductImageUrl', 'as' => 'name' );
+		$fm_out   = $fm::apply( $fm_tpls['msan']['sources'], $fm_found, $change )[0]['fields'];
+		$fm_first = $fm_index( $fm_view['catalog'], 'ProductName' ) < $fm_index( $fm_view['catalog'], 'ProductImageUrl' ) ? 'ProductName' : 'ProductImageUrl';
+		$check( $fm_first === $fm_out['name'] && ! isset( $fm_out['images'] ), 'Naziv na dva ključa: prima se samo jedan', $fm_out['name'] );
+	}
+
+	WP_CLI::line( 'Spajanje sporednog izvora s glavnim (korak 8)' );
+
+	$jn_main   = $temp( '<r>' . implode( '', array_map( static fn( $n ) => "<p><code>CBC-TEST-J{$n}</code><ean>" . ( 2000000000000 + $n ) . "</ean><name>Proizvod {$n}</name></p>", range( 1, 40 ) ) ) . '</r>' );
+	$jn_feeds  = array(
+		'same'  => '<r>' . implode( '', array_map( static fn( $n ) => "<p><code>CBC-TEST-J{$n}</code><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ) ) . '</r>',
+		'other' => '<r>' . implode( '', array_map( static fn( $n ) => "<p><grupa>Grupa</grupa><artikl>CBC-TEST-J{$n}</artikl><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ) ) . '</r>',
+		'none'  => '<r>' . implode( '', array_map( static fn( $n ) => "<p><artikl>DRUGO-{$n}</artikl><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ) ) . '</r>',
+		'ean'   => '<r>' . implode( '', array_map( static fn( $n ) => "<p><barkod>" . ( 2000000000000 + $n ) . "</barkod><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ) ) . '</r>',
+	);
+	$jn_draft = static function ( string $kind ) use ( $temp, $jn_main, $jn_feeds ): array {
+		$files   = array( 'catalog' => $jn_main, 'prices' => $temp( $jn_feeds[ $kind ] ) );
+		$sources = array(
+			array( 'id' => 'catalog', 'role' => 'catalog', 'transport' => 'file', 'url' => '', 'format' => 'xml', 'record' => '/r/p', 'fields' => array( 'sku' => 'code', 'name' => 'name' ) ),
+			array( 'id' => 'prices', 'role' => 'price_stock', 'transport' => 'file', 'url' => '', 'format' => 'xml', 'record' => '/r/p', 'fields' => array() ),
+		);
+		$found   = array_map( static fn( $s ) => array( 'format' => 'xml', 'fields' => ( new \ConnectByCode\Import\Detector() )->detect( $files[ $s['id'] ], 'xml', '/r/p' )['fields'] ), array_column( $sources, null, 'id' ) );
+
+		return array( array( 'user' => 0, 'files' => $files, 'values' => array(), 'probe' => array( 'status' => 'done', 'sources' => $found ), 'profile' => array( 'id' => 'test-join', 'sources' => $sources ) ), $sources );
+	};
+	$jn_label = static fn( array $draft, ?int $i ) => null === $i ? 'pitanje' : $draft['probe']['sources']['prices']['fields'][ $i ]['path'];
+
+	[ $jn_d, $jn_s ] = $jn_draft( 'same' );
+	$jn_out          = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s );
+	$check( 'code' === $jn_label( $jn_d, $jn_out['prices'] ?? null ), 'isto ime ključa kao šifra glavnog izvora: spojeno preko njega', $jn_out );
+	[ $jn_d, $jn_s ] = $jn_draft( 'other' );
+	$jn_out          = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s );
+	$check( 'artikl' === $jn_label( $jn_d, $jn_out['prices'] ?? null ), 'drugo ime, iste vrijednosti: spojeno preko ključa artikl', $jn_out );
+	$jn_view = $fm::view( $jn_s[1], $jn_d['probe']['sources']['prices'] + array( 'join' => $jn_out['prices'] ), false, 'suggestion' );
+	$check( 'artikl' === $jn_view['keys'][ $jn_view['join'] ]['label'], 'pronađeni ključ je ključ spajanja u prikazu', $jn_view['join'] );
+	[ $jn_d, $jn_s ] = $jn_draft( 'none' );
+	$jn_out          = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s );
+	$jn_view         = $fm::view( $jn_s[1], $jn_d['probe']['sources']['prices'] + array( 'join' => $jn_out['prices'] ), false, 'suggestion' );
+	$check( array_key_exists( 'prices', $jn_out ) && null === $jn_out['prices'] && null === $jn_view['join'], 'nema poklapanja: pitanje (bez ključa spajanja)', $jn_out );
+	[ $jn_d, $jn_s ] = $jn_draft( 'ean' );
+	$jn_out          = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s );
+	$check( 'pitanje' === $jn_label( $jn_d, $jn_out['prices'] ?? null ), 'barkod se ne poklapa sa šiframa: pitanje', $jn_out );
+	$jn_s[0]['fields']['sku'] = 'ean';
+	$jn_out                   = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s, true );
+	$check( 'barkod' === $jn_label( $jn_d, $jn_out['prices'] ?? null ), 'promjena ključa: šifra glavnog izvora je EAN, cjenik se spaja preko barkoda', $jn_out );
+
+	// At import: when the skus of the price list stop matching the catalog, the source is blocked and prices are not written.
+	$jn_profile = Profiles::save(
+		array(
+			'id'      => 'test-join',
+			'sources' => array(
+				array( 'id' => 'catalog', 'role' => 'catalog', 'transport' => 'file', 'format' => 'xml', 'record' => '/r/p', 'fields' => array( 'sku' => 'code', 'name' => 'name' ) ),
+				array( 'id' => 'prices', 'role' => 'price_stock', 'transport' => 'file', 'format' => 'xml', 'record' => '/r/p', 'fields' => array( 'sku' => 'artikl', 'cost' => 'cijena' ) ),
+			),
+		)
+	);
+	$jn_run     = static fn( string $kind ) => ( new Fetcher() )->run( $jn_profile, '', true, array( 'catalog' => $jn_main, 'prices' => $temp( $jn_feeds[ $kind ] ) ) );
+	$jn_r       = $jn_run( 'other' );
+	$check( 'ok' === $jn_r[1]['status'] && 30 === $jn_r[1]['joined'], 'uvoz: cjenik spojen s katalogom (30 od 30)', $jn_r[1] );
+	$jn_r = $jn_run( 'none' );
+	$check( 'failed' === $jn_r[1]['status'] && 'join_drop' === Profiles::state( 'test-join' )['sources']['prices']['blocked'] && '' !== Profiles::refuse( $jn_profile ), 'spajanje se srušilo: izvor blokiran, dobavljač se ne primjenjuje', $jn_r[1] );
+	$jn_r = $jn_run( 'other' );
+	$check( 'ok' === $jn_r[1]['status'] && '' === Profiles::state( 'test-join' )['sources']['prices']['blocked'], 'spajanje se oporavilo: blokada skinuta', $jn_r[1] );
+
+	WP_CLI::line( 'Prikaz ključeva, jedinice i mjere (korak 8)' );
+
+	// A feed with an element and an attribute of one name, and units beside values (as Microline).
+	$un_scan = array_map(
+		static fn( $p, $e ) => array( 'path' => $p, 'examples' => array( $e ), 'kind' => 'qty' === $p ? 'int' : 'text' ),
+		array( 'code', 'name', '@name', '@price', 'qty', 'mass', 'mass/@uom', 'width', 'width/@uom', 'height', 'height/@uom', 'warranty', 'warranty/@uom' ),
+		array( 'CBC-TEST-MJ1', 'CBC test mjere', 'Stol B', '10', '5', '9,1', 'kg', '190', 'mm', '3', 'furlong', '2', 'year' )
+	);
+	$un_src  = array( 'id' => 'feed', 'role' => 'catalog', 'format' => 'xml', 'fields' => array( 'sku' => 'code', 'name' => 'name', 'cost' => '@price', 'stock' => 'qty' ) );
+	$un_view = $fm::view( $un_src, array( 'fields' => $un_scan ), true, 'suggestion' );
+	$un_rows = array_column( $un_view['keys'], null, 'label' );
+	$check( 'name' === $un_rows['name']['name'] && 'name (atribut)' === $un_rows['@name']['name'] && 'price' === $un_rows['@price']['name'], 'ključ bez "@"; "(atribut)" samo kad postoji element istog imena', array_column( $un_view['keys'], 'name' ) );
+	$check( '9,1 kg' === $un_rows['mass']['example'] && ! isset( $un_rows['mass/@uom'] ) && ! isset( $un_rows['warranty/@uom'] ), 'jedinica je u retku roditelja ("9,1 kg"), bez vlastitog retka', $un_rows['mass']['example'] );
+
+	$un_post                            = array( 'feed' => $fm_post( $un_view ) );
+	$un_key                             = static fn( string $label ) => array_search( $label, array_map( static fn( $k ) => $k['label'], $un_view['keys'] ), true );
+	$un_post['feed']['keys'][ $un_key( 'mass' ) ]     = array( 'key' => 'mass', 'as' => 'weight' );
+	$un_post['feed']['keys'][ $un_key( 'width' ) ]    = array( 'key' => 'width', 'as' => 'width' );
+	$un_post['feed']['keys'][ $un_key( 'height' ) ]   = array( 'key' => 'height', 'as' => 'height' );
+	$un_post['feed']['keys'][ $un_key( 'warranty' ) ] = array( 'key' => 'warranty', 'as' => 'attribute' );
+	$un_found  = array( 'feed' => $un_scan );
+	$un_fields = $fm::apply( array( $un_src ), $un_found, $un_post )[0]['fields'];
+	$check(
+		array( 'path' => 'mass', 'unit' => 'mass/@uom' ) === ( $un_fields['weight'] ?? null ) && array( 'path' => 'width', 'unit' => 'width/@uom' ) === ( $un_fields['width'] ?? null ) && array( 'path' => 'warranty', 'label' => 'warranty', 'unit' => 'warranty/@uom' ) === ( $un_fields['attributes'] ?? null ),
+		'težina i mjere spremaju se s jedinicom; svojstvo s jedinicom',
+		$un_fields
+	);
+
+	$un_src2  = array_merge( $un_src, array( 'fields' => $un_fields ) );
+	$un_view2 = $fm::view( $un_src2, array( 'fields' => $un_scan ), true, 'saved' );
+	$un_rows2 = array_column( $un_view2['keys'], null, 'label' );
+	$check( 'weight' === $un_rows2['mass']['as'] && 'attribute' === $un_rows2['warranty']['as'] && ! isset( $un_rows2['mass/@uom'] ), 'spremljene mjere se ponovno čitaju kao izbor na ključu, jedinica i dalje u retku roditelja' );
+	$check( $un_fields === $fm::apply( array( $un_src2 ), $un_found, array( 'feed' => $fm_post( $un_view2 ) ) )[0]['fields'], 'spremanje bez izmjena daje ista polja' );
+
+	// Import: decimal comma, conversion to the shop's units, an unknown unit logged and written as it is.
+	$un_units = array( get_option( 'woocommerce_weight_unit' ), get_option( 'woocommerce_dimension_unit' ) );
+	update_option( 'woocommerce_weight_unit', 'g' );
+	update_option( 'woocommerce_dimension_unit', 'cm' );
+	try {
+		$un_profile = Profiles::save( array( 'id' => 'test-units', 'sources' => array( array_merge( $un_src2, array( 'transport' => 'file', 'record' => '/r/p' ) ) ) ) );
+		$un_file    = $temp( '<?xml version="1.0" encoding="UTF-8"?><r><p price="10" name="Stol B"><code>CBC-TEST-MJ1</code><name>CBC test mjere</name><qty>5</qty><mass uom="kg">9,1</mass><width uom="mm">190</width><height uom="furlong">3</height><warranty uom="year">2</warranty></p></r>' );
+		$un_r       = ( new Fetcher() )->run( $un_profile, '', true, array( 'feed' => $un_file ) );
+		$un_data    = $row( 'test-units', 'CBC-TEST-MJ1' );
+		$check( array( 9100.0, 19.0, 3.0 ) === array_map( 'floatval', array( $un_data['weight'] ?? 0, $un_data['width'] ?? 0, $un_data['height'] ?? 0 ) ) && array( 'warranty' => '2 year' ) === ( $un_data['attributes'] ?? null ), 'uvoz: "9,1" kg → 9100 g, 190 mm → 19 cm, nepoznata jedinica bez pretvorbe, svojstvo "2 year"', $un_data );
+		$un_logged = (string) $wpdb->get_var( 'SELECT GROUP_CONCAT(message) FROM ' . Schema::log() . " WHERE supplier = 'test-units' AND event = 'unknown_unit'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$check( str_contains( $un_logged, 'furlong' ) && str_contains( $un_logged, 'height' ), 'nepoznata jedinica zapisana u log', array( $un_r[0]['status'] ?? '', $un_logged ) );
+
+		$un_id      = ( new \ConnectByCode\Import\Product_Writer( $un_profile ) )->create( $un_data, 10.0 );
+		$un_product = wc_get_product( $un_id );
+		$check( '9100' === $un_product->get_weight() && '19' === $un_product->get_width() && '3' === $un_product->get_height() && '' === $un_product->get_length() && array( 'warranty' ) === array_keys( $un_product->get_attributes() ), 'Woo: težina, širina i visina u pravim poljima, ne kao svojstva', array( $un_product->get_weight(), $un_product->get_width(), $un_product->get_height(), array_keys( $un_product->get_attributes() ) ) );
+		wp_delete_post( $un_id, true );
+	} finally {
+		update_option( 'woocommerce_weight_unit', $un_units[0] );
+		update_option( 'woocommerce_dimension_unit', $un_units[1] );
 	}
 
 	WP_CLI::line( 'Više dobavljača (korak 5)' );
@@ -1494,8 +1643,11 @@ try {
 	$check( 400 === cbc_test_call( $ui_calls['cbc_run'][0], array( 'supplier' => 'test-ui', 'kind' => 'drop' ), $ui_admin, true )['status'], 'cbc_run: nepoznata vrsta odbijena' );
 	$ui_ok = cbc_test_call( $ui_calls['cbc_progress'][0], array( 'ids' => array( 'test-ui', '../x', 'nepostoji' ) ), $ui_admin, true );
 	$check( 200 === $ui_ok['status'] && array( 'test-ui' ) === array_keys( (array) ( $ui_ok['json']['data'] ?? array() ) ), 'cbc_progress: samo postojeći dobavljači', $ui_ok['json'] );
-	$ui_ok = cbc_test_call( $ui_calls['čarobnjak'][0], array( 'template' => 'custom', 'values' => array( 'name' => 'Test UI', 'url' => 'file:///etc/passwd' ) ), $ui_admin, true );
-	$check( 400 === $ui_ok['status'] && ! as_has_scheduled_action( \ConnectByCode\Admin\Probe::HOOK ), 'čarobnjak: adresa koja nije http(s) odbijena, proba nije zakazana', $ui_ok['json'] );
+	// Only probes this call would add count: one an open wizard or an earlier run left waiting is not this test's.
+	$ui_probes = static fn() => as_get_scheduled_actions( array( 'hook' => \ConnectByCode\Admin\Probe::HOOK, 'status' => ActionScheduler_Store::STATUS_PENDING, 'per_page' => -1 ), 'ids' );
+	$ui_before = $ui_probes();
+	$ui_ok     = cbc_test_call( $ui_calls['čarobnjak'][0], array( 'template' => 'custom', 'values' => array( 'name' => 'Test UI', 'url' => 'file:///etc/passwd' ) ), $ui_admin, true );
+	$check( 400 === $ui_ok['status'] && ! array_diff( $ui_probes(), $ui_before ), 'čarobnjak: adresa koja nije http(s) odbijena, proba nije zakazana', $ui_ok['json'] );
 	wp_set_current_user( 0 );
 
 } catch ( \Throwable $e ) {

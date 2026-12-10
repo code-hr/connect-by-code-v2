@@ -123,10 +123,9 @@ class Supplier_Page {
 		$token   = (string) get_transient( self::SAMPLE . get_current_user_id() . '_' . $profile->id );
 		$draft   = Probe::load( $token );
 		$draft   = $draft && $profile->id === ( $draft['supplier'] ?? '' ) ? $draft : null;
-		$found   = $draft && 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : array();
 		$sources = (array) Profiles::all()[ $profile->id ]['sources'];
 
-		return array( array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), 1 === count( $sources ), 'saved' ), $sources ), $draft ? $token : '', $draft );
+		return array( Wizard::views( $draft ?? array( 'probe' => array( 'status' => '' ) ), $sources, 'saved' ), $draft ? $token : '', $draft );
 	}
 
 	/** The template the supplier was made from (same id), or null. */
@@ -253,9 +252,16 @@ class Supplier_Page {
 		} else {
 			[ , $token, $draft ] = self::mapping( $profile );
 			$posted              = json_decode( (string) ( $post['mapping'] ?? '' ), true );
-			$found               = $draft && $token === ( $post['sample'] ?? '' ) && 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : array();
+			$sample              = (string) ( $post['sample'] ?? '' );
+			$found               = $draft && '' !== $sample && $token === $sample && 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : null;
 
-			$data['sources']       = Field_Map::apply( $data['sources'], array_map( static fn( $s ) => $s['fields'] ?? array(), $found ), is_array( $posted ) ? $posted : array() );
+			// The keys are counted in the sample the form came from; without it they are only the saved ones.
+			if ( '' !== $sample && null === $found ) {
+				throw new \InvalidArgumentException( esc_html__( 'Uzorak više nije dostupan. Osvježi uzorak i ponovno odaberi ključeve.', 'connect-by-code' ) );
+			}
+
+
+			$data['sources']       = Field_Map::apply( $data['sources'], array_map( static fn( $s ) => $s['fields'] ?? array(), (array) $found ), is_array( $posted ) ? $posted : array() );
 			$data['only_in_stock'] = ! empty( $post['only_in_stock'] );
 		}
 

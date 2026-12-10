@@ -376,29 +376,30 @@ switch ( $phase ) {
 		$check( 'tajna u odgovoru poll', 'nema', str_contains( (string) $poll['body'] . wp_json_encode( $probe ), $secret ) ? 'postoji' : 'nema' );
 
 		echo "== Čarobnjak: mapiranje\n";
-		$index   = array_flip( array_map( static fn( $f ) => is_string( $f['path'] ) ? $f['path'] : '', $found['fields'] ?? array() ) );
-		$map     = cbc_test_field_map( (string) ( $probe['map'] ?? '' ) );
-		$first   = static fn( array $row ) => preg_replace( '/ \(\d+ %\)$/', '', $row['picks'][0][1] ?? '' );
-		$check( 'korak 3: tablica izvora, prijedlog po nazivima, bez "prema predlošku"', 'feed/sifra/kolicina/ne', implode( '/', array_keys( $map ) ) . '/' . $first( $map['feed']['rows']['sku'] ?? array() ) . '/' . $first( $map['feed']['rows']['stock'] ?? array() ) . '/' . ( str_contains( (string) ( $probe['map'] ?? '' ), 'value="keep"' ) ? 'da' : 'ne' ) );
-		$rows = $map['feed']['rows'] ?? array();
-		$check( 'vlastiti feed (jedan izvor): svi retci, jedan redak Zaliha', '11/ne', count( $rows ) . '/' . ( isset( $rows['in_stock'] ) ? 'da' : 'ne' ) );
-		$check( 'obavezno: šifra, naziv, nabavna cijena, zaliha', 'sku,name,cost,stock', implode( ',', array_keys( array_filter( $rows, static fn( $r ) => $r['required'] ) ) ) );
-		$check( 'pretvorba zalihe vidljiva jer je polje odabrano, MPC skrivena dok nije', 'da/ne', ( ( $rows['stock']['convert'] ?? false ) ? 'da' : 'ne' ) . '/' . ( ( $rows['msrp']['convert'] ?? true ) ? 'da' : 'ne' ) );
-		$used = array_map( static fn( $r ) => $first( $r ), array_filter( $rows, static fn( $r ) => '' !== ( $r['picks'][0][0] ?? '' ) ) );
-		$check( 'polja u feedu koja se ne koriste: broj i bez povezanih', count( $map['feed']['unused'] ?? array() ) . '/0', ( $map['feed']['count'] ?? '' ) . '/' . count( array_intersect( $used, $map['feed']['unused'] ?? array() ) ) );
-		$check( 'broj zapisa uz izvor', '4 zapisa', $map['feed']['records'] ?? '' );
-		$pick    = static fn( array $m ) => wp_json_encode( array( 'feed' => array( 'fields' => array_map( static fn( $i ) => array( 'paths' => array( $i ) ), $m ) ) ) );
-		$mapping = array( 'sku' => $index['sifra'], 'ean' => $index['barkod'], 'name' => $index['naziv'], 'cost' => $index['nabavna_cijena'], 'stock' => $index['kolicina'], 'category_path' => $index['kategorija'] );
+		$map  = cbc_test_field_map( (string) ( $probe['map'] ?? '' ) );
+		$keys = $map['feed']['keys'] ?? array();
+		$by   = $map['feed']['by'] ?? array();
+		$as   = static fn( string $label ) => $keys[ $by[ $label ] ?? -1 ]['as'] ?? '-';
+		$check( 'korak 3: jedna tablica izvora, glavni, bez ključa spajanja i bez "prema predlošku"', 'feed/da/-/ne', implode( '/', array_keys( $map ) ) . '/' . ( ( $map['feed']['main'] ?? false ) ? 'da' : 'ne' ) . '/' . ( $map['feed']['join'] ?? '-' ) . '/' . ( str_contains( (string) ( $probe['map'] ?? '' ), 'value="keep:' ) ? 'da' : 'ne' ) );
+		$check( 'svi ključevi feeda, svaki u svom retku, s primjerom', '6/CBC-TEST-UI-W1', count( $keys ) . '/' . ( $keys[ $by['sifra'] ?? -1 ]['example'] ?? '' ) );
+		$check( 'prijedlog po nazivu i primjeru (barkod ostaje korisniku)', 'sku//name/cost/stock/cat1', implode( '/', array_map( $as, array( 'sifra', 'barkod', 'naziv', 'nabavna_cijena', 'kolicina', 'kategorija' ) ) ) );
+		$check( 'izbornik "Uvozi kao": Ne uvozi i 18 opcija', '19/', count( $keys[0]['options'] ?? array() ) . '/' . ( $keys[0]['options'][0] ?? '-' ) );
+		$check( 'izbornik iz registra ciljeva, po skupinama', 'Proizvod,Kategorija,Cijena i zaliha,Težina i mjere,Slike i svojstva', preg_match( '#<select data-fieldmap-as.*?</select>#s', (string) ( $probe['map'] ?? '' ), $m ) && preg_match_all( '#<optgroup label="([^"]+)"#', $m[0], $g ) ? implode( ',', $g[1] ) : '-' );
+		$check( 'postavke samo uz izbor koji ih traži (zaliha, kategorija)', 'stock/cat', implode( ',', $keys[ $by['kolicina'] ?? -1 ]['shown'] ?? array() ) . '/' . implode( ',', $keys[ $by['kategorija'] ?? -1 ]['shown'] ?? array() ) );
+		$check( 'bez pretraživanja do 15 ključeva; broj zapisa uz izvor', 'ne/4 zapisa', ( ( $map['feed']['search'] ?? true ) ? 'da' : 'ne' ) . '/' . ( $map['feed']['count'] ?? '' ) );
+		$pick    = static fn( array $change ) => cbc_test_field_map_post( $map, array( 'feed' => $change ) );
 		$recent  = wp_json_encode( get_option( 'cbc_recent' ) );
-		$check( 'pregled bez nabavne cijene', 400, cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => $pick( array_diff_key( $mapping, array( 'cost' => 1 ) ) ) ), $admin, true )['status'] );
-		$check( 'pregled bez šifre', 400, cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => $pick( array_diff_key( $mapping, array( 'sku' => 1 ) ) ) ), $admin, true )['status'] );
-		$swap = array( 'sku' => $mapping['name'], 'name' => $mapping['sku'] ) + $mapping;
-		$r    = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => $pick( $swap ) ), $admin, true );
-		$check( 'pregled s drugačijim mapiranjem (šifra ↔ naziv)', 'CBC test čarobnjak 1', $r['json']['data']['sources']['feed']['sample'][0]['sku'] ?? '' );
-		$check( 'pregled čita zadržani uzorak (bez novog poziva)', 'isti', wp_json_encode( get_option( 'cbc_recent' ) ) === $recent ? 'isti' : 'promijenjen' );
+		$r       = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => $pick( array( 'nabavna_cijena' => '' ) ) ), $admin, true );
+		$check( 'bez nabavne cijene: odbijeno, jedna rečenica', '400/Za nastavak odaberi još: nabavnu cijenu.', $r['status'] . '/' . ( $r['json']['data']['message'] ?? '' ) );
+		$r = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => $pick( array( 'sifra' => '', 'kolicina' => '' ) ) ), $admin, true );
+		$check( 'bez šifre i zalihe: odbijeno, što fali', '400/Za nastavak odaberi još: šifru u glavnom izvoru, zalihu.', $r['status'] . '/' . ( $r['json']['data']['message'] ?? '' ) );
+		$r = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => $pick( array( 'sifra' => 'name', 'naziv' => 'sku' ) ) ), $admin, true );
+		$check( 'drugačije mapiranje (šifra ↔ naziv) čita uzorak ponovno', 'CBC test čarobnjak 1', $r['json']['data']['sources']['feed']['sample'][0]['sku'] ?? '' );
+		$check( 'ponovno čitanje koristi zadržani uzorak (bez novog poziva)', 'isti', wp_json_encode( get_option( 'cbc_recent' ) ) === $recent ? 'isti' : 'promijenjen' );
+		$check( 'ključ spajanja traži se samo sa šifrom glavnog izvora', 400, cbc_test_call( array( Wizard::class, 'join' ), array( 'token' => $token, 'key' => 99 ), $admin, true )['status'] );
 
 		echo "== Čarobnjak: spremanje i prvi uvoz\n";
-		$save = static fn( array $post, int $user = 0 ) => cbc_test_call( array( Wizard::class, 'save' ), $post + array( 'token' => $token, 'mapping' => $pick( $mapping ), 'unmapped' => 'mirror', 'run' => '1' ), $user ?: $admin, true );
+		$save = static fn( array $post, int $user = 0 ) => cbc_test_call( array( Wizard::class, 'save' ), $post + array( 'token' => $token, 'mapping' => $pick( array( 'barkod' => 'ean' ) ), 'unmapped' => 'mirror', 'run' => '1' ), $user ?: $admin, true );
 		$cats = wp_json_encode( array( array( 'key' => Rules::key( array( 'Laptopi' ) ), 'term' => '', 'margin' => '30' ) ) );
 		$check( 'spremanje pretplatnik', 403, $save( array( 'margin' => '25', 'categories' => $cats ), $sub )['status'] );
 		$check( 'spremanje s neispravnom maržom', 400, $save( array( 'margin' => 'abc', 'categories' => $cats ) )['status'] );
@@ -407,7 +408,7 @@ switch ( $phase ) {
 		$r = $save( array( 'margin' => '25', 'categories' => $cats, 'excluded' => wp_json_encode( array( 'nepostoji' ) ) ) );
 		$check( 'spremanje', '200/cbc_done=added&cbc_count=1', $r['status'] . '/' . preg_replace( '/^.*\?page=connect-by-code&/', '', (string) ( $r['json']['data']['redirect'] ?? '' ) ) );
 		$profile = Profiles::get( 'test-ui-wizard' );
-		$check( 'profil: mapiranje polja', 'sifra/naziv/nabavna_cijena/kolicina', $profile ? implode( '/', array( $profile->sources[0]['fields']['sku'], $profile->sources[0]['fields']['name'], $profile->sources[0]['fields']['cost'], $profile->sources[0]['fields']['stock'] ) ) : '-' );
+		$check( 'profil: mapiranje polja (s EAN-om koji je dodao korisnik)', 'sifra/barkod/naziv/nabavna_cijena/kolicina', $profile ? implode( '/', array( $profile->sources[0]['fields']['sku'], $profile->sources[0]['fields']['ean'] ?? '-', $profile->sources[0]['fields']['name'], $profile->sources[0]['fields']['cost'], $profile->sources[0]['fields']['stock'] ) ) : '-' );
 		$check( 'adresa s tokenom u profilu samo šifrirano', 'nema', str_contains( (string) wp_json_encode( get_option( 'cbc_profile_vars' ) ) . wp_json_encode( get_option( 'cbc_profiles' ) ), $secret ) ? 'postoji' : 'nema' );
 		$check( 'nepoznata isključena kategorija se ne sprema', 0, $profile ? count( Rules::for( $profile )->data['excluded'] ) : -1 );
 		$check( 'raspored uključen', 'da', $profile && Scheduler::settings( $profile )['enabled'] ? 'da' : 'ne' );
@@ -426,8 +427,8 @@ switch ( $phase ) {
 		$tpl = array_merge( $tpl, array( 'id' => 'feed', 'role' => 'catalog', 'transport' => 'file', 'url' => '', 'path' => "{$work}/tpl.xml" ) );
 		file_put_contents( // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 			"{$work}/tpl.xml",
-			'<priceList><item key="CBC-TEST-UI-T1" isKit="false" tradeMark="Acme" group="Računala" subType="Laptopi" sp="10.50" quantityAvailable="5" availability="Dovoljno (5 kom)"><name>CBC test predložak 1</name></item>'
-			. '<item key="CBC-TEST-UI-T2" isKit="true" tradeMark="Acme" group="Računala" subType="Monitori - LCD" sp="20.00" quantityAvailable="0" availability="Po narudžbi"><name>CBC test predložak 2</name></item></priceList>'
+			'<priceList><item key="CBC-TEST-UI-T1" isKit="false" tradeMark="Acme" group="Računala" subType="Laptopi" sp="10.50" quantityAvailable="5" availability="Dovoljno (5 kom)"><name>CBC test predložak 1</name><mass uom="kg">9,1</mass><warranty uom="year">2</warranty></item>'
+			. '<item key="CBC-TEST-UI-T2" isKit="true" tradeMark="Acme" group="Računala" subType="Monitori - LCD" sp="20.00" quantityAvailable="0" availability="Po narudžbi"><name>CBC test predložak 2</name><mass uom="kg">0,5</mass><warranty uom="year">1</warranty></item></priceList>'
 		);
 		$tt                = (string) ( cbc_test_call( $start, $custom( array( 'url' => $wurl ) ), $admin, true )['json']['data']['token'] ?? '' );
 		$draft             = get_transient( Probe::DRAFT . $tt );
@@ -437,25 +438,42 @@ switch ( $phase ) {
 		set_transient( Probe::DRAFT . $tt, $draft, HOUR_IN_SECONDS );
 		as_unschedule_all_actions( Probe::HOOK, array( $tt ) );
 		Probe::handle( $tt );
-		$probe  = cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $tt ), $admin, true )['json']['data'] ?? array();
-		$map    = cbc_test_field_map( (string) ( $probe['map'] ?? '' ) );
-		$rows   = $map['feed']['rows'] ?? array();
+		$probe = cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $tt ), $admin, true )['json']['data'] ?? array();
+		$map   = cbc_test_field_map( (string) ( $probe['map'] ?? '' ) );
+		$keys  = $map['feed']['keys'] ?? array();
+		$by    = $map['feed']['by'] ?? array();
+		$key   = static fn( string $label ) => $keys[ $by[ $label ] ?? -1 ] ?? array();
 		$check( 'predložak: proba gotova, korak 3 dobiva tablicu izvora', 'done/feed', ( $probe['status'] ?? '' ) . ( $probe['message'] ?? '' ) . '/' . implode( ',', array_keys( $map ) ) );
-		$check( 'šifra sa sufiksom kompleta ostaje "prema predlošku"', 'Prema predlošku: @key + @isKit (s pretvorbom)', $rows['sku']['picks'][0][1] ?? '' );
-		$check( 'kategorija: dvije razine kao polja', '@group,@subType', implode( ',', array_map( static fn( $p ) => preg_replace( '/ \(\d+ %\)$/', '', $p[1] ), $rows['category_path']['picks'] ?? array() ) ) );
-		$check( 'jedan redak Zaliha: količina i dostupnost prema predlošku, vrijednosti za na zalihi', 'Prema predlošku: @quantityAvailable + @availability (s pretvorbom)/Dovoljno*, Dov. zaliha*/ne', ( $rows['stock']['picks'][0][1] ?? '' ) . '/' . ( $rows['stock']['stock'] ?? '' ) . '/' . ( isset( $rows['in_stock'] ) ? 'da' : 'ne' ) );
-		$check( 'opcionalna nepovezana polja pod Dodatna polja, povezana otvorena', 'description,ean,msrp,attributes', implode( ',', array_keys( array_filter( $rows, static fn( $r ) => $r['more'] ) ) ) );
-		$check( 'primjeri vrijednosti uz odabrano polje', 'CBC-TEST-UI-T1', explode( ' · ', $rows['sku']['examples'] ?? '' )[0] );
-		$posted  = static fn( array $change = array() ) => cbc_test_field_map_post( $map, array( 'feed' => $change ) );
-		$preview = static fn( string $mapping ) => cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $tt, 'mapping' => $mapping ), $admin, true )['json']['data']['products'][1] ?? array();
-		$recent  = wp_json_encode( get_option( 'cbc_recent' ) );
-		$row     = $preview( $posted() );
-		$check( 'pregled prema predlošku: šifra kompleta, dvije razine, nije na zalihi', 'CBC-TEST-UI-T2#kit/Računala > Monitori - LCD/ne', ( $row['sku'] ?? '' ) . '/' . ( $row['category'] ?? '' ) . '/' . ( empty( $row['in_stock'] ) ? 'ne' : 'da' ) );
-		$row = $preview( $posted( array( 'stock' => array( 'stock' => 'Dovoljno*, Po narudžbi*' ), 'category_path' => array( 'split' => ' - ' ) ) ) );
-		$check( 'pretvorbe: "Po narudžbi*" znači na zalihi, razine razdvojene s " - "', 'da/Računala > Monitori > LCD', ( empty( $row['in_stock'] ) ? 'ne' : 'da' ) . '/' . ( $row['category'] ?? '' ) );
-		$row = $preview( $posted( array( 'sku' => array( 'keep' => 0, 'paths' => array( (int) ( $map['feed']['options']['name'] ?? -1 ) ) ) ) ) );
-		$check( 'svako polje se može promijeniti: šifra iz naziva', 'CBC test predložak 2', $row['sku'] ?? '' );
-		$check( 'pregled ne zove dobavljača', 'isti', wp_json_encode( get_option( 'cbc_recent' ) ) === $recent ? 'isti' : 'promijenjen' );
+		$check( 'šifra sa sufiksom kompleta: odabrano "Prema predlošku" na prvom ključu', 'Šifra: key (kad je isKit = true, dodaje se #kit) · prema predlošku', $key( '@key' )['text'] ?? '' );
+		$check( 'kategorija: dvije razine na dva ključa', 'cat1/cat2', ( $key( '@group' )['as'] ?? '' ) . '/' . ( $key( '@subType' )['as'] ?? '' ) );
+		$check( 'zaliha (količina i dostupnost): jedan izbor prema predlošku', 'keep:stock/Zaliha: quantityAvailable + availability, s pretvorbom · prema predlošku', ( $key( '@quantityAvailable' )['as'] ?? '' ) . '/' . ( $key( '@quantityAvailable' )['text'] ?? '' ) );
+		$check( 'povezani ključevi na vrhu, ostali ispod', 'da', ( static function ( array $order, array $keys ): bool {
+			$seen = false;
+			foreach ( $order as $i ) {
+				if ( '' === $keys[ $i ]['as'] ) {
+					$seen = true;
+				} elseif ( $seen ) {
+					return false;
+				}
+			}
+			return true;
+		} )( $map['feed']['order'] ?? array(), $keys ) ? 'da' : 'ne' );
+		$check( 'primjer vrijednosti uz ključ', 'CBC-TEST-UI-T1', $key( '@key' )['example'] ?? '' );
+		$check( 'ključ se prikazuje bez "@", šalje se putanja', 'key/@key', ( $key( '@key' )['name'] ?? '' ) . '/' . ( $key( '@key' )['label'] ?? '' ) );
+		$check( 'nijedan prikazani ključ ne počinje s "@"', 0, count( array_filter( $keys, static fn( $k ) => str_starts_with( $k['name'], '@' ) ) ) );
+		$check( 'jedinica u retku roditelja, bez vlastitog retka', '9,1 kg/2 year/ne', ( $key( 'mass' )['example'] ?? '' ) . '/' . ( $key( 'warranty' )['example'] ?? '' ) . '/' . ( isset( $by['mass/@uom'] ) || isset( $by['warranty/@uom'] ) ? 'da' : 'ne' ) );
+		$check( 'izbornik ima Težinu, Dužinu, Širinu i Visinu', 'da', ! array_diff( array( 'weight', 'length', 'width', 'height' ), $key( 'mass' )['options'] ?? array() ) ? 'da' : 'ne' );
+		$check( 'opcija prema predlošku za Zalihu u drugim retcima postoji samo na svom ključu', 0, count( array_filter( $keys, static fn( $k ) => in_array( 'keep:stock', $k['options'], true ) && '@quantityAvailable' !== $k['label'] ) ) );
+		$posted = static fn( array $change = array() ) => cbc_test_field_map_post( $map, array( 'feed' => $change ) );
+		$sample = static fn( string $mapping ) => cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $tt, 'mapping' => $mapping ), $admin, true )['json']['data']['sources']['feed']['sample'][1] ?? array();
+		$recent = wp_json_encode( get_option( 'cbc_recent' ) );
+		$row    = $sample( $posted() );
+		$check( 'uzorak prema predlošku: šifra kompleta, dvije razine, nije na zalihi', 'CBC-TEST-UI-T2#kit/Računala > Monitori - LCD/ne', ( $row['sku'] ?? '' ) . '/' . ( $row['category'] ?? '' ) . '/' . ( empty( $row['in_stock'] ) ? 'ne' : 'da' ) );
+		$row = $sample( $posted( array( '@quantityAvailable' => '', '@availability' => array( 'as' => 'stock', 'stock' => 'Dovoljno*, Po narudžbi*' ), '@subType' => array( 'as' => 'cat2', 'split' => ' - ' ) ) ) );
+		$check( 'pretvorbe: Zaliha na tekstu "Po narudžbi*" znači na zalihi, razina razdvojena s " - "', 'da/Računala > Monitori > LCD', ( empty( $row['in_stock'] ) ? 'ne' : 'da' ) . '/' . ( $row['category'] ?? '' ) );
+		$row = $sample( $posted( array( '@key' => '', 'name' => 'sku', '@tradeMark' => 'name' ) ) );
+		$check( 'svaki ključ se može promijeniti: šifra iz naziva', 'CBC test predložak 2', $row['sku'] ?? '' );
+		$check( 'ponovno čitanje ne zove dobavljača', 'isti', wp_json_encode( get_option( 'cbc_recent' ) ) === $recent ? 'isti' : 'promijenjen' );
 		$r = cbc_test_call( array( Wizard::class, 'save' ), array( 'token' => $tt, 'mapping' => $posted(), 'margin' => '10', 'unmapped' => 'skip', 'run' => '' ), $admin, true );
 		$check( 'spremanje bez izmjena: polja kao u predlošku', '200/isti', $r['status'] . '/' . ( ( Profiles::all()['test-ui-tpl']['sources'][0]['fields'] ?? null ) === $tpl['fields'] ? 'isti' : 'različiti' ) );
 
@@ -466,9 +484,10 @@ switch ( $phase ) {
 		Wizard::render();
 		$html = (string) ob_get_clean();
 		$check( 'pet koraka', 5, substr_count( $html, 'data-wizard-panel>' ) );
-		$check( 'korak 3: prazna komponenta mapiranja čeka probu (tablice stižu iz polla)', 'da/0/sku,name,cost', ( str_contains( $html, 'data-fieldmap>' ) ? 'da' : 'ne' ) . '/' . substr_count( $html, 'data-fieldmap-source=' ) . '/' . implode( ',', ( preg_match( '#<script type="application/json" data-fieldmap-data>(.*?)</script>#s', $html, $m ) ? json_decode( $m[1], true ) : array() )['required'] ?? array() ) );
-		$fdata = preg_match( '#<script type="application/json" data-fieldmap-data>(.*?)</script>#s', $html, $m ) ? json_decode( $m[1], true ) : array();
-		$check( 'korak 2: tekst za uzorak pod limitom (pregled uzorka u komponenti mapiranja)', 'Koristim uzorak od prije %1$s (novi dohvat moguć za %2$s)', $fdata['text']['kept'] ?? '' );
+		$check( 'korak 3: prazna komponenta mapiranja čeka probu (tablice stižu iz polla)', 'da/0/name,cost,stock', ( str_contains( $html, 'data-fieldmap>' ) ? 'da' : 'ne' ) . '/' . substr_count( $html, 'data-fieldmap-source=' ) . '/' . implode( ',', ( preg_match( '#<script type="application/json" data-fieldmap-data>(.*?)</script>#s', $html, $m ) ? json_decode( $m[1], true ) : array() )['required'] ?? array() ) );
+		$wdata = preg_match( '#<script type="application/json" data-wizard-data>(.*?)</script>#s', $html, $m ) ? json_decode( $m[1], true ) : array();
+		$check( 'korak 2: tekst za uzorak pod limitom', 'Koristim uzorak od prije %1$s (novi dohvat moguć za %2$s)', $wdata['text']['kept'] ?? '' );
+		$check( 'korak 3 bez pregleda proizvoda i gumba Osvježi pregled', 'ne', str_contains( $html, 'data-wizard="preview"' ) || str_contains( $html, 'data-wizard-preview' ) ? 'da' : 'ne' );
 		$check( 'korak 4: stablo kategorija otvoreno i za predloške (bez preklopnika)', 'da/ne', ( str_contains( $html, 'data-cattree>' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, 'data-wizard-detail' ) ? 'da' : 'ne' ) );
 		$item = static fn( string $name ): string => '#data-wizard-other>(?:<img[^>]*>|<span[^>]*>[^<]*</span>)' . preg_quote( $name, '#' );
 		$check( 'predlošci MSAN i ALSO se mogu odabrati ili su već dodani', 2, count( array_filter( array( 'msan', 'also' ), static fn( $id ) => str_contains( $html, 'name="template" value="' . $id . '"' ) || isset( Profiles::all()[ $id ] ) ) ) );
@@ -533,23 +552,24 @@ switch ( $phase ) {
 		echo "== Mapiranje\n";
 		$tab   = $html( 'mapping' );
 		$tmap  = cbc_test_field_map( substr( $tab, (int) strpos( $tab, '<section class="fieldmap__source"' ) ) );
-		$check( 'bez uzorka: spremljeno mapiranje, bez drugih polja, pregled onemogućen', 'Spremljeno: sifra/2/da', ( $tmap['feed']['rows']['sku']['picks'][0][1] ?? '' ) . '/' . count( $tmap['feed']['options'] ?? array() ) . '/' . ( preg_match( '#data-supplier-preview-run disabled#', $tab ) ? 'da' : 'ne' ) );
+		$tkeys = $tmap['feed']['keys'] ?? array();
+		$check( 'bez uzorka: samo spremljeni ključevi sa svojim izborima, bez pregleda', '6/sku/ne', count( $tkeys ) . '/' . ( $tkeys[ $tmap['feed']['by']['sifra'] ?? -1 ]['as'] ?? '' ) . '/' . ( str_contains( $tab, 'data-supplier-preview' ) ? 'da' : 'ne' ) );
+		$check( 'napomena uz odspajanje u svakom povezanom retku (skrivena dok je povezan)', count( $tkeys ), substr_count( $tab, 'data-fieldmap-dropped hidden' ) );
 		$old   = Profiles::all()[ $id ];
 		$mform = static fn( array $map, array $change = array(), array $extra = array() ) => $form( 'mapping', array( 'mapping' => cbc_test_field_map_post( $map, $change ), 'sample' => '' ) + $extra );
 		$r     = $mform( $tmap );
 		$check( 'spremanje bez izmjena: mapiranje isto', 'saved/isto', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . ( Profiles::all()[ $id ]['sources'] === $old['sources'] ? 'isto' : 'promijenjeno' ) );
-		$less = $tmap;
-		unset( $less['feed']['rows']['ean'] );
-		$r = $mform( $less );
+		$r = $mform( $tmap, array( 'feed' => array( 'barkod' => '' ) ) );
 		$check( 'EAN više nije povezan: spremljeno, sljedeći ciklus ponovno piše sadržaj', 'rewrite/ne', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . ( isset( Profiles::all()[ $id ]['sources'][0]['fields']['ean'] ) ? 'da' : 'ne' ) );
 		$_GET = array( 'supplier' => $id, 'tab' => 'mapping', 'cbc_saved' => 'rewrite' );
 		ob_start();
 		Supplier_Page::render();
 		$check( 'poruka: sljedeći ciklus ponovno piše sadržaj', 'da', str_contains( (string) ob_get_clean(), 'ponovno dohvaća cijeli feed i ponovno piše sadržaj proizvoda' ) ? 'da' : 'ne' );
 		$_GET = array();
-		$nosku = $tmap;
-		unset( $nosku['feed']['rows']['sku'] );
-		$check( 'bez šifre odbijeno', 'odbijeno', $saved( $mform( $nosku ) ) );
+		$check( 'obrazac s ključevima koji su se u međuvremenu promijenili: odbijeno', 'odbijeno', $saved( $mform( $tmap ) ) );
+		$tab  = $html( 'mapping' );
+		$tmap = cbc_test_field_map( substr( $tab, (int) strpos( $tab, '<section class="fieldmap__source"' ) ) );
+		$check( 'bez šifre odbijeno', 'odbijeno', $saved( $mform( $tmap, array( 'feed' => array( 'sifra' => '' ) ) ) ) );
 		$wpdb->update( Schema::feed(), array( 'offer_applied' => 'x' ), array( 'supplier' => $id ) );
 		$r = $mform( $tmap, array(), array( 'only_in_stock' => '1' ) );
 		$check( 'Uvezi samo artikle na zalihi: uključeno, ponuda prolazi ponovno', 'da/0', ( Profiles::get( $id )->only_in_stock ? 'da' : 'ne' ) . '/' . (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = %s AND offer_applied = 'x'", $id ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
@@ -591,15 +611,13 @@ switch ( $phase ) {
 		Probe::handle( $token );
 		$poll = cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true )['json']['data'] ?? array();
 		$smap = cbc_test_field_map( (string) ( $poll['map'] ?? '' ) );
-		$check( 'uzorak: tablica sa spremljenim mapiranjem, polja iz feeda, nekorištena polja', 'done/Spremljeno: @key + @isKit (s pretvorbom)/da', ( $poll['status'] ?? '' ) . ( $poll['message'] ?? '' ) . '/' . ( $smap['feed']['rows']['sku']['picks'][0][1] ?? '' ) . '/' . ( count( $smap['feed']['options'] ?? array() ) > 2 ? 'da' : 'ne' ) );
-		$check( 'tab nakon uzorka: polja iz feeda i pregled omogućen', 'da/da', ( str_contains( $thtml( 'mapping' ), 'value="keep"' ) && substr_count( $thtml( 'mapping' ), '<option value="0"' ) > 0 ? 'da' : 'ne' ) . '/' . ( preg_match( '#data-supplier-preview-run disabled#', $thtml( 'mapping' ) ) ? 'ne' : 'da' ) );
-		$prev = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => cbc_test_field_map_post( $smap ) ), $admin, true );
-		$check( 'pregled iz uzorka: spojeni proizvodi', '200/2/CBC-TEST-UI-T1', $prev['status'] . '/' . count( $prev['json']['data']['products'] ?? array() ) . '/' . ( $prev['json']['data']['products'][0]['sku'] ?? '' ) );
-		$name = (int) ( $smap['feed']['options']['@tradeMark'] ?? -1 );
-		$r    = $tform( 'mapping', array( 'mapping' => cbc_test_field_map_post( $smap, array( 'feed' => array( 'name' => array( 'paths' => array( $name ) ) ) ) ), 'sample' => $token ) );
-		$check( 'novo polje za naziv iz uzorka spremljeno', 'rewrite/@tradeMark', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . ( Profiles::all()[ $tid ]['sources'][0]['fields']['name'] ?? '' ) );
-		$r = $tform( 'mapping', array( 'mapping' => cbc_test_field_map_post( $smap, array( 'feed' => array( 'name' => array( 'paths' => array( $name ) ) ) ) ), 'sample' => 'drugi' ) );
-		$check( 'polje iz feeda bez važećeg uzorka se ne sprema', 'odbijeno', $saved( $r ) );
+		$skey = static fn( string $label ) => $smap['feed']['keys'][ $smap['feed']['by'][ $label ] ?? -1 ] ?? array();
+		$check( 'uzorak: tablica sa spremljenim mapiranjem i svim ključevima feeda', 'done/Šifra: key (kad je isKit = true, dodaje se #kit) · spremljeno/da', ( $poll['status'] ?? '' ) . ( $poll['message'] ?? '' ) . '/' . ( $skey( '@key' )['text'] ?? '' ) . '/' . ( count( $smap['feed']['keys'] ?? array() ) > 6 ? 'da' : 'ne' ) );
+		$check( 'tab nakon uzorka: ključevi iz feeda', 'da', str_contains( $thtml( 'mapping' ), 'value="keep:sku"' ) && str_contains( $thtml( 'mapping' ), '>tradeMark<' ) && ! str_contains( $thtml( 'mapping' ), '>@tradeMark<' ) ? 'da' : 'ne' );
+		$r = $tform( 'mapping', array( 'mapping' => cbc_test_field_map_post( $smap, array( 'feed' => array( 'name' => '', '@tradeMark' => 'name' ) ) ), 'sample' => $token ) );
+		$check( 'novi ključ za naziv iz uzorka spremljen', 'rewrite/@tradeMark', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . ( Profiles::all()[ $tid ]['sources'][0]['fields']['name'] ?? '' ) );
+		$r = $tform( 'mapping', array( 'mapping' => cbc_test_field_map_post( $smap, array( 'feed' => array( 'name' => '', '@group' => 'name' ) ) ), 'sample' => 'drugi' ) );
+		$check( 'ključ iz feeda bez važećeg uzorka se ne sprema', 'odbijeno', $saved( $r ) );
 		$check( 'stranica nudi "Vrati na predložak" s potvrdom', 'da', preg_match( '#name="reset" value="1"\s+data-cbc-confirm-title#', $thtml( 'mapping' ) ) ? 'da' : 'ne' );
 		$r = $tform( 'mapping', array( 'reset' => '1' ) );
 		$check( 'Vrati na predložak: polja kao u predlošku', 'rewrite/isti', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : $saved( $r ) ) . '/' . ( Profiles::all()[ $tid ]['sources'][0]['fields'] === $tpl['sources'][0]['fields'] ? 'isti' : 'različiti' ) );
