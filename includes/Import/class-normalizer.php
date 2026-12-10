@@ -1,8 +1,12 @@
 <?php
 /**
  * Turns one record into the normalized fields a source maps:
- * sku, ean, name, description, brand, category_path[], cost, msrp, stock, in_stock, images[], attributes{},
- * weight, length, width, height (in the shop's units).
+ * sku, ean, name, description, short_description, brand, tags[], category_path[], cost, msrp, stock,
+ * in_stock, images[], attributes{}, weight, length, width, height (in the shop's units), shipping_class.
+ * Tags: every value of every key (split by a spec's split), plain text, once each; a record without
+ * one leaves the field out, so a product keeps its tags. A shipping class is the slug of the shop's
+ * one class whose slug or name the value is; none or more than one leave the field out (the
+ * product keeps its class) and are counted in $skipped; an empty value means no class.
  * The fields and how each is read (its type) come from Profile::targets(); what a type means for
  * a field (VAT of msrp, stock levels, units) stays here.
  *
@@ -83,6 +87,9 @@ class Normalizer {
 	private string $decimal;
 	private ?bool $msrp_vat;
 
+	/** @var \WP_Term[]|null The shop's shipping classes, read once per source. */
+	private ?array $classes = null;
+
 	/** @var float|string|null VAT rate in percent, a path to it, or null: the shop's. */
 	private $vat_rate;
 
@@ -158,6 +165,20 @@ class Normalizer {
 					break;
 				case 'pairs':
 					$out[ $field ] = $this->attributes( $node, $spec );
+					break;
+				case 'tags':
+					$tags = $this->tags( $node, $spec );
+
+					if ( $tags ) {
+						$out[ $field ] = $tags;
+					}
+					break;
+				case 'shipping':
+					$value = $this->shipping( $node, $field );
+
+					if ( false !== $value ) {
+						$out[ $field ] = $value;
+					}
 					break;
 				default:
 					$out[ $field ] = self::plain( $this->text( $node, $field ) );
@@ -362,6 +383,51 @@ class Normalizer {
 		}
 
 		return max( 0, (int) floor( $value ) );
+	}
+
+	/** @return string[] Tags, each once (by its slug); one longer than a term name may be is skipped. */
+	private function tags( Node_Interface $node, $spec ): array {
+		$tags = array();
+
+		foreach ( $this->raw( $node, $spec, true ) as $value ) {
+			$tag  = is_scalar( $value ) ? self::plain( $value ) : '';
+			$slug = sanitize_title( $tag );
+
+			if ( '' === $tag ) {
+				continue;
+			}
+
+			if ( '' === $slug || mb_strlen( $tag ) > 200 ) {
+				$this->skip( 'tags', 'tag', $tag );
+				continue;
+			}
+
+			$tags[ $slug ] ??= $tag;
+		}
+
+		return array_values( $tags );
+	}
+
+	/**
+	 * @return string|null|false The slug of the one class the value names, null for an empty value,
+	 *                           false when no class or more than one fits.
+	 */
+	private function shipping( Node_Interface $node, string $field ) {
+		$value = self::plain( $this->text( $node, $field ) );
+
+		if ( '' === $value ) {
+			return null;
+		}
+
+		$this->classes ??= (array) get_terms( array( 'taxonomy' => 'product_shipping_class', 'hide_empty' => false ) );
+
+		$fits = array_filter( $this->classes, static fn( $t ) => $t instanceof \WP_Term && ( sanitize_title( $value ) === $t->slug || mb_strtolower( $value ) === mb_strtolower( $t->name ) ) );
+
+		if ( 1 !== count( $fits ) ) {
+			return $this->skip( $field, $fits ? 'ambiguous' : 'class', $value );
+		}
+
+		return reset( $fits )->slug;
 	}
 
 	private function images( Node_Interface $node ): array {

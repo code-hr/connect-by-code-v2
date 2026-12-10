@@ -279,7 +279,7 @@ class Profile {
 	 *   label     the field's name (a kept rule shows it)
 	 *   group     menu group of its choices
 	 *   type      how a value is read (Normalizer): id, gtin, text, html, price, quantity,
-	 *             availability, levels, weight, dimension, urls, pairs
+	 *             availability, levels, tags, shipping, weight, dimension, urls, pairs
 	 *   part      offer (the bulk price and stock path, its own hash) or content (WC_Product::save)
 	 *   gather    values from repeated rows of one sku are collected, not replaced (Staging)
 	 *   choices   "Uvozi kao": choice id => [label, more than one key may take it]; none: the field
@@ -288,8 +288,9 @@ class Profile {
 	 *   names     feed names the suggestion matches, best first (Detector)
 	 *   kinds     kinds of detected values the suggestion accepts (Detector)
 	 *   license   licence capability a target needs ('' for every field now)
+	 *   note      a field no longer offered: a mapping that has it keeps it and shows this note
 	 *
-	 * @return array<string, array{label: string, group: string, type: string, part: string, gather: bool, choices: array, required: string, names: string[], kinds: string[], license: string}>
+	 * @return array<string, array{label: string, group: string, type: string, part: string, gather: bool, choices: array, required: string, names: string[], kinds: string[], license: string, note: string}>
 	 */
 	public static function targets(): array {
 		static $cache = array();
@@ -318,6 +319,7 @@ class Profile {
 				'names'    => $names,
 				'kinds'    => $kinds,
 				'license'  => '',
+				'note'     => '',
 			),
 			$extra
 		);
@@ -337,6 +339,7 @@ class Profile {
 				array( 'longdescription', 'opis', 'description', 'marketinginfo', 'dugiopis', 'fulldescription', 'body', 'details' ),
 				array( 'text', 'html' )
 			),
+			'short_description' => $field( __( 'Kratki opis', 'connect-by-code' ), $product, 'html', array( 'short_description' => array( __( 'Kratki opis', 'connect-by-code' ), false ) ), array( 'shortdescription', 'kratkiopis', 'shortdesc', 'excerpt', 'summary', 'sazetak', 'intro' ), array( 'text', 'html' ) ),
 			'brand'         => $field( __( 'Brend', 'connect-by-code' ), $product, 'text', array( 'brand' => array( __( 'Brend', 'connect-by-code' ), false ) ), array( 'brand', 'blagovnaznamka', 'znamka', 'vendor', 'vendorname', 'trademark', 'manufacturer', 'manufacturername', 'proizvodjac', 'proizvodac', 'marka' ), array( 'text' ) ),
 			'category_path' => $field(
 				__( 'Kategorija', 'connect-by-code' ),
@@ -350,14 +353,17 @@ class Profile {
 				array( 'kategorija', 'category', 'categoryname', 'productcategory', 'producttype', 'maincategory', 'group', 'groupname', 'grupa', 'skupina', 'vrsta', 'type' ),
 				array( 'text' )
 			),
+			'tags'          => $field( __( 'Oznake proizvoda', 'connect-by-code' ), $product, 'tags', array( 'tag' => array( __( 'Oznaka proizvoda', 'connect-by-code' ), true ) ), array( 'tags', 'tag', 'oznake', 'oznaka', 'keywords', 'kljucnerijeci' ), array( 'text' ), array( 'gather' => true ) ),
 			'cost'          => $field( __( 'Nabavna cijena', 'connect-by-code' ), $offer, 'price', array( 'cost' => array( __( 'Nabavna cijena', 'connect-by-code' ), false ) ), array( 'nabavnacena', 'nabavnacijena', 'cost', 'myprice', 'dc', 'nabavna', 'purchaseprice', 'netprice', 'dealerprice', 'vpc', 'sp', 'price', 'cijena', 'cena', 'unitprice', 'baseprice' ), $number, array( 'part' => 'offer', 'required' => __( 'nabavnu cijenu', 'connect-by-code' ) ) ),
-			'msrp'          => $field( __( 'Preporučena cijena', 'connect-by-code' ), $offer, 'price', array( 'msrp' => array( __( 'Preporučena cijena', 'connect-by-code' ), false ) ), array( 'ppc', 'msrp', 'mpc', 'retailprice', 'rrp', 'preporucenacijena', 'recommendedprice', 'listprice' ), $number, array( 'part' => 'offer' ) ),
+			// Stored as before, but not written to the shop: no longer offered.
+			'msrp'          => $field( __( 'Preporučena cijena', 'connect-by-code' ), $offer, 'price', array(), array(), $number, array( 'part' => 'offer', 'note' => __( 'ne utječe na prodajnu cijenu u trgovini', 'connect-by-code' ) ) ),
 			'stock'         => $field( __( 'Zaliha', 'connect-by-code' ), $offer, 'quantity', array( 'stock' => array( __( 'Zaliha', 'connect-by-code' ), false ) ), array( 'zaloga', 'zaliha', 'stock', 'kolicina', 'quantity', 'qty', 'avail', 'quantityavailable', 'stanje', 'onhand' ), array( 'int' ), array( 'part' => 'offer', 'required' => __( 'zalihu', 'connect-by-code' ) ) ),
 			'in_stock'      => $field( __( 'Dostupnost', 'connect-by-code' ), $offer, 'availability', array(), array( 'availability', 'availabilitystatus', 'dostupnost', 'raspolozivost', 'instock', 'available' ), array( 'text', 'bool' ), array( 'part' => 'offer' ) ),
 			'weight'        => $field( __( 'Težina', 'connect-by-code' ), $size, 'weight', array( 'weight' => array( __( 'Težina', 'connect-by-code' ), false ) ) ),
 			'length'        => $field( __( 'Dužina', 'connect-by-code' ), $size, 'dimension', array( 'length' => array( __( 'Dužina', 'connect-by-code' ), false ) ) ),
 			'width'         => $field( __( 'Širina', 'connect-by-code' ), $size, 'dimension', array( 'width' => array( __( 'Širina', 'connect-by-code' ), false ) ) ),
 			'height'        => $field( __( 'Visina', 'connect-by-code' ), $size, 'dimension', array( 'height' => array( __( 'Visina', 'connect-by-code' ), false ) ) ),
+			'shipping_class' => $field( __( 'Klasa dostave', 'connect-by-code' ), $size, 'shipping', array( 'shipping_class' => array( __( 'Klasa dostave', 'connect-by-code' ), false ) ), array( 'shippingclass', 'klasadostave', 'deliveryclass', 'shippinggroup' ), array( 'text' ) ),
 			'images'        => $field( __( 'Slike', 'connect-by-code' ), $more, 'urls', array( 'image' => array( __( 'Slika', 'connect-by-code' ), true ) ), array( 'slikavelika', 'dodatnaslika', 'image', 'images', 'slika', 'picture', 'pictureurl', 'pictureurlhighresolution', 'gallery', 'photo', 'foto', 'img', 'thumbnail' ), array( 'image', 'url' ), array( 'gather' => true ) ),
 			'attributes'    => $field( __( 'Svojstva', 'connect-by-code' ), $more, 'pairs', array( 'attribute' => array( __( 'Svojstvo', 'connect-by-code' ), true ) ), array( 'lastnost', 'dodatnelastnosti', 'attributes', 'attribute', 'attrlist', 'property', 'properties', 'specs', 'specifications', 'parametri', 'svojstva' ), array( 'pairs' ), array( 'gather' => true ) ),
 		);

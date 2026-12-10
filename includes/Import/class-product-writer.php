@@ -1,7 +1,8 @@
 <?php
 /**
  * The slow path, through WC_Product: new products and content changes. Products the plugin
- * created carry _cbc_supplier; only those ever get their content changed. A new product gets its
+ * created carry _cbc_supplier; only those ever get their content changed. Tags are product_tag
+ * terms, made when missing; a shipping class only one the shop already has. A new product gets its
  * category here; later category changes go through Categories::assign(). Images come in step 9.
  *
  * @package ConnectByCode
@@ -63,7 +64,8 @@ class Product_Writer {
 	}
 
 	/**
-	 * Content only: name, description, EAN, brand, attributes, weight and sizes. Never price, stock or SKU.
+	 * Content only: name, description, short description, EAN, brand, tags, attributes, weight,
+	 * sizes and shipping class. Never price, stock or SKU.
 	 */
 	public function update_content( int $id, array $data ): bool {
 		$product = wc_get_product( $id );
@@ -162,12 +164,60 @@ class Product_Writer {
 
 		$product->set_attributes( $attributes );
 
-		// Weight and sizes (Profile::targets()), only what a source maps; one a feed leaves empty is emptied.
+		// The fields below only when a source maps them now: one no longer mapped is left as it is.
+		$mapped = array_merge( ...array_map( static fn( $s ) => array_keys( (array) $s['fields'] ), $this->profile->sources ) );
+		$has    = static fn( string $field ) => in_array( $field, $mapped, true ) && array_key_exists( $field, $data );
+
+		// Weight and sizes (Profile::targets()); one a feed leaves empty is emptied.
 		foreach ( array_merge( Profile::fields( 'type', 'weight' ), Profile::fields( 'type', 'dimension' ) ) as $size ) {
-			if ( array_key_exists( $size, $data ) ) {
+			if ( $has( $size ) ) {
 				$product->{'set_' . $size}( null === $data[ $size ] ? '' : wc_format_decimal( $data[ $size ] ) );
 			}
 		}
+
+		if ( $has( 'short_description' ) ) {
+			$product->set_short_description( self::html( (string) ( $data['short_description'] ?? '' ) ) );
+		}
+
+		// Tags as the feed lists them; a record without any never comes here (Normalizer).
+		if ( $has( 'tags' ) && $data['tags'] ) {
+			$product->set_tag_ids( self::tags( (array) $data['tags'] ) );
+		}
+
+		// A class the shop no longer has leaves the product's class as it is.
+		if ( $has( 'shipping_class' ) ) {
+			$class = null === $data['shipping_class'] ? null : get_term_by( 'slug', (string) $data['shipping_class'], 'product_shipping_class' );
+
+			if ( null === $class || $class instanceof \WP_Term ) {
+				$product->set_shipping_class_id( $class ? $class->term_id : 0 );
+			}
+		}
+	}
+
+	/**
+	 * Ids of product tags by name: a tag the shop has (by slug or name) is used, a missing one made.
+	 *
+	 * @param string[] $names Tags.
+	 * @return int[]
+	 */
+	private static function tags( array $names ): array {
+		$ids = array();
+
+		foreach ( $names as $name ) {
+			$found = term_exists( (string) $name, 'product_tag' );
+			$found = $found ? $found : wp_insert_term( (string) $name, 'product_tag' );
+
+			// Made meanwhile by another request: WordPress says which one.
+			if ( is_wp_error( $found ) ) {
+				$found = array( 'term_id' => $found->get_error_data( 'term_exists' ) );
+			}
+
+			if ( ! empty( $found['term_id'] ) ) {
+				$ids[] = (int) $found['term_id'];
+			}
+		}
+
+		return array_values( array_unique( $ids ) );
 	}
 
 	/**

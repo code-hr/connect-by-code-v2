@@ -100,8 +100,10 @@ $two = array(
 			'fields'    => array(
 				'sku'      => '@sifra',
 				'cost'     => '@cijena',
+				'msrp'     => '@mpc',
 				'in_stock' => array( 'path' => '@stanje', 'map' => array( 'Ima*' => true, '*' => false ) ),
 			),
+			'msrp_vat_included' => true,
 		),
 	),
 );
@@ -420,8 +422,7 @@ const settle = async () => {
 	check( 'postavke: razdvajač uz kategoriju, ništa uz naziv', 'cat1 cat2 cat3/', shown( 'catalog', 'podgrupa' ) + '/' + shown( 'catalog', 'naziv' ) );
 	check( 'Zaliha na tekstu: "Na zalihi kad je" s vrijednostima predloška', 'stock/Ima*', shown( 'prices', '@stanje' ) + '/' + q( '[data-fieldmap-opt="stock"]', tr( 'prices', '@stanje' ) ).value );
 	check( 'zauzeta Zaliha je onemogućena na @kolicina', 'da', off( 'prices', '@kolicina', 'stock' ) ? 'da' : 'ne' );
-	pick( 'prices', '@mpc', 'msrp' );
-	check( 'Preporučena cijena pokaže izbor PDV-a', 'msrp', shown( 'prices', '@mpc' ) );
+	check( 'Preporučena cijena se ne nudi; postojeća prema predlošku s napomenom i izborom PDV-a', '0/keep:msrp/da/msrp', qa( '[data-fieldmap-as] option[value="msrp"]', map ).length + '/' + as( 'prices', '@mpc' ).value + '/' + ( as( 'prices', '@mpc' ).selectedOptions[ 0 ].textContent.includes( 'ne utječe na prodajnu cijenu' ) ? 'da' : 'ne' ) + '/' + shown( 'prices', '@mpc' ) );
 
 	// Search over 15 keys.
 	const search = q( '[data-fieldmap-search]', section( 'catalog' ) );
@@ -431,7 +432,6 @@ const settle = async () => {
 	search.value = '';
 	fire( search, 'input' );
 	check( 'pretraživanje iznad tablice s više od 15 ključeva (cjenik ga nema)', 'brend/0/17', visible + '/' + qa( '[data-fieldmap-search]', section( 'prices' ) ).length + '/' + qa( '[data-fieldmap-key]:not([hidden])', section( 'catalog' ) ).length );
-	pick( 'prices', '@mpc', '' );
 
 	// Nastavi without changes: the samples are read again with read(), step 4.
 	q( '[data-step="3"] [data-wizard="next"]' ).click();
@@ -479,7 +479,6 @@ const settle = async () => {
 	pick( 'catalog', 'boja', 'attribute' );
 	pick( 'catalog', 'model', 'attribute' );
 	q( '[data-fieldmap-opt="split"]', tr( 'catalog', 'podgrupa' ) ).value = ' / ';
-	pick( 'prices', '@mpc', 'msrp' );
 	q( '[data-fieldmap-vat]', tr( 'prices', '@mpc' ) ).value = '0';
 	pick( 'prices', '@stanje', '' );
 	pick( 'prices', '@kolicina', 'stock' );

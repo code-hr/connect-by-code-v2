@@ -309,9 +309,9 @@ try {
 			'ean'         => 'bar',
 			'name'        => 'izdelekIme',
 			'description' => 'opis[@id=longDescription]',
+			'short_description' => 'opis[@id=shortDescription]',
 			'brand'       => 'blagovnaZnamka',
 			'cost'        => 'nabavnaCena',
-			'msrp'        => 'PPC',
 			'stock'       => 'zaloga',
 			'images'      => array( 'slikaVelika', 'dodatneSlike/dodatnaSlika*' ),
 			'attributes'  => array(
@@ -320,7 +320,7 @@ try {
 				'value' => '.',
 			),
 		);
-		$check( array_intersect_key( $suggestion, $expected ) == $expected, 'MUK: prijedlog mapiranja (sl. nazivi)', $suggestion ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual
+		$check( array_intersect_key( $suggestion, $expected ) == $expected && ! isset( $suggestion['msrp'] ), 'MUK: prijedlog mapiranja (sl. nazivi; kratki opis, bez preporučene cijene)', $suggestion ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual
 	}
 
 	if ( $northwind ) {
@@ -994,14 +994,14 @@ try {
 
 	$fm_targets = $fm::choices();
 	$fm_fields  = Profile::targets();
-	$check( array( 'sku', 'ean', 'name', 'description', 'brand', 'category_path', 'cost', 'msrp', 'stock', 'in_stock', 'weight', 'length', 'width', 'height', 'images', 'attributes' ) === Profile::fields(), 'registar polja: postojeći identifikatori, redoslijed prijedloga', Profile::fields() );
+	$check( array( 'sku', 'ean', 'name', 'description', 'short_description', 'brand', 'category_path', 'tags', 'cost', 'msrp', 'stock', 'in_stock', 'weight', 'length', 'width', 'height', 'shipping_class', 'images', 'attributes' ) === Profile::fields(), 'registar polja: postojeći identifikatori, redoslijed prijedloga', Profile::fields() );
 	$check(
-		array( 'cost', 'msrp', 'stock', 'in_stock' ) === Profile::fields( 'part', 'offer' ) && array( 'images', 'attributes' ) === Profile::fields( 'gather' ) && array( 'name', 'cost', 'stock' ) === $fm::required() && array( 'in_stock' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => ! $t['choices'] ) ) && array( '' ) === array_values( array_unique( array_column( $fm_fields, 'license' ) ) ),
-		'registar polja: ponuda, skupljanje ponovljenih redaka, obavezna polja, dostupnost bez vlastitog izbora, bez ograničenja licence'
+		array( 'cost', 'msrp', 'stock', 'in_stock' ) === Profile::fields( 'part', 'offer' ) && array( 'tags', 'images', 'attributes' ) === Profile::fields( 'gather' ) && array( 'name', 'cost', 'stock' ) === $fm::required() && array( 'msrp', 'in_stock' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => ! $t['choices'] ) ) && array( 'msrp' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => '' !== $t['note'] ) ) && array( '' ) === array_values( array_unique( array_column( $fm_fields, 'license' ) ) ),
+		'registar polja: ponuda, skupljanje ponovljenih redaka, obavezna polja, dostupnost i preporučena cijena bez vlastitog izbora, bez ograničenja licence'
 	);
-	$check( ! array_diff( array_column( $fm_fields, 'type' ), array( 'id', 'gtin', 'text', 'html', 'price', 'quantity', 'availability', 'levels', 'weight', 'dimension', 'urls', 'pairs' ) ), 'registar polja: svaki tip čita Normalizer', array_column( $fm_fields, 'type', 'label' ) );
+	$check( ! array_diff( array_column( $fm_fields, 'type' ), array( 'id', 'gtin', 'text', 'html', 'price', 'quantity', 'availability', 'levels', 'tags', 'shipping', 'weight', 'dimension', 'urls', 'pairs' ) ), 'registar polja: svaki tip čita Normalizer', array_column( $fm_fields, 'type', 'label' ) );
 	$check( ! array_diff( array_column( $fm_targets, 'field' ), Profile::fields() ) && array( 'core' ) === array_values( array_unique( array_column( $fm_targets, 'kind' ) ) ), 'registar ciljeva: svaki cilj puni normalizirano polje, vrsta core', array_column( $fm_targets, 'field', 'label' ) );
-	$check( array( 'cost', 'msrp', 'stock' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => 'offer' === $t['write'] ) ) && array( 'image', 'attribute' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => $t['multi'] ) ), 'registar: brzi put samo cijena i zaliha; Slika i Svojstvo na više ključeva' );
+	$check( array( 'cost', 'stock' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => 'offer' === $t['write'] ) ) && array( 'tag', 'image', 'attribute' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => $t['multi'] ) ), 'registar: brzi put samo cijena i zaliha; Oznaka, Slika i Svojstvo na više ključeva' );
 
 	foreach ( $fm_tpls as $fm_id => $fm_tpl ) {
 		$fm_found = array();

@@ -233,10 +233,13 @@ class Fetcher {
 		}
 
 		$why = array(
-			'number'   => __( 'nije broj', 'connect-by-code' ),
-			'unit'     => __( 'nepoznata jedinica', 'connect-by-code' ),
-			'no_unit'  => __( 'nema jedinice', 'connect-by-code' ),
-			'vat_rate' => __( 'nema stope PDV-a', 'connect-by-code' ),
+			'number'    => __( 'nije broj', 'connect-by-code' ),
+			'unit'      => __( 'nepoznata jedinica', 'connect-by-code' ),
+			'no_unit'   => __( 'nema jedinice', 'connect-by-code' ),
+			'vat_rate'  => __( 'nema stope PDV-a', 'connect-by-code' ),
+			'tag'       => __( 'nije valjana oznaka', 'connect-by-code' ),
+			'class'     => __( 'trgovina nema takvu klasu dostave', 'connect-by-code' ),
+			'ambiguous' => __( 'odgovara više klasa dostave', 'connect-by-code' ),
 		);
 
 		foreach ( $normalizer->skipped as $field => $reasons ) {

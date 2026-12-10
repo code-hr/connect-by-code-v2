@@ -60,7 +60,7 @@ class Probe {
 	private const JOIN_LENGTH = 64;
 
 	/** Normalized fields a sample product shows (besides its category and number of images). */
-	private const BRIEF = array( 'sku', 'ean', 'name', 'brand', 'cost', 'msrp', 'stock', 'in_stock' );
+	private const BRIEF = array( 'sku', 'ean', 'name', 'brand', 'cost', 'stock', 'in_stock' );
 
 	public const DRAFT = 'cbc_wizard_';
 

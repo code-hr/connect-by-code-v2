@@ -68,6 +68,12 @@ Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji)
    - (c) Certs: provjeri ima li suvišnih grana ili provjera;
    - License se ne dira, prepisuje je korak 1b.
 8c. MSAN EAN preko SOAP-a (`GetProductsBarcodes`): dodatni izvor u profilu MSAN, spaja se po `ProductCode` i dodaje samo EAN; samo ako PHP SOAP postoji. Radi se nakon prvog pravog MSAN testa; do tada nema koda za to.
+8.8. Funkcionalna jednakost vlastitih dobavljača i gotovih predložaka. Otvorene stavke iz 8.3 (danas samo u JSON-u predložaka, sačuvane i prikazane kao "prema predlošku"):
+   - složena identifikacija proizvoda (Microline: šifra + `#kit` iz `@isKit`);
+   - zaliha iz više ključeva (Microline: količina iz `@quantityAvailable`, dostupnost iz `@availability`);
+   - kombiniranje razina zalihe i dostupnosti (MSAN: razine uz mapu dostupnosti s `*` = nepoznato);
+   - složeni uvjetni opisi (MUK: `opis[@id=…]`, više od dva ključa opisa);
+   - preostale transformacije samo u JSON-u (stopa PDV-a na razini izvora, `first` izvan slika, `split` izvan kategorija i oznaka, varijable profila u obliku vrijednosti).
 9. Slike, zatim čvrstoća i testovi.
 
 ## Pravila koda

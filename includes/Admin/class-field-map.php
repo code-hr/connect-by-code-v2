@@ -2,7 +2,7 @@
 /**
  * Field mapping of a profile's sources, shared by the wizard (step 3) and the supplier page: every
  * key of a source (the detected fields, and the paths its mapping uses that the sample lacks) gets
- * one choice "Uvozi kao". Within a source a choice goes to one key only, besides images and
+ * one choice "Uvozi kao". Within a source a choice goes to one key only, besides images, tags and
  * attributes. A spec that is more than such choices and their settings (a suffix, two keys of one
  * category level, a map the form cannot write…) stays as it is and shows as one choice on its first key ("Zaliha: … · prema predlošku"). The main source (the first
  * catalog) picks the sku; every other source is joined to it by its own key, its sku spec, which
@@ -41,7 +41,7 @@ class Field_Map {
 
 	/** The settings a choice takes: name => choices. Textareas: map, levels. */
 	private const OPTS = array(
-		'split'    => array( 'cat1', 'cat2', 'cat3' ),
+		'split'    => array( 'cat1', 'cat2', 'cat3', 'tag' ),
 		'stock'    => array( 'stock' ),
 		'out'      => array( 'stock' ),
 		'levels'   => array( 'stock' ),
@@ -49,9 +49,9 @@ class Field_Map {
 		'vat'      => array( 'cost' ),
 		'rate'     => array( 'cost' ),
 		'unit'     => self::SIZES,
-		'fallback' => array( 'sku', 'ean', 'name', 'brand', 'cost', 'weight', 'length', 'width', 'height', 'image' ),
-		'map'      => array( 'sku', 'name', 'brand' ),
-		'template' => array( 'sku', 'name', 'brand', 'image' ),
+		'fallback' => array( 'sku', 'ean', 'name', 'short_description', 'brand', 'cost', 'weight', 'length', 'width', 'height', 'shipping_class', 'image' ),
+		'map'      => array( 'sku', 'name', 'brand', 'tag', 'shipping_class' ),
+		'template' => array( 'sku', 'name', 'short_description', 'brand', 'image' ),
 		'prefix'   => array( 'image' ),
 	);
 
@@ -94,7 +94,8 @@ class Field_Map {
 
 	/** @return string[] Fields a choice fills, in the order a new mapping writes them ("stock" also stands for in_stock). */
 	private static function fields(): array {
-		return array_keys( array_filter( Profile::targets(), static fn( $t ) => (bool) $t['choices'] ) );
+		// A field no longer offered (a note) still shows and keeps where a mapping has it.
+		return array_keys( array_filter( Profile::targets(), static fn( $t ) => $t['choices'] || '' !== $t['note'] ) );
 	}
 
 	/**
@@ -154,7 +155,7 @@ class Field_Map {
 				$rows[ $i ],
 				array(
 					'as'     => 'keep:' . $target,
-					'keep'   => self::name( $target ) . ': ' . self::describe( 'stock' === $target ? array_values( $specs ) : reset( $specs ) ),
+					'keep'   => self::name( $target ) . ': ' . self::describe( 'stock' === $target ? array_values( $specs ) : reset( $specs ) ) . ( '' === Profile::targets()[ $target ]['note'] ? '' : ' (' . Profile::targets()[ $target ]['note'] . ')' ),
 					'levels' => 'stock' === $target ? self::levels( $fields['stock'] ?? null ) : '',
 				)
 			);
@@ -356,7 +357,7 @@ class Field_Map {
 			$specs = self::specs( $fields, $target );
 
 			if ( $specs ) {
-				$picks          = 'stock' === $target ? self::stock_picks( $specs, $keys ) : self::picks( $target, reset( $specs ), $keys );
+				$picks          = 'stock' === $target ? self::stock_picks( $specs, $keys ) : ( Profile::targets()[ $target ]['choices'] ? self::picks( $target, reset( $specs ), $keys ) : null );
 				$out[ $target ] = null === $picks ? null : self::sort( $picks );
 			}
 		}
@@ -390,7 +391,8 @@ class Field_Map {
 				return count( $items ) <= 3 ? self::valid( $picks ) : null;
 
 			case 'images':
-				return self::valid( array_map( static fn( $item ) => self::unspec( 'image', $item, $keys ), $items ) );
+			case 'tags':
+				return self::valid( array_map( static fn( $item ) => self::unspec( 'images' === $target ? 'image' : 'tag', $item, $keys ), $items ) );
 
 			case 'attributes':
 				$picks = array();
@@ -449,6 +451,7 @@ class Field_Map {
 			'map'      => isset( $spec['map'] ) ? (string) self::map_text( (array) $spec['map'] ) : '',
 			'template' => is_string( $spec['template'] ?? null ) ? $spec['template'] : '',
 			'prefix'   => is_string( $spec['prefix'] ?? null ) ? $spec['prefix'] : '',
+			'split'    => is_string( $spec['split'] ?? null ) ? $spec['split'] : '',
 			'unit'     => $unit,
 			'vat'      => empty( $spec['vat_included'] ) ? '' : '1',
 			'rate'     => is_scalar( $spec['vat_rate'] ?? null ) ? (string) $spec['vat_rate'] : '',
@@ -475,7 +478,7 @@ class Field_Map {
 			$spec['map'] = self::text_map( $o['map'], Profile::targets()[ self::choices()[ $choice ]['field'] ]['type'] );
 		}
 
-		foreach ( array( 'prefix', 'template' ) as $name ) {
+		foreach ( array( 'prefix', 'template', 'split' ) as $name ) {
 			if ( isset( $o[ $name ] ) ) {
 				$spec[ $name ] = $o[ $name ];
 			}
@@ -645,7 +648,7 @@ class Field_Map {
 
 			$target = self::choices()[ $as ]['field'] ?? null;
 
-			// One key per choice, besides images and attributes; a pairs field is only an attribute; the sku only in the main source.
+			// One key per choice, besides images, tags and attributes; a pairs field is only an attribute; the sku only in the main source.
 			if ( null === $target || isset( $used[ $as ] ) || ( is_array( $keys[ $i ]['path'] ) && 'attribute' !== $as ) || ( 'sku' === $as && ! $main ) || 'keep' === ( $out[ $target ] ?? null ) ) {
 				continue;
 			}
@@ -738,6 +741,7 @@ class Field_Map {
 				return array( $target => $one( array_map( $path, $picks ) ) );
 
 			case 'images':
+			case 'tags':
 				return array( $target => $one( array_map( static fn( $p ) => self::spec( $p, $keys ), $picks ) ) );
 
 			case 'category_path':

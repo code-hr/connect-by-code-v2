@@ -299,7 +299,7 @@ class Staging {
 		foreach ( $record as $field => $value ) {
 			if ( in_array( $field, $gather, true ) && is_array( $value ) ) {
 				$merged         = array_merge( (array) ( $into[ $field ] ?? array() ), $value );
-				$into[ $field ] = 'images' === $field ? array_values( array_unique( $merged ) ) : $merged;
+				$into[ $field ] = array_is_list( $merged ) ? array_values( array_unique( $merged ) ) : $merged;
 			} elseif ( null !== $value && '' !== $value && array() !== $value ) {
 				$into[ $field ] = $value;
 			}

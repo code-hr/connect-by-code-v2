@@ -59,7 +59,6 @@ $cbc_wizard_data   = array(
 			'name'     => __( 'Naziv', 'connect-by-code' ),
 			'brand'    => __( 'Brend', 'connect-by-code' ),
 			'cost'     => __( 'Nabavna cijena', 'connect-by-code' ),
-			'msrp'     => __( 'MPC', 'connect-by-code' ),
 			'stock'    => __( 'Zaliha', 'connect-by-code' ),
 			'category' => __( 'Kategorija', 'connect-by-code' ),
 			'images'   => __( 'Slika', 'connect-by-code' ),
