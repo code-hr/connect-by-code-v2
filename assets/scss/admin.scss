@@ -31,3 +31,9 @@
 @use "wizard";
 @use "supplier";
 @use "license";
+
+:where(.cbc) {
+    * {
+        box-sizing: border-box;
+    }
+}
