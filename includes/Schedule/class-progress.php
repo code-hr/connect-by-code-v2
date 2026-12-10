@@ -109,7 +109,11 @@ class Progress {
 
 	/** What a source's download is called in the bar. */
 	public static function label( array $source ): string {
-		return 'catalog' === $source['role'] ? __( 'katalog', 'connect-by-code' ) : __( 'cjenik', 'connect-by-code' );
+		if ( '' !== (string) ( $source['name'] ?? '' ) ) {
+			return (string) $source['name'];
+		}
+
+		return 'catalog' === ( $source['role'] ?? 'catalog' ) ? __( 'katalog', 'connect-by-code' ) : __( 'cjenik', 'connect-by-code' );
 	}
 
 	public static function finish( string $key ): void {

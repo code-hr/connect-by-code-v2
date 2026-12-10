@@ -1,6 +1,7 @@
 /**
  * Novi dobavljač: five steps over cbc_wizard_start, _poll, _preview, _join and _save. Every step is
- * shown, also for a template: step 2 the records and first products of the sample, step 3 maps the
+ * shown, also for a template: step 2 the sources (sources.js: add, change, main, remove) with the
+ * records and first products of the sample, step 3 maps the
  * fields (field-map.js; going on reads the samples again with that mapping, for the categories),
  * step 4 the categories (category-tree.js). Vanilla JS; uses cbcAdmin.post.
  */
@@ -58,40 +59,9 @@
 		$( '[data-wizard-note]' ).hidden = ! value;
 	}
 
-	/* A custom source: its type picks the address schemes and which access fields are sent. */
-	const schemes = { http: [ 'http:', 'https:' ], ftp: [ 'ftp:', 'ftps:' ], sftp: [ 'sftp:' ], cert: [ 'https:' ] };
-	const transport = () => ( $( '[data-wizard-transport]' ) || {} ).value || 'http';
-
-	function validUrl( value ) {
-		try {
-			const url = new URL( value );
-
-			return schemes[ transport() ].includes( url.protocol ) && !! url.hostname;
-		} catch ( e ) {
-			return false;
-		}
-	}
-
-	function fields() {
-		form.querySelectorAll( '[data-wizard-show]' ).forEach( ( field ) => {
-			const on = field.dataset.wizardShow.split( ' ' ).includes( transport() );
-
-			field.hidden = ! on;
-			field.querySelectorAll( 'input' ).forEach( ( input ) => ( input.disabled = ! on ) );
-		} );
-	}
-
-	/* A certificate travels as base64; the server checks it with its PIN and keeps only a file name. */
-	// Certificate files (one .p12 or several PEM) as base64, comma-separated.
-	function read( input ) {
-		return Promise.all( [ ...( input.files || [] ) ].map( ( file ) => new Promise( ( resolve, reject ) => {
-			const reader = new FileReader();
-
-			reader.onload = () => resolve( String( reader.result ).replace( /^data:[^,]*,/, '' ) );
-			reader.onerror = () => reject( new Error( text.certRead ) );
-			reader.readAsDataURL( file );
-		} ) ) ).then( ( files ) => files.join( ',' ) );
-	}
+	/* A custom source: the source form (sources.js) picks the address schemes and which access fields are sent. */
+	const source = window.cbcSourceForm;
+	const custom = () => $( '[data-wizard-form="custom"]' );
 
 	function ready() {
 		const mode = $( 'input[name="cbc_source_mode"]:checked' );
@@ -101,9 +71,9 @@
 
 		if ( ! pick ) {
 			message = mode && 'template' === mode.value ? text.pickTemplate : text.pick;
-		} else if ( 'custom' === pick.value && ! ( $( '[data-wizard-form="custom"] [name="values[name]"]' ).value.trim() && validUrl( $( '[data-wizard-form="custom"] [name="values[url]"]' ).value.trim() ) ) ) {
+		} else if ( 'custom' === pick.value && ! ( $( '[data-wizard-form="custom"] [name="values[name]"]' ).value.trim() && source.validUrl( custom(), $( '[data-wizard-form="custom"] [name="values[url]"]' ).value.trim() ) ) ) {
 			message = text.needUrl;
-		} else if ( 'custom' === pick.value && 'cert' === transport() && ! $( '[data-wizard-form="custom"] [data-wizard-cert]' ).files.length ) {
+		} else if ( 'custom' === pick.value && 'cert' === source.transport( custom() ) && ! $( '[data-wizard-form="custom"] [data-source-cert]' ).files.length ) {
 			message = text.needCert;
 		}
 
@@ -128,13 +98,13 @@
 			creds( custom ? 'custom' : '' );
 		} else if ( 'template' === event.target.name ) {
 			creds( event.target.value );
-		} else if ( event.target.matches( '[data-wizard-transport]' ) ) {
-			fields();
+		} else if ( event.target.matches( '[data-wizard-form="custom"] [data-source-transport]' ) ) {
+			source.fields( custom() );
 		}
 
 		ready();
 	} );
-	fields();
+	source.fields( custom() );
 	form.addEventListener( 'input', ( event ) => event.target.closest( '[data-wizard-form="custom"]' ) && ready() );
 	ready();
 
@@ -149,7 +119,7 @@
 		const inputs = [ ...form.querySelectorAll( '[data-wizard-form="' + pick.value + '"] [name^="values["]' ) ].filter( ( input ) => ! input.disabled );
 
 		busy( button, true );
-		Promise.all( inputs.map( ( input ) => ( 'file' === input.type ? read( input ) : Promise.resolve( input.value ) ) ) )
+		Promise.all( inputs.map( ( input ) => ( 'file' === input.type ? source.read( input, text.certRead ) : Promise.resolve( input.value ) ) ) )
 			.then( ( read ) => {
 				inputs.forEach( ( input, i ) => ( values[ 'values[' + input.name.slice( 7, -1 ) + ']' ] = read[ i ] ) );
 
@@ -165,6 +135,15 @@
 			.finally( () => busy( button, false ) );
 	}
 
+	/* Step 2: the sources; a change runs the probe again (only a new or changed source is fetched). */
+	const sources = window.cbcSources( $( '[data-sources]' ), {
+		token: () => state.token,
+		changed: ( token ) => {
+			state.token = token;
+			poll( Date.now() );
+		},
+	} );
+
 	/* Step 2: the probe runs in Action Scheduler; poll until done or failed. */
 	function poll( since ) {
 		const panel = $( '[data-step="2"]' );
@@ -177,6 +156,8 @@
 
 		post( 'cbc_wizard_poll', { token: state.token } )
 			.then( ( probe ) => {
+				sources.load( probe.list );
+
 				if ( 'queued' === probe.status || 'running' === probe.status ) {
 					window.cbcAdmin.progress( bar, Object.assign( { title: text.probe }, probe.progress ) );
 					status.textContent = Date.now() - since > 90000 ? text.slow : '';
@@ -253,9 +234,10 @@
 	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key ) => post( 'cbc_wizard_join', { token: state.token, key: key } ) } );
 
 	function renderFields() {
-		if ( state.map !== state.token ) {
+		// Only another sample or other sources load the tables again; back and forward keep the choices.
+		if ( state.map !== state.probe.map ) {
 			map.load( state.probe.map );
-			state.map = state.token;
+			state.map = state.probe.map;
 			$( '[data-wizard-template-note]' ).hidden = state.custom;
 		}
 	}

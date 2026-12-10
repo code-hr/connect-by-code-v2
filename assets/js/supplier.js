@@ -1,5 +1,6 @@
 /**
- * Dobavljač. Povezivanje: the eye button shows what was typed into a secret field. Mapiranje: the
+ * Dobavljač. Povezivanje: the eye button shows what was typed into a secret field; the sources
+ * (sources.js). Mapiranje: the
  * field mapping (field-map.js) on a sample that "Osvježi uzorak" fetches with the wizard's probe
  * (cbc_supplier_sample, then cbc_wizard_poll); a new main sku looks for the joins in that sample
  * (cbc_wizard_join); the form sends the mapping as JSON. Kategorije i marže: the category tree (category-tree.js), sent
@@ -17,6 +18,13 @@
 			button.setAttribute( 'aria-pressed', 'text' === input.type ? 'true' : 'false' );
 		}
 	} );
+
+	// Povezivanje: sources tested in the sample and saved one by one (sources.js).
+	const sources = document.querySelector( '[data-sources]' );
+
+	if ( sources ) {
+		window.cbcSources( sources, {} );
+	}
 
 	const mapping = document.querySelector( '[data-supplier-mapping]' );
 

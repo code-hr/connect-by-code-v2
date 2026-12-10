@@ -3,7 +3,7 @@
  * The sources of the field mapping (partials/field-map.php): per source one table of its keys, the
  * mapped ones first, each with an example and "Uvozi kao"; the settings a choice needs (category
  * separator, values that mean "in stock", VAT of the recommended price) under it. Another source
- * than the main one says by which key it is joined, or asks for it. Over 15 keys a search filters
+ * than the main one says by which key it is joined, or asks for it and says why (Probe::join_text()). Over 15 keys a search filters
  * the table. A saved mapping (supplier page) warns when a mapped key is emptied: products keep the
  * old value. A row shows the key's name (no "@") and sends its path (data-fieldmap-path); a unit
  * is not a row of its own but part of its element's. The wizard gets it from cbc_wizard_poll
@@ -33,7 +33,7 @@ foreach ( $cbc_map as $cbc_src ) :
 	?>
 <section class="fieldmap__source" data-fieldmap-source="<?php echo esc_attr( $cbc_src['id'] ); ?>"<?php echo $cbc_src['main'] ? ' data-fieldmap-main' : ''; ?>>
 	<h3>
-		<?php echo esc_html( __( 'Izvor', 'connect-by-code' ) . ' ' . $cbc_src['id'] . ' · ' . $cbc_src['label'] . ( $cbc_src['main'] && count( $cbc_map ) > 1 ? ' · ' . __( 'glavni', 'connect-by-code' ) : '' ) ); ?>
+		<?php echo esc_html( ( '' !== $cbc_src['name'] ? $cbc_src['name'] : __( 'Izvor', 'connect-by-code' ) . ' ' . $cbc_src['id'] . ' · ' . $cbc_src['label'] ) . ( $cbc_src['main'] && count( $cbc_map ) > 1 ? ' · ' . __( 'glavni', 'connect-by-code' ) : '' ) ); ?>
 		<?php if ( '' !== $cbc_src['format'] ) : ?>
 		<span class="fieldmap__tag"><?php echo esc_html( strtoupper( $cbc_src['format'] ) ); ?></span>
 		<?php endif; ?>
@@ -59,7 +59,7 @@ foreach ( $cbc_map as $cbc_src ) :
 		</p>
 		<div class="alert alert--warning" role="alert" data-fieldmap-join-ask<?php echo null === $cbc_join ? '' : ' hidden'; ?>>
 			<span class="alert__icon" aria-hidden="true"></span>
-			<p><?php echo esc_html__( 'Nisam pronašao ključ po kojem se ovaj izvor spaja s glavnim. Odaberi ključ koji je šifra proizvoda u ovom izvoru.', 'connect-by-code' ); ?></p>
+			<p data-fieldmap-join-note><?php echo esc_html( '' !== $cbc_src['note'] ? $cbc_src['note'] : __( 'Nisam pronašao ključ po kojem se ovaj izvor spaja s glavnim. Odaberi ključ koji je šifra proizvoda u ovom izvoru.', 'connect-by-code' ) ); ?></p>
 		</div>
 		<label class="fieldmap__pick" data-fieldmap-join-pick<?php echo null === $cbc_join ? '' : ' hidden'; ?>>
 			<span><?php echo esc_html__( 'Odaberi ključ koji je šifra proizvoda u ovom izvoru', 'connect-by-code' ); ?></span>

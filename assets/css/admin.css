@@ -2221,6 +2221,136 @@ body.post-type-product .tablenav .actions {
   color: #646970;
   font-size: 12px;
 }
+:where(.cbc) .sources {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin: 0 0 20px;
+}
+:where(.cbc) .sources > * {
+  justify-self: stretch;
+}
+:where(.cbc) .sources > .btn {
+  justify-self: start;
+}
+:where(.cbc) .sources .table td input[type=text] {
+  width: 100%;
+  min-width: 120px;
+}
+:where(.cbc) .sources .table td select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 6px 32px 6px 10px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px auto;
+  color: #333;
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+:where(.cbc) .sources .table td select:hover, :where(.cbc) .sources .table td select:focus {
+  border-color: #f84525;
+}
+:where(.cbc) .sources .table td select {
+  margin-top: 6px;
+}
+:where(.cbc) .sources .table td .btn--link + .btn--link {
+  margin-left: 12px;
+}
+:where(.cbc) .sources .sources__status:empty {
+  display: none;
+}
+:where(.cbc) .sources .sources__form {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #fff;
+}
+:where(.cbc) .sources .sources__form[hidden] {
+  display: none;
+}
+:where(.cbc) .sources .sources__form h3 {
+  margin: 0;
+  color: #333;
+  font-size: 14px;
+}
+:where(.cbc) .sources .sources__form .sources__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+:where(.cbc) .sources .sources__form .sources__field[hidden] {
+  display: none;
+}
+:where(.cbc) .sources .sources__form .sources__field label {
+  color: #333;
+  font-size: 13px;
+  font-weight: 500;
+}
+:where(.cbc) .sources .sources__form .sources__field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 6px 32px 6px 10px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px auto;
+  color: #333;
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+:where(.cbc) .sources .sources__form .sources__field select:hover, :where(.cbc) .sources .sources__form .sources__field select:focus {
+  border-color: #f84525;
+}
+:where(.cbc) .sources .sources__form .sources__field input[type=file] {
+  width: 100%;
+  padding: 4px;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  background: #fff;
+  color: #333;
+  font-size: 13px;
+  cursor: pointer;
+}
+:where(.cbc) .sources .sources__form .sources__field input[type=file]::file-selector-button {
+  margin-right: 10px;
+  padding: 4px 12px;
+  border: 1px solid #c8cace;
+  border-radius: 6px;
+  background: #f6f7f7;
+  color: #333;
+  font-size: 13px;
+  cursor: pointer;
+}
+:where(.cbc) .sources .sources__form .sources__field input[type=file]:hover, :where(.cbc) .sources .sources__form .sources__field input[type=file]:focus {
+  border-color: #f84525;
+}
+:where(.cbc) .sources .sources__form .sources__field p {
+  margin: 0;
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .sources .sources__form .sources__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
 
 :where(.cbc) .suppliers {
   display: flex;

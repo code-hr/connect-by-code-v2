@@ -13,11 +13,13 @@
 namespace ConnectByCode\Admin;
 
 use ConnectByCode\Import\Categories;
+use ConnectByCode\Import\Links;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Import\Staging;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Source\Certs;
 use ConnectByCode\Source\Ftp;
@@ -120,12 +122,38 @@ class Supplier_Page {
 	 * @return array{0: array[], 1: string, 2: ?array} Field_Map::view() of each source, the sample's token, the sample draft.
 	 */
 	public static function mapping( Profile $profile ): array {
-		$token   = (string) get_transient( self::SAMPLE . get_current_user_id() . '_' . $profile->id );
-		$draft   = Probe::load( $token );
-		$draft   = $draft && $profile->id === ( $draft['supplier'] ?? '' ) ? $draft : null;
-		$sources = (array) Profiles::all()[ $profile->id ]['sources'];
+		[ $token, $draft ] = self::sample_draft( $profile->id );
+		$sources           = (array) Profiles::all()[ $profile->id ]['sources'];
 
 		return array( Wizard::views( $draft ?? array( 'probe' => array( 'status' => '' ) ), $sources, 'saved' ), $draft ? $token : '', $draft );
+	}
+
+	/** @return array{0: string, 1: ?array} The user's sample of the supplier (a Probe draft) and its token, or '' and null. */
+	public static function sample_draft( string $id ): array {
+		$token = (string) get_transient( self::SAMPLE . get_current_user_id() . '_' . $id );
+		$draft = Probe::load( $token );
+
+		return $draft && $id === ( $draft['supplier'] ?? '' ) ? array( $token, $draft ) : array( '', null );
+	}
+
+	/**
+	 * A new sample of the supplier in place of the user's last one, its probe queued.
+	 *
+	 * @param array $extra More for the draft (the source form: built, pending).
+	 * @return string Its token.
+	 */
+	public static function new_sample( string $id, array $data, array $values, array $extra = array() ): string {
+		[ $old, $draft ] = self::sample_draft( $id );
+
+		if ( $draft ) {
+			Probe::forget( $old, $draft );
+		}
+
+		$token = Probe::start( $data, $values, false, $extra + array( 'supplier' => $id, 'at' => time() ) );
+
+		set_transient( self::SAMPLE . get_current_user_id() . '_' . $id, $token, DAY_IN_SECONDS );
+
+		return $token;
 	}
 
 	/** The template the supplier was made from (same id), or null. */
@@ -167,17 +195,7 @@ class Supplier_Page {
 			Admin::fail( __( 'Dobavljač ne postoji ili je obrisan.', 'connect-by-code' ), 400 );
 		}
 
-		[ , $old, $draft ] = self::mapping( $profile );
-
-		if ( $draft ) {
-			Probe::forget( $old, $draft );
-		}
-
-		$token = Probe::start( Profiles::all()[ $id ], Profiles::values( $id ), false, array( 'supplier' => $id, 'at' => time() ) );
-
-		set_transient( self::SAMPLE . get_current_user_id() . '_' . $id, $token, DAY_IN_SECONDS );
-
-		wp_send_json_success( array( 'token' => $token ) );
+		wp_send_json_success( array( 'token' => self::new_sample( $id, Profiles::all()[ $id ], Profiles::values( $id ) ) ) );
 	}
 
 	/** Where a stored certificate stands: valid until when, or why it cannot be read. */
@@ -285,7 +303,7 @@ class Supplier_Page {
 	}
 
 	/** The next cycle fetches every source in full (no "not modified") and writes all content again. */
-	private static function rewrite( string $id ): void {
+	public static function rewrite( string $id ): void {
 		$state = Profiles::state( $id );
 
 		foreach ( $state['sources'] as &$source ) {
@@ -309,12 +327,20 @@ class Supplier_Page {
 		$data   = Profiles::all()[ $profile->id ];
 		$read   = array_map( static fn( $s ) => array( $s['format'] ?? '', $s['record'] ?? '', $s['decimal'] ?? 'auto' ), $data['sources'] );
 
+		if ( isset( $post['remove'] ) || isset( $post['main'] ) ) {
+			return self::change_sources( $profile, $data, $post );
+		}
+
 		foreach ( $data['sources'] as &$source ) {
 			$own = (array) ( $post['sources'][ $source['id'] ] ?? array() );
 
 			if ( ! $own ) {
 				continue;
 			}
+
+			$name = sanitize_text_field( (string) ( $own['name'] ?? '' ) );
+			unset( $source['name'] );
+			$source = array_slice( $source, 0, 1 ) + ( '' !== $name ? array( 'name' => $name ) : array() ) + $source;
 
 			$every = (int) ( $own['min_interval'] ?? 0 );
 
@@ -405,6 +431,49 @@ class Supplier_Page {
 		Ftp::forget_keys( $hosts );
 
 		return $changed ? 'rewrite' : 'saved';
+	}
+
+	/**
+	 * Removes a source or makes another one the main source (Source_Edit::remove(), main()), never
+	 * while the supplier's import runs. The main source decides the identity of the products: once
+	 * the supplier has products it stays. A removed source's variables, certificates and state go;
+	 * the next cycle reads every source again.
+	 *
+	 * @return string What the notice says: rewrite.
+	 * @throws \InvalidArgumentException When the change is not allowed.
+	 */
+	private static function change_sources( Profile $profile, array $data, array $post ): string {
+		$id = sanitize_key( (string) ( $post['remove'] ?? $post['main'] ?? '' ) );
+
+		if ( Lock::until( $profile->id ) ) {
+			throw new \InvalidArgumentException( esc_html__( 'Uvoz ovog dobavljača je u tijeku. Izvore promijeni kad završi.', 'connect-by-code' ) );
+		}
+
+		if ( isset( $post['main'] ) && ! empty( Links::counts()[ $profile->id ] ) ) {
+			throw new \InvalidArgumentException( esc_html__( 'Glavni izvor određuje koji su proizvodi ovog dobavljača, a dobavljač već ima uvezene proizvode. Da se ne promijene ni ne udvostruče, glavni izvor se ne mijenja; za drugi glavni izvor dodaj novog dobavljača.', 'connect-by-code' ) );
+		}
+
+		$stored = Profiles::values( $profile->id );
+		$data   = isset( $post['main'] ) ? Source_Edit::main( $data, $id ) : Source_Edit::remove( $data, $id );
+
+		Profiles::save( $data );
+
+		if ( isset( $post['remove'] ) ) {
+			array_map( array( Certs::class, 'delete' ), array_diff_key( $stored, $data['vars'] ) );
+
+			$state = Profiles::state( $profile->id );
+
+			if ( ! empty( $state['resume'][ $id ]['temporary'] ) ) {
+				wp_delete_file( (string) $state['resume'][ $id ]['file'] );
+			}
+
+			unset( $state['sources'][ $id ], $state['resume'][ $id ] );
+			Profiles::save_state( $profile->id, $state );
+		}
+
+		self::rewrite( $profile->id );
+
+		return 'rewrite';
 	}
 
 	/** @return string[] Schemes a variable must use when a source's address starts with it; empty: not an address. */

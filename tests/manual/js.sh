@@ -141,7 +141,12 @@ switch ( $phase ) {
 		$items = '';
 		$rows  = '';
 		$feed  = '';
-		foreach ( array( array( 1, 'Laptopi', '100.00', 5, 'Ima' ), array( 2, 'Monitori', '50.00', 0, 'Nema' ), array( 3, 'Laptopi', '75.50', 2, 'Ima malo' ) ) as [ $n, $sub, $cost, $qty, $state ] ) {
+		// Twelve records: a join is only taken on its own from ten shared values on (Probe::JOIN_MIN).
+		$list = array( array( 1, 'Laptopi', '100.00', 5, 'Ima' ), array( 2, 'Monitori', '50.00', 0, 'Nema' ), array( 3, 'Laptopi', '75.50', 2, 'Ima malo' ) );
+		for ( $n = 4; $n <= 12; $n++ ) {
+			$list[] = array( $n, 'Laptopi', '20.00', 1, 'Ima' );
+		}
+		foreach ( $list as [ $n, $sub, $cost, $qty, $state ] ) {
 			$more   = implode( '', array_map( static fn( $k ) => 'masa' === $k ? "<masa uom=\"kg\">9,{$n}</masa>" : "<{$k}>{$k} {$n}</{$k}>", array( 'boja', 'model', 'serija', 'jamstvo', 'porijeklo', 'materijal', 'napon', 'snaga', 'masa', 'velicina' ) ) );
 			$items .= "<item><sifra>CBC-TEST-JS-{$n}</sifra><naziv>CBC test JS {$n}</naziv><brend>Acme</brend><grupa>Računala</grupa><podgrupa>{$sub}</podgrupa><opis>Opis {$n}</opis><slika>s{$n}.jpg</slika>{$more}</item>";
 			$rows  .= "<stavka sifra=\"CBC-TEST-JS-{$n}\" cijena=\"{$cost}\" kolicina=\"{$qty}\" stanje=\"{$state}\" mpc=\"" . ( (float) $cost * 1.5 ) . '"/>';
@@ -302,12 +307,14 @@ const settle = async () => {
 	/* ---------- Čarobnjak ---------- */
 	console.log( '== Čarobnjak (jsdom)' );
 
-	const wiz = page( fx.wizard, [ 'admin.js', 'category-tree.js', 'field-map.js', 'wizard.js' ], ( action, body ) => ( {
+	const wiz = page( fx.wizard, [ 'admin.js', 'category-tree.js', 'field-map.js', 'sources.js', 'wizard.js' ], ( action, body ) => ( {
 		cbc_wizard_start: { token: fx.token },
 		cbc_wizard_poll: fx.poll,
 		cbc_wizard_preview: fx.preview,
 		cbc_wizard_join: fx.joins[ body.key ],
 		cbc_wizard_save: { redirect: 'http://shop.local/wp-admin/admin.php?page=connect-by-code&cbc_done=added' },
+		cbc_source_put: { token: fx.token, id: 'src_test' },
+		cbc_source_name: { sources: fx.poll.list },
 	} )[ action ] );
 	const { d, w } = wiz;
 	const fire = ( node, type ) => node.dispatchEvent( new w.Event( type, { bubbles: true } ) );
@@ -334,6 +341,48 @@ const settle = async () => {
 	check( 'korak 2: start i poll, broj zapisa po izvoru, jedna tablica proizvoda', '2/start,poll/2/3', active() + '/' + actions() + '/' + qa( '.sample__count', result ).length + '/' + qa( 'tbody tr', result ).length );
 	check( 'korak 2: tablica samo sa stupcima koji imaju vrijednost', 'Šifra,Naziv,Brend,Nabavna cijena,Zaliha,Kategorija,Slika', qa( 'thead th', result ).map( ( th ) => th.textContent ).join( ',' ) );
 	check( 'korak 2: spojeni proizvod (naziv iz kataloga, cijena i zaliha iz cjenika)', 'CBC-TEST-JS-2/CBC test JS 2/50/ne', [ ...( qa( 'tbody tr', result )[ 1 ]?.children || [] ) ].map( ( td ) => td.textContent ).filter( ( t, i ) => [ 0, 1, 3, 4 ].includes( i ) ).join( '/' ) );
+
+	// Step 2: the sources (sources.js): the list from the poll, "Dodaj izvor" and its form.
+	const sources = q( '[data-sources]' );
+	const last = () => wiz.calls.at( -1 );
+	check( 'korak 2: popis izvora iz polla, glavni prvi', 'catalog,prices/Glavni', qa( '[data-source-row]', sources ).map( ( row ) => row.dataset.sourceRow ).join( ',' ) + '/' + q( '[data-source-row] .sample__tag', sources ).textContent );
+	q( '[data-source-add]', sources ).click();
+	const sform = q( '[data-source-form]', sources );
+	const field = ( key ) => q( '[data-source-field="' + key + '"]', sform );
+	check( 'Dodaj izvor: obrazac otvoren, gumb skriven', 'otvoren/skriven', ( sform.hidden ? 'zatvoren' : 'otvoren' ) + '/' + ( q( '[data-source-add]', sources ).hidden ? 'skriven' : 'vidljiv' ) );
+	field( 'transport' ).value = 'cert';
+	fire( field( 'transport' ), 'change' );
+	check( 'vrsta s certifikatom: certifikat i PIN, bez korisnika i lozinke', 'ne/ne/da/da', [ 'cert', 'cert_pin', 'user', 'pass' ].map( ( key ) => ( field( key ).closest( '[data-source-show]' ).hidden ? 'da' : 'ne' ) ).join( '/' ) );
+	field( 'transport' ).value = 'http';
+	fire( field( 'transport' ), 'change' );
+	const calls = wiz.calls.length;
+	field( 'url' ).value = 'ftp://example.invalid/x.xml';
+	q( '[data-source-test]', sources ).click();
+	await settle();
+	check( 'adresa koja ne odgovara vrsti: poruka, bez poziva', 'da/0', ( q( '[data-sources-error]', sources ).hidden ? 'ne' : 'da' ) + '/' + ( wiz.calls.length - calls ) );
+	field( 'name' ).value = 'Cjenik B';
+	field( 'url' ).value = 'https://example.invalid/b.xml';
+	field( 'user' ).value = 'kupac';
+	q( '[data-source-test]', sources ).click();
+	await settle();
+	const put = wiz.calls.find( ( c ) => 'cbc_source_put' === c.action );
+	check( 'Testiraj izvor: šalje izvor uz token, zatvara obrazac i ponovno prati probu', 'Cjenik B/http/kupac/' + fx.token + '/zatvoren/cbc_wizard_poll', [ put?.[ 'values[name]' ], put?.[ 'values[transport]' ], put?.[ 'values[user]' ], put?.token, sform.hidden ? 'zatvoren' : 'otvoren', last().action ].join( '/' ) );
+	check( 'skriveni (certifikat) se ne šalju', 'ne', put && 'values[cert_pin]' in put ? 'da' : 'ne' );
+	const name = q( '[data-source-row="prices"] [data-source-name]', sources );
+	name.value = 'Veleprodaja';
+	fire( name, 'change' );
+	await settle();
+	check( 'naziv izvora: sprema se bez probe', 'cbc_source_name/prices/Veleprodaja', [ last().action, last().id, last().name ].join( '/' ) );
+
+	// Uredi on a source of the template: the form with its format and record path, never a secret;
+	// a source sharing its access data says so.
+	const prow = q( '[data-source-row="prices"]', sources );
+	q( '[data-source-action="edit"]', prow ).click();
+	check( 'Uredi izvor predloška: obrazac s formatom i putanjom zapisa, adresa prazna, bez napomene o dijeljenju', 'xml/' + JSON.parse( prow.dataset.sourceData ).record + '//skrivena', [ field( 'format' ).value, field( 'record' ).value, field( 'url' ).value, q( '[data-source-shared]', sform ).hidden ? 'skrivena' : 'vidljiva' ].join( '/' ) );
+	prow.dataset.sourceData = JSON.stringify( Object.assign( JSON.parse( prow.dataset.sourceData ), { shared: 'Katalog' } ) );
+	q( '[data-source-action="edit"]', prow ).click();
+	check( 'izvor koji dijeli pristupne podatke: napomena s nazivom drugog izvora', 'vidljiva/da', ( q( '[data-source-shared]', sform ).hidden ? 'skrivena' : 'vidljiva' ) + '/' + ( q( '[data-source-shared]', sform ).textContent.includes( 'Katalog' ) ? 'da' : 'ne' ) );
+	q( '[data-source-cancel]', sources ).click();
 
 	q( '[data-step="2"] [data-wizard="next"]' ).click();
 	await settle();
@@ -458,7 +507,7 @@ const settle = async () => {
 	/* ---------- Tab Mapiranje ---------- */
 	console.log( '== Tab Mapiranje (jsdom)' );
 
-	const sup = page( fx.page, [ 'admin.js', 'category-tree.js', 'field-map.js', 'supplier.js' ], ( action ) => ( {
+	const sup = page( fx.page, [ 'admin.js', 'category-tree.js', 'field-map.js', 'sources.js', 'supplier.js' ], ( action ) => ( {
 		cbc_supplier_sample: { token: fx.sample },
 		cbc_wizard_poll: fx.spoll,
 	} )[ action ] );

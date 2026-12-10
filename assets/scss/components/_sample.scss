@@ -1,6 +1,8 @@
 // Step 2 of the wizard (wizard.js scans()): records of each source with its format and, for a
-// limited source, the age of the kept download; then one table of the first products.
+// limited source, the age of the kept download; then one table of the first products. Also the
+// sources (partials/sources.php), there and in the tab Povezivanje.
 @use "../variables" as *;
+@use "../mixins" as *;
 
 :where(.cbc) {
     .sample__count {
@@ -28,5 +30,101 @@
         margin-top: 4px;
         color: $text;
         font-size: 12px;
+    }
+
+    // Sources (partials/sources.php): the wizard's step 2 and the tab Povezivanje. The list is a
+    // .table; the source form opens under it.
+    .sources {
+        display: grid;
+        gap: 12px;
+        justify-items: start;
+        margin: 0 0 20px;
+
+        > * {
+            justify-self: stretch;
+        }
+
+        > .btn {
+            justify-self: start;
+        }
+
+        .table {
+            td {
+                input[type="text"] {
+                    width: 100%;
+                    min-width: 120px;
+                }
+
+                select {
+                    @include select;
+                    margin-top: 6px;
+                }
+
+                .btn--link + .btn--link {
+                    margin-left: 12px;
+                }
+            }
+        }
+
+        .sources__status:empty {
+            display: none;
+        }
+
+        .sources__form {
+            display: grid;
+            gap: 16px;
+            margin: 0;
+            padding: 16px;
+            border: 1px solid $border;
+            border-radius: $radius;
+            background: $white;
+
+            &[hidden] {
+                display: none;
+            }
+
+            h3 {
+                margin: 0;
+                color: $heading;
+                font-size: 14px;
+            }
+
+            .sources__field {
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+
+                // A field of another transport.
+                &[hidden] {
+                    display: none;
+                }
+
+                label {
+                    color: $heading;
+                    font-size: 13px;
+                    font-weight: 500;
+                }
+
+                select {
+                    @include select;
+                }
+
+                input[type="file"] {
+                    @include file-input;
+                }
+
+                p {
+                    margin: 0;
+                    color: $text;
+                    font-size: 12px;
+                }
+            }
+
+            .sources__actions {
+                display: flex;
+                justify-content: flex-end;
+                gap: 12px;
+            }
+        }
     }
 }

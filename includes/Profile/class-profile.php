@@ -167,6 +167,8 @@ class Profile {
 
 		$source = array(
 			'id'           => $id,
+			// Only shown; the id stays the same when the name or the order changes.
+			'name'         => sanitize_text_field( (string) ( $s['name'] ?? '' ) ),
 			'role'         => (string) ( $s['role'] ?? 'catalog' ),
 			'transport'    => (string) ( $s['transport'] ?? 'http' ),
 			'url'          => (string) ( $s['url'] ?? '' ),

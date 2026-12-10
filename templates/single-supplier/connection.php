@@ -1,8 +1,11 @@
 <?php
 /**
  * Tab Povezivanje: sources and access data. A secret is never printed; an empty field keeps the
- * stored value. Per source: format, record path, decimal separator and how often it may be fetched
- * (never more often than the template allows).
+ * stored value. Per source: its name, format, record path, decimal separator and how often it may be
+ * fetched (never more often than the template allows); Uredi (the source form, also for a
+ * template's source), Postavi kao glavni and Ukloni (their own small form, with a confirmation).
+ * "Dodaj izvor" and a changed source are tested in the supplier's sample and saved one by one
+ * (partials/sources.php).
  *
  * @var Profile  $cbc_profile
  * @var string   $cbc_post_url
@@ -11,22 +14,21 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Admin\Source_Edit;
 use ConnectByCode\Admin\Supplier_Page;
+use ConnectByCode\Profile\Profile;
+use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Support\Format;
+
+[ $cbc_sample_token, $cbc_sample ] = Supplier_Page::sample_draft( $cbc_profile->id );
 
 defined( 'ABSPATH' ) || exit;
 
-$cbc_roles = array(
-	'catalog'     => __( 'Katalog', 'connect-by-code' ),
-	'price_stock' => __( 'Cijene i zalihe', 'connect-by-code' ),
-);
-$cbc_transports = array(
-	'http' => 'HTTP',
-	'ftp'  => 'FTP',
-	'sftp' => 'SFTP',
-	'cert' => __( 'HTTPS + certifikat', 'connect-by-code' ),
-	'file' => __( 'Datoteka', 'connect-by-code' ),
-);
+$cbc_main       = Profile::main( $cbc_profile->sources );
+$cbc_data       = Profiles::all()[ $cbc_profile->id ];
+$cbc_values     = Profiles::values( $cbc_profile->id );
+$cbc_transports = Source_Edit::transports();
 $cbc_upload     = in_array( 'certificate', array_column( $cbc_profile->vars, 'type' ), true );
 $cbc_formats    = array(
 	''     => __( 'Prepoznaj sam', 'connect-by-code' ),
@@ -61,6 +63,7 @@ $cbc_decimals   = array(
 					<th><?php echo esc_html__( 'Putanja do zapisa', 'connect-by-code' ); ?></th>
 					<th><?php echo esc_html__( 'Decimalni separator', 'connect-by-code' ); ?></th>
 					<th><?php echo esc_html__( 'Najčešće', 'connect-by-code' ); ?></th>
+					<th><?php echo esc_html__( 'Radnje', 'connect-by-code' ); ?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -69,8 +72,11 @@ $cbc_decimals   = array(
 					$cbc_name = 'sources[' . $cbc_source['id'] . ']';
 					?>
 				<tr data-supplier-source="<?php echo esc_attr( $cbc_source['id'] ); ?>">
-					<td><code><?php echo esc_html( $cbc_source['id'] ); ?></code></td>
-					<td><?php echo esc_html( $cbc_roles[ $cbc_source['role'] ] ?? $cbc_source['role'] ); ?></td>
+					<td>
+						<input type="text" name="<?php echo esc_attr( $cbc_name . '[name]' ); ?>" value="<?php echo esc_attr( $cbc_source['name'] ); ?>" placeholder="<?php echo esc_attr( Progress::label( array( 'name' => '' ) + $cbc_source ) ); ?>" aria-label="<?php echo esc_attr__( 'Naziv izvora', 'connect-by-code' ); ?>">
+						<code><?php echo esc_html( $cbc_source['id'] ); ?></code>
+					</td>
+					<td><?php echo esc_html( $cbc_source['id'] === $cbc_main ? __( 'Glavni', 'connect-by-code' ) : __( 'Dodatni', 'connect-by-code' ) ); ?></td>
 					<td><?php echo esc_html( $cbc_transports[ $cbc_source['transport'] ] ?? $cbc_source['transport'] ); ?></td>
 					<td><?php echo esc_html( (string) ( wp_parse_url( $cbc_profile->expand( (string) ( $cbc_source['url'] ?? '' ) ), PHP_URL_HOST ) ?: '—' ) ); ?></td>
 					<td>
@@ -100,10 +106,32 @@ $cbc_decimals   = array(
 							<?php endforeach; ?>
 						</select>
 					</td>
+					<td>
+						<button type="button" class="btn btn--link" data-source-edit="<?php echo esc_attr( $cbc_source['id'] ); ?>" data-source-data="<?php echo esc_attr( (string) wp_json_encode( Source_Edit::form( $cbc_data, $cbc_values, $cbc_source['id'] ) ) ); ?>"><?php echo esc_html__( 'Uredi', 'connect-by-code' ); ?></button>
+						<?php if ( $cbc_source['id'] !== $cbc_main ) : ?>
+						<button type="submit" class="btn btn--link" form="cbc-source-change" name="main" value="<?php echo esc_attr( $cbc_source['id'] ); ?>"
+							data-cbc-confirm-title="<?php echo esc_attr__( 'Postavi kao glavni', 'connect-by-code' ); ?>"
+							data-cbc-confirm="<?php echo esc_attr__( 'Glavni izvor određuje proizvode; ostali se spajaju s njim po svojim ključevima. Moguće samo dok dobavljač nema uvezenih proizvoda. Sljedeći ciklus ponovno čita sve izvore.', 'connect-by-code' ); ?>"
+							data-cbc-confirm-ok="<?php echo esc_attr__( 'Postavi', 'connect-by-code' ); ?>"><?php echo esc_html__( 'Postavi kao glavni', 'connect-by-code' ); ?></button>
+						<button type="submit" class="btn btn--link" form="cbc-source-change" name="remove" value="<?php echo esc_attr( $cbc_source['id'] ); ?>"
+							data-cbc-confirm-title="<?php echo esc_attr__( 'Ukloni izvor', 'connect-by-code' ); ?>"
+							data-cbc-confirm="<?php echo esc_attr( Source_Edit::mapped_text( $cbc_source ) ); ?>"
+							data-cbc-confirm-ok="<?php echo esc_attr__( 'Ukloni', 'connect-by-code' ); ?>" data-cbc-confirm-danger><?php echo esc_html__( 'Ukloni', 'connect-by-code' ); ?></button>
+						<?php endif; ?>
+					</td>
 				</tr>
 				<?php endforeach; ?>
 			</tbody>
 		</table>
+
+		<?php
+		$cbc_source_form   = 'cbc-source';
+		$cbc_source_field  = 'source';
+		$cbc_sources_for   = $cbc_profile->id;
+		$cbc_sources_list  = $cbc_sample ? Source_Edit::list_html( $cbc_sample ) : '';
+		$cbc_sources_token = $cbc_sample ? $cbc_sample_token : '';
+		include CBC_PATH . 'templates/partials/sources.php';
+		?>
 
 		<h3 class="supplier__subtitle"><?php echo esc_html__( 'Pristupni podaci', 'connect-by-code' ); ?></h3>
 		<div class="supplier__fields">
@@ -140,6 +168,9 @@ $cbc_decimals   = array(
 		<div class="supplier__foot">
 			<button type="submit" class="btn btn--primary btn--saved"><?php echo esc_html__( 'Spremi', 'connect-by-code' ); ?></button>
 		</div>
+	</form>
+	<form id="cbc-source-change" method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" hidden>
+		<?php $cbc_hidden( 'connection' ); ?>
 	</form>
 
 	<aside class="supplier__aside">

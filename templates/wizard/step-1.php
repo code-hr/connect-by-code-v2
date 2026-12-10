@@ -1,7 +1,8 @@
 <?php
 /**
  * Step 1: the source. First "Gotov predložak" or "Vlastiti izvor", then only that choice. A custom
- * source is a URL, FTP, SFTP (only where cURL speaks it) or HTTPS with a client certificate.
+ * source is the supplier's name and the source form (partials/source-form.php); more sources are
+ * added in step 2.
  * Templates already added are listed in one row below.
  *
  * @var array<string, array> $cbc_templates
@@ -32,11 +33,10 @@ $cbc_mark      = static function ( string $id, string $name ): string {
 
 	return '<span class="wizard__monogram" aria-hidden="true">' . esc_html( mb_strtoupper( $initials ) ) . '</span>';
 };
-// $show: transports of a custom source the field belongs to ('' = always).
-$cbc_row       = static function ( string $form, string $name, string $label, bool $secret, bool $required, string $hint = '', string $type = '', string $show = '', string $placeholder = '' ): void {
+$cbc_row       = static function ( string $form, string $name, string $label, bool $secret, bool $required, string $hint = '', string $type = '', string $placeholder = '' ): void {
 	$id = 'cbc-' . $form . '-' . $name;
 	?>
-	<div class="wizard__field"<?php echo '' !== $show ? ' data-wizard-show="' . esc_attr( $show ) . '"' : ''; ?>>
+	<div class="wizard__field">
 		<label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?><?php echo $required ? ' <span>*</span>' : ''; ?></label>
 		<?php if ( 'certificate' === $type ) : ?>
 		<input id="<?php echo esc_attr( $id ); ?>" name="values[<?php echo esc_attr( $name ); ?>]" type="file" accept=".p12,.pfx,.pem,.crt,.key" multiple data-wizard-cert<?php echo $required ? ' required' : ''; ?>>
@@ -141,7 +141,7 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 				<?php
 				foreach ( $cbc_preset as $cbc_var => $cbc_def ) {
 					/* translators: %s: the template's default value */
-					$cbc_row( $cbc_id, (string) $cbc_var, (string) ( $cbc_def['label'] ?? $cbc_var ), false, false, sprintf( __( 'Mijenja se samo ako dobavljač promijeni poslužitelj. Prazno polje znači zadano: %s', 'connect-by-code' ), (string) $cbc_def['default'] ), '', '', (string) $cbc_def['default'] );
+					$cbc_row( $cbc_id, (string) $cbc_var, (string) ( $cbc_def['label'] ?? $cbc_var ), false, false, sprintf( __( 'Mijenja se samo ako dobavljač promijeni poslužitelj. Prazno polje znači zadano: %s', 'connect-by-code' ), (string) $cbc_def['default'] ), '', (string) $cbc_def['default'] );
 				}
 				?>
 			</details>
@@ -152,36 +152,12 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 		<fieldset class="wizard__fields" data-wizard-form="custom" hidden disabled>
 			<?php
 			$cbc_row( 'custom', 'name', __( 'Naziv dobavljača', 'connect-by-code' ), false, true );
-			?>
-			<div class="wizard__field">
-				<label for="cbc-custom-transport"><?php echo esc_html__( 'Vrsta izvora', 'connect-by-code' ); ?></label>
-				<select id="cbc-custom-transport" name="values[transport]" data-wizard-transport>
-					<option value="http"><?php echo esc_html__( 'URL (http:// ili https://)', 'connect-by-code' ); ?></option>
-					<option value="ftp"><?php echo esc_html__( 'FTP (ftp://, ili ftps:// za TLS)', 'connect-by-code' ); ?></option>
-					<option value="sftp"<?php disabled( ! $cbc_sftp ); ?>><?php echo esc_html( $cbc_sftp ? __( 'SFTP (sftp://)', 'connect-by-code' ) : __( 'SFTP: nije dostupan na ovom hostingu', 'connect-by-code' ) ); ?></option>
-					<option value="cert"><?php echo esc_html__( 'HTTPS s klijentskim certifikatom', 'connect-by-code' ); ?></option>
-				</select>
-				<?php if ( ! $cbc_sftp ) : ?>
-				<p><?php echo esc_html( Ftp::no_sftp() ); ?></p>
-				<?php endif; ?>
-			</div>
-			<?php
-			$cbc_row( 'custom', 'url', __( 'Adresa feeda', 'connect-by-code' ), true, true, __( 'Za FTP i SFTP cijela putanja do datoteke, npr. ftp://ftp.dobavljac.hr/izvoz/katalog.xml. Ako je token u adresi, upiši cijelu adresu. Sprema se šifrirano i ne prikazuje se ponovno.', 'connect-by-code' ) );
-			?>
-			<div class="wizard__field">
-				<label for="cbc-custom-format"><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></label>
-				<select id="cbc-custom-format" name="values[format]">
-					<option value=""><?php echo esc_html__( 'Prepoznaj automatski', 'connect-by-code' ); ?></option>
-					<option value="xml">XML</option>
-					<option value="csv">CSV</option>
-					<option value="json">JSON</option>
-				</select>
-			</div>
-			<?php
-			$cbc_row( 'custom', 'user', __( 'Korisničko ime (neobavezno za URL)', 'connect-by-code' ), false, false, '', '', 'http ftp sftp' );
-			$cbc_row( 'custom', 'pass', __( 'Lozinka (neobavezno za URL)', 'connect-by-code' ), true, false, '', '', 'http ftp sftp' );
-			$cbc_row( 'custom', 'cert', __( 'Klijentski certifikat', 'connect-by-code' ), true, false, '', 'certificate', 'cert' );
-			$cbc_row( 'custom', 'cert_pin', __( 'PIN certifikata ili zaporka ključa', 'connect-by-code' ), true, false, __( 'Prazno ako ključ nije šifriran.', 'connect-by-code' ), '', 'cert' );
+
+			$cbc_source_form  = 'cbc-custom';
+			$cbc_source_field = 'values';
+			$cbc_source_named = false;
+			$cbc_source_block = 'wizard';
+			include CBC_PATH . 'templates/partials/source-form.php';
 			?>
 		</fieldset>
 

@@ -19,7 +19,7 @@ $cbc_list_url      = Admin::url();
 $cbc_hint          = static fn ( string $text ): string => '<button type="button" class="hint" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
 $cbc_steps         = array(
 	1 => __( 'Izvor', 'connect-by-code' ),
-	2 => __( 'Test i uzorak', 'connect-by-code' ),
+	2 => __( 'Povezivanje', 'connect-by-code' ),
 	3 => __( 'Mapiranje polja', 'connect-by-code' ),
 	4 => __( 'Kategorije i marže', 'connect-by-code' ),
 	5 => __( 'Sažetak i uvoz', 'connect-by-code' ),

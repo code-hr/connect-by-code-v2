@@ -1,7 +1,8 @@
 <?php
 /**
  * Screen Novi dobavljač: five steps that only write a profile and its rules. (1) a template from
- * profiles/ or a custom URL; (2) the test fetch (Probe); (3) field mapping (Field_Map), filled in
+ * profiles/ or a custom source (Source_Edit's form); (2) the test fetch (Probe) and the sources:
+ * more can be added, changed, made the main one or removed (Source_Edit); (3) field mapping (Field_Map), filled in
  * from the template or the suggestion; (4) category mapping and margins; (5) summary, save and the
  * first import (Cycle::run_now). Nothing of a template is fixed: every step shows what it sets.
  * Every AJAX action passes Admin::ajax_guard() and works only on the current user's draft.
@@ -18,8 +19,6 @@ use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
-use ConnectByCode\Source\Certs;
-use ConnectByCode\Source\Ftp;
 use ConnectByCode\Support\Crypto;
 use ConnectByCode\Support\Log;
 
@@ -76,7 +75,13 @@ class Wizard {
 		$data = self::templates()[ $pick ] ?? null;
 
 		if ( 'custom' === $pick ) {
-			[ $data, $values ] = self::custom( $posted );
+			$name = sanitize_text_field( $posted['name'] ?? '' );
+
+			if ( '' === $name ) {
+				Admin::fail( __( 'Upiši naziv dobavljača.', 'connect-by-code' ), 400 );
+			}
+
+			[ $data, $values ] = Source_Edit::build( array( 'id' => self::new_id( $name ), 'name' => $name, 'vars' => array(), 'sources' => array() ), array(), 'feed', array( 'name' => '' ) + $posted );
 		} elseif ( null === $data ) {
 			Admin::fail( __( 'Odaberi dobavljača ili vlastiti izvor.', 'connect-by-code' ), 400 );
 		} elseif ( isset( Profiles::all()[ $pick ] ) || isset( Withdrawal::pending()[ $pick ] ) ) {
@@ -90,74 +95,10 @@ class Wizard {
 			}
 		}
 
-		// Certificate files come in as base64, comma-separated (read in the browser), and leave as a stored file's name.
-		$raw = array();
+		$values = Source_Edit::certificates( $data, $values );
+		Source_Edit::sftp( $data );
 
-		foreach ( (array) ( $data['vars'] ?? array() ) as $name => $var ) {
-			if ( 'certificate' === ( $var['type'] ?? '' ) ) {
-				$raw[ $name ] = array_map( static fn( $b ) => (string) base64_decode( $b, true ), explode( ',', (string) ( $values[ $name ] ?? '' ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
-				unset( $values[ $name ] );
-			}
-		}
-
-		try {
-			$values = Certs::accept( $data, $values, $raw );
-		} catch ( \InvalidArgumentException $e ) {
-			Admin::fail( $e->getMessage(), 400 );
-		}
-
-		foreach ( array_keys( $raw ) as $name ) {
-			if ( ! Certs::is_name( (string) ( $values[ $name ] ?? '' ) ) ) {
-				Admin::fail( __( 'Odaberi datoteku klijentskog certifikata.', 'connect-by-code' ), 400 );
-			}
-		}
-
-		foreach ( (array) ( $data['sources'] ?? array() ) as $source ) {
-			if ( 'sftp' === ( $source['transport'] ?? '' ) && ! Ftp::sftp_supported() ) {
-				Admin::fail( Ftp::no_sftp(), 400 );
-			}
-		}
-
-		wp_send_json_success( array( 'token' => Probe::start( $data, $values, 'custom' === $pick ) ) );
-	}
-
-	/**
-	 * Profile data and values of a custom source: one secret address, by URL, FTP, SFTP or HTTPS with
-	 * a client certificate; a user name and password are optional (Basic auth, or the FTP login).
-	 *
-	 * @return array{0: array, 1: array}
-	 */
-	private static function custom( array $posted ): array {
-		$transport = in_array( $posted['transport'] ?? '', array( 'http', 'ftp', 'sftp', 'cert' ), true ) ? (string) $posted['transport'] : 'http';
-		$url       = esc_url_raw( $posted['url'] ?? '', Profile::SCHEMES[ $transport ] );
-		$name      = sanitize_text_field( $posted['name'] ?? '' );
-		$format    = in_array( $posted['format'] ?? '', Profile::FORMATS, true ) ? (string) ( $posted['format'] ?? '' ) : '';
-
-		if ( '' === $url || '' === $name ) {
-			/* translators: %s: allowed address beginnings, e.g. ftp:// ili ftps:// */
-			Admin::fail( sprintf( __( 'Upiši naziv dobavljača i adresu koja počinje s %s.', 'connect-by-code' ), implode( ' ili ', array_map( static fn( $x ) => $x . '://', Profile::SCHEMES[ $transport ] ) ) ), 400 );
-		}
-
-		$source = array( 'id' => 'feed', 'role' => 'catalog', 'transport' => $transport, 'url' => '{url}', 'format' => $format, 'fields' => array() );
-		$vars   = array( 'url' => array( 'secret' => true, 'label' => __( 'Adresa feeda', 'connect-by-code' ) ) );
-		$values = array( 'url' => $url );
-
-		if ( '' !== ( $posted['user'] ?? '' ) && 'cert' !== $transport ) {
-			$source['auth'] = array( 'type' => 'basic', 'user' => '{user}', 'pass' => '{pass}' );
-			$vars          += array( 'user' => array( 'label' => __( 'Korisničko ime', 'connect-by-code' ) ), 'pass' => array( 'secret' => true, 'label' => __( 'Lozinka', 'connect-by-code' ) ) );
-			$values        += array( 'user' => $posted['user'], 'pass' => (string) ( $posted['pass'] ?? '' ) );
-		}
-
-		if ( 'cert' === $transport ) {
-			$source['cert'] = array( 'file' => '{cert}', 'pin' => '{cert_pin}' );
-			$vars          += array(
-				'cert'     => array( 'secret' => true, 'type' => 'certificate', 'label' => __( 'Klijentski certifikat (.p12 ili PEM datoteke)', 'connect-by-code' ) ),
-				'cert_pin' => array( 'secret' => true, 'optional' => true, 'label' => __( 'PIN certifikata ili zaporka ključa', 'connect-by-code' ) ),
-			);
-			$values        += array( 'cert' => (string) ( $posted['cert'] ?? '' ), 'cert_pin' => (string) ( $posted['cert_pin'] ?? '' ) );
-		}
-
-		return array( array( 'id' => self::new_id( $name ), 'name' => $name, 'vars' => $vars, 'sources' => array( $source ) ), $values );
+		wp_send_json_success( array( 'token' => Probe::start( $data, $values, 'custom' === $pick, array( 'built' => 'custom' === $pick ? array( 'feed' ) : array() ) ) ) );
 	}
 
 	/** A free id from the name: not a profile, a template or a supplier being removed. */
@@ -179,7 +120,7 @@ class Wizard {
 
 		$map = 'done' === $draft['probe']['status'] ? Field_Map::html( self::views( $draft, self::sources( $draft ), isset( $draft['supplier'] ) ? 'saved' : ( $draft['custom'] ? 'suggestion' : 'template' ) ) ) : '';
 
-		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ), 'map' => $map ) + $draft['probe'] );
+		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ), 'map' => $map, 'list' => Source_Edit::list_html( $draft ) ) + $draft['probe'] );
 	}
 
 	/**
@@ -229,7 +170,14 @@ class Wizard {
 		}
 		unset( $source );
 
-		wp_send_json_success( array( 'joins' => Probe::join( $draft, $sources, true ) ) );
+		$checks = Probe::join( $draft, $sources, true );
+
+		wp_send_json_success(
+			array(
+				'joins'  => array_map( static fn( $c ) => $c['key'], $checks ),
+				'checks' => array_map( static fn( $c ) => array( 'status' => $c['status'], 'note' => Probe::join_text( $c ) ), $checks ),
+			)
+		);
 	}
 
 	/** Step 5: profile, rules, schedule on, first import; the draft goes. */
@@ -250,6 +198,11 @@ class Wizard {
 
 		$data            = $draft['profile'];
 		$data['sources'] = self::mapped( $draft );
+
+		// Sources added with the form: the main one decides which products there are; another one alone never creates one.
+		if ( count( $data['sources'] ) > 1 && empty( $data['require_sources'] ) && ! empty( $draft['built'] ) ) {
+			$data['require_sources'] = array( Profile::main( $data['sources'] ) );
+		}
 
 		// Percent from the form as a share; Rules::share() refuses anything else.
 		$share = static fn( $v ) => Rules::share( is_numeric( $v ) ? (float) $v / 100 : $v );
@@ -310,15 +263,16 @@ class Wizard {
 	}
 
 	/**
-	 * @return array[] The draft's sources with the fields step 3 starts from: the template's, or the
-	 * suggestion; a sample of the supplier page starts from the supplier's saved sources.
+	 * @return array[] The draft's sources with the fields step 3 starts from: the template's, or for a
+	 * source of the form the suggestion (Probe::handle()); a sample of the supplier page starts from
+	 * the supplier's saved sources.
 	 */
 	private static function sources( array $draft ): array {
 		if ( isset( $draft['supplier'] ) ) {
 			return (array) ( Profiles::all()[ $draft['supplier'] ]['sources'] ?? $draft['profile']['sources'] );
 		}
 
-		return array_map( static fn( $s ) => $draft['custom'] ? array_merge( $s, array( 'fields' => $draft['probe']['sources'][ $s['id'] ]['suggestion'] ?? array() ) ) : $s, $draft['profile']['sources'] );
+		return $draft['profile']['sources'];
 	}
 
 	/** @return array[] The draft's sources with the posted mapping (Field_Map); ends the request when it is not usable. */

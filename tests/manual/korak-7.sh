@@ -433,6 +433,7 @@ switch ( $phase ) {
 		$tt                = (string) ( cbc_test_call( $start, $custom( array( 'url' => $wurl ) ), $admin, true )['json']['data']['token'] ?? '' );
 		$draft             = get_transient( Probe::DRAFT . $tt );
 		$draft['custom']   = false;
+		$draft['built']    = array();
 		$draft['values']   = array();
 		$draft['profile']  = array( 'id' => 'test-ui-tpl', 'name' => 'Test UI predložak', 'sources' => array( $tpl ) );
 		set_transient( Probe::DRAFT . $tt, $draft, HOUR_IN_SECONDS );
@@ -533,7 +534,7 @@ switch ( $phase ) {
 		$before = Profiles::values( $id )['url'];
 		$check( 'prazno polje zadržava tajnu', 'spremljeno/ista', $saved( $form( 'connection', array( 'values' => array( 'url' => '' ) ) ) ) . '/' . ( Profiles::values( $id )['url'] === $before ? 'ista' : 'promijenjena' ) );
 		$check( 'adresa ftp:// odbijena', 'odbijeno/ista', $saved( $form( 'connection', array( 'values' => array( 'url' => 'ftp://example.invalid/x' ) ) ) ) . '/' . ( Profiles::values( $id )['url'] === $before ? 'ista' : 'promijenjena' ) );
-		$check( 'poruka o grešci jednom', 'da/ne', ( str_contains( $html( 'connection' ), 'http:// ili https://' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html( 'connection' ), 'http:// ili https://' ) ? 'da' : 'ne' ) );
+		$check( 'poruka o grešci jednom', 'da/ne', ( str_contains( $html( 'connection' ), 'mora počinjati s http:// ili https://' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html( 'connection' ), 'mora počinjati s http:// ili https://' ) ? 'da' : 'ne' ) );
 		$check( 'nova adresa', 'spremljeno/nova', $saved( $form( 'connection', array( 'values' => array( 'url' => "https://example.invalid/novi.json?token={$secret}2" ) ) ) ) . '/' . ( str_ends_with( Profiles::values( $id )['url'], 'novi.json?token=' . $secret . '2' ) ? 'nova' : 'stara' ) );
 		$check( 'nova tajna u HTML-u', 'nema', str_contains( $html( 'connection' ), $secret ) ? 'postoji' : 'nema' );
 		$check( 'izvor bez predloška: "bez ograničenja" se nudi', 'da', str_contains( $html( 'connection' ), 'name="sources[feed][min_interval]"' ) && str_contains( $html( 'connection' ), '<option value="0"' ) ? 'da' : 'ne' );

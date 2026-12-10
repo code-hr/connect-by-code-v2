@@ -1092,15 +1092,22 @@ try {
 
 	WP_CLI::line( 'Spajanje sporednog izvora s glavnim (korak 8)' );
 
-	$jn_main   = $temp( '<r>' . implode( '', array_map( static fn( $n ) => "<p><code>CBC-TEST-J{$n}</code><ean>" . ( 2000000000000 + $n ) . "</ean><name>Proizvod {$n}</name></p>", range( 1, 40 ) ) ) . '</r>' );
+	$jn_xml    = static fn( callable $row, array $range ) => '<r>' . implode( '', array_map( $row, $range ) ) . '</r>';
+	$jn_main   = $temp( $jn_xml( static fn( $n ) => "<p><code>CBC-TEST-J{$n}</code><ean>" . ( 2000000000000 + $n ) . "</ean><name>Proizvod {$n}</name></p>", range( 1, 40 ) ) );
 	$jn_feeds  = array(
-		'same'  => '<r>' . implode( '', array_map( static fn( $n ) => "<p><code>CBC-TEST-J{$n}</code><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ) ) . '</r>',
-		'other' => '<r>' . implode( '', array_map( static fn( $n ) => "<p><grupa>Grupa</grupa><artikl>CBC-TEST-J{$n}</artikl><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ) ) . '</r>',
-		'none'  => '<r>' . implode( '', array_map( static fn( $n ) => "<p><artikl>DRUGO-{$n}</artikl><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ) ) . '</r>',
-		'ean'   => '<r>' . implode( '', array_map( static fn( $n ) => "<p><barkod>" . ( 2000000000000 + $n ) . "</barkod><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ) ) . '</r>',
+		'same'  => $jn_xml( static fn( $n ) => "<p><code>CBC-TEST-J{$n}</code><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ),
+		'other' => $jn_xml( static fn( $n ) => "<p><grupa>Grupa</grupa><artikl>CBC-TEST-J{$n}</artikl><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ),
+		'none'  => $jn_xml( static fn( $n ) => "<p><artikl>DRUGO-{$n}</artikl><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ),
+		'ean'   => $jn_xml( static fn( $n ) => '<p><barkod>' . ( 2000000000000 + $n ) . "</barkod><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ),
+		// Same name as the main sku, other values: the values decide (id is a row number).
+		'trap'  => $jn_xml( static fn( $n ) => "<p><code>{$n}</code><product_code>CBC-TEST-J{$n}</product_code><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ),
+		// Ten rows per product (one per image): a key that repeats still joins.
+		'many'  => $jn_xml( static fn( $i ) => '<p><sku>CBC-TEST-J' . ( intdiv( $i, 10 ) + 1 ) . "</sku><slika>https://example.invalid/{$i}.jpg</slika></p>", range( 0, 199 ) ),
+		// Only three products in common: too few to be sure.
+		'few'   => $jn_xml( static fn( $n ) => '<p><artikl>' . ( $n <= 3 ? "CBC-TEST-J{$n}" : "DRUGO-{$n}" ) . "</artikl><cijena>{$n}.50</cijena></p>", range( 1, 30 ) ),
 	);
-	$jn_draft = static function ( string $kind ) use ( $temp, $jn_main, $jn_feeds ): array {
-		$files   = array( 'catalog' => $jn_main, 'prices' => $temp( $jn_feeds[ $kind ] ) );
+	$jn_draft = static function ( string $kind, string $main = '' ) use ( $temp, $jn_main, $jn_feeds ): array {
+		$files   = array( 'catalog' => '' !== $main ? $temp( $main ) : $jn_main, 'prices' => $temp( $jn_feeds[ $kind ] ?? $kind ) );
 		$sources = array(
 			array( 'id' => 'catalog', 'role' => 'catalog', 'transport' => 'file', 'url' => '', 'format' => 'xml', 'record' => '/r/p', 'fields' => array( 'sku' => 'code', 'name' => 'name' ) ),
 			array( 'id' => 'prices', 'role' => 'price_stock', 'transport' => 'file', 'url' => '', 'format' => 'xml', 'record' => '/r/p', 'fields' => array() ),
@@ -1109,26 +1116,62 @@ try {
 
 		return array( array( 'user' => 0, 'files' => $files, 'values' => array(), 'probe' => array( 'status' => 'done', 'sources' => $found ), 'profile' => array( 'id' => 'test-join', 'sources' => $sources ) ), $sources );
 	};
-	$jn_label = static fn( array $draft, ?int $i ) => null === $i ? 'pitanje' : $draft['probe']['sources']['prices']['fields'][ $i ]['path'];
+	$jn_label = static fn( array $draft, ?array $check ) => null === ( $check['key'] ?? null ) ? 'pitanje' : $draft['probe']['sources']['prices']['fields'][ $check['key'] ]['path'];
+	$jn_try   = static function ( string $kind, string $main = '' ) use ( $jn_draft ): array {
+		[ $d, $s ] = $jn_draft( $kind, $main );
 
-	[ $jn_d, $jn_s ] = $jn_draft( 'same' );
-	$jn_out          = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s );
-	$check( 'code' === $jn_label( $jn_d, $jn_out['prices'] ?? null ), 'isto ime ključa kao šifra glavnog izvora: spojeno preko njega', $jn_out );
-	[ $jn_d, $jn_s ] = $jn_draft( 'other' );
-	$jn_out          = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s );
-	$check( 'artikl' === $jn_label( $jn_d, $jn_out['prices'] ?? null ), 'drugo ime, iste vrijednosti: spojeno preko ključa artikl', $jn_out );
-	$jn_view = $fm::view( $jn_s[1], $jn_d['probe']['sources']['prices'] + array( 'join' => $jn_out['prices'] ), false, 'suggestion' );
+		return array( $d, \ConnectByCode\Admin\Probe::join( $d, $s )['prices'] ?? null );
+	};
+
+	[ $jn_d, $jn_c ] = $jn_try( 'same' );
+	$check( 'code' === $jn_label( $jn_d, $jn_c ) && 'ok' === $jn_c['status'] && 30 === $jn_c['matches'], 'isto ime i iste vrijednosti: spojeno (30 zajedničkih)', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( 'other' );
+	$check( 'artikl' === $jn_label( $jn_d, $jn_c ), 'drugo ime, iste vrijednosti: spojeno preko ključa artikl', $jn_c );
+	$jn_view = $fm::view( $jn_draft( 'other' )[1][1], $jn_d['probe']['sources']['prices'] + array( 'join' => $jn_c['key'] ), false, 'suggestion' );
 	$check( 'artikl' === $jn_view['keys'][ $jn_view['join'] ]['label'], 'pronađeni ključ je ključ spajanja u prikazu', $jn_view['join'] );
-	[ $jn_d, $jn_s ] = $jn_draft( 'none' );
-	$jn_out          = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s );
-	$jn_view         = $fm::view( $jn_s[1], $jn_d['probe']['sources']['prices'] + array( 'join' => $jn_out['prices'] ), false, 'suggestion' );
-	$check( array_key_exists( 'prices', $jn_out ) && null === $jn_out['prices'] && null === $jn_view['join'], 'nema poklapanja: pitanje (bez ključa spajanja)', $jn_out );
+	[ $jn_d, $jn_c ] = $jn_try( 'trap' );
+	$check( 'product_code' === $jn_label( $jn_d, $jn_c ) && 'ok' === $jn_c['status'], 'isto ime (code) s drugim vrijednostima (1, 2, 3…): spaja product_code, ne ime', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( 'many' );
+	$check( 'sku' === $jn_label( $jn_d, $jn_c ) && 20 === $jn_c['matches'], 'više redaka po proizvodu (10 slika): ključ koji se ponavlja ipak spaja', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( 'few' );
+	$jn_view = $fm::view( $jn_draft( 'few' )[1][1], $jn_d['probe']['sources']['prices'] + array( 'join' => $jn_c['key'], 'join_check' => $jn_c ), false, 'suggestion' );
+	$check( 'pitanje' === $jn_label( $jn_d, $jn_c ) && 'few' === $jn_c['status'] && 3 === $jn_c['matches'] && str_contains( $jn_view['note'], 'premalo' ), 'samo 3 zajednička: nije pouzdano, ručni izbor s objašnjenjem "premalo"', $jn_c );
+	// Two keys nearly as good with other values: the name of the main sku never decides alone.
+	[ $jn_d, $jn_c ] = $jn_try( $jn_xml( static fn( $n ) => '<p><code>CBC-TEST-J' . ( $n + 1 ) . "</code><artikl>CBC-TEST-J{$n}</artikl><cijena>1</cijena></p>", range( 1, 30 ) ) );
+	$jn_view         = $fm::view( $jn_draft( 'none' )[1][1], $jn_d['probe']['sources']['prices'] + array( 'join' => $jn_c['key'], 'join_check' => $jn_c ), false, 'suggestion' );
+	$check( 'pitanje' === $jn_label( $jn_d, $jn_c ) && 'ambiguous' === $jn_c['status'] && array( 'code', 'artikl' ) === $jn_c['paths'] && str_contains( \ConnectByCode\Admin\Probe::join_text( $jn_c ), 'podjednako' ), 'dva ključa podjednako dobra (code s istim imenom kao šifra, artikl): nejednoznačno, ručni izbor', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( $jn_xml( static fn( $n ) => "<p><artikl>CBC-TEST-J{$n}</artikl><stari>CBC-TEST-J" . ( $n < 30 ? $n : 'X' ) . '</stari><cijena>1</cijena></p>', range( 1, 30 ) ) );
+	$check( 'ambiguous' === $jn_c['status'], 'drugi ključ s 29 od 30 istih: preblizu, nejednoznačno', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( $jn_xml( static fn( $n ) => "<p><artikl>CBC-TEST-J{$n}</artikl><stari>CBC-TEST-J" . ( $n < 20 ? $n : 'X' . $n ) . '</stari><cijena>1</cijena></p>', range( 1, 30 ) ) );
+	$check( 'artikl' === $jn_label( $jn_d, $jn_c ) && 'ok' === $jn_c['status'], 'drugi ključ jasno slabiji (19 od 30): spaja bolji', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( $jn_xml( static fn( $n ) => "<p><artikl>CBC-TEST-J{$n}</artikl><sifra>CBC-TEST-J{$n}</sifra><cijena>1</cijena></p>", range( 1, 30 ) ) );
+	$check( 'ok' === $jn_c['status'], 'dva ključa s istim vrijednostima: isto spajanje, nije nejednoznačno', $jn_c );
+	// A small sample: too little to confirm on its own, which does not make the source wrong.
+	[ $jn_d, $jn_c ] = $jn_try( $jn_xml( static fn( $n ) => "<p><artikl>CBC-TEST-J{$n}</artikl><cijena>1</cijena></p>", range( 1, 5 ) ) );
+	$check( 'pitanje' === $jn_label( $jn_d, $jn_c ) && 'small' === $jn_c['status'] && 5 === $jn_c['matches'] && str_contains( \ConnectByCode\Admin\Probe::join_text( $jn_c ), 'premalen' ) && str_contains( \ConnectByCode\Admin\Probe::join_text( $jn_c ), 'ne znači da je izvor neispravan' ), 'mali uzorak (5 proizvoda, svih 5 isto): nema dovoljno podataka, ručni izbor bez tvrdnje da je izvor neispravan', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( $jn_xml( static fn( $n ) => "<p><artikl>CBC-TEST-J{$n}</artikl><cijena>1</cijena></p>", range( 1, 30 ) ), $jn_xml( static fn( $n ) => "<p><code>CBC-TEST-J{$n}</code><name>P</name></p>", range( 1, 4 ) ) );
+	$check( 'small' === $jn_c['status'], 'mali glavni izvor (4 proizvoda): nema dovoljno podataka', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( 'none' );
+	$jn_view         = $fm::view( $jn_draft( 'none' )[1][1], $jn_d['probe']['sources']['prices'] + array( 'join' => $jn_c['key'], 'join_check' => $jn_c ), false, 'suggestion' );
+	$check( 'pitanje' === $jn_label( $jn_d, $jn_c ) && 'none' === $jn_c['status'] && null === $jn_view['join'] && str_contains( $jn_view['note'], 'ne podudaraju' ), 'nema poklapanja: pitanje, "izvori se ne podudaraju"', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( 'ean' );
+	$check( 'pitanje' === $jn_label( $jn_d, $jn_c ), 'barkod se ne poklapa sa šiframa: pitanje', $jn_c );
 	[ $jn_d, $jn_s ] = $jn_draft( 'ean' );
-	$jn_out          = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s );
-	$check( 'pitanje' === $jn_label( $jn_d, $jn_out['prices'] ?? null ), 'barkod se ne poklapa sa šiframa: pitanje', $jn_out );
 	$jn_s[0]['fields']['sku'] = 'ean';
-	$jn_out                   = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s, true );
-	$check( 'barkod' === $jn_label( $jn_d, $jn_out['prices'] ?? null ), 'promjena ključa: šifra glavnog izvora je EAN, cjenik se spaja preko barkoda', $jn_out );
+	$jn_c                     = \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s, true )['prices'] ?? null;
+	$check( 'barkod' === $jn_label( $jn_d, $jn_c ), 'promjena ključa: šifra glavnog izvora je EAN, cjenik se spaja preko barkoda', $jn_c );
+
+	// Leading zeros: "000123" is not "123"; the key with the same text joins, the numbers alone never do.
+	$jn_zero = $jn_xml( static fn( $n ) => sprintf( '<p><code>%06d</code><name>Proizvod %d</name></p>', $n, $n ), range( 1, 40 ) );
+	[ $jn_d, $jn_c ] = $jn_try( $jn_xml( static fn( $n ) => sprintf( '<p><broj>%d</broj><sifra>%06d</sifra><cijena>1</cijena></p>', $n, $n ), range( 1, 30 ) ), $jn_zero );
+	$check( 'sifra' === $jn_label( $jn_d, $jn_c ) && 30 === $jn_c['matches'], 'vodeće nule: spaja sifra (000001…), ne broj (1…)', $jn_c );
+	[ $jn_d, $jn_c ] = $jn_try( $jn_xml( static fn( $n ) => "<p><broj>{$n}</broj><cijena>1</cijena></p>", range( 1, 30 ) ), $jn_zero );
+	$check( 'pitanje' === $jn_label( $jn_d, $jn_c ) && 'none' === $jn_c['status'], 'vodeće nule: brojevi bez nula se ne spajaju (ručni izbor)', $jn_c );
+
+	// A template's own join rule (a key of the sample) is never replaced, unless the main sku changed.
+	[ $jn_d, $jn_s ] = $jn_draft( 'trap' );
+	$jn_s[1]['fields'] = array( 'sku' => 'code' );
+	$check( array() === \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s ), 'pravilo spajanja iz predloška ostaje (bez automatske promjene)' );
 
 	// At import: when the skus of the price list stop matching the catalog, the source is blocked and prices are not written.
 	$jn_profile = Profiles::save(

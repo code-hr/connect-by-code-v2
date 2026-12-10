@@ -108,17 +108,15 @@ class Scheduler {
 	}
 
 	/**
-	 * Sources a cycle fetches: offer takes those that map cost, stock or in_stock; content the catalog.
+	 * Sources a cycle fetches: offer takes those that map cost, stock or in_stock; content the catalog
+	 * and every other source that offer does not take (e.g. one of images only).
 	 *
 	 * @return array[]
 	 */
 	public static function sources( Profile $profile, string $kind ): array {
-		return array_values(
-			array_filter(
-				$profile->sources,
-				static fn( $s ) => 'offer' === $kind ? (bool) array_intersect_key( $s['fields'], array_flip( array( 'cost', 'stock', 'in_stock' ) ) ) : 'catalog' === $s['role']
-			)
-		);
+		$offer = static fn( $s ) => (bool) array_intersect_key( $s['fields'], array_flip( array( 'cost', 'stock', 'in_stock' ) ) );
+
+		return array_values( array_filter( $profile->sources, static fn( $s ) => 'offer' === $kind ? $offer( $s ) : 'catalog' === $s['role'] || ! $offer( $s ) ) );
 	}
 
 	public static function minimum( Profile $profile, string $kind ): int {

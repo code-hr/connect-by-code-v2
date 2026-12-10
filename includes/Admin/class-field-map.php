@@ -74,7 +74,7 @@ class Field_Map {
 	 * @param array  $scan   Its probe: detected fields, records, cut, join.
 	 * @param bool   $main   The main source: it picks the sku; another one is joined by a key.
 	 * @param string $from   Where the mapping comes from: template, suggestion or saved.
-	 * @return array{id: string, label: string, format: string, records: int, cut: bool, main: bool, saved: bool, from: string, vat: bool, keys: array[], join: int|string|null, keep: string}
+	 * @return array{id: string, name: string, label: string, note: string, format: string, records: int, cut: bool, main: bool, saved: bool, from: string, vat: bool, keys: array[], join: int|string|null, keep: string}
 	 *         keys: label (the path, which the form sends back), name (shown), example, pairs, unit (a unit's row), as, keep, split, stock, levels.
 	 */
 	public static function view( array $source, array $scan, bool $main, string $from ): array {
@@ -133,9 +133,14 @@ class Field_Map {
 		// A unit shows in its element's row, unless a spec of its own uses it.
 		$rows = array_filter( $rows, static fn( $r ) => ! $r['unit'] || '' !== $r['as'] );
 
+		$check = (array) ( $scan['join_check'] ?? array() );
+
 		return array(
 			'id'      => (string) $source['id'],
+			'name'    => (string) ( $source['name'] ?? '' ),
 			'label'   => Progress::label( $source ),
+			// Why the join is asked for: the samples share too few values, or none.
+			'note'    => $check && 'ok' !== $check['status'] ? Probe::join_text( $check ) : '',
 			'format'  => (string) ( $source['format'] ?? '' ),
 			'records' => (int) ( $scan['records'] ?? 0 ),
 			'cut'     => ! empty( $scan['cut'] ),

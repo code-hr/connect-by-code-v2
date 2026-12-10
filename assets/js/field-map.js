@@ -76,9 +76,15 @@
 			options.join( Number( sku.dataset.fieldmapKey ) ).then( ( result ) => {
 				Object.keys( result.joins || {} ).forEach( ( id ) => {
 					const section = root.querySelector( '[data-fieldmap-source="' + id + '"]' );
+					const check = ( result.checks || {} )[ id ];
 
 					if ( section ) {
 						join( section, result.joins[ id ] );
+
+						// Why the key is asked for: the samples share too few values, or none.
+						if ( check && 'ok' !== check.status ) {
+							section.querySelector( '[data-fieldmap-join-note]' ).textContent = check.note;
+						}
 					}
 				} );
 			} ).catch( () => {} );

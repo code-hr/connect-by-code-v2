@@ -1,13 +1,16 @@
 <?php
 /**
- * The wizard's draft and its test fetch (also the sample of the supplier page's tab Mapiranje). The draft (transient, one per wizard run, bound to the user)
- * holds the profile being built and its variable values, encrypted. The probe runs as an Action
- * Scheduler task: each source is fetched with a size and time cap, Detector finds the records and
- * fields, and a scan counts the records, keeps the first three normalized and collects categories.
- * The first three products of the first source are completed from the other sources (by sku), so
- * the wizard shows one product as it will be imported. Every other source than the main one gets
- * its join key, when its profile does not map one (join()). Nothing reaches cbc_feed. Every source
- * keeps its sample file, so step 3 reads it again (categories, joins) without calling the supplier.
+ * The wizard's draft and its test fetch (also the sample of the supplier page's tabs Povezivanje and
+ * Mapiranje). The draft (transient, one per wizard run, bound to the user) holds the profile being
+ * built and its variable values, encrypted; "built" lists the sources made with the source form
+ * (Source_Edit), whose mapping the probe suggests. The probe runs as an Action Scheduler task and
+ * fetches only sources it has no sample of yet (a new or changed one), with a size and time cap;
+ * Detector finds their records and fields. Then every kept sample is read again, without calling
+ * the supplier: each other source than the main one gets its join key from the values it shares
+ * with the main source's skus (join()), and a scan counts the records, keeps the first three
+ * normalized and collects categories. The first three products of the main source are completed
+ * from the other sources (by sku), so the wizard shows one product as it will be imported. Nothing
+ * reaches cbc_feed.
  *
  * @package ConnectByCode
  */
@@ -41,11 +44,20 @@ class Probe {
 
 	private const MAX_CATEGORIES = 2000;
 
-	/** Records of another source whose keys are matched against the main source's skus. */
-	private const JOIN_RECORDS = 300;
+	/** Records of another source whose keys are matched against the main source's skus (within SCAN_SECONDS). */
+	private const JOIN_RECORDS = 5000;
 
-	/** Share of those values that must be skus of the main source. */
-	private const JOIN_SHARE = 0.9;
+	/** Share of the smaller sample's distinct values that both share, for a join to be taken. */
+	private const JOIN_SHARE = 0.8;
+
+	/** Shared values a join needs at least (fewer only when a sample has fewer). */
+	private const JOIN_MIN = 10;
+
+	/** Share of the best key's shared values another key has when the two are too close to choose. */
+	private const JOIN_CLOSE = 0.9;
+
+	/** Longest value a key may have. */
+	private const JOIN_LENGTH = 64;
 
 	/** Normalized fields a sample product shows (besides its category and number of images). */
 	private const BRIEF = array( 'sku', 'ean', 'name', 'brand', 'cost', 'msrp', 'stock', 'in_stock' );
@@ -69,21 +81,31 @@ class Probe {
 
 	/**
 	 * @param array $values Variable values; stored encrypted.
-	 * @param array $extra  More for the draft (the supplier page: supplier, at).
+	 * @param array $extra  More for the draft (the supplier page: supplier, at; the source form: built).
 	 * @return string Token of the new draft, with its probe queued.
 	 */
 	public static function start( array $data, array $values, bool $custom, array $extra = array() ): string {
 		$token = strtolower( wp_generate_password( 32, false ) ); // sanitize_key() keeps it as it is.
+		$probe = array( 'status' => 'queued', 'message' => '', 'sources' => array(), 'products' => array() );
 
-		$values = array_map( array( Crypto::class, 'encrypt' ), array_map( 'strval', $values ) );
-		$probe  = array( 'status' => 'queued', 'message' => '', 'sources' => array(), 'products' => array() );
-
-		self::store( $token, $extra + array( 'user' => get_current_user_id(), 'custom' => $custom, 'profile' => $data, 'values' => $values, 'probe' => $probe, 'files' => array() ) );
-
-		as_enqueue_async_action( self::HOOK, array( $token ), Scheduler::GROUP );
-		Scheduler::kick();
+		self::queue( $token, $extra + array( 'user' => get_current_user_id(), 'custom' => $custom, 'built' => array(), 'profile' => $data, 'values' => array_map( array( Crypto::class, 'encrypt' ), array_map( 'strval', $values ) ), 'probe' => $probe, 'files' => array() ) );
 
 		return $token;
+	}
+
+	/** Stores the draft and queues its probe: what it has no sample of is fetched, the rest read again. */
+	public static function queue( string $token, array $draft ): void {
+		$draft['probe'] = array_merge( $draft['probe'], array( 'status' => 'queued', 'message' => '' ) );
+
+		self::store( $token, $draft );
+		as_enqueue_async_action( self::HOOK, array( $token ), Scheduler::GROUP );
+		Scheduler::kick();
+	}
+
+	/** Forgets a source's sample, so the next probe fetches it again (its address or access changed). */
+	public static function drop_sample( array &$draft, string $id ): void {
+		wp_delete_file( (string) ( $draft['files'][ $id ] ?? '' ) );
+		unset( $draft['files'][ $id ], $draft['probe']['sources'][ $id ], $draft['errors'][ $id ] );
 	}
 
 	/** The probe's key in Progress. */
@@ -91,12 +113,12 @@ class Probe {
 		return 'probe_' . $token;
 	}
 
-	/** The draft's profile; a custom source not mapped yet gets a placeholder sku. */
+	/** The draft's profile; a source without a sku (not mapped or joined yet) gets a placeholder. */
 	public static function profile( array $draft ): Profile {
 		$data = $draft['profile'];
 
 		foreach ( $data['sources'] as &$source ) {
-			$source['fields'] = $source['fields'] ? $source['fields'] : array( 'sku' => '-' );
+			$source['fields'] = (array) ( $source['fields'] ?? array() ) + array( 'sku' => '-' );
 		}
 
 		return Profile::from_array( $data, array_map( array( Crypto::class, 'decrypt' ), $draft['values'] ) );
@@ -115,47 +137,87 @@ class Probe {
 			return;
 		}
 
+		$draft += array( 'built' => array(), 'errors' => array() );
+		$found  = $draft['probe']['sources'];
+
 		try {
 			$profile = self::profile( $draft );
 
 			Progress::start( self::progress_key( $token ), 'probe', count( $profile->sources ) );
 
 			foreach ( $profile->sources as $index => $source ) {
+				$id = $source['id'];
+
+				if ( isset( $found[ $id ] ) && is_readable( (string) ( $draft['files'][ $id ] ?? '' ) ) ) {
+					continue;
+				}
+
 				Progress::phase( 'download', 0, $index, Progress::label( $source ) );
 
 				$fetched = Sources::fetch( $source, $profile, array( 'max_bytes' => self::MAX_BYTES, 'timeout' => self::TIMEOUT ), Sources::PROBE );
 
-				if ( ! $fetched->ok() ) {
-					/* translators: 1: source id, 2: reason */
-					throw new \RuntimeException( sprintf( __( 'Izvor %1$s: %2$s', 'connect-by-code' ), $source['id'], $fetched->error ) );
+				try {
+					if ( ! $fetched->ok() ) {
+						throw new \RuntimeException( $fetched->error ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+					}
+
+					Progress::phase( 'read' );
+
+					$detected = ( new Detector() )->detect( $fetched->file, $source['format'], $source['record'] );
+				} catch ( \Throwable $e ) {
+					// The source's row says what went wrong with it.
+					$fetched->cleanup();
+					$draft['errors'][ $id ] = Log::mask( $e->getMessage() );
+					/* translators: 1: source name, 2: reason */
+					throw new \RuntimeException( sprintf( __( 'Izvor %1$s: %2$s', 'connect-by-code' ), Progress::label( $source ), $e->getMessage() ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 				}
 
-				Progress::phase( 'read' );
+				$draft['files'][ $id ] = $fetched->file;
+				$found[ $id ]          = array_intersect_key( $detected, array_flip( array( 'format', 'record', 'fields', 'suggestion' ) ) ) + array( 'age' => $fetched->age, 'wait' => $fetched->wait );
+				unset( $draft['errors'][ $id ] );
 
-				$found  = ( new Detector() )->detect( $fetched->file, $source['format'], $source['record'] );
-				$source = array_merge( $source, array( 'format' => $found['format'], 'record' => $found['record'] ) );
-
-				$draft['files'][ $source['id'] ] = $fetched->file;
-
-				if ( $draft['custom'] ) {
-					$source['fields']               = $found['suggestion'] + array( 'sku' => '-' );
-					$draft['profile']['sources'][0] = array_merge( $draft['profile']['sources'][0], array( 'format' => $found['format'], 'record' => $found['record'] ) );
+				// A source of the form takes what was found, and the suggestion as its mapping.
+				foreach ( $draft['profile']['sources'] as &$own ) {
+					if ( $own['id'] === $id && in_array( $id, $draft['built'], true ) ) {
+						$own = array_merge( $own, array( 'format' => $detected['format'], 'record' => $detected['record'], 'fields' => $detected['suggestion'] ) );
+					}
 				}
-
-				$draft['probe']['sources'][ $source['id'] ] = array_intersect_key( $found, array_flip( array( 'format', 'fields', 'suggestion' ) ) )
-					+ array( 'role' => $source['role'], 'age' => $fetched->age, 'wait' => $fetched->wait )
-					+ self::scan( $fetched->file, $profile, $source, filesize( $fetched->file ) >= self::MAX_BYTES, self::wanted( $draft['probe']['sources'] ) );
+				unset( $own );
 			}
 
-			self::availability( $draft['probe']['sources'] );
-			$draft['probe']['products'] = self::products( $draft['probe']['sources'] );
+			$draft['probe']['sources'] = $found;
 
-			foreach ( self::join( $draft, $profile->sources ) as $id => $key ) {
-				$draft['probe']['sources'][ $id ]['join'] = $key;
+			foreach ( self::join( $draft, $draft['profile']['sources'] ) as $id => $check ) {
+				$found[ $id ] = array_merge( $found[ $id ], array( 'join' => $check['key'], 'join_check' => $check ) );
+
+				// A source of the form is joined by the key found, or asks for one.
+				foreach ( $draft['profile']['sources'] as &$own ) {
+					if ( $own['id'] === $id && in_array( $id, $draft['built'], true ) ) {
+						unset( $own['fields']['sku'] );
+						$own['fields'] = 'ok' === $check['status'] ? array( 'sku' => $check['path'] ) + $own['fields'] : $own['fields'];
+					}
+				}
+				unset( $own );
 			}
 
-			$draft['probe']['status'] = 'done';
+			$profile = self::profile( $draft );
+			$scans   = array();
+
+			// Every sample read again (the main one first): counts, the first products, categories.
+			foreach ( $profile->sources as $source ) {
+				$id     = $source['id'];
+				$file   = (string) $draft['files'][ $id ];
+				$source = array_merge( $source, array( 'format' => $found[ $id ]['format'], 'record' => $found[ $id ]['record'] ?? $source['record'] ) );
+
+				$scans[ $id ] = array_merge( $found[ $id ], array( 'role' => $source['role'] ), self::scan( $file, $profile, $source, filesize( $file ) >= self::MAX_BYTES, self::wanted( $scans ) ) );
+			}
+
+			self::availability( $scans );
+			$draft['probe']['products'] = self::products( $scans );
+			$draft['probe']['sources']  = $scans;
+			$draft['probe']['status']   = 'done';
 		} catch ( \Throwable $e ) {
+			$draft['probe']['sources'] = $found;
 			$draft['probe']['status']  = 'failed';
 			$draft['probe']['message'] = Log::mask( $e->getMessage() );
 		}
@@ -193,44 +255,75 @@ class Probe {
 	}
 
 	/**
-	 * The key that joins each other source to the main one, from the kept samples: a key with the
-	 * same name as the main source's sku, or else one whose values are (at least JOIN_SHARE of them)
-	 * skus of the main source; only keys of short, nearly unique values count. A source whose sku
-	 * the profile already maps (to a key of its sample, or with a conversion) keeps it, unless $again.
+	 * How each other source joins the main one, from the kept samples: by the key whose values are
+	 * skus of the main source. Values decide, never the name alone: a key is taken when the samples
+	 * share at least JOIN_MIN of its values and JOIN_SHARE of the smaller sample's, and no other key
+	 * with other values comes within JOIN_CLOSE of it; the main sku's name only breaks a tie of keys
+	 * with the same values. Values are compared as text (leading zeros count), and a value may
+	 * repeat (several rows of one product, e.g. one per image). A source whose sku the profile maps
+	 * (to a key of its sample, or with a conversion) keeps it, unless $again; a new source of the
+	 * source form (built) is always looked at.
 	 *
 	 * @param array[] $sources The sources, the main one with the sku spec to match.
 	 * @param bool    $again   Look again also where the profile maps a sku (the main sku changed).
-	 * @return array<string, int|null> Index into each other source's detected fields, or null.
+	 * @return array<string, array{key: ?int, path: ?string, status: string, matches: int, values: int, paths?: string[]}>
+	 *         By source id; key: index into its detected fields when status is ok. status: ok,
+	 *         small (a sample has fewer than JOIN_MIN values: too little to be sure), ambiguous
+	 *         (two keys, paths, fit nearly as well), few (the samples share too few values) or none
+	 *         (no key shares any).
 	 */
 	public static function join( array $draft, array $sources, bool $again = false ): array {
 		$main    = Profile::main( $sources );
 		$found   = $draft['probe']['sources'];
+		$built   = (array) ( $draft['built'] ?? array() );
 		$out     = array();
 		$values  = null;
-		$sources = array_map( static fn( $s ) => array_merge( $s, array( 'format' => (string) ( $found[ $s['id'] ]['format'] ?? $s['format'] ?? '' ) ) ), $sources );
+		$sources = array_map( static fn( $s ) => array_merge( $s, array( 'format' => (string) ( $found[ $s['id'] ]['format'] ?? $s['format'] ?? '' ), 'record' => (string) ( $found[ $s['id'] ]['record'] ?? $s['record'] ?? '' ) ) ), $sources );
+		$sku     = self::by_id( $sources, $main )['fields']['sku'] ?? null;
 
 		foreach ( $sources as $source ) {
 			$fields = (array) ( $found[ $source['id'] ]['fields'] ?? array() );
-			$paths  = array_column( $fields, 'path' );
 			$own    = $source['fields']['sku'] ?? null;
+			$kept   = null !== $own && ( ! is_string( $own ) || in_array( $own, array_column( $fields, 'path' ), true ) );
 
-			if ( $source['id'] === $main || ( ! $again && null !== $own && ( ! is_string( $own ) || in_array( $own, $paths, true ) ) ) ) {
+			if ( $source['id'] === $main || ! isset( $found[ $source['id'] ] ) || ( ! $again && $kept && ! in_array( $source['id'], $built, true ) ) ) {
 				continue;
 			}
 
-			$sku  = self::by_id( $sources, $main )['fields']['sku'] ?? null;
-			$same = is_string( $sku ) ? array_search( $sku, $paths, true ) : false;
-
-			if ( false !== $same ) {
-				$out[ $source['id'] ] = (int) $same;
-				continue;
-			}
-
-			$values ??= self::values( $draft, self::by_id( $sources, $main ) );
-			$out[ $source['id'] ] = self::match( $draft, $source, $fields, $values );
+			$values             ??= self::values( $draft, self::by_id( $sources, $main ) );
+			$out[ $source['id'] ] = self::match( $draft, $source, $fields, $values, is_string( $sku ) ? $sku : '' );
 		}
 
 		return $out;
+	}
+
+	/** One sentence on a join check, for the source list and the mapping. */
+	public static function join_text( array $check ): string {
+		if ( 'ok' === $check['status'] ) {
+			/* translators: 1: key, 2: shared values, 3: values of the source */
+			return sprintf( __( 'Spojeno preko ključa %1$s: %2$d od %3$d vrijednosti su šifre glavnog izvora.', 'connect-by-code' ), self::bare( (string) $check['path'] ), $check['matches'], $check['values'] );
+		}
+
+		if ( 'small' === $check['status'] ) {
+			/* translators: 1: shared values, 2: values needed */
+			return sprintf( __( 'Uzorak je premalen za automatsku potvrdu spajanja (zajedničkih vrijednosti: %1$d, potrebno barem %2$d). To ne znači da je izvor neispravan: odaberi ključ koji je šifra proizvoda u ovom izvoru.', 'connect-by-code' ), $check['matches'], self::JOIN_MIN );
+		}
+
+		if ( 'ambiguous' === $check['status'] ) {
+			/* translators: %s: keys, comma-separated */
+			return sprintf( __( 'Više ključeva podjednako odgovara šiframa glavnog izvora (%s). Odaberi koji je šifra proizvoda u ovom izvoru.', 'connect-by-code' ), implode( ', ', array_map( array( self::class, 'bare' ), $check['paths'] ) ) );
+		}
+
+		if ( 'few' === $check['status'] ) {
+			/* translators: %d: shared values */
+			return sprintf( __( 'Uzorci dijele premalo proizvoda (%d) da bi se ključ spajanja odredio pouzdano. Odaberi ključ koji je šifra proizvoda u ovom izvoru.', 'connect-by-code' ), $check['matches'] );
+		}
+
+		return __( 'Nijedan ključ ovog izvora nema vrijednosti koje su šifre glavnog izvora: izvori se ne podudaraju. Provjeri izvor ili odaberi ključ ručno.', 'connect-by-code' );
+	}
+
+	private static function bare( string $path ): string {
+		return (string) preg_replace( '#(^|/)@#', '$1', $path );
 	}
 
 	private static function by_id( array $sources, string $id ): array {
@@ -280,27 +373,34 @@ class Probe {
 	}
 
 	/**
-	 * The key of a source whose values are skus of the main source, or null.
+	 * The key of a source whose values are skus of the main source.
 	 *
 	 * @param array[]             $fields Its detected fields.
 	 * @param array<string, true> $skus   The main source's skus.
+	 * @param string              $name   Path of the main sku: breaks a tie.
 	 */
-	private static function match( array $draft, array $source, array $fields, array $skus ): ?int {
+	private static function match( array $draft, array $source, array $fields, array $skus, string $name ): array {
 		$file  = (string) ( $draft['files'][ $source['id'] ] ?? '' );
+		$out   = array( 'key' => null, 'path' => null, 'status' => 'none', 'matches' => 0, 'values' => 0 );
 		$seen  = array();
-		$tried = array_filter( $fields, static fn( $f ) => is_string( $f['path'] ) && ! $f['list'] && in_array( $f['kind'], array( 'text', 'int', 'ean' ), true ) && $f['fill'] >= 90 );
+		$tried = array_filter( $fields, static fn( $f ) => is_string( $f['path'] ) && empty( $f['list'] ) && in_array( $f['kind'], array( 'text', 'int', 'ean' ), true ) && $f['fill'] >= 50 );
+		$until = microtime( true ) + self::SCAN_SECONDS;
 
 		if ( ! $skus || ! $tried || ! is_readable( $file ) ) {
-			return null;
+			return $out;
 		}
 
 		try {
 			foreach ( Readers::make( $source['format'] )->records( $file, $source ) as $n => $node ) {
 				foreach ( $tried as $i => $field ) {
-					$seen[ $i ][] = trim( (string) ( $node->values( $field['path'] )[0] ?? '' ) );
+					$value = trim( (string) ( $node->values( $field['path'] )[0] ?? '' ) );
+
+					if ( '' !== $value && mb_strlen( $value ) <= self::JOIN_LENGTH ) {
+						$seen[ $i ][ $value ] = true;
+					}
 				}
 
-				if ( $n + 1 >= self::JOIN_RECORDS ) {
+				if ( $n + 1 >= self::JOIN_RECORDS || microtime( true ) > $until ) {
 					break;
 				}
 			}
@@ -308,30 +408,50 @@ class Probe {
 			unset( $e );
 		}
 
-		$best = null;
-		$top  = self::JOIN_SHARE;
+		$ranked = array();
 
 		foreach ( $seen as $i => $list ) {
-			$list = array_filter( $list, 'strlen' );
+			$shared = array_intersect_key( $list, $skus );
 
-			// A key is short and nearly unique: a name or a price never is.
-			if ( ! $list || max( array_map( 'mb_strlen', $list ) ) > 40 || count( array_unique( $list ) ) < 0.95 * count( $list ) ) {
-				continue;
-			}
-
-			$share = count( array_filter( $list, static fn( $v ) => isset( $skus[ $v ] ) ) ) / count( $list );
-
-			if ( $share >= $top ) {
-				$best = (int) $i;
-				$top  = $share;
+			if ( $shared ) {
+				$ranked[] = array( count( $shared ), $fields[ $i ]['path'] === $name ? 1 : 0, -count( $list ), $i, $shared );
 			}
 		}
 
-		return $best;
+		if ( ! $ranked ) {
+			return $out;
+		}
+
+		rsort( $ranked );
+
+		[ $hits, , $size, $i, $shared ] = $ranked[0];
+
+		$out  = array( 'key' => null, 'path' => $fields[ $i ]['path'], 'status' => 'few', 'matches' => $hits, 'values' => -$size );
+		$sure = static fn( $r ) => $r[0] >= self::JOIN_SHARE * min( -$r[2], count( $skus ) );
+
+		if ( min( -$size, count( $skus ) ) < self::JOIN_MIN ) {
+			$out['status'] = 'small';
+		} elseif ( $hits >= self::JOIN_MIN && $sure( $ranked[0] ) ) {
+			// Another key nearly as good with other values: the name alone does not decide.
+			foreach ( array_slice( $ranked, 1 ) as $other ) {
+				if ( $other[0] >= self::JOIN_CLOSE * $hits && $sure( $other ) && array_keys( $other[4] ) !== array_keys( $shared ) ) {
+					$out['status'] = 'ambiguous';
+					$out['paths']  = array( $out['path'], $fields[ $other[3] ]['path'] );
+					break;
+				}
+			}
+
+			if ( 'few' === $out['status'] ) {
+				$out['status'] = 'ok';
+				$out['key']    = (int) $i;
+			}
+		}
+
+		return $out;
 	}
 
 	/**
-	 * Skus of the first source's sample, which the other sources look up.
+	 * Skus of the first (main) source's sample, which the other sources look up.
 	 *
 	 * @param array $scans Scans so far, by source id.
 	 * @return array<string, int>

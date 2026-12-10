@@ -39,6 +39,7 @@ class Admin {
 
 		Supplier_List::register();
 		Wizard::register();
+		Source_Edit::register();
 		Supplier_Page::register();
 	}
 
@@ -75,14 +76,15 @@ class Admin {
 		if ( str_contains( $hook, self::NEW_PAGE ) || str_contains( $hook, self::SUPPLIER_PAGE ) ) {
 			$js( 'cbc-category-tree', 'assets/js/category-tree.js', array( 'cbc-admin' ) );
 			$js( 'cbc-field-map', 'assets/js/field-map.js', array( 'cbc-admin' ) );
+			$js( 'cbc-sources', 'assets/js/sources.js', array( 'cbc-admin', 'cbc-confirm' ) );
 		}
 
 		if ( str_contains( $hook, self::NEW_PAGE ) ) {
-			$js( 'cbc-wizard', 'assets/js/wizard.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-field-map' ) );
+			$js( 'cbc-wizard', 'assets/js/wizard.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-field-map', 'cbc-sources' ) );
 		}
 
 		if ( str_contains( $hook, self::SUPPLIER_PAGE ) ) {
-			$js( 'cbc-supplier', 'assets/js/supplier.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-field-map' ) );
+			$js( 'cbc-supplier', 'assets/js/supplier.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-field-map', 'cbc-sources' ) );
 		}
 
 		wp_localize_script(

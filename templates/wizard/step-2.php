@@ -1,6 +1,7 @@
 <?php
 /**
- * Step 2: a background test fetch (at most 50 MB, 60 s) and the sample: number of records and the
+ * Step 2: a background test fetch (at most 50 MB, 60 s) and the sample: the sources (more can be
+ * added, changed, made the main one or removed: partials/sources.php), number of records and the
  * first three products.
  *
  * @package ConnectByCode
@@ -11,7 +12,7 @@ defined( 'ABSPATH' ) || exit;
 <section class="wizard__panel wizard__panel--aside" data-step="2" data-wizard-panel>
 	<div class="wizard__box">
 		<div class="wizard__head">
-			<h2><?php echo esc_html__( 'Test i uzorak', 'connect-by-code' ); ?></h2>
+			<h2><?php echo esc_html__( 'Povezivanje i uzorak', 'connect-by-code' ); ?></h2>
 			<p><?php echo esc_html__( 'Probni dohvat čita najviše 50 MB i ništa ne upisuje u trgovinu.', 'connect-by-code' ); ?></p>
 		</div>
 
@@ -30,6 +31,12 @@ defined( 'ABSPATH' ) || exit;
 				<p aria-live="polite" data-wizard-status></p>
 			</div>
 		</div>
+
+		<?php
+		$cbc_source_form  = 'cbc-source';
+		$cbc_source_field = 'source';
+		include CBC_PATH . 'templates/partials/sources.php';
+		?>
 
 		<div data-wizard-result></div>
 

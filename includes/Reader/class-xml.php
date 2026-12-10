@@ -84,7 +84,12 @@ class Xml implements Reader_Interface {
 	}
 
 	/**
-	 * The most frequent element with at least three different children or attributes.
+	 * The records: the most frequent element that repeats and has at least two fields (child
+	 * elements, attributes, its own text), so a price list of sku and price is found as well as a
+	 * catalog. Such an element inside another one is part of that record (its images, properties),
+	 * unless it has child elements, repeats within it and the outer one has no more fields of its
+	 * own than it: then the outer one only groups the records (a category around its products). When this guesses wrong, the source's record
+	 * path is set by hand.
 	 */
 	public function guess_record( string $file ): string {
 		$repaired = $this->repair( $file, '' );
@@ -96,6 +101,11 @@ class Xml implements Reader_Interface {
 
 		try {
 			while ( $seen < self::GUESS_LIMIT && $reader->read() ) {
+				if ( in_array( $reader->nodeType, array( \XMLReader::TEXT, \XMLReader::CDATA ), true ) && $reader->depth > 0 && '' !== trim( $reader->value ) ) {
+					$fields[ '/' . implode( '/', array_slice( $stack, 0, $reader->depth ) ) ]['.'] = true;
+					continue;
+				}
+
 				if ( \XMLReader::ELEMENT !== $reader->nodeType ) {
 					continue;
 				}
@@ -132,20 +142,34 @@ class Xml implements Reader_Interface {
 			}
 		}
 
+		$found = array_filter( $count, static fn( $n, $path ) => $n >= 2 && count( $fields[ $path ] ?? array() ) >= 2, ARRAY_FILTER_USE_BOTH );
+
+		foreach ( array_keys( $found ) as $outer ) {
+			foreach ( array_keys( $found ) as $inner ) {
+				if ( ! str_starts_with( $inner, $outer . '/' ) || ! isset( $found[ $outer ], $found[ $inner ] ) ) {
+					continue;
+				}
+
+				// The step towards the inner element is not a field of the outer one's own.
+				$step = Path::generalize( explode( '/', substr( $inner, strlen( $outer ) + 1 ) )[0] );
+				$own  = count( array_diff_key( $fields[ $outer ], array( $step => true ) ) );
+
+				$leaf = ! array_filter( array_keys( $fields[ $inner ] ), static fn( $f ) => '.' !== $f && '@' !== $f[0] );
+
+				unset( $found[ $leaf || $count[ $inner ] <= $count[ $outer ] || $own > count( $fields[ $inner ] ) ? $inner : $outer ] );
+			}
+		}
+
 		$best = '';
 
-		foreach ( $count as $path => $n ) {
-			if ( $n < 2 || count( $fields[ $path ] ?? array() ) < 3 ) {
-				continue;
-			}
-
+		foreach ( $found as $path => $n ) {
 			if ( '' === $best || $n > $count[ $best ] || ( $n === $count[ $best ] && substr_count( $path, '/' ) < substr_count( $best, '/' ) ) ) {
 				$best = $path;
 			}
 		}
 
 		if ( '' === $best ) {
-			throw new \RuntimeException( __( 'U XML-u nije pronađen element koji se ponavlja (zapis proizvoda).', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+			throw new \RuntimeException( __( 'U XML-u nije pronađen element koji se ponavlja (zapis proizvoda). Upiši putanju do zapisa u izvoru, npr. /artikli/artikl.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 		}
 
 		return $best;
