@@ -273,6 +273,17 @@
                         gap: 4px;
                     }
 
+                    .fieldmap__taxonomies {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: flex-start;
+                        gap: 6px;
+                    }
+
+                    .toggle {
+                        flex-direction: row;
+                    }
+
                     input,
                     textarea {
                         width: 100%;

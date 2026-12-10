@@ -109,6 +109,10 @@ class Applier {
 		$cursor  = (int) ( $state['apply_cursor'] ?? 0 );
 		$writer  = new Product_Writer( $profile );
 		$catalog = $profile->catalog_sources();
+
+		if ( 'offer' !== $this->mode && $this->targets( $profile, $writer ) ) {
+			$cursor = 0;
+		}
 		$budget  = $this->budget ?? new Budget( $seconds > 0 ? $seconds : INF );
 		$over    = array( $budget, 'over' );
 		$rate    = $state['rate']['apply'] ?? null;
@@ -243,6 +247,39 @@ class Applier {
 	private function commit(): void {
 		$this->offers->settle();
 		$this->counts['written'] += count( $this->repricer->commit()['written'] );
+	}
+
+	/**
+	 * The shop's targets the profile maps, against the last run: one that is back (or the licence
+	 * includes again) has its supplier's content written again, so products get what they missed;
+	 * a change in those not written is logged.
+	 *
+	 * @return bool Content is written again from the start.
+	 */
+	private function targets( Profile $profile, Product_Writer $writer ): bool {
+		$shop  = $writer->shop();
+		$now   = array( 'write' => array_merge( array_keys( $shop['write'] ), array_map( static fn( $t ) => 'brand>' . $t, $shop['brand'] ) ), 'skip' => $shop['skip'] );
+		$state = Profiles::state( $profile->id );
+		// Before: WooCommerce's brands only (as always); a target or brand taxonomy mapped since is
+		// written to every product.
+		$had   = $state['targets'] ?? array( 'write' => array_intersect( $now['write'], array( 'brand>product_brand' ) ), 'skip' => array() );
+		$back  = (bool) array_diff( $now['write'], $had['write'] );
+
+		if ( $back ) {
+			Staging::rewrite( $profile->id );
+		}
+
+		if ( $now['skip'] && $now['skip'] !== $had['skip'] ) {
+			/* translators: %s: mapped fields */
+			Log::warning( $profile->id, 'target_missing', sprintf( __( 'Mapirana polja trenutačno nisu dostupna u trgovini ili licenci i ne upisuju se dok se ne vrate: %s', 'connect-by-code' ), implode( ', ', $now['skip'] ) ) );
+		}
+
+		if ( $now !== $had || ! isset( $state['targets'] ) ) {
+			$state['targets'] = $now;
+			Profiles::save_state( $profile->id, $state );
+		}
+
+		return $back;
 	}
 
 	/**

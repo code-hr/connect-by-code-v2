@@ -23,6 +23,7 @@ use ConnectByCode\Import\Pricing;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Import\Staging;
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Profile\Targets;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Reader\Csv;
 use ConnectByCode\Reader\Json;
@@ -1001,8 +1002,19 @@ try {
 		'registar polja: ponuda, skupljanje ponovljenih redaka, obavezna polja, dostupnost i preporučena cijena bez vlastitog izbora, bez ograničenja licence'
 	);
 	$check( ! array_diff( array_column( $fm_fields, 'type' ), array( 'id', 'gtin', 'text', 'html', 'price', 'quantity', 'availability', 'levels', 'tags', 'shipping', 'weight', 'dimension', 'url', 'urls', 'pairs' ) ), 'registar polja: svaki tip čita Normalizer', array_column( $fm_fields, 'type', 'label' ) );
-	$check( ! array_diff( array_column( $fm_targets, 'field' ), Profile::fields() ) && array( 'core' ) === array_values( array_unique( array_column( $fm_targets, 'kind' ) ) ), 'registar ciljeva: svaki cilj puni normalizirano polje, vrsta core', array_column( $fm_targets, 'field', 'label' ) );
-	$check( array( 'cost', 'stock' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => 'offer' === $t['write'] ) ) && array( 'tag', 'gallery', 'attribute' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => $t['multi'] ) ), 'registar: brzi put samo cijena i zaliha; Oznaka, Galerija i Svojstvo na više ključeva' );
+	// Static targets apart from those the shop defines (Targets: attributes, taxonomies, ACF, meta),
+	// which depend on the plugins and settings of this shop and are checked against it.
+	$fm_static  = array_filter( $fm_targets, static fn( $t ) => 'core' === $t['kind'] );
+	$fm_dynamic = array_diff_key( $fm_targets, $fm_static );
+	$fm_shop    = array_filter( array_diff_key( Profile::targets( true ), $fm_fields ), array( Targets::class, 'allowed' ) );
+	$check( ! array_diff( array_column( $fm_static, 'field' ), Profile::fields() ) && array_keys( $fm_static ) === array_merge( ...array_values( array_map( static fn( $t ) => array_keys( $t['choices'] ), $fm_fields ) ) ), 'registar ciljeva: svaki statični cilj puni normalizirano polje, vrsta core', array_column( $fm_static, 'field', 'label' ) );
+	$check( array( 'cost', 'stock' ) === array_keys( array_filter( $fm_static, static fn( $t ) => 'offer' === $t['write'] ) ) && array( 'tag', 'gallery', 'attribute' ) === array_keys( array_filter( $fm_static, static fn( $t ) => $t['multi'] ) ), 'registar: brzi put samo cijena i zaliha; Oznaka, Galerija i Svojstvo na više ključeva' );
+	$check(
+		array_keys( $fm_dynamic ) === array_keys( $fm_shop ) && ! array_filter( $fm_dynamic, static fn( $t, $id ) => ! Targets::is( $id ) || $id !== $t['field'] || strtok( $id, ':' ) !== $t['kind'] || 'content' !== $t['write'] || ! $fm_shop[ $id ]['write'], ARRAY_FILTER_USE_BOTH )
+			&& ! array_diff( array_column( $fm_shop, 'type' ), array( 'text', 'html', 'number', 'url', 'email', 'choice', 'bool', 'tags' ) ),
+		sprintf( 'registar ciljeva trgovine: %d dinamičkih (%s), stabilan id, samo sadržaj, s odredištem upisa', count( $fm_dynamic ), implode( ', ', array_keys( $fm_dynamic ) ) ?: 'nijedan' ),
+		array_keys( $fm_dynamic )
+	);
 
 	foreach ( $fm_tpls as $fm_id => $fm_tpl ) {
 		$fm_found = array();

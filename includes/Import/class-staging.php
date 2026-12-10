@@ -12,6 +12,7 @@ namespace ConnectByCode\Import;
 
 use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Profile\Targets;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -297,7 +298,8 @@ class Staging {
 		$gather = Profile::fields( 'gather' );
 
 		foreach ( $record as $field => $value ) {
-			if ( in_array( $field, $gather, true ) && is_array( $value ) ) {
+			// The shop's lists (attributes, taxonomies) gather too; its other targets are single values.
+			if ( ( in_array( $field, $gather, true ) || Targets::is( (string) $field ) ) && is_array( $value ) ) {
 				$merged         = array_merge( (array) ( $into[ $field ] ?? array() ), $value );
 				$into[ $field ] = array_is_list( $merged ) ? array_values( array_unique( $merged ) ) : $merged;
 			} elseif ( null !== $value && '' !== $value && array() !== $value ) {

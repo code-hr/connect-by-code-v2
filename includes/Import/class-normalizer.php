@@ -11,6 +11,11 @@
  * one leaves the field out, so a product keeps its tags. A shipping class is the slug of the shop's
  * one class whose slug or name the value is; none or more than one leave the field out (the
  * product keeps its class) and are counted in $skipped; an empty value means no class.
+ * The shop's targets (Targets: attr:, tax:, acf:, meta:) are read by their type: tags (attributes
+ * and taxonomies, as tags), text, html, url, number, email, choice (a select's value or label,
+ * given as its value), bool (1 or 0). For number, email, choice and bool an empty value empties the
+ * field and one that cannot be read is left out and counted; 0 is a number. A mapped target the shop
+ * no longer has is not read: its staged value stays as it was.
  * The fields and how each is read (its type) come from Profile::targets(); what a type means for
  * a field (VAT of msrp, stock levels, units) stays here.
  *
@@ -46,6 +51,7 @@
 namespace ConnectByCode\Import;
 
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Profile\Targets;
 use ConnectByCode\Reader\Node_Interface;
 
 defined( 'ABSPATH' ) || exit;
@@ -88,6 +94,9 @@ class Normalizer {
 	/** @var array<string, string> Type of each field (Profile::targets()). */
 	private array $types;
 
+	/** @var array<string, array> The registry, with the shop's targets when the source maps one. */
+	private array $targets;
+
 	private string $decimal;
 	private ?bool $msrp_vat;
 
@@ -99,7 +108,8 @@ class Normalizer {
 
 	public function __construct( array $source, private Profile $profile ) {
 		$this->fields   = $source['fields'];
-		$this->types    = array_map( static fn( $t ) => $t['type'], Profile::targets() );
+		$this->targets  = Profile::targets( (bool) array_filter( array_map( 'strval', array_keys( $this->fields ) ), array( Targets::class, 'is' ) ) );
+		$this->types    = array_map( static fn( $t ) => $t['type'], $this->targets );
 		$this->decimal  = $source['decimal'];
 		$this->msrp_vat = $source['msrp_vat'] ?? null;
 		$this->vat_rate = $source['vat_rate'] ?? null;
@@ -135,6 +145,10 @@ class Normalizer {
 		$out = array( 'sku' => mb_substr( $sku, 0, 191 ) );
 
 		foreach ( $this->fields as $field => $spec ) {
+			if ( ! isset( $this->types[ $field ] ) && Targets::is( (string) $field ) ) {
+				continue;
+			}
+
 			switch ( $this->types[ $field ] ?? 'text' ) {
 				case 'id':
 					break;
@@ -177,10 +191,20 @@ class Normalizer {
 					$out[ $field ] = $this->attributes( $node, $spec );
 					break;
 				case 'tags':
-					$tags = $this->tags( $node, $spec );
+					$tags = $this->tags( $node, $field );
 
 					if ( $tags ) {
 						$out[ $field ] = $tags;
+					}
+					break;
+				case 'number':
+				case 'email':
+				case 'choice':
+				case 'bool':
+					$value = $this->typed( $node, $field, $this->types[ $field ] );
+
+					if ( false !== $value ) {
+						$out[ $field ] = $value;
 					}
 					break;
 				case 'shipping':
@@ -395,11 +419,49 @@ class Normalizer {
 		return max( 0, (int) floor( $value ) );
 	}
 
+	/**
+	 * A value of a shop's target that must be read: number, email, choice or bool.
+	 *
+	 * @return float|int|string|false '' for an empty value, false when it cannot be read (counted).
+	 */
+	private function typed( Node_Interface $node, string $field, string $type ) {
+		$value = self::plain( $this->text( $node, $field ) );
+
+		if ( '' === $value ) {
+			return '';
+		}
+
+		switch ( $type ) {
+			case 'number':
+				$number = $this->decimal( $value, $field );
+
+				return null === $number ? $this->skip( $field, 'number', $value ) : $number;
+
+			case 'email':
+				return is_email( $value ) ? sanitize_email( $value ) : $this->skip( $field, 'email', $value );
+
+			case 'choice':
+				// The value as the field defines it, or its label; any case.
+				foreach ( $this->targets[ $field ]['values'] as $key => $label ) {
+					if ( 0 === strcasecmp( (string) $key, $value ) || 0 === strcasecmp( mb_strtolower( (string) $label ), mb_strtolower( $value ) ) ) {
+						return (string) $key;
+					}
+				}
+
+				return $this->skip( $field, 'choice', $value );
+
+			default:
+				$bool = self::boolean( $value );
+
+				return null === $bool ? $this->skip( $field, 'bool', $value ) : (int) $bool;
+		}
+	}
+
 	/** @return string[] Tags, each once (by its slug); one longer than a term name may be is skipped. */
-	private function tags( Node_Interface $node, $spec ): array {
+	private function tags( Node_Interface $node, string $field ): array {
 		$tags = array();
 
-		foreach ( $this->raw( $node, $spec, true ) as $value ) {
+		foreach ( $this->raw( $node, $this->fields[ $field ], true ) as $value ) {
 			$tag  = is_scalar( $value ) ? self::plain( $value ) : '';
 			$slug = sanitize_title( $tag );
 
@@ -408,7 +470,7 @@ class Normalizer {
 			}
 
 			if ( '' === $slug || mb_strlen( $tag ) > 200 ) {
-				$this->skip( 'tags', 'tag', $tag );
+				$this->skip( $field, 'tag', $tag );
 				continue;
 			}
 

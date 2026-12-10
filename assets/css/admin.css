@@ -2345,6 +2345,15 @@ body.post-type-product .tablenav .actions {
   flex-direction: column;
   gap: 4px;
 }
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table .fieldmap__settings .fieldmap__taxonomies {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table .fieldmap__settings .toggle {
+  flex-direction: row;
+}
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table .fieldmap__settings input,
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table .fieldmap__settings textarea {
   width: 100%;

@@ -19,6 +19,7 @@ namespace ConnectByCode\Import;
 
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Profile\Targets;
 use ConnectByCode\Reader\Readers;
 use ConnectByCode\Reader\Xml;
 use ConnectByCode\Schedule\Progress;
@@ -240,6 +241,9 @@ class Fetcher {
 			'tag'       => __( 'nije valjana oznaka', 'connect-by-code' ),
 			'class'     => __( 'trgovina nema takvu klasu dostave', 'connect-by-code' ),
 			'ambiguous' => __( 'odgovara više klasa dostave', 'connect-by-code' ),
+			'email'     => __( 'nije valjana e-adresa', 'connect-by-code' ),
+			'choice'    => __( 'nije jedna od vrijednosti polja', 'connect-by-code' ),
+			'bool'      => __( 'nije da ili ne', 'connect-by-code' ),
 		);
 
 		foreach ( $normalizer->skipped as $field => $reasons ) {
@@ -248,7 +252,7 @@ class Fetcher {
 					$profile->id,
 					'skipped_value',
 					/* translators: 1: source id, 2: field, 3: count, 4: reason, 5: examples */
-					sprintf( __( 'Izvor %1$s, polje %2$s: %3$d vrijednosti nisu upisane (%4$s, npr. %5$s). Postojeći proizvodi zadržavaju prethodnu vrijednost, novi ostaju bez nje.', 'connect-by-code' ), $source['id'], Profile::targets()[ $field ]['label'] ?? $field, $info['count'], $why[ $reason ], implode( ', ', $info['examples'] ) )
+					sprintf( __( 'Izvor %1$s, polje %2$s: %3$d vrijednosti nisu upisane (%4$s, npr. %5$s). Postojeći proizvodi zadržavaju prethodnu vrijednost, novi ostaju bez nje.', 'connect-by-code' ), $source['id'], Profile::targets( Targets::is( (string) $field ) )[ $field ]['label'] ?? $field, $info['count'], $why[ $reason ], implode( ', ', $info['examples'] ) )
 				);
 			}
 		}

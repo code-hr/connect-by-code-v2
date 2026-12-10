@@ -4,7 +4,9 @@
  * row per feed key with "Uvozi kao". Within a source a choice goes to one key only (besides the
  * lists: Galerija, Oznake, Svojstvo), so it is disabled in the other rows, as is a choice whose
  * field may not go with one taken (data.clash: the first photos and the new ones); a saved clash
- * shows its warning (data-fieldmap-clash) until it is resolved, and read() names it. The settings a choice
+ * shows its warning (data-fieldmap-clash) until it is resolved, and read() names it. A taxonomy the
+ * brand's switches write (data-fieldmap-taxonomy) is not one to map on its own, and back, in every
+ * source; a saved one of both shows data-fieldmap-brand-clash the same way. The settings a choice
  * needs wait in the next row (data-fieldmap-extra; data-fieldmap-setting: the choices a setting is
  * for; data-fieldmap-if="vat": only with VAT included), opened by the gear beside the select, shown
  * only when the choice has settings and marked (is-active) when one differs from its default
@@ -36,6 +38,10 @@
 		const extra = ( tr ) => tr.nextElementSibling;
 		const gear = ( tr ) => tr.querySelector( '[data-fieldmap-gear]' );
 		const shown = ( tr ) => [ ...extra( tr ).querySelectorAll( '[data-fieldmap-setting]' ) ].filter( ( setting ) => ! setting.hidden );
+		// Taxonomies (tax:) the brand's switches write and those mapped on their own, in every source.
+		const branded = () => [ ...root.querySelectorAll( '[data-fieldmap-key]' ) ].filter( ( tr ) => 'brand' === choice( tr ) ).flatMap( ( tr ) => [ ...extra( tr ).querySelectorAll( '[data-fieldmap-taxonomy]:checked' ) ].map( ( box ) => 'tax:' + box.value ) );
+		const mapped = () => [ ...root.querySelectorAll( '[data-fieldmap-as]' ) ].map( ( select ) => target( select.value || 'x' ) ).filter( ( field ) => field && field.startsWith( 'tax:' ) );
+		const both = () => branded().find( ( field ) => mapped().includes( field ) );
 		const enhance = ( box ) => window.cbcAdmin && window.cbcAdmin.select && box.querySelectorAll( 'select' ).forEach( window.cbcAdmin.select );
 
 		/* The settings row of a key opened or closed; closing changes no value. */
@@ -48,6 +54,8 @@
 		/* Options other rows took are disabled; each row shows the settings of its choice. */
 		function sync( section ) {
 			const all = rows( section );
+			const brand = branded();
+			const own = mapped();
 
 			all.forEach( ( tr ) => {
 				const mine = choice( tr );
@@ -59,9 +67,14 @@
 					const taken = value.startsWith( 'keep:' )
 						? others.some( ( other ) => target( other ) === target( value ) )
 						: others.includes( 'keep:' + target( value ) ) || ( ! data.multi.includes( value ) && others.includes( value ) );
-					const excluded = others.some( ( other ) => clash( target( value ), target( other ) ) );
+					const excluded = others.some( ( other ) => clash( target( value ), target( other ) ) ) || brand.includes( value );
 
 					option.disabled = '' !== value && ( taken || excluded ) && value !== mine;
+				} );
+
+				// A taxonomy mapped on its own is not one the brand may switch on (a saved one stays to switch off).
+				extra( tr ).querySelectorAll( '[data-fieldmap-taxonomy]' ).forEach( ( box ) => {
+					box.disabled = ! box.checked && own.includes( 'tax:' + box.value );
 				} );
 
 				extra( tr ).querySelectorAll( '[data-fieldmap-setting]' ).forEach( ( setting ) => {
@@ -73,7 +86,7 @@
 
 				// The gear only for a choice with settings; marked when one is set (a saved rule is one).
 				const settings = shown( tr );
-				const set = settings.some( ( setting ) => 'P' === setting.tagName || [ ...setting.querySelectorAll( 'input, select, textarea' ) ].some( ( input ) => input.value.trim() !== ( input.dataset.fieldmapDefault || '' ) ) );
+				const set = settings.some( ( setting ) => 'P' === setting.tagName || [ ...setting.querySelectorAll( 'input:not([type="checkbox"]), select, textarea' ) ].some( ( input ) => input.value.trim() !== ( input.dataset.fieldmapDefault || '' ) ) );
 
 				gear( tr ).hidden = ! settings.length;
 				gear( tr ).classList.toggle( 'is-active', set );
@@ -92,6 +105,12 @@
 
 			if ( warn ) {
 				warn.hidden = ! clashes( all.map( choice ).filter( Boolean ).map( target ) );
+			}
+
+			const brandWarn = root.querySelector( '[data-fieldmap-brand-clash]' );
+
+			if ( brandWarn ) {
+				brandWarn.hidden = ! both();
 			}
 		}
 
@@ -228,17 +247,33 @@
 				throw new Error( data.parts.clash.replace( '%1$s', data.labels[ pair[ 0 ] ] ).replace( '%2$s', data.labels[ pair[ 1 ] ] ) );
 			}
 
+			if ( both() ) {
+				throw new Error( data.parts.brand.replace( '%s', root.querySelector( 'option[value="' + both() + '"]' ).textContent.trim() ) );
+			}
+
 			return out;
 		}
 
 		root.addEventListener( 'change', ( event ) => {
 			const as = event.target.closest( '[data-fieldmap-as]' );
 			const pick = event.target.closest( '[data-fieldmap-join-select]' );
+			const taxonomy = event.target.closest( '[data-fieldmap-taxonomy]' );
 
-			if ( as || event.target.matches( '[data-fieldmap-opt], [data-fieldmap-vat]' ) ) {
+			// The brand's taxonomies: the switches on, sent as one setting.
+			if ( taxonomy ) {
+				const setting = taxonomy.closest( '[data-fieldmap-setting]' );
+
+				const input = setting.querySelector( '[data-fieldmap-opt="taxonomies"]' );
+
+				// None at all is "," while there is a default (WooCommerce's brands), so it is saved.
+				input.value = [ ...setting.querySelectorAll( '[data-fieldmap-taxonomy]:checked' ) ].map( ( box ) => box.value ).join( ',' ) || ( input.dataset.fieldmapDefault ? ',' : '' );
+			}
+
+			if ( as || taxonomy || event.target.matches( '[data-fieldmap-opt], [data-fieldmap-vat]' ) ) {
 				const section = event.target.closest( '[data-fieldmap-source]' );
 
-				sync( section );
+				// The brand's taxonomies go across sources: every table is synced.
+				root.querySelectorAll( '[data-fieldmap-source]' ).forEach( sync );
 
 				if ( as && section.hasAttribute( 'data-fieldmap-main' ) && 'sku' === as.value ) {
 					rejoin( section );

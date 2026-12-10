@@ -13,7 +13,7 @@
 #
 # Pokriva: čarobnjak od koraka 1 do spremanja (vlastiti izvor, proba i tablica proizvoda, mapiranje
 # ključeva dvaju izvora, kategorije, sažetak); u mapiranju: opcija zauzeta u jednom retku je
-# onemogućena u ostalima (osim Slike i Svojstva, "Prema predlošku" zauzima svoju opciju), pretvorbe
+# onemogućena u ostalima (osim Slike i Svojstvo, "Prema predlošku" zauzima svoju opciju), pretvorbe
 # ispod izbora samo uz izbor koji ih traži, pretraživanje, validaciju jednom rečenicom, ključ
 # spajanja sporednog izvora (linija, "Promijeni", pitanje kad nema poklapanja, novo traženje kad se
 # promijeni šifra glavnog izvora; izbornik ključa samo bez spajanja ili nakon "Promijeni"), prikaz
@@ -441,6 +441,50 @@ const settle = async () => {
 	fire( search, 'input' );
 	check( 'pretraživanje iznad tablice s više od 15 ključeva (cjenik ga nema)', 'brend/0/17', visible + '/' + qa( '[data-fieldmap-search]', section( 'prices' ) ).length + '/' + qa( '[data-fieldmap-key]:not([hidden])', section( 'catalog' ) ).length );
 
+	// The brand's taxonomies (only when the shop has some): the switches send one setting and mark the
+	// gear; WooCommerce's brands are on by default; a taxonomy mapped on its own is not switchable and
+	// back, across sources.
+	const brandWas = as( 'catalog', 'brend' ).value;
+	pick( 'catalog', 'brend', 'brand' );
+	const brandTax = q( '[data-fieldmap-setting="brand"]', ex( 'catalog', 'brend' ) );
+	const freeRow = () => qa( '[data-fieldmap-key]', section( 'prices' ) ).find( ( row ) => '' === q( '[data-fieldmap-as]', row ).value );
+	if ( brandTax ) {
+		const boxes = qa( '[data-fieldmap-taxonomy]', brandTax );
+		const hidden = q( '[data-fieldmap-opt="taxonomies"]', brandTax );
+		const dflt = hidden.dataset.fieldmapDefault;
+		const brandGear = () => ( q( '[data-fieldmap-gear]', tr( 'catalog', 'brend' ) ).classList.contains( 'is-active' ) ? 'da' : 'ne' );
+		const on = () => boxes.filter( ( box ) => box.checked ).map( ( box ) => box.value ).join( ',' );
+		const start = hidden.value + '/' + on() + '/' + brandGear();
+		boxes.forEach( ( box ) => ( box.checked = false ) );
+		fire( boxes[ 0 ], 'change' );
+		const none = hidden.value + '/' + brandGear();
+		boxes.forEach( ( box ) => ( box.checked = box.value === dflt ) );
+		fire( boxes[ 0 ], 'change' );
+		check( 'Brend: zadano WooCommerce brendovi, sve isključeno se šalje kao "," i označava zupčanik, vraćeno na zadano ne', dflt + '/' + dflt + '/ne|' + ( dflt ? ',/da' : '/ne' ) + '|' + dflt + '/ne', start + '|' + none + '|' + hidden.value + '/' + brandGear() );
+
+		const other = boxes.find( ( box ) => 'product_brand' !== box.value );
+		const row = freeRow();
+		if ( other && row ) {
+			const sel = q( '[data-fieldmap-as]', row );
+			sel.value = 'tax:' + other.value;
+			fire( sel, 'change' );
+			const lockedBox = other.disabled;
+			sel.value = '';
+			fire( sel, 'change' );
+			const freedBox = other.disabled;
+			other.checked = true;
+			fire( other, 'change' );
+			const lockedOption = q( 'option[value="tax:' + other.value + '"]', sel ).disabled;
+			const sent = hidden.value;
+			other.checked = false;
+			fire( other, 'change' );
+			check( 'konflikt kroz izvore: zasebno mapirana taksonomija onemogućuje prekidač Brenda, uključen prekidač onemogućuje opciju u drugom izvoru', 'da/ne/da/' + [ dflt, other.value ].filter( Boolean ).join( ',' ) + '/ne', [ lockedBox, freedBox, lockedOption ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) + '/' + sent + '/' + ( q( 'option[value="tax:' + other.value + '"]', sel ).disabled ? 'da' : 'ne' ) );
+		}
+	} else {
+		console.log( '      preskočeno: trgovina nema taksonomija za Brend' );
+	}
+	pick( 'catalog', 'brend', brandWas );
+
 	// Nastavi without changes: the samples are read again with read(), step 4.
 	q( '[data-step="3"] [data-wizard="next"]' ).click();
 	await settle();
@@ -457,6 +501,25 @@ const settle = async () => {
 	check( 'bez naziva i nabavne cijene: jedna rečenica, bez zahtjeva', 'Za nastavak odaberi još: naziv, nabavnu cijenu./0/3', error() + '/' + ( wiz.calls.length - before ) + '/' + active() );
 	pick( 'catalog', 'naziv', 'name' );
 	pick( 'prices', '@cijena', 'cost' );
+
+	// A saved clash of the brand's taxonomy and its own mapping (forced here, the menus prevent it): one sentence, no request.
+	const clashBox = q( '[data-fieldmap-setting="brand"] [data-fieldmap-taxonomy]:not([value="product_brand"])', ex( 'catalog', 'brend' ) );
+	if ( clashBox && 'brand' === as( 'catalog', 'brend' ).value && freeRow() ) {
+		const row = freeRow();
+		const sel = q( '[data-fieldmap-as]', row );
+		clashBox.checked = true;
+		fire( clashBox, 'change' );
+		sel.value = 'tax:' + clashBox.value;
+		fire( sel, 'change' );
+		before = wiz.calls.length;
+		q( '[data-step="3"] [data-wizard="next"]' ).click();
+		await settle();
+		check( 'Brend i zasebno mapirana taksonomija: jedna rečenica, bez zahtjeva', 'da/0', ( error().includes( 'uključena je u postavkama Brenda i mapirana zasebno' ) ? 'da' : 'ne' ) + '/' + ( wiz.calls.length - before ) );
+		sel.value = '';
+		fire( sel, 'change' );
+		clashBox.checked = false;
+		fire( clashBox, 'change' );
+	}
 
 	// A new main sku looks for the join again: none for "opis" (the question), @sifra back for "sifra".
 	pick( 'catalog', 'sifra', '' );

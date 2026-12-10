@@ -5,12 +5,22 @@
  * terms, made when missing; a shipping class only one the shop already has. A new product gets its
  * category here; later category changes go through Categories::assign(). Images come in step 9.
  *
+ * The shop's targets (Targets), only those it has now and the licence includes (shop()):
+ *   global attribute  its terms (found by name or slug, made when missing, never guessed when two
+ *                     fit) as a taxonomy attribute; the product's other attributes stay, a variation
+ *                     attribute stays one
+ *   taxonomy          its terms set in that taxonomy only, the same way
+ *   ACF field         update_field(), only when the field's group is shown on this product
+ *   meta              update_meta_data() of that key
+ * A value the feed does not give leaves the product's as it is.
+ *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Import;
 
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Profile\Targets;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -21,7 +31,47 @@ class Product_Writer {
 	/** EAN kept here when the shop has no GTIN field or another product already uses it. */
 	public const EAN_META = '_cbc_ean';
 
+	/** @var array{write: array, brand: string[], skip: string[]}|null The shop's targets this profile maps (shop()). */
+	private ?array $shop = null;
+
+	/** @var string[]|null Fields some source of the profile maps now. */
+	private ?array $mapped = null;
+
 	public function __construct( private Profile $profile ) {}
+
+	/**
+	 * The shop's targets the profile maps: write (id => target) those the shop has and the licence
+	 * includes; brand the taxonomies the brand goes to (its setting "taxonomies"; without it
+	 * WooCommerce's brands, as before), the shop's the same way; skip the ids of the others, which
+	 * are not written until they are back. A taxonomy also mapped on its own is left to that mapping
+	 * until the user picks one (the mapping says so; nothing is written twice).
+	 *
+	 * @return array{write: array<string, array>, brand: string[], skip: string[]}
+	 */
+	public function shop(): array {
+		if ( null === $this->shop ) {
+			$ids   = array_values( array_filter( $this->mapped(), array( Targets::class, 'is' ) ) );
+			$taxes = array();
+
+			foreach ( $this->profile->sources as $source ) {
+				$spec  = $source['fields']['brand'] ?? null;
+				$taxes = array_merge( $taxes, null === $spec ? array() : ( is_array( $spec ) && isset( $spec['taxonomies'] ) ? (array) $spec['taxonomies'] : array( 'product_brand' ) ) );
+			}
+
+			$taxes      = array_diff( array_unique( array_map( static fn( $t ) => 'product_brand' === $t ? $t : 'tax:' . $t, $taxes ) ), $ids );
+			$found      = $ids || $taxes ? Profile::targets( true ) : array();
+			$ok         = static fn( string $id ) => 'product_brand' === $id ? taxonomy_exists( $id ) : isset( $found[ $id ] ) && Targets::allowed( $found[ $id ] );
+			$write      = array_filter( array_intersect_key( $found, array_flip( $ids ) ), array( Targets::class, 'allowed' ) );
+			$brand      = array_values( array_filter( $taxes, $ok ) );
+			$this->shop = array(
+				'write' => $write,
+				'brand' => array_map( static fn( $id ) => 'product_brand' === $id ? $id : $found[ $id ]['write']['taxonomy'], $brand ),
+				'skip'  => array_values( array_merge( array_diff( $ids, array_keys( $write ) ), array_diff( $taxes, $brand, array( 'product_brand' ) ) ) ),
+			);
+		}
+
+		return $this->shop;
+	}
 
 	/**
 	 * @param array      $data  Staged row.
@@ -58,7 +108,7 @@ class Product_Writer {
 			remove_filter( 'pre_option_woocommerce_allow_tracking', array( self::class, 'no' ) );
 		}
 
-		$this->brand( $id, (string) ( $data['brand'] ?? '' ) );
+		$this->saved( $id, $data );
 
 		return $id;
 	}
@@ -76,7 +126,7 @@ class Product_Writer {
 
 		$this->content( $product, $data );
 		$product->save();
-		$this->brand( $id, (string) ( $data['brand'] ?? '' ) );
+		$this->saved( $id, $data );
 
 		return true;
 	}
@@ -140,10 +190,47 @@ class Product_Writer {
 
 		$this->ean( $product, (string) ( $data['ean'] ?? '' ) );
 
-		$attributes = array();
-		$position   = 0;
+		// The fields below only when a source maps them now: one no longer mapped is left as it is.
+		$has    = fn( string $field ) => in_array( $field, $this->mapped(), true ) && array_key_exists( $field, $data );
+		$shop   = $this->shop()['write'];
+		$global = array();
 
-		foreach ( (array) ( $data['attributes'] ?? array() ) as $name => $value ) {
+		// Global attributes the feed gives now, by taxonomy: their attribute id and terms.
+		foreach ( $shop as $id => $target ) {
+			$ids = isset( $target['write']['attribute'] ) && $has( $id ) ? self::terms( (array) $data[ $id ], $target['write']['taxonomy'] ) : array();
+
+			if ( $ids ) {
+				$global[ $target['write']['taxonomy'] ] = array( $target['write']['attribute'], $ids );
+			}
+		}
+
+		// The product's attributes stay, besides the global ones written now and, when the
+		// supplier's own attributes ("Svojstvo") are mapped, those (as before).
+		$attributes = array();
+		$old        = $product->get_attributes();
+
+		foreach ( $old as $key => $attribute ) {
+			if ( $attribute->is_taxonomy() ? ! isset( $global[ $attribute->get_name() ] ) : ! $has( 'attributes' ) ) {
+				$attributes[ $key ] = $attribute;
+			}
+		}
+
+		$position = count( $attributes );
+
+		foreach ( $global as $taxonomy => [ $attribute_id, $ids ] ) {
+			$attribute = new \WC_Product_Attribute();
+			$attribute->set_id( $attribute_id );
+			$attribute->set_name( $taxonomy );
+			$attribute->set_options( $ids );
+			$attribute->set_position( isset( $old[ $taxonomy ] ) ? $old[ $taxonomy ]->get_position() : $position++ );
+			$attribute->set_visible( isset( $old[ $taxonomy ] ) ? $old[ $taxonomy ]->get_visible() : true );
+			// A variation attribute stays one: the variations keep their attribute.
+			$attribute->set_variation( isset( $old[ $taxonomy ] ) && $old[ $taxonomy ]->get_variation() );
+
+			$attributes[ $taxonomy ] = $attribute;
+		}
+
+		foreach ( $has( 'attributes' ) ? (array) $data['attributes'] : array() as $name => $value ) {
 			$value = self::plain( (string) $value );
 			$name  = self::plain( (string) $name );
 
@@ -164,9 +251,11 @@ class Product_Writer {
 
 		$product->set_attributes( $attributes );
 
-		// The fields below only when a source maps them now: one no longer mapped is left as it is.
-		$mapped = array_merge( ...array_map( static fn( $s ) => array_keys( (array) $s['fields'] ), $this->profile->sources ) );
-		$has    = static fn( string $field ) => in_array( $field, $mapped, true ) && array_key_exists( $field, $data );
+		foreach ( $shop as $id => $target ) {
+			if ( isset( $target['write']['meta'] ) && $has( $id ) ) {
+				$product->update_meta_data( $target['write']['meta'], 'text' === $target['type'] ? sanitize_text_field( (string) $data[ $id ] ) : $data[ $id ] );
+			}
+		}
 
 		// Weight and sizes (Profile::targets()); one a feed leaves empty is emptied.
 		foreach ( array_merge( Profile::fields( 'type', 'weight' ), Profile::fields( 'type', 'dimension' ) ) as $size ) {
@@ -181,7 +270,7 @@ class Product_Writer {
 
 		// Tags as the feed lists them; a record without any never comes here (Normalizer).
 		if ( $has( 'tags' ) && $data['tags'] ) {
-			$product->set_tag_ids( self::tags( (array) $data['tags'] ) );
+			$product->set_tag_ids( self::terms( (array) $data['tags'], 'product_tag' ) );
 		}
 
 		// A class the shop no longer has leaves the product's class as it is.
@@ -194,26 +283,40 @@ class Product_Writer {
 		}
 	}
 
+	/** @return string[] Fields some source of the profile maps now. */
+	private function mapped(): array {
+		$this->mapped ??= array_values( array_unique( array_map( 'strval', array_merge( array(), ...array_map( static fn( $s ) => array_keys( (array) $s['fields'] ), $this->profile->sources ) ) ) ) );
+
+		return $this->mapped;
+	}
+
 	/**
-	 * Ids of product tags by name: a tag the shop has (by slug or name) is used, a missing one made.
+	 * Ids of terms by name: the one term whose name or slug it is, or a new one at the top of the
+	 * taxonomy; a name two terms have (under different parents) is left out, never guessed.
 	 *
-	 * @param string[] $names Tags.
+	 * @param string[] $names Values.
 	 * @return int[]
 	 */
-	private static function tags( array $names ): array {
+	private static function terms( array $names, string $taxonomy ): array {
 		$ids = array();
 
 		foreach ( $names as $name ) {
-			$found = term_exists( (string) $name, 'product_tag' );
-			$found = $found ? $found : wp_insert_term( (string) $name, 'product_tag' );
+			$name  = (string) $name;
+			$found = array_unique(
+				array_merge(
+					get_terms( array( 'taxonomy' => $taxonomy, 'name' => $name, 'hide_empty' => false, 'fields' => 'ids' ) ),
+					get_terms( array( 'taxonomy' => $taxonomy, 'slug' => sanitize_title( $name ), 'hide_empty' => false, 'fields' => 'ids' ) )
+				)
+			);
 
-			// Made meanwhile by another request: WordPress says which one.
-			if ( is_wp_error( $found ) ) {
-				$found = array( 'term_id' => $found->get_error_data( 'term_exists' ) );
+			if ( ! $found ) {
+				$made  = wp_insert_term( $name, $taxonomy );
+				// Made meanwhile by another request: WordPress says which one.
+				$found = array( is_wp_error( $made ) ? (int) $made->get_error_data( 'term_exists' ) : (int) $made['term_id'] );
 			}
 
-			if ( ! empty( $found['term_id'] ) ) {
-				$ids[] = (int) $found['term_id'];
+			if ( 1 === count( $found ) && reset( $found ) ) {
+				$ids[] = (int) reset( $found );
 			}
 		}
 
@@ -243,9 +346,70 @@ class Product_Writer {
 		}
 	}
 
-	private function brand( int $id, string $brand ): void {
-		if ( taxonomy_exists( 'product_brand' ) ) {
-			wp_set_object_terms( $id, '' === $brand ? array() : array( $brand ), 'product_brand' );
+	/**
+	 * What needs the product's id: its brand in the taxonomies chosen for it (an empty brand empties
+	 * WooCommerce's, as before, and leaves the others), the shop's taxonomies and ACF fields. A
+	 * taxonomy switched off is no longer written; its terms on products stay.
+	 */
+	private function saved( int $id, array $data ): void {
+		$brand = (string) ( $data['brand'] ?? '' );
+
+		foreach ( $this->shop()['brand'] as $taxonomy ) {
+			if ( 'product_brand' === $taxonomy ) {
+				wp_set_object_terms( $id, '' === $brand ? array() : array( $brand ), 'product_brand' );
+				continue;
+			}
+
+			$ids = '' === $brand ? array() : self::terms( array( $brand ), $taxonomy );
+
+			if ( $ids ) {
+				wp_set_object_terms( $id, $ids, $taxonomy );
+			}
+		}
+
+		$groups = null;
+
+		foreach ( $this->shop()['write'] as $field => $target ) {
+			if ( ! array_key_exists( $field, $data ) ) {
+				continue;
+			}
+
+			if ( isset( $target['write']['taxonomy'] ) && ! isset( $target['write']['attribute'] ) ) {
+				$ids = self::terms( (array) $data[ $field ], $target['write']['taxonomy'] );
+
+				if ( $ids ) {
+					wp_set_object_terms( $id, $ids, $target['write']['taxonomy'] );
+				}
+			} elseif ( isset( $target['write']['acf'] ) && function_exists( 'update_field' ) ) {
+				// Only a field whose group this product shows (its category, its type…).
+				$groups ??= array_column( (array) acf_get_field_groups( array( 'post_id' => $id ) ), 'key' );
+
+				if ( in_array( $target['write']['group'], $groups, true ) ) {
+					update_field( $target['write']['acf'], self::acf( $target['write']['type'], $data[ $field ] ), $id );
+				}
+			}
+		}
+	}
+
+	/**
+	 * A normalized value as its ACF field takes it.
+	 *
+	 * @param mixed $value Normalizer: text, a number, 1/0, a choice's value or ''.
+	 * @return mixed
+	 */
+	private static function acf( string $type, $value ) {
+		switch ( $type ) {
+			case 'textarea':
+				return sanitize_textarea_field( (string) $value );
+			case 'wysiwyg':
+				return self::html( (string) $value );
+			case 'url':
+				return esc_url_raw( (string) $value );
+			case 'number':
+			case 'true_false':
+				return $value;
+			default:
+				return sanitize_text_field( (string) $value );
 		}
 	}
 

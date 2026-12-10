@@ -218,7 +218,8 @@ class Profile {
 			self::fail( sprintf( __( '%s mora mapirati šifru (sku).', 'connect-by-code' ), $label ) );
 		}
 
-		$unknown = array_diff( array_keys( $source['fields'] ), self::fields() );
+		// A target of the shop (Targets) is known by its id alone: one the shop no longer has stays.
+		$unknown = array_filter( array_diff( array_keys( $source['fields'] ), self::fields() ), static fn( $f ) => ! Targets::is( (string) $f ) );
 
 		if ( $unknown ) {
 			/* translators: 1: source label, 2: field names */
@@ -279,7 +280,8 @@ class Profile {
 	 *   label     the field's name (a kept rule shows it)
 	 *   group     menu group of its choices
 	 *   type      how a value is read (Normalizer): id, gtin, text, html, price, quantity,
-	 *             availability, levels, tags, shipping, weight, dimension, url, urls, pairs
+	 *             availability, levels, tags, shipping, weight, dimension, url, urls, pairs, number,
+	 *             email, choice, bool
 	 *   part      offer (the bulk price and stock path, its own hash) or content (WC_Product::save)
 	 *   gather    values from repeated rows of one sku are collected, not replaced (Staging)
 	 *   choices   "Uvozi kao": choice id => [label, more than one key may take it]; none: the field
@@ -287,29 +289,32 @@ class Profile {
 	 *   required  what the mapping misses when no source fills it ('' when not required)
 	 *   names     feed names the suggestion matches, best first (Detector)
 	 *   kinds     kinds of detected values the suggestion accepts (Detector)
-	 *   license   licence capability a target needs ('' for every field now)
+	 *   license   licence capability a target needs: '' every plan, acf, taxonomies (Targets::allowed())
 	 *   note      a field no longer offered: a mapping that has it keeps it and shows this note
 	 *   excludes  fields a mapping may not have together with this one (both ways)
+	 *   opts, values, write   the shop's own targets only (Targets::found())
 	 *
-	 * @return array<string, array{label: string, group: string, type: string, part: string, gather: bool, choices: array, required: string, names: string[], kinds: string[], license: string, note: string, excludes: string[]}>
+	 * With $shop also the targets the shop defines (attributes, taxonomies, ACF, meta: Targets),
+	 * found once per request and only by those who need them, never on the price and stock path.
+	 *
+	 * @return array<string, array{label: string, group: string, type: string, part: string, gather: bool, choices: array, required: string, names: string[], kinds: string[], license: string, note: string, excludes: string[], opts: string[], values: array, write: array}>
 	 */
-	public static function targets(): array {
+	public static function targets( bool $shop = false ): array {
 		static $cache = array();
 
-		$locale = determine_locale();
+		$locale            = determine_locale();
+		$cache[ $locale ] ??= self::registry();
 
-		if ( isset( $cache[ $locale ] ) ) {
-			return $cache[ $locale ];
-		}
+		return $shop ? $cache[ $locale ] + Targets::found( array( self::class, 'target' ) ) : $cache[ $locale ];
+	}
 
-		$product = __( 'Proizvod', 'connect-by-code' );
-		$tree    = __( 'Kategorija', 'connect-by-code' );
-		$offer   = __( 'Cijena i zaliha', 'connect-by-code' );
-		$size    = __( 'Težina i mjere', 'connect-by-code' );
-		$more    = __( 'Svojstva', 'connect-by-code' );
-		$photo   = __( 'Fotografije (uvoz u pripremi)', 'connect-by-code' );
-		$number  = array( 'int', 'decimal' );
-		$field   = static fn( string $label, string $group, string $type, array $choices, array $names = array(), array $kinds = array(), array $extra = array() ) => array_merge(
+	/**
+	 * One target of the registry with its defaults (see targets()).
+	 *
+	 * @param array $extra Any other key.
+	 */
+	public static function target( string $label, string $group, string $type, array $choices, array $names = array(), array $kinds = array(), array $extra = array() ): array {
+		return array_merge(
 			array(
 				'label'    => $label,
 				'group'    => $group,
@@ -323,11 +328,26 @@ class Profile {
 				'license'  => '',
 				'note'     => '',
 				'excludes' => array(),
+				'opts'     => array(),
+				'values'   => array(),
+				'write'    => array(),
 			),
 			$extra
 		);
+	}
 
-		$cache[ $locale ] = array(
+	/** The fields the plugin knows itself (targets()). */
+	private static function registry(): array {
+		$product = __( 'Proizvod', 'connect-by-code' );
+		$tree    = __( 'Kategorija', 'connect-by-code' );
+		$offer   = __( 'Cijena i zaliha', 'connect-by-code' );
+		$size    = __( 'Težina i mjere', 'connect-by-code' );
+		$more    = __( 'Atributi', 'connect-by-code' );
+		$photo   = __( 'Fotografije (uvoz u pripremi)', 'connect-by-code' );
+		$number  = array( 'int', 'decimal' );
+		$field   = array( self::class, 'target' );
+
+		return array(
 			'sku'           => $field( __( 'Šifra', 'connect-by-code' ), $product, 'id', array( 'sku' => array( __( 'Šifra', 'connect-by-code' ), false ) ), array( 'sku', 'izdelekid', 'productcode', 'wic', 'key', 'sifra', 'itemcode', 'productid', 'articleid', 'artikl', 'partno', 'code', 'id' ), array( 'text', 'int', 'ean' ) ),
 			'ean'           => $field( __( 'EAN', 'connect-by-code' ), $product, 'gtin', array( 'ean' => array( __( 'EAN', 'connect-by-code' ), false ) ), array( 'ean', 'bar', 'barcode', 'gtin', 'ean13', 'upc', 'eancode', 'crtnikod' ), array( 'ean' ) ),
 			'name'          => $field( __( 'Naziv', 'connect-by-code' ), $product, 'text', array( 'name' => array( __( 'Naziv', 'connect-by-code' ), false ) ), array( 'name', 'naziv', 'izdelekime', 'ime', 'title', 'productname', 'nazivproizvoda', 'productdescription', 'description' ), array( 'text' ), array( 'required' => __( 'naziv', 'connect-by-code' ) ) ),
@@ -374,8 +394,6 @@ class Profile {
 			'images'        => $field( __( 'Slike', 'connect-by-code' ), $photo, 'urls', array(), array(), array(), array( 'gather' => true, 'note' => __( 'prvi oblik: prva je slika proizvoda, ostale galerija; uvoz fotografija dolazi kasnije', 'connect-by-code' ), 'excludes' => array( 'image', 'gallery' ) ) ),
 			'attributes'    => $field( __( 'Svojstva', 'connect-by-code' ), $more, 'pairs', array( 'attribute' => array( __( 'Svojstvo', 'connect-by-code' ), true ) ), array( 'lastnost', 'dodatnelastnosti', 'attributes', 'attribute', 'attrlist', 'property', 'properties', 'specs', 'specifications', 'parametri', 'svojstva' ), array( 'pairs' ), array( 'gather' => true ) ),
 		);
-
-		return $cache[ $locale ];
 	}
 
 	/**

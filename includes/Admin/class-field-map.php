@@ -26,6 +26,7 @@ namespace ConnectByCode\Admin;
 
 use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Profile\Targets;
 use ConnectByCode\Schedule\Progress;
 
 defined( 'ABSPATH' ) || exit;
@@ -41,45 +42,54 @@ class Field_Map {
 
 	/** The settings a choice takes: name => choices. Textareas: map, levels. */
 	private const OPTS = array(
-		'split'    => array( 'cat1', 'cat2', 'cat3', 'tag' ),
-		'stock'    => array( 'stock' ),
-		'out'      => array( 'stock' ),
-		'levels'   => array( 'stock' ),
-		'unknown'  => array( 'stock' ),
-		'vat'      => array( 'cost' ),
-		'rate'     => array( 'cost' ),
-		'unit'     => self::SIZES,
-		'fallback' => array( 'sku', 'ean', 'name', 'short_description', 'brand', 'cost', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery' ),
-		'map'      => array( 'sku', 'name', 'brand', 'tag', 'shipping_class' ),
-		'template' => array( 'sku', 'name', 'short_description', 'brand', 'image', 'gallery' ),
-		'prefix'   => array( 'image', 'gallery' ),
+		'split'      => array( 'cat1', 'cat2', 'cat3', 'tag' ),
+		'stock'      => array( 'stock' ),
+		'out'        => array( 'stock' ),
+		'levels'     => array( 'stock' ),
+		'unknown'    => array( 'stock' ),
+		'vat'        => array( 'cost' ),
+		'rate'       => array( 'cost' ),
+		'unit'       => self::SIZES,
+		'fallback'   => array( 'sku', 'ean', 'name', 'short_description', 'brand', 'cost', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery' ),
+		'map'        => array( 'sku', 'name', 'brand', 'tag', 'shipping_class' ),
+		'template'   => array( 'sku', 'name', 'short_description', 'brand', 'image', 'gallery' ),
+		'prefix'     => array( 'image', 'gallery' ),
+		// The taxonomies the brand is written to, by name (brand_taxonomies() when not set).
+		'taxonomies' => array( 'brand' ),
 	);
 
 	/** @return string[] The choices a setting is shown for (partials/field-map-sources.php). */
 	public static function opt_for( string $opt ): array {
-		return self::OPTS[ $opt ];
+		// The shop's targets say which settings they take (Targets::found()).
+		return array_merge( self::OPTS[ $opt ], array_keys( array_filter( self::choices(), static fn( $c ) => in_array( $opt, $c['opts'], true ) ) ) );
 	}
 
 	/**
-	 * The choices of "Uvozi kao" from the fields' registry (Profile::targets()), in menu order:
-	 * id => label, group (an optgroup), kind, field, multi and write. Every choice is "core" for
-	 * now: it fills a normalized field. write is the field's part: offer (the bulk price and stock
-	 * write) or content. multi: more than one key may take it.
+	 * The choices of "Uvozi kao" from the fields' registry with the shop's targets (Profile::targets( true )),
+	 * in menu order: id => label, group (an optgroup), kind (core, or attr, tax, acf, meta for the
+	 * shop's), field, multi, write and opts. A core choice fills a normalized field; the shop's choice
+	 * is its target's id. write is the field's part: offer (the bulk price and stock write) or content.
+	 * multi: more than one key may take it. A target the licence does not include is not offered.
 	 *
-	 * @return array<string, array{label: string, group: string, kind: string, field: string, multi: bool, write: string}>
+	 * @return array<string, array{label: string, group: string, kind: string, field: string, multi: bool, write: string, opts: string[]}>
 	 */
 	public static function choices(): array {
 		$out = array();
 
-		foreach ( Profile::targets() as $field => $target ) {
+		foreach ( Profile::targets( true ) as $field => $target ) {
+			if ( ! Targets::allowed( $target ) ) {
+				continue;
+			}
+
 			foreach ( $target['choices'] as $id => [ $label, $multi ] ) {
 				$out[ $id ] = array(
 					'label' => $label,
 					'group' => $target['group'],
-					'kind'  => 'core',
+					'kind'  => Targets::is( $field ) ? strtok( $field, ':' ) : 'core',
 					'field' => $field,
 					'multi' => $multi,
 					'write' => $target['part'],
+					'opts'  => $target['opts'],
 				);
 			}
 		}
@@ -119,15 +129,61 @@ class Field_Map {
 		return '';
 	}
 
+	/** @return string[] Taxonomies the brand goes to while its setting is not saved: WooCommerce's, as before. */
+	public static function brand_taxonomies(): array {
+		return taxonomy_exists( 'product_brand' ) ? array( 'product_brand' ) : array();
+	}
+
+	/**
+	 * The sentence for a taxonomy both the brand's setting and its own mapping (tax:) write, in
+	 * any source: one of them goes (field-map.js builds the same).
+	 *
+	 * @param array[] $fieldsets The fields of each source.
+	 * @return string '' when none.
+	 */
+	public static function brand_clash( array $fieldsets ): string {
+		$brand  = array();
+		$mapped = array();
+
+		foreach ( $fieldsets as $fields ) {
+			$spec   = $fields['brand'] ?? null;
+			$brand  = array_merge( $brand, is_array( $spec ) && isset( $spec['taxonomies'] ) ? array_map( static fn( $t ) => 'tax:' . $t, (array) $spec['taxonomies'] ) : array() );
+			$mapped = array_merge( $mapped, array_keys( $fields ) );
+		}
+
+		$both = array_values( array_intersect( $brand, $mapped ) );
+
+		return $both ? sprintf( self::parts()['brand'], self::name( $both[0] ) ) : '';
+	}
+
 	/** @return string[] Fields some source must fill; the main source also fills sku, every other one is joined. */
 	public static function required(): array {
 		return array_keys( array_filter( Profile::targets(), static fn( $t ) => '' !== $t['required'] ) );
 	}
 
-	/** @return string[] Fields a choice fills, in the order a new mapping writes them ("stock" also stands for in_stock). */
-	private static function fields(): array {
-		// A field no longer offered (a note) still shows and keeps where a mapping has it.
-		return array_keys( array_filter( Profile::targets(), static fn( $t ) => $t['choices'] || '' !== $t['note'] ) );
+	/**
+	 * Fields a choice fills, in the order a new mapping writes them ("stock" also stands for in_stock);
+	 * a field no longer offered (a note) and a target of the shop it does not have now or the licence
+	 * does not include, which a mapping has ($have), still show and stay as they are.
+	 *
+	 * @param array $have A source's specs.
+	 * @return string[]
+	 */
+	private static function fields( array $have = array() ): array {
+		$fields = array_keys( array_filter( Profile::targets( true ), static fn( $t ) => $t['choices'] || '' !== $t['note'] ) );
+
+		return array_merge( $fields, array_values( array_diff( array_filter( array_map( 'strval', array_keys( $have ) ), array( Targets::class, 'is' ) ), $fields ) ) );
+	}
+
+	/** A note for a target of the shop that is mapped but not written now. */
+	private static function unwritten( string $target ): string {
+		$found = Profile::targets( true )[ $target ] ?? null;
+
+		if ( null === $found ) {
+			return __( 'trenutačno nije dostupno u trgovini; ne upisuje se dok se ne vrati', 'connect-by-code' );
+		}
+
+		return Targets::allowed( $found ) ? '' : __( 'nije uključeno u licencu; ne upisuje se', 'connect-by-code' );
 	}
 
 	/**
@@ -187,7 +243,7 @@ class Field_Map {
 				$rows[ $i ],
 				array(
 					'as'     => 'keep:' . $target,
-					'keep'   => self::name( $target ) . ': ' . self::describe( 'stock' === $target ? array_values( $specs ) : reset( $specs ) ) . ( '' === Profile::targets()[ $target ]['note'] ? '' : ' (' . Profile::targets()[ $target ]['note'] . ')' ),
+					'keep'   => self::name( $target ) . ': ' . self::describe( 'stock' === $target ? array_values( $specs ) : reset( $specs ) ) . ( '' === self::note( $target ) ? '' : ' (' . self::note( $target ) . ')' ),
 					'levels' => 'stock' === $target ? self::levels( $fields['stock'] ?? null ) : '',
 				)
 			);
@@ -220,6 +276,8 @@ class Field_Map {
 			'keep'    => $kept,
 			// A mapping saved with fields that may not go together: shown, left to the user.
 			'clash'   => self::clash( array_keys( $fields ) ),
+			// Its saved fields, for what goes across sources (brand_clash()).
+			'fields'  => $fields,
 		);
 	}
 
@@ -245,7 +303,7 @@ class Field_Map {
 			$chosen = self::chosen( (array) ( $posted[ $id ] ?? array() ), $keys, $id === $main );
 			$fields = array();
 
-			foreach ( self::fields() as $target ) {
+			foreach ( self::fields( $old ) as $target ) {
 				$picks = $chosen[ $target ] ?? array();
 
 				if ( 'keep' === $picks || ( $picks && array_key_exists( $target, $was ) && $picks === $was[ $target ] ) ) {
@@ -280,9 +338,12 @@ class Field_Map {
 			throw new \InvalidArgumentException( self::missing( $missing ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 		}
 
-		// Never saved together (the first photos and the new ones): the user picks one, nothing is dropped.
-		if ( '' !== self::clash( array_keys( $all ) ) ) {
-			throw new \InvalidArgumentException( self::clash( array_keys( $all ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		// Never saved together (the first photos and the new ones; a taxonomy written by the brand and
+		// by its own mapping): the user picks one, nothing is dropped.
+		$clash = self::clash( array_keys( $all ) ) ?: self::brand_clash( array_column( $sources, 'fields' ) );
+
+		if ( '' !== $clash ) {
+			throw new \InvalidArgumentException( $clash ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 		}
 
 		return $sources;
@@ -313,6 +374,8 @@ class Field_Map {
 			'rate'     => __( 'Stopa PDV-a: upiši broj ili naziv ključa iz feeda.', 'connect-by-code' ),
 			/* translators: 1, 2: shop fields */
 			'clash'    => __( '„%1$s” i „%2$s” ne mogu se uvoziti zajedno. Jedno od njih postavi na „Ne uvozi”.', 'connect-by-code' ),
+			/* translators: %s: a taxonomy of the shop */
+			'brand'    => __( 'Taksonomija „%s” uključena je u postavkama Brenda i mapirana zasebno. Isključi je u postavkama Brenda ili zasebno mapiranje postavi na „Ne uvozi”.', 'connect-by-code' ),
 		) + array_map( static fn( $t ) => $t['required'], array_intersect_key( Profile::targets(), array_flip( self::required() ) ) );
 	}
 
@@ -381,9 +444,14 @@ class Field_Map {
 		return array( 'suggestion' => __( '%s · prema prijedlogu', 'connect-by-code' ), 'saved' => __( '%s · spremljeno', 'connect-by-code' ) )[ $from ] ?? __( '%s · prema predlošku', 'connect-by-code' );
 	}
 
-	/** Label of a normalized field, for a kept spec. */
+	/** Label of a normalized field, for a kept spec; a target the shop no longer has shows its id. */
 	private static function name( string $target ): string {
-		return Profile::targets()[ $target ]['label'];
+		return Profile::targets( true )[ $target ]['label'] ?? $target;
+	}
+
+	/** Why a kept spec is shown as kept: the field's note, or why a target of the shop is not written. */
+	private static function note( string $target ): string {
+		return Targets::is( $target ) ? self::unwritten( $target ) : Profile::targets()[ $target ]['note'];
 	}
 
 	/**
@@ -397,11 +465,13 @@ class Field_Map {
 	private static function groups( array $fields, array $keys ): array {
 		$out = array();
 
-		foreach ( self::fields() as $target ) {
+		foreach ( self::fields( $fields ) as $target ) {
 			$specs = self::specs( $fields, $target );
 
 			if ( $specs ) {
-				$picks          = 'stock' === $target ? self::stock_picks( $specs, $keys ) : ( Profile::targets()[ $target ]['choices'] ? self::picks( $target, reset( $specs ), $keys ) : null );
+				// A spec is choices only for a target that is offered now.
+				$offered        = '' === self::note( $target ) && Profile::targets( true )[ $target ]['choices'];
+				$picks          = 'stock' === $target ? self::stock_picks( $specs, $keys ) : ( $offered ? self::picks( $target, reset( $specs ), $keys ) : null );
 				$out[ $target ] = null === $picks ? null : self::sort( $picks );
 			}
 		}
@@ -416,6 +486,12 @@ class Field_Map {
 	private static function picks( string $target, $spec, array $keys ): ?array {
 		$items = is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
 		$key   = static fn( $path ) => is_string( $path ) ? self::find( $path, $keys ) : null;
+		$found = Profile::targets( true )[ $target ];
+
+		// A list of keys (gallery, tags, a global attribute, a taxonomy): its one choice on each.
+		if ( $found['gather'] && 'attributes' !== $target ) {
+			return self::valid( array_map( static fn( $item ) => self::unspec( (string) array_key_first( $found['choices'] ), $item, $keys ), $items ) );
+		}
 
 		switch ( $target ) {
 			case 'description':
@@ -433,10 +509,6 @@ class Field_Map {
 				}
 
 				return count( $items ) <= 3 ? self::valid( $picks ) : null;
-
-			case 'gallery':
-			case 'tags':
-				return self::valid( array_map( static fn( $item ) => self::unspec( 'gallery' === $target ? 'gallery' : 'tag', $item, $keys ), $items ) );
 
 			case 'attributes':
 				$picks = array();
@@ -491,14 +563,15 @@ class Field_Map {
 		}
 
 		$opts = array(
-			'fallback' => is_string( $paths[1] ?? null ) ? $paths[1] : '',
-			'map'      => isset( $spec['map'] ) ? (string) self::map_text( (array) $spec['map'] ) : '',
-			'template' => is_string( $spec['template'] ?? null ) ? $spec['template'] : '',
-			'prefix'   => is_string( $spec['prefix'] ?? null ) ? $spec['prefix'] : '',
-			'split'    => is_string( $spec['split'] ?? null ) ? $spec['split'] : '',
-			'unit'     => $unit,
-			'vat'      => empty( $spec['vat_included'] ) ? '' : '1',
-			'rate'     => is_scalar( $spec['vat_rate'] ?? null ) ? (string) $spec['vat_rate'] : '',
+			'fallback'   => is_string( $paths[1] ?? null ) ? $paths[1] : '',
+			'map'        => isset( $spec['map'] ) ? (string) self::map_text( (array) $spec['map'] ) : '',
+			'template'   => is_string( $spec['template'] ?? null ) ? $spec['template'] : '',
+			'prefix'     => is_string( $spec['prefix'] ?? null ) ? $spec['prefix'] : '',
+			'split'      => is_string( $spec['split'] ?? null ) ? $spec['split'] : '',
+			'unit'       => $unit,
+			'vat'        => empty( $spec['vat_included'] ) ? '' : '1',
+			'rate'       => is_scalar( $spec['vat_rate'] ?? null ) ? (string) $spec['vat_rate'] : '',
+			'taxonomies' => is_array( $spec['taxonomies'] ?? null ) ? ( implode( ',', $spec['taxonomies'] ) ?: ',' ) : '',
 		);
 		$pick = array( $i, $choice, self::opts( $choice, array_filter( $opts, 'strlen' ) ) );
 
@@ -519,13 +592,17 @@ class Field_Map {
 		$unit = $o['unit'] ?? '';
 
 		if ( isset( $o['map'] ) ) {
-			$spec['map'] = self::text_map( $o['map'], Profile::targets()[ self::choices()[ $choice ]['field'] ]['type'] );
+			$spec['map'] = self::text_map( $o['map'], Profile::targets( true )[ self::choices()[ $choice ]['field'] ]['type'] );
 		}
 
 		foreach ( array( 'prefix', 'template', 'split' ) as $name ) {
 			if ( isset( $o[ $name ] ) ) {
 				$spec[ $name ] = $o[ $name ];
 			}
+		}
+
+		if ( isset( $o['taxonomies'] ) ) {
+			$spec['taxonomies'] = array_values( array_filter( explode( ',', $o['taxonomies'] ) ) );
 		}
 
 		if ( 'key' === $unit && null !== self::unit( $keys[ $i ], $keys ) ) {
@@ -547,7 +624,7 @@ class Field_Map {
 
 	/** The settings a choice takes, sorted, so two picks compare as equal. */
 	private static function opts( string $choice, array $opts ): array {
-		$opts = array_filter( $opts, static fn( $v, $name ) => in_array( $choice, self::OPTS[ $name ] ?? array(), true ), ARRAY_FILTER_USE_BOTH );
+		$opts = array_filter( $opts, static fn( $v, $name ) => isset( self::OPTS[ $name ] ) && in_array( $choice, self::opt_for( $name ), true ), ARRAY_FILTER_USE_BOTH );
 
 		ksort( $opts );
 
@@ -733,8 +810,8 @@ class Field_Map {
 			return false === $k || ! is_string( $keys[ $k ]['path'] ) ? null : $keys[ $k ]['path'];
 		};
 
-		foreach ( self::OPTS as $name => $for ) {
-			if ( ! in_array( $as, $for, true ) || ! isset( $choice[ $name ] ) ) {
+		foreach ( array_keys( self::OPTS ) as $name ) {
+			if ( ! in_array( $as, self::opt_for( $name ), true ) || ! isset( $choice[ $name ] ) ) {
 				continue;
 			}
 
@@ -747,12 +824,24 @@ class Field_Map {
 			}
 		}
 
+		// Taxonomy names, each once; one the shop no longer has stays as saved (Product_Writer skips it).
+		// The default is not saved, so a profile keeps it as before; none at all is "," (an empty list).
+		if ( isset( $opts['taxonomies'] ) ) {
+			$list = array_values( array_unique( array_filter( array_map( 'sanitize_key', explode( ',', $opts['taxonomies'] ) ) ) ) );
+
+			if ( self::brand_taxonomies() === $list ) {
+				unset( $opts['taxonomies'] );
+			} else {
+				$opts['taxonomies'] = implode( ',', $list ) ?: ',';
+			}
+		}
+
 		// A size whose unit the form did not send takes the unit beside its key, as before.
 		if ( in_array( $as, self::SIZES, true ) && ! array_key_exists( 'unit', $choice ) && null !== $keys[ $i ]['unit'] ) {
 			$opts['unit'] = 'key';
 		}
 
-		$units = array_merge( array_keys( Normalizer::UNITS[ Profile::targets()[ $field ]['type'] ] ?? array() ), array( 'value' ), null === $keys[ $i ]['unit'] ? array() : array( 'key' ) );
+		$units = array_merge( array_keys( Normalizer::UNITS[ Profile::targets( true )[ $field ]['type'] ] ?? array() ), array( 'value' ), null === $keys[ $i ]['unit'] ? array() : array( 'key' ) );
 
 		if ( isset( $opts['unit'] ) && ! in_array( $opts['unit'], $units, true ) ) {
 			throw new \InvalidArgumentException( esc_html__( 'Odaberi jedinicu s popisa.', 'connect-by-code' ) );
@@ -779,13 +868,13 @@ class Field_Map {
 		$path = static fn( $pick ) => $keys[ $pick[0] ]['path'];
 		$one  = static fn( array $list ) => 1 === count( $list ) ? $list[0] : $list;
 
+		if ( Profile::targets( true )[ $target ]['gather'] && 'attributes' !== $target ) {
+			return array( $target => $one( array_map( static fn( $p ) => self::spec( $p, $keys ), $picks ) ) );
+		}
+
 		switch ( $target ) {
 			case 'description':
 				return array( $target => $one( array_map( $path, $picks ) ) );
-
-			case 'gallery':
-			case 'tags':
-				return array( $target => $one( array_map( static fn( $p ) => self::spec( $p, $keys ), $picks ) ) );
 
 			case 'category_path':
 				return array( $target => $one( array_map( static fn( $p ) => isset( $p[2]['split'] ) ? array( 'path' => $path( $p ), 'split' => $p[2]['split'] ) : $path( $p ), $picks ) ) );

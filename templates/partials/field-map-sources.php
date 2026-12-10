@@ -40,6 +40,15 @@ $cbc_units = array(
 );
 $cbc_opt   = static fn( array $key, string $name ) => (string) ( $key['opts'][ $name ] ?? '' );
 $cbc_for   = static fn( string $name ) => implode( ' ', Field_Map::opt_for( $name ) );
+// Lists of the shop (global attributes, taxonomies) take a separator like tags.
+$cbc_lists = implode( ' ', array_diff( Field_Map::opt_for( 'split' ), array( 'cat1', 'cat2', 'cat3', 'tag' ) ) );
+// The taxonomies the brand may go to, by name: WooCommerce's brands, then the shop's (Targets).
+$cbc_brand = taxonomy_exists( 'product_brand' ) ? array( 'product_brand' => __( 'WooCommerce brendovi', 'connect-by-code' ) ) : array();
+foreach ( Field_Map::choices() as $cbc_choice => $cbc_target ) {
+	if ( 'tax' === $cbc_target['kind'] ) {
+		$cbc_brand[ substr( $cbc_choice, 4 ) ] = $cbc_target['label'];
+	}
+}
 $cbc_hide  = static fn( string $as, string $name ) => in_array( $as, Field_Map::opt_for( $name ), true ) ? '' : ' hidden';
 $cbc_more  = array(
 	'fallback' => array( __( 'Ako je prazno, uzmi ključ', 'connect-by-code' ), '' ),
@@ -50,6 +59,17 @@ $cbc_more  = array(
 	'levels'   => array( __( 'Razine u količine (po retku: vrijednost = količina; prazno je nepoznato)', 'connect-by-code' ), __( 'npr. 4 = 50', 'connect-by-code' ) ),
 	'unknown'  => array( __( 'Vrijednosti bez podatka o zalihi', 'connect-by-code' ), __( 'npr. -, n/a', 'connect-by-code' ) ),
 );
+
+// A taxonomy the brand's setting and its own mapping both write, in any source: shown, left to the user.
+$cbc_brand_clash = Field_Map::brand_clash( array_column( $cbc_map, 'fields' ) );
+if ( '' !== $cbc_brand_clash ) :
+	?>
+<div class="alert alert--warning" role="alert" data-fieldmap-brand-clash>
+	<span class="alert__icon" aria-hidden="true"></span>
+	<p><?php echo esc_html( $cbc_brand_clash ); ?></p>
+</div>
+	<?php
+endif;
 
 foreach ( $cbc_map as $cbc_src ) :
 	// Mapped keys first; each keeps its index, which is what the form sends.
@@ -184,6 +204,28 @@ foreach ( $cbc_map as $cbc_src ) :
 					<div class="fieldmap__settings">
 						<label data-fieldmap-setting="cat1 cat2 cat3"<?php echo str_starts_with( $cbc_as, 'cat' ) ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Razine razdvaja znak', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, 'split' ) ); ?>" placeholder="<?php echo esc_attr__( 'npr. > ili -', 'connect-by-code' ); ?>" data-fieldmap-opt="split"></label>
 						<label data-fieldmap-setting="tag"<?php echo 'tag' === $cbc_as ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Više oznaka razdvaja znak', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, 'split' ) ); ?>" placeholder="<?php echo esc_attr__( 'prazno: cijela vrijednost je jedna oznaka', 'connect-by-code' ); ?>" data-fieldmap-opt="split"></label>
+						<?php if ( '' !== $cbc_lists ) : ?>
+						<label data-fieldmap-setting="<?php echo esc_attr( $cbc_lists ); ?>"<?php echo in_array( $cbc_as, explode( ' ', $cbc_lists ), true ) ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Više vrijednosti razdvaja znak', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, 'split' ) ); ?>" placeholder="<?php echo esc_attr__( 'prazno: cijela vrijednost je jedna vrijednost', 'connect-by-code' ); ?>" data-fieldmap-opt="split"></label>
+						<?php endif; ?>
+						<?php
+						// Saved, or the default (WooCommerce's brands); "," is none at all.
+						$cbc_taxes = '' === $cbc_opt( $cbc_key, 'taxonomies' ) ? Field_Map::brand_taxonomies() : array_values( array_filter( explode( ',', $cbc_opt( $cbc_key, 'taxonomies' ) ) ) );
+						?>
+						<?php if ( $cbc_brand || $cbc_taxes ) : ?>
+						<div class="fieldmap__taxonomies" data-fieldmap-setting="brand"<?php echo 'brand' === $cbc_as ? '' : ' hidden'; ?>>
+							<span><?php echo esc_html__( 'Brend upiši u (marže po brendu vrijede uvijek)', 'connect-by-code' ); ?></span>
+							<input type="hidden" value="<?php echo esc_attr( implode( ',', $cbc_taxes ) ?: ( Field_Map::brand_taxonomies() ? ',' : '' ) ); ?>" data-fieldmap-default="<?php echo esc_attr( implode( ',', Field_Map::brand_taxonomies() ) ); ?>" data-fieldmap-opt="taxonomies">
+							<?php // A saved taxonomy the shop no longer has stays, so it can be switched off. ?>
+							<?php foreach ( $cbc_brand + array_fill_keys( array_diff( $cbc_taxes, array_keys( $cbc_brand ) ), '' ) as $cbc_tax => $cbc_tax_label ) : ?>
+							<label class="toggle">
+								<input type="checkbox" value="<?php echo esc_attr( $cbc_tax ); ?>" data-fieldmap-taxonomy<?php checked( in_array( (string) $cbc_tax, $cbc_taxes, true ) ); ?>>
+								<span></span>
+								<?php /* translators: %s: taxonomy name */ ?>
+								<?php echo esc_html( '' === $cbc_tax_label ? sprintf( __( '%s (trenutačno nije dostupno)', 'connect-by-code' ), $cbc_tax ) : $cbc_tax_label ); ?>
+							</label>
+							<?php endforeach; ?>
+						</div>
+						<?php endif; ?>
 						<label data-fieldmap-setting="stock"<?php echo 'stock' === $cbc_as ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Na zalihi kad je', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, 'stock' ) ); ?>" placeholder="<?php echo esc_attr__( 'prazno: broj komada', 'connect-by-code' ); ?>" data-fieldmap-opt="stock"></label>
 						<label data-fieldmap-setting="cost"<?php echo 'cost' === $cbc_as ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'PDV', 'connect-by-code' ); ?></span>
 							<select data-fieldmap-opt="vat">
