@@ -973,7 +973,7 @@ try {
 	$fm_post = static fn( array $view ) => array(
 		'vat'  => $view['vat'] ? 1 : 0,
 		'join' => null === $view['join'] ? '' : $view['join'],
-		'keys' => array_filter( array_map( static fn( $k ) => '' === $k['as'] ? null : array( 'key' => $k['label'], 'as' => $k['as'], 'split' => $k['split'], 'stock' => $k['stock'] ), $view['keys'] ) ),
+		'keys' => array_filter( array_map( static fn( $k ) => '' === $k['as'] ? null : array( 'key' => $k['label'], 'as' => $k['as'] ) + $k['opts'], $view['keys'] ) ),
 	);
 	$fm_kept  = array();
 	$fm_views = static function ( array $sources, array $found ) use ( $fm ): array {
@@ -1031,7 +1031,8 @@ try {
 		$fm_post_all['catalog']['keys'][ $fm_type ]['split'] = ' / ';
 		$fm_out = $fm::apply( $fm_tpls['asbis']['sources'], $fm_found, $fm_post_all )[0]['fields']['category_path'];
 		$check( array( 'ProductCategory', array( 'path' => 'ProductType', 'split' => ' / ' ) ) === $fm_out, 'novi razdvajač (s razmacima) samo za tu razinu', $fm_out );
-		$check( 'keep:images' === ( $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'Images/Image' ) ]['as'] ?? '' ), 'slike sa zamjenskom putanjom: Prema predlošku na prvom ključu', $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'Images/Image' ) ] ?? null );
+		$fm_img = $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'Images/Image' ) ] ?? array();
+		$check( 'image/Image' === ( $fm_img['as'] ?? '' ) . '/' . ( $fm_img['opts']['fallback'] ?? '' ), 'slike sa zamjenskom putanjom: Slika na prvom ključu, zamjenski ključ u postavci', $fm_img );
 		$check( 'attribute' === ( $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'AttrList/element' ) ]['as'] ?? '' ), 'parovi naziv–vrijednost su Svojstvo', $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'AttrList/element' ) ] ?? null );
 	}
 
@@ -1225,7 +1226,7 @@ try {
 	$check( 'weight' === $un_rows2['mass']['as'] && 'attribute' === $un_rows2['warranty']['as'] && ! isset( $un_rows2['mass/@uom'] ), 'spremljene mjere se ponovno čitaju kao izbor na ključu, jedinica i dalje u retku roditelja' );
 	$check( $un_fields === $fm::apply( array( $un_src2 ), $un_found, array( 'feed' => $fm_post( $un_view2 ) ) )[0]['fields'], 'spremanje bez izmjena daje ista polja' );
 
-	// Import: decimal comma, conversion to the shop's units, an unknown unit logged and written as it is.
+	// Import: decimal comma, conversion to the shop's units, an unknown unit logged and left out.
 	$un_units = array( get_option( 'woocommerce_weight_unit' ), get_option( 'woocommerce_dimension_unit' ) );
 	update_option( 'woocommerce_weight_unit', 'g' );
 	update_option( 'woocommerce_dimension_unit', 'cm' );
@@ -1234,13 +1235,13 @@ try {
 		$un_file    = $temp( '<?xml version="1.0" encoding="UTF-8"?><r><p price="10" name="Stol B"><code>CBC-TEST-MJ1</code><name>CBC test mjere</name><qty>5</qty><mass uom="kg">9,1</mass><width uom="mm">190</width><height uom="furlong">3</height><warranty uom="year">2</warranty></p></r>' );
 		$un_r       = ( new Fetcher() )->run( $un_profile, '', true, array( 'feed' => $un_file ) );
 		$un_data    = $row( 'test-units', 'CBC-TEST-MJ1' );
-		$check( array( 9100.0, 19.0, 3.0 ) === array_map( 'floatval', array( $un_data['weight'] ?? 0, $un_data['width'] ?? 0, $un_data['height'] ?? 0 ) ) && array( 'warranty' => '2 year' ) === ( $un_data['attributes'] ?? null ), 'uvoz: "9,1" kg → 9100 g, 190 mm → 19 cm, nepoznata jedinica bez pretvorbe, svojstvo "2 year"', $un_data );
-		$un_logged = (string) $wpdb->get_var( 'SELECT GROUP_CONCAT(message) FROM ' . Schema::log() . " WHERE supplier = 'test-units' AND event = 'unknown_unit'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		$check( str_contains( $un_logged, 'furlong' ) && str_contains( $un_logged, 'height' ), 'nepoznata jedinica zapisana u log', array( $un_r[0]['status'] ?? '', $un_logged ) );
+		$check( array( 9100.0, 19.0 ) === array_map( 'floatval', array( $un_data['weight'] ?? 0, $un_data['width'] ?? 0 ) ) && ! array_key_exists( 'height', $un_data ) && array( 'warranty' => '2 year' ) === ( $un_data['attributes'] ?? null ), 'uvoz: "9,1" kg → 9100 g, 190 mm → 19 cm, nepoznata jedinica preskočena, svojstvo "2 year"', $un_data );
+		$un_logged = (string) $wpdb->get_var( 'SELECT GROUP_CONCAT(message) FROM ' . Schema::log() . " WHERE supplier = 'test-units' AND event = 'skipped_value'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$check( 'ok' === ( $un_r[0]['status'] ?? '' ) && str_contains( $un_logged, '3 furlong' ) && str_contains( $un_logged, 'Visina' ), 'nepoznata jedinica: upozorenje u logu, uvoz se nastavlja', array( $un_r[0]['status'] ?? '', $un_logged ) );
 
 		$un_id      = ( new \ConnectByCode\Import\Product_Writer( $un_profile ) )->create( $un_data, 10.0 );
 		$un_product = wc_get_product( $un_id );
-		$check( '9100' === $un_product->get_weight() && '19' === $un_product->get_width() && '3' === $un_product->get_height() && '' === $un_product->get_length() && array( 'warranty' ) === array_keys( $un_product->get_attributes() ), 'Woo: težina, širina i visina u pravim poljima, ne kao svojstva', array( $un_product->get_weight(), $un_product->get_width(), $un_product->get_height(), array_keys( $un_product->get_attributes() ) ) );
+		$check( '9100' === $un_product->get_weight() && '19' === $un_product->get_width() && '' === $un_product->get_height() && '' === $un_product->get_length() && array( 'warranty' ) === array_keys( $un_product->get_attributes() ), 'Woo: težina, širina i visina u pravim poljima, ne kao svojstva', array( $un_product->get_weight(), $un_product->get_width(), $un_product->get_height(), array_keys( $un_product->get_attributes() ) ) );
 		wp_delete_post( $un_id, true );
 	} finally {
 		update_option( 'woocommerce_weight_unit', $un_units[0] );

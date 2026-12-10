@@ -3,8 +3,8 @@
  * Field mapping of a profile's sources, shared by the wizard (step 3) and the supplier page: every
  * key of a source (the detected fields, and the paths its mapping uses that the sample lacks) gets
  * one choice "Uvozi kao". Within a source a choice goes to one key only, besides images and
- * attributes. A spec that is more than such choices (a suffix, a fallback, a value map…) stays as it
- * is and shows as one choice on its first key ("Zaliha: … · prema predlošku"). The main source (the first
+ * attributes. A spec that is more than such choices and their settings (a suffix, two keys of one
+ * category level, a map the form cannot write…) stays as it is and shows as one choice on its first key ("Zaliha: … · prema predlošku"). The main source (the first
  * catalog) picks the sku; every other source is joined to it by its own key, its sku spec, which
  * the probe finds (Probe::join()). A group of choices that did not change gives back the spec it
  * came from, so a template saved without changes stays the template.
@@ -13,11 +13,18 @@
  * name is there too. A unit beside a value (mass/@uom next to mass) joins its row: the example
  * reads "9,1 kg" and the value is mapped with its unit (an attribute "2 year", a weight converted).
  *
+ * A choice carries the settings its field takes (OPTS): the category separator, what means "in
+ * stock" and "not in stock", stock levels and unknown values, the cost's VAT, the unit of a size,
+ * and the rules of the engine (Normalizer): a fallback key, a value map, a template, a URL prefix.
+ * A spec is read back into a choice with settings only when they build the very same spec again;
+ * anything more stays kept as it is.
+ *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Schedule\Progress;
 
@@ -29,6 +36,29 @@ class Field_Map {
 	private const UNIT = '#^(.+)/@(?:uom|unit|units)$#i';
 
 	private const NUMERIC = array( 'int', 'decimal' );
+
+	private const SIZES = array( 'weight', 'length', 'width', 'height' );
+
+	/** The settings a choice takes: name => choices. Textareas: map, levels. */
+	private const OPTS = array(
+		'split'    => array( 'cat1', 'cat2', 'cat3' ),
+		'stock'    => array( 'stock' ),
+		'out'      => array( 'stock' ),
+		'levels'   => array( 'stock' ),
+		'unknown'  => array( 'stock' ),
+		'vat'      => array( 'cost' ),
+		'rate'     => array( 'cost' ),
+		'unit'     => self::SIZES,
+		'fallback' => array( 'sku', 'ean', 'name', 'brand', 'cost', 'weight', 'length', 'width', 'height', 'image' ),
+		'map'      => array( 'sku', 'name', 'brand' ),
+		'template' => array( 'sku', 'name', 'brand', 'image' ),
+		'prefix'   => array( 'image' ),
+	);
+
+	/** @return string[] The choices a setting is shown for (partials/field-map-sources.php). */
+	public static function opt_for( string $opt ): array {
+		return self::OPTS[ $opt ];
+	}
 
 	/**
 	 * The choices of "Uvozi kao" from the fields' registry (Profile::targets()), in menu order:
@@ -75,7 +105,7 @@ class Field_Map {
 	 * @param bool   $main   The main source: it picks the sku; another one is joined by a key.
 	 * @param string $from   Where the mapping comes from: template, suggestion or saved.
 	 * @return array{id: string, name: string, label: string, note: string, format: string, records: int, cut: bool, main: bool, saved: bool, from: string, vat: bool, keys: array[], join: int|string|null, keep: string}
-	 *         keys: label (the path, which the form sends back), name (shown), example, pairs, unit (a unit's row), as, keep, split, stock, levels.
+	 *         keys: label (the path, which the form sends back), name (shown), example, pairs, unit (a unit's row), measure (the name of its unit's key), as, keep, split, stock, opts (OPTS), levels.
 	 */
 	public static function view( array $source, array $scan, bool $main, string $from ): array {
 		$fields  = (array) $source['fields'];
@@ -88,10 +118,12 @@ class Field_Map {
 				'example' => trim( $example( $k ) . ( null === $k['unit'] || '' === $example( $k ) ? '' : ' ' . $example( $keys[ $k['unit'] ] ) ) ),
 				'pairs'   => is_array( $k['path'] ),
 				'unit'    => null !== $k['of'],
+				'measure' => null === $k['unit'] ? '' : $keys[ $k['unit'] ]['name'],
 				'as'      => '',
 				'keep'    => '',
 				'split'   => '',
 				'stock'   => '',
+				'opts'    => array(),
 				'levels'  => '',
 			),
 			$keys
@@ -107,8 +139,10 @@ class Field_Map {
 			}
 
 			if ( null !== $picks ) {
-				foreach ( $picks as [ $i, $choice, $setting ] ) {
-					$rows[ $i ] = array_merge( $rows[ $i ], array( 'as' => $choice ), 'stock' === $choice ? array( 'stock' => $setting ) : array( 'split' => $setting ) );
+				foreach ( $picks as [ $i, $choice, $opts ] ) {
+					// A size without a unit setting says so, so the form does not offer the key's unit.
+					$opts       = $opts + ( in_array( $choice, self::SIZES, true ) ? array( 'unit' => '' ) : array() );
+					$rows[ $i ] = array_merge( $rows[ $i ], array( 'as' => $choice, 'opts' => $opts, 'split' => $opts['split'] ?? '', 'stock' => $opts['stock'] ?? '' ) );
 				}
 				continue;
 			}
@@ -159,7 +193,7 @@ class Field_Map {
 	 *
 	 * @param array[] $sources Sources as in the profile JSON.
 	 * @param array[] $found   Detected fields by source id.
-	 * @param array   $posted  By source id: keys (index → key, as, split, stock), vat, join (index or keep).
+	 * @param array   $posted  By source id: keys (index → key, as and its settings, OPTS), vat, join (index or keep).
 	 * @return array[] The sources with their new fields.
 	 * @throws \InvalidArgumentException When a required field or a join is missing, or the keys are not the ones the form showed.
 	 */
@@ -182,7 +216,9 @@ class Field_Map {
 				if ( 'keep' === $picks || ( $picks && array_key_exists( $target, $was ) && $picks === $was[ $target ] ) ) {
 					$fields += self::specs( $old, $target );
 				} elseif ( $picks ) {
-					$fields += self::build( $target, $picks, $keys );
+					$built = self::build( $target, $picks, $keys );
+					// Settings that build what is there already keep its JSON as it is.
+					$fields += self::same( $built, self::specs( $old, $target ) ) ? self::specs( $old, $target ) : $built;
 				}
 			}
 
@@ -340,20 +376,21 @@ class Field_Map {
 			case 'description':
 				$items = is_array( $spec ) && array( 'paths' ) === array_keys( $spec ) ? (array) $spec['paths'] : $items;
 
-				return count( $items ) <= 2 ? self::valid( array_map( static fn( $p, $n ) => array( $key( $p ), $n ? 'description2' : 'description', '' ), $items, array_keys( $items ) ) ) : null;
+				return count( $items ) <= 2 ? self::valid( array_map( static fn( $p, $n ) => array( $key( $p ), $n ? 'description2' : 'description', array() ), $items, array_keys( $items ) ) ) : null;
 
 			case 'category_path':
 				$picks = array();
 
 				foreach ( $items as $n => $item ) {
 					$plain   = is_string( $item ) || ( is_array( $item ) && isset( $item['path'] ) && ! array_diff_key( $item, array( 'path' => 1, 'split' => 1 ) ) );
-					$picks[] = $plain ? array( $key( is_array( $item ) ? $item['path'] : $item ), 'cat' . ( $n + 1 ), is_array( $item ) ? (string) ( $item['split'] ?? '' ) : '' ) : array( null );
+					$split   = is_array( $item ) ? (string) ( $item['split'] ?? '' ) : '';
+					$picks[] = $plain ? array( $key( is_array( $item ) ? $item['path'] : $item ), 'cat' . ( $n + 1 ), '' === $split ? array() : array( 'split' => $split ) ) : array( null );
 				}
 
 				return count( $items ) <= 3 ? self::valid( $picks ) : null;
 
 			case 'images':
-				return self::valid( array_map( static fn( $p ) => array( $key( $p ), 'image', '' ), $items ) );
+				return self::valid( array_map( static fn( $item ) => self::unspec( 'image', $item, $keys ), $items ) );
 
 			case 'attributes':
 				$picks = array();
@@ -361,12 +398,12 @@ class Field_Map {
 				foreach ( $items as $item ) {
 					if ( is_array( $item ) && isset( $item['name'] ) ) {
 						$i       = array_search( $item, array_column( $keys, 'path' ), true );
-						$picks[] = array( false === $i ? null : $i, 'attribute', '' );
+						$picks[] = array( false === $i ? null : $i, 'attribute', array() );
 					} elseif ( is_array( $item ) && isset( $item['path'], $item['label'] ) && ! array_diff_key( $item, array( 'path' => 1, 'label' => 1, 'unit' => 1 ) ) ) {
 						$i       = $key( $item['path'] );
 						$named   = null !== $i && in_array( $item['label'], array( $keys[ $i ]['name'], $keys[ $i ]['label'] ), true );
 						$unit    = ! isset( $item['unit'] ) || ( null !== $i && self::unit( $keys[ $i ], $keys ) === $item['unit'] );
-						$picks[] = array( $i, $named && $unit ? 'attribute' : null, '' );
+						$picks[] = array( $i, $named && $unit ? 'attribute' : null, array() );
 					} else {
 						$picks[] = array( null );
 					}
@@ -374,47 +411,215 @@ class Field_Map {
 
 				return self::valid( $picks );
 
-			case 'weight':
-			case 'length':
-			case 'width':
-			case 'height':
-				$plain = is_array( $spec ) && isset( $spec['path'] ) && ! array_diff_key( $spec, array( 'path' => 1, 'unit' => 1 ) );
-
-				return self::valid( array( array( $key( $plain ? $spec['path'] : $spec ), $target, '' ) ) );
-
 			default:
-				return self::valid( array( array( $key( $spec ), $target, '' ) ) );
+				return self::valid( array( self::unspec( $target, $spec, $keys ) ) );
 		}
 	}
 
 	/**
-	 * "Zaliha": a quantity (stock), an availability (in_stock, plain or with values that mean "in
-	 * stock") or a quantity with those values on one key; anything else is kept.
+	 * One spec of a single key as a pick with its settings, when they build this very spec again.
+	 *
+	 * @param mixed $spec A path or {path|paths, map, template, prefix, unit, source_unit, vat_included, vat_rate, first}.
+	 * @return array [key, choice, settings], or [null] when the spec is more than that.
+	 */
+	private static function unspec( string $choice, $spec, array $keys ): array {
+		if ( is_string( $spec ) ) {
+			return array( self::find( $spec, $keys ), $choice, array() );
+		}
+
+		if ( ! is_array( $spec ) || array_is_list( $spec ) ) {
+			return array( null );
+		}
+
+		$paths = (array) ( $spec['paths'] ?? array( $spec['path'] ?? null ) );
+		$i     = is_string( $paths[0] ?? null ) && count( $paths ) <= 2 ? self::find( $paths[0], $keys ) : null;
+
+		if ( null === $i ) {
+			return array( null );
+		}
+
+		$unit = (string) ( $spec['source_unit'] ?? '' );
+
+		if ( isset( $spec['unit'] ) ) {
+			$unit = self::unit( $keys[ $i ], $keys ) === $spec['unit'] ? 'key' : '?';
+		}
+
+		$opts = array(
+			'fallback' => is_string( $paths[1] ?? null ) ? $paths[1] : '',
+			'map'      => isset( $spec['map'] ) ? (string) self::map_text( (array) $spec['map'] ) : '',
+			'template' => is_string( $spec['template'] ?? null ) ? $spec['template'] : '',
+			'prefix'   => is_string( $spec['prefix'] ?? null ) ? $spec['prefix'] : '',
+			'unit'     => $unit,
+			'vat'      => empty( $spec['vat_included'] ) ? '' : '1',
+			'rate'     => is_scalar( $spec['vat_rate'] ?? null ) ? (string) $spec['vat_rate'] : '',
+		);
+		$pick = array( $i, $choice, self::opts( $choice, array_filter( $opts, 'strlen' ) ) );
+
+		return self::same( self::spec( $pick, $keys ), $spec ) ? $pick : array( null );
+	}
+
+	/**
+	 * The spec of one key with its settings: a plain path when there are none.
+	 *
+	 * @param array $pick [key, choice, settings].
+	 * @return string|array
+	 */
+	private static function spec( array $pick, array $keys ) {
+		[ $i, $choice, $o ] = $pick;
+
+		$path = $keys[ $i ]['path'];
+		$spec = isset( $o['fallback'] ) ? array( 'paths' => array( $path, $o['fallback'] ) ) + ( 'image' === $choice ? array( 'first' => true ) : array() ) : array( 'path' => $path );
+		$unit = $o['unit'] ?? '';
+
+		if ( isset( $o['map'] ) ) {
+			$spec['map'] = self::text_map( $o['map'], Profile::targets()[ self::choices()[ $choice ]['field'] ]['type'] );
+		}
+
+		foreach ( array( 'prefix', 'template' ) as $name ) {
+			if ( isset( $o[ $name ] ) ) {
+				$spec[ $name ] = $o[ $name ];
+			}
+		}
+
+		if ( 'key' === $unit && null !== self::unit( $keys[ $i ], $keys ) ) {
+			$spec['unit'] = self::unit( $keys[ $i ], $keys );
+		} elseif ( '' !== $unit && 'key' !== $unit ) {
+			$spec['source_unit'] = $unit;
+		}
+
+		if ( isset( $o['vat'] ) ) {
+			$spec['vat_included'] = true;
+
+			if ( isset( $o['rate'] ) ) {
+				$spec['vat_rate'] = is_numeric( $o['rate'] ) ? 0 + $o['rate'] : $o['rate'];
+			}
+		}
+
+		return array( 'path' ) === array_keys( $spec ) ? $path : $spec;
+	}
+
+	/** The settings a choice takes, sorted, so two picks compare as equal. */
+	private static function opts( string $choice, array $opts ): array {
+		$opts = array_filter( $opts, static fn( $v, $name ) => in_array( $choice, self::OPTS[ $name ] ?? array(), true ), ARRAY_FILTER_USE_BOTH );
+
+		ksort( $opts );
+
+		return $opts;
+	}
+
+	/** Two specs are the same: keys in any order, numbers as numbers; a value map keeps its order. */
+	private static function same( $a, $b ): bool {
+		return self::canon( $a ) === self::canon( $b );
+	}
+
+	/**
+	 * @param mixed $value A spec or part of one.
+	 * @return mixed
+	 */
+	private static function canon( $value, bool $sort = true ) {
+		if ( is_int( $value ) || is_float( $value ) ) {
+			return (float) $value;
+		}
+
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+
+		$out = array();
+
+		foreach ( $value as $k => $v ) {
+			$out[ $k ] = self::canon( $v, 'map' !== $k );
+		}
+
+		if ( $sort && ! array_is_list( $out ) ) {
+			ksort( $out );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * A value map as the form shows it: "vrijednost = rezultat" per line, an empty result for null.
+	 *
+	 * @return string|null Null when a result is not text, a whole number or null.
+	 */
+	private static function map_text( array $map ): ?string {
+		$lines = array();
+
+		foreach ( $map as $from => $to ) {
+			if ( ! ( null === $to || is_string( $to ) || is_int( $to ) ) || str_contains( (string) $from, '=' ) ) {
+				return null;
+			}
+
+			$lines[] = rtrim( $from . ' = ' . $to );
+		}
+
+		return implode( "\n", $lines );
+	}
+
+	/**
+	 * The value map of the form's lines; a quantity takes whole numbers.
+	 *
+	 * @throws \InvalidArgumentException When a line is not "vrijednost = rezultat".
+	 */
+	private static function text_map( string $text, string $type ): array {
+		$map = array();
+
+		foreach ( preg_split( '/\R/', $text ) as $line ) {
+			if ( '' === trim( $line ) ) {
+				continue;
+			}
+
+			$parts = array_map( 'trim', explode( '=', $line, 2 ) );
+
+			if ( 2 !== count( $parts ) || '' === $parts[0] || ( 'quantity' === $type && '' !== $parts[1] && ! preg_match( '/^\d+$/', $parts[1] ) ) ) {
+				/* translators: %s: the line */
+				throw new \InvalidArgumentException( esc_html( sprintf( __( 'Pravilo "%s" nije oblika vrijednost = rezultat (za zalihu rezultat je broj ili prazno).', 'connect-by-code' ), $line ) ) );
+			}
+
+			$map[ $parts[0] ] = '' === $parts[1] ? null : ( 'quantity' === $type ? (int) $parts[1] : $parts[1] );
+		}
+
+		return $map;
+	}
+
+	/**
+	 * "Zaliha": a quantity (stock), an availability (in_stock) or both from one key, with what means
+	 * in stock and not, the levels a value stands for and the values that say nothing; read back
+	 * only when these settings build the same specs again, anything else is kept.
 	 *
 	 * @param array $specs stock and in_stock.
 	 */
 	private static function stock_picks( array $specs, array $keys ): ?array {
 		$stock = $specs['stock'] ?? null;
 		$avail = $specs['in_stock'] ?? null;
-		$path  = is_array( $avail ) ? ( $avail['path'] ?? null ) : $avail;
+		$path  = is_array( $stock ) ? ( $stock['path'] ?? null ) : $stock;
+		$other = is_array( $avail ) ? ( $avail['path'] ?? null ) : $avail;
+		$path ??= $other;
 		$map   = is_array( $avail ) ? (array) ( $avail['map'] ?? array() ) : array();
-		$text  = implode( ', ', array_keys( array_filter( $map, static fn( $v, $k ) => true === $v && '*' !== $k, ARRAY_FILTER_USE_BOTH ) ) );
+		$text  = static fn( bool $as ) => implode( ', ', array_keys( array_filter( $map, static fn( $v, $k ) => $as === $v && '*' !== $k, ARRAY_FILTER_USE_BOTH ) ) );
+		$i     = is_string( $path ) && ( null === $other || $other === $path ) ? self::find( $path, $keys ) : null;
 
-		if ( is_array( $avail ) && ( ! is_string( $path ) || array_diff_key( $avail, array( 'path' => 1, 'map' => 1 ) ) || self::stock_map( $text ) !== $map ) ) {
+		if ( null === $i ) {
 			return null;
 		}
 
-		if ( null !== $stock && ( ! is_string( $stock ) || ( null !== $avail && $stock !== $path ) ) ) {
-			return null;
-		}
+		$unknown = is_array( $stock ) ? ( $stock['unknown'] ?? null ) : ( is_array( $avail ) ? ( $avail['unknown'] ?? null ) : null );
+		$opts    = array(
+			'stock'   => $text( true ),
+			'out'     => $text( false ),
+			'levels'  => is_array( $stock ) && isset( $stock['map'] ) ? (string) self::map_text( (array) $stock['map'] ) : '',
+			'unknown' => is_array( $unknown ) ? implode( ', ', array_map( 'strval', $unknown ) ) : '',
+		);
+		$picks   = array( array( $i, 'stock', self::opts( 'stock', array_filter( $opts, 'strlen' ) ) ) );
 
-		return self::valid( array( array( self::find( $stock ?? $path, $keys ), 'stock', $text ) ) );
+		return self::same( self::build( 'stock', $picks, $keys ), $specs ) ? $picks : null;
 	}
 
 	/**
 	 * Picks from what was posted for one source.
 	 *
-	 * @param array $posted keys (index → key, as, split, stock), join.
+	 * @param array $posted keys (index → key, as and its settings), join.
 	 * @return array<string, array|string> Per target its picks sorted, or "keep".
 	 */
 	private static function chosen( array $posted, array $keys, bool $main ): array {
@@ -449,10 +654,7 @@ class Field_Map {
 				$used[ $as ] = true;
 			}
 
-			// A separator keeps its spaces (" - "): only tags and control characters go.
-			$setting = 'stock' === $as ? sanitize_text_field( (string) ( $choice['stock'] ?? '' ) ) : ( str_starts_with( $as, 'cat' ) ? mb_substr( (string) preg_replace( '/[\x00-\x1F<>]/', '', (string) ( $choice['split'] ?? '' ) ), 0, 10 ) : '' );
-
-			$out[ $target ][] = array( (int) $i, $as, $setting );
+			$out[ $target ][] = array( (int) $i, $as, self::posted_opts( $as, (array) $choice, $keys, (int) $i ) );
 		}
 
 		if ( ! $main ) {
@@ -463,11 +665,63 @@ class Field_Map {
 			if ( 'keep' === $join ) {
 				$out['sku'] = 'keep';
 			} elseif ( is_numeric( $join ) && is_string( $keys[ (int) $join ]['path'] ?? null ) ) {
-				$out['sku'] = array( array( (int) $join, 'sku', '' ) );
+				$out['sku'] = array( array( (int) $join, 'sku', array() ) );
 			}
 		}
 
 		return array_map( static fn( $p ) => is_array( $p ) ? self::sort( $p ) : $p, $out );
+	}
+
+	/**
+	 * The settings posted with a choice, cleaned and checked; a fallback or a VAT rate's key goes by
+	 * its path.
+	 *
+	 * @throws \InvalidArgumentException When a unit, a fallback or a VAT rate is not one the form offers.
+	 */
+	private static function posted_opts( string $as, array $choice, array $keys, int $i ): array {
+		$opts  = array();
+		$field = self::choices()[ $as ]['field'];
+		$path  = static function ( string $label ) use ( $keys ): ?string {
+			$k = array_search( $label, array_column( $keys, 'label' ), true );
+
+			return false === $k || ! is_string( $keys[ $k ]['path'] ) ? null : $keys[ $k ]['path'];
+		};
+
+		foreach ( self::OPTS as $name => $for ) {
+			if ( ! in_array( $as, $for, true ) || ! isset( $choice[ $name ] ) ) {
+				continue;
+			}
+
+			$value = (string) $choice[ $name ];
+			// A separator keeps its spaces (" - "): only tags and control characters go.
+			$value = 'split' === $name ? mb_substr( (string) preg_replace( '/[\x00-\x1F<>]/', '', $value ), 0, 10 ) : ( in_array( $name, array( 'map', 'levels' ), true ) ? trim( sanitize_textarea_field( $value ) ) : trim( sanitize_text_field( $value ) ) );
+
+			if ( '' !== $value ) {
+				$opts[ $name ] = $value;
+			}
+		}
+
+		// A size whose unit the form did not send takes the unit beside its key, as before.
+		if ( in_array( $as, self::SIZES, true ) && ! array_key_exists( 'unit', $choice ) && null !== $keys[ $i ]['unit'] ) {
+			$opts['unit'] = 'key';
+		}
+
+		$units = array_merge( array_keys( Normalizer::UNITS[ Profile::targets()[ $field ]['type'] ] ?? array() ), array( 'value' ), null === $keys[ $i ]['unit'] ? array() : array( 'key' ) );
+
+		if ( isset( $opts['unit'] ) && ! in_array( $opts['unit'], $units, true ) ) {
+			throw new \InvalidArgumentException( esc_html__( 'Odaberi jedinicu s popisa.', 'connect-by-code' ) );
+		}
+
+		if ( isset( $opts['fallback'] ) ) {
+			$opts['fallback'] = $path( $opts['fallback'] ) ?? throw new \InvalidArgumentException( esc_html__( 'Rezervni ključ mora biti ključ ovog izvora.', 'connect-by-code' ) );
+		}
+
+		if ( isset( $opts['rate'] ) ) {
+			$rate          = str_replace( ',', '.', $opts['rate'] );
+			$opts['rate']  = is_numeric( $rate ) && (float) $rate >= 0 ? $rate : ( $path( $opts['rate'] ) ?? throw new \InvalidArgumentException( esc_html__( 'Stopa PDV-a: upiši broj ili naziv ključa iz feeda.', 'connect-by-code' ) ) );
+		}
+
+		return self::opts( $as, $opts );
 	}
 
 	/**
@@ -481,41 +735,55 @@ class Field_Map {
 
 		switch ( $target ) {
 			case 'description':
-			case 'images':
 				return array( $target => $one( array_map( $path, $picks ) ) );
 
+			case 'images':
+				return array( $target => $one( array_map( static fn( $p ) => self::spec( $p, $keys ), $picks ) ) );
+
 			case 'category_path':
-				return array( $target => $one( array_map( static fn( $p ) => '' === $p[2] ? $path( $p ) : array( 'path' => $path( $p ), 'split' => $p[2] ), $picks ) ) );
+				return array( $target => $one( array_map( static fn( $p ) => isset( $p[2]['split'] ) ? array( 'path' => $path( $p ), 'split' => $p[2]['split'] ) : $path( $p ), $picks ) ) );
 
 			case 'stock':
-				$pick = $picks[0];
-				$map  = '' === $pick[2] ? $path( $pick ) : array( 'path' => $path( $pick ), 'map' => self::stock_map( $pick[2] ) );
-
-				// A field of numbers is the quantity; text is the availability.
-				if ( in_array( $keys[ $pick[0] ]['kind'], self::NUMERIC, true ) ) {
-					return array( 'stock' => $path( $pick ) ) + ( '' === $pick[2] ? array() : array( 'in_stock' => $map ) );
-				}
-
-				return array( 'in_stock' => $map );
+				return self::stock( $picks[0], $keys );
 
 			case 'attributes':
 				return array( $target => $one( array_map( static fn( $p ) => is_array( $path( $p ) ) ? $path( $p ) : array_filter( array( 'path' => $path( $p ), 'label' => $keys[ $p[0] ]['name'], 'unit' => self::unit( $keys[ $p[0] ], $keys ) ) ), $picks ) ) );
 
-			case 'weight':
-			case 'length':
-			case 'width':
-			case 'height':
-				$unit = self::unit( $keys[ $picks[0][0] ], $keys );
-
-				return array( $target => null === $unit ? $path( $picks[0] ) : array( 'path' => $path( $picks[0] ), 'unit' => $unit ) );
-
 			default:
-				return array( $target => $path( $picks[0] ) );
+				return array( $target => self::spec( $picks[0], $keys ) );
 		}
 	}
 
 	/**
-	 * @param array $picks [key, choice, setting]; a key or choice of null: the spec is more than choices.
+	 * "Zaliha" on one key: a field of numbers (or one with levels) is the quantity, text the
+	 * availability; what means in stock or not makes an availability map beside it.
+	 *
+	 * @param array $pick [key, "stock", settings].
+	 * @return array stock and/or in_stock.
+	 */
+	private static function stock( array $pick, array $keys ): array {
+		$o       = $pick[2];
+		$path    = $keys[ $pick[0] ]['path'];
+		$map     = self::stock_map( $o['stock'] ?? '', $o['out'] ?? '' );
+		$unknown = isset( $o['unknown'] ) ? array_values( array_filter( array_map( 'trim', explode( ',', $o['unknown'] ) ), 'strlen' ) ) : array();
+		$count   = isset( $o['levels'] ) || in_array( $keys[ $pick[0] ]['kind'], self::NUMERIC, true );
+		$out     = array();
+
+		if ( $count ) {
+			$spec         = array( 'path' => $path ) + ( isset( $o['levels'] ) ? array( 'map' => self::text_map( $o['levels'], 'quantity' ) ) : array() ) + ( $unknown ? array( 'unknown' => $unknown ) : array() );
+			$out['stock'] = 1 === count( $spec ) ? $path : $spec;
+		}
+
+		if ( $map || ! $count ) {
+			$spec            = array( 'path' => $path ) + ( $map ? array( 'map' => $map ) : array() ) + ( $unknown && ! $count ? array( 'unknown' => $unknown ) : array() );
+			$out['in_stock'] = 1 === count( $spec ) ? $path : $spec;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * @param array $picks [key, choice, settings]; a key or choice of null: the spec is more than choices.
 	 */
 	private static function valid( array $picks ): ?array {
 		foreach ( $picks as $pick ) {
@@ -554,16 +822,20 @@ class Field_Map {
 		return implode( ', ', array_map( static fn( $k, $v ) => ( '*' === $k ? __( 'ostalo', 'connect-by-code' ) : $k ) . ' → ' . ( null === $v ? '—' : $v ), array_keys( $stock['map'] ), $stock['map'] ) );
 	}
 
-	/** "da, Dovoljno*" → {"da": true, "Dovoljno*": true, "*": false}. */
-	private static function stock_map( string $values ): array {
-		$map = array_fill_keys( array_filter( array_map( 'trim', explode( ',', $values ) ), 'strlen' ), true );
+	/**
+	 * "da, Dovoljno*" and "Po narudžbi*" → {"da": true, "Dovoljno*": true, "Po narudžbi*": false,
+	 * "*": false}; with only values that mean "not in stock", the rest is in stock.
+	 */
+	private static function stock_map( string $in, string $out = '' ): array {
+		$list = static fn( string $values ) => array_filter( array_map( 'trim', explode( ',', $values ) ), 'strlen' );
+		$map  = array_fill_keys( $list( $in ), true ) + array_fill_keys( $list( $out ), false );
 
-		return $map ? $map + array( '*' => false ) : array();
+		return $map ? $map + array( '*' => ! $list( $in ) ) : array();
 	}
 
 	/**
 	 * @param mixed $spec A field spec, a list of them, or a source's fields.
-	 * @return string[] Every path in it, also suffix and fallback paths, once.
+	 * @return string[] Every path in it, also suffix, fallback and VAT rate paths, once.
 	 */
 	private static function paths( $spec ): array {
 		if ( is_string( $spec ) ) {
@@ -578,7 +850,10 @@ class Field_Map {
 			return array_values( array_unique( array_merge( array(), ...array_values( array_map( array( self::class, 'paths' ), $spec ) ) ) ) );
 		}
 
-		return array_values( array_unique( array_merge( array_map( 'strval', (array) ( $spec['paths'] ?? $spec['path'] ) ), isset( $spec['suffix'] ) ? self::paths( $spec['suffix'] ) : array() ) ) );
+		// A VAT rate's key is a key of the source too.
+		$rate = is_string( $spec['vat_rate'] ?? null ) && ! is_numeric( $spec['vat_rate'] ) ? array( $spec['vat_rate'] ) : array();
+
+		return array_values( array_unique( array_merge( array_map( 'strval', (array) ( $spec['paths'] ?? $spec['path'] ) ), isset( $spec['suffix'] ) ? self::paths( $spec['suffix'] ) : array(), $rate ) ) );
 	}
 
 	/**

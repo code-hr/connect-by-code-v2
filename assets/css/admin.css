@@ -2190,12 +2190,26 @@ body.post-type-product .tablenav .actions {
   flex-direction: column;
   gap: 4px;
 }
-:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings input {
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings input,
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings select,
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings textarea {
   width: 100%;
 }
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings p {
   margin: 0;
   word-break: break-word;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings .fieldmap__more {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings .fieldmap__more summary {
+  cursor: pointer;
+  width: max-content;
+}
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table tbody tr td .fieldmap__settings .fieldmap__more > [hidden] {
+  display: none;
 }
 
 :where(.cbc) .sample__count {

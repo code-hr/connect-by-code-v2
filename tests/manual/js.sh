@@ -88,7 +88,7 @@ $two = array(
 			'path'      => "{$work}/catalog.xml",
 			'format'    => 'xml',
 			'record'    => '/items/item',
-			'fields'    => array( 'sku' => 'sifra', 'name' => 'naziv', 'brand' => 'brend', 'category_path' => array( 'grupa', 'podgrupa' ), 'images' => array( 'path' => 'slika', 'prefix' => 'https://cdn.example.invalid/' ) ),
+			'fields'    => array( 'sku' => 'sifra', 'name' => 'naziv', 'brand' => 'brend', 'category_path' => array( 'grupa', 'podgrupa' ), 'images' => array( 'path' => 'slika', 'prefix' => 'https://cdn.example.invalid/', 'split' => '|' ) ),
 		),
 		array(
 			'id'        => 'prices',
@@ -395,7 +395,7 @@ const settle = async () => {
 		fire( as( id, label ), 'change' );
 	};
 	const off = ( id, label, value ) => q( 'option[value="' + value + '"]', as( id, label ) ).disabled;
-	const shown = ( id, label ) => qa( '[data-fieldmap-setting]:not([hidden])', tr( id, label ) ).map( ( n ) => n.dataset.fieldmapSetting ).join( ',' );
+	const shown = ( id, label ) => qa( '.fieldmap__settings > [data-fieldmap-setting]:not([hidden]):not(details)', tr( id, label ) ).map( ( n ) => n.dataset.fieldmapSetting ).join( ',' );
 	const join = () => section( 'prices' ).querySelector( '[data-fieldmap-join]' );
 	const joinState = () => ( q( '[data-fieldmap-joined]', join() ).hidden ? '-' : q( '[data-fieldmap-join-name]', join() ).textContent ) + '/' + ( q( '[data-fieldmap-join-ask]', join() ).hidden ? 'bez pitanja' : 'pitanje' ) + '/' + ( q( '[data-fieldmap-join-pick]', join() ).hidden ? 'bez izbornika' : 'izbornik' );
 
@@ -417,8 +417,8 @@ const settle = async () => {
 	pick( 'catalog', 'boja', '' );
 
 	// Settings under the select, only for a choice that needs them.
-	check( 'postavke: razdvajač uz kategoriju, ništa uz naziv', 'cat/', shown( 'catalog', 'podgrupa' ) + '/' + shown( 'catalog', 'naziv' ) );
-	check( 'Zaliha na tekstu: "Na zalihi kad je" s vrijednostima predloška', 'stock/Ima*', shown( 'prices', '@stanje' ) + '/' + q( '[data-fieldmap-stock]', tr( 'prices', '@stanje' ) ).value );
+	check( 'postavke: razdvajač uz kategoriju, ništa uz naziv', 'cat1 cat2 cat3/', shown( 'catalog', 'podgrupa' ) + '/' + shown( 'catalog', 'naziv' ) );
+	check( 'Zaliha na tekstu: "Na zalihi kad je" s vrijednostima predloška', 'stock/Ima*', shown( 'prices', '@stanje' ) + '/' + q( '[data-fieldmap-opt="stock"]', tr( 'prices', '@stanje' ) ).value );
 	check( 'zauzeta Zaliha je onemogućena na @kolicina', 'da', off( 'prices', '@kolicina', 'stock' ) ? 'da' : 'ne' );
 	pick( 'prices', '@mpc', 'msrp' );
 	check( 'Preporučena cijena pokaže izbor PDV-a', 'msrp', shown( 'prices', '@mpc' ) );
@@ -478,16 +478,28 @@ const settle = async () => {
 	pick( 'catalog', 'masa', 'weight' );
 	pick( 'catalog', 'boja', 'attribute' );
 	pick( 'catalog', 'model', 'attribute' );
-	q( '[data-fieldmap-split]', tr( 'catalog', 'podgrupa' ) ).value = ' / ';
+	q( '[data-fieldmap-opt="split"]', tr( 'catalog', 'podgrupa' ) ).value = ' / ';
 	pick( 'prices', '@mpc', 'msrp' );
 	q( '[data-fieldmap-vat]', tr( 'prices', '@mpc' ) ).value = '0';
 	pick( 'prices', '@stanje', '' );
 	pick( 'prices', '@kolicina', 'stock' );
 	check( 'Zaliha prebačena: postavka uz novi ključ, ne uz stari', 'stock/', shown( 'prices', '@kolicina' ) + '/' + shown( 'prices', '@stanje' ) );
+	const unit = qa( '[data-fieldmap-opt="unit"]', tr( 'catalog', 'masa' ) ).find( ( n ) => ! n.closest( '[hidden]' ) );
+	check( 'Težina: jedinica iz ključa uom zadana, "Napredno" zatvoreno', 'weight/key/zatvoreno', shown( 'catalog', 'masa' ) + '/' + ( unit ? unit.value : '-' ) + '/' + ( q( '.fieldmap__more', tr( 'catalog', 'masa' ) ).open ? 'otvoreno' : 'zatvoreno' ) );
+	const vat = q( '[data-fieldmap-opt="vat"]', tr( 'prices', '@cijena' ) );
+	vat.value = '1';
+	fire( vat, 'change' );
+	q( '[data-fieldmap-opt="rate"]', tr( 'prices', '@cijena' ) ).value = '13';
+	check( 'Nabavna: PDV uključen otkriva stopu', 'cost,cost', shown( 'prices', '@cijena' ) );
+	vat.value = '';
+	fire( vat, 'change' );
+	check( 'Nabavna bez PDV-a: stopa skrivena', 'cost', shown( 'prices', '@cijena' ) );
 
 	q( '[data-step="3"] [data-wizard="next"]' ).click();
 	await settle();
 	sent.changed = wiz.calls.at( -1 ).mapping;
+	const read = JSON.parse( sent.changed || '{}' );
+	check( 'poslane samo vidljive postavke: jedinica težine, PDV bez skrivene stope', 'key/-/', ( read.catalog.keys[ tr( 'catalog', 'masa' ).dataset.fieldmapKey ].unit || '-' ) + '/' + ( read.prices.keys[ tr( 'prices', '@cijena' ).dataset.fieldmapKey ].rate || '-' ) + '/' + read.prices.keys[ tr( 'prices', '@cijena' ).dataset.fieldmapKey ].vat );
 	check( 'Nastavi: korak 4 sa stablom kategorija (korijen Računala)', 'preview/4/Računala', wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + active() + '/' + qa( '[data-cattree] tr[data-key]' ).map( ( row ) => ( row.textContent.includes( 'Računala' ) ? 'Računala' : row.textContent.trim() ) ).join( ',' ) );
 
 	q( '[data-wizard-margin]' ).value = '';

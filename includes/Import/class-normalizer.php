@@ -12,16 +12,25 @@
  *   map            {"value": result, "Dovoljno*": true, "*": false}; keys may use * and ?
  *   unknown        values that mean "not known" (stock: -1 and text are unknown anyway, other negatives are 0)
  *   prefix         literal or path (/items/@baseURLForPictures) put before relative URLs
- *   template       "https://x/{value}?sci={sci}" with profile variables
+ *   template       "https://x/{value}?sci={sci}": profile variables, then other keys of the record
+ *                  ("{naziv} {boja}")
  *   split          separator for category levels, e.g. " - "
- *   vat_included   cost includes VAT; vat_rate is a number or a path (also per source)
+ *   vat_included   cost includes VAT; vat_rate is a number or a path (also per source), the shop's
+ *                  standard rate without one (Pricing::vat()). Only here is VAT taken off a cost.
  *
  * msrp follows the source's msrp_vat_included (true or false). Without it msrp is not stored.
  *   suffix         sku only: a spec whose value is appended, e.g. {"path": "@isKit", "map": {"true": "#kit", "*": ""}}
  *   name, value    attributes only: paths to the pair inside the repeated element
  *   unit           attributes {path, label, unit} and sizes {path, unit}: the path of the value's unit;
- *                  an attribute reads "2 year", a size is converted to the shop's unit (g, kg, lb, oz;
- *                  mm, cm, m, in, yd). An unknown unit leaves the number as it is (Normalizer::$units).
+ *                  an attribute reads "2 year" (its text keeps the unit)
+ *   source_unit    sizes: the unit of values that do not say one (g, kg…), or "value": every value
+ *                  must say it ("9100 g"); without both the shop's unit
+ *
+ * A size is converted to the shop's unit (UNITS). A unit in the value itself ("9,1 kg", "450mm")
+ * always counts. A value that is empty or missing empties the field; one that cannot be read (not a
+ * number, an unknown unit, a unit expected and missing, a cost whose VAT rate cannot be read) is
+ * left out of the record, so the staged row and the product keep their last value, and is counted
+ * in Normalizer::$skipped for the log. 0 is a value like any other.
  *
  * @package ConnectByCode
  */
@@ -38,13 +47,16 @@ class Normalizer {
 	/** @var array<string, array{count: int, examples: string[]}> Ambiguous decimals by field. */
 	public array $ambiguous = array();
 
-	/** @var array<string, array<string, true>> Units a size could not be converted from, by field. */
-	public array $units = array();
+	/** @var array<string, array<string, array{count: int, examples: string[]}>> Values left out, by field and reason (unit, no_unit, number, vat_rate). */
+	public array $skipped = array();
 
 	/** Factors to a base unit (kg, m) of weights and of lengths. */
-	private const UNITS = array(
+	public const UNITS = array(
 		'weight'    => array(
 			'g'   => 0.001,
+			'gr'  => 0.001,
+			'dag' => 0.01,
+			'dkg' => 0.01,
 			'kg'  => 1,
 			'lb'  => 0.45359237,
 			'lbs' => 0.45359237,
@@ -53,6 +65,7 @@ class Normalizer {
 		'dimension' => array(
 			'mm' => 0.001,
 			'cm' => 0.01,
+			'dm' => 0.1,
 			'm'  => 1,
 			'in' => 0.0254,
 			'yd' => 0.9144,
@@ -70,7 +83,7 @@ class Normalizer {
 	private string $decimal;
 	private ?bool $msrp_vat;
 
-	/** @var float|string VAT rate in percent, or a path to it. */
+	/** @var float|string|null VAT rate in percent, a path to it, or null: the shop's. */
 	private $vat_rate;
 
 	public function __construct( array $source, private Profile $profile ) {
@@ -78,7 +91,7 @@ class Normalizer {
 		$this->types    = array_map( static fn( $t ) => $t['type'], Profile::targets() );
 		$this->decimal  = $source['decimal'];
 		$this->msrp_vat = $source['msrp_vat'] ?? null;
-		$this->vat_rate = $source['vat_rate'] ?? 25;
+		$this->vat_rate = $source['vat_rate'] ?? null;
 	}
 
 	/**
@@ -122,7 +135,14 @@ class Normalizer {
 					$out[ $field ] = $this->text( $node, $field );
 					break;
 				case 'price':
-					$out[ $field ] = $this->number( $node, $field );
+				case 'weight':
+				case 'dimension':
+					$value = 'price' === $this->types[ $field ] ? $this->number( $node, $field ) : $this->size( $node, $field, $spec );
+
+					// A value that cannot be read stays out: the row and the product keep the last one.
+					if ( false !== $value ) {
+						$out[ $field ] = $value;
+					}
 					break;
 				case 'quantity':
 					$out[ $field ] = $this->stock( $node );
@@ -138,10 +158,6 @@ class Normalizer {
 					break;
 				case 'pairs':
 					$out[ $field ] = $this->attributes( $node, $spec );
-					break;
-				case 'weight':
-				case 'dimension':
-					$out[ $field ] = $this->size( $node, $field, $spec );
 					break;
 				default:
 					$out[ $field ] = self::plain( $this->text( $node, $field ) );
@@ -239,6 +255,7 @@ class Normalizer {
 
 			if ( isset( $spec['template'] ) ) {
 				$value = $this->profile->expand( str_replace( '{value}', $value, (string) $spec['template'] ) );
+				$value = (string) preg_replace_callback( '/\{([^{}\s]+)\}/', static fn( $m ) => trim( (string) ( $node->values( $m[1] )[0] ?? '' ) ), $value );
 			}
 
 			if ( isset( $spec['split'] ) && '' !== (string) $spec['split'] ) {
@@ -258,7 +275,10 @@ class Normalizer {
 		return is_scalar( $value ) ? trim( (string) $value ) : '';
 	}
 
-	private function number( Node_Interface $node, string $field ): ?float {
+	/**
+	 * @return float|null|false A price, null when there is none, false when it cannot be read (cost only).
+	 */
+	private function number( Node_Interface $node, string $field ) {
 		$spec  = $this->fields[ $field ];
 		$value = $this->raw( $node, $spec )[0] ?? null;
 
@@ -268,21 +288,56 @@ class Normalizer {
 
 		$number = is_string( $value ) ? $this->decimal( $value, $field ) : ( is_numeric( $value ) ? (float) $value : null );
 
-		if ( 'msrp' === $field && null === $this->msrp_vat ) {
-			$this->msrp_vat_unknown = true;
+		if ( 'msrp' === $field ) {
+			if ( null === $this->msrp_vat ) {
+				$this->msrp_vat_unknown = true;
 
-			return null;
+				return null;
+			}
+
+			// The recommended price as before 8.3 (its role is decided later).
+			$rate = (float) $this->rate( is_array( $spec ) && isset( $spec['vat_rate'] ) ? $spec['vat_rate'] : ( $this->vat_rate ?? 25 ), $node );
+
+			return null === $number ? null : round( $this->msrp_vat ? $number / ( 1 + $rate / 100 ) : $number, 4 );
 		}
 
-		$vat = 'msrp' === $field ? $this->msrp_vat : ( is_array( $spec ) && ! empty( $spec['vat_included'] ) );
-
-		if ( null !== $number && $vat ) {
-			$rate   = is_array( $spec ) && isset( $spec['vat_rate'] ) ? $spec['vat_rate'] : $this->vat_rate;
-			$rate   = is_string( $rate ) && ! is_numeric( $rate ) ? $this->decimal( (string) ( $node->values( $rate )[0] ?? '' ), $field ) : (float) $rate;
-			$number = $number / ( 1 + (float) $rate / 100 );
+		if ( null === $number ) {
+			return is_string( $value ) && '' !== trim( $value ) ? $this->skip( $field, 'number', $value ) : null;
 		}
 
-		return null === $number ? null : round( $number, 4 );
+		if ( is_array( $spec ) && ! empty( $spec['vat_included'] ) ) {
+			$rate = $this->rate( $spec['vat_rate'] ?? $this->vat_rate ?? Pricing::vat(), $node );
+
+			if ( null === $rate ) {
+				return $this->skip( $field, 'vat_rate', $value );
+			}
+
+			$number = $number / ( 1 + $rate / 100 );
+		}
+
+		return round( $number, 4 );
+	}
+
+	/**
+	 * @param float|int|string $rate A rate in percent, or the path of one.
+	 * @return float|null Null when the path gives no number.
+	 */
+	private function rate( $rate, Node_Interface $node ): ?float {
+		return is_string( $rate ) && ! is_numeric( $rate ) ? $this->decimal( (string) ( $node->values( $rate )[0] ?? '' ) ) : (float) $rate;
+	}
+
+	/** Counts a value left out of the record, for the log. */
+	private function skip( string $field, string $why, $value ): bool {
+		$s = &$this->skipped[ $field ][ $why ];
+		$s ??= array( 'count' => 0, 'examples' => array() );
+
+		++$s['count'];
+
+		if ( count( $s['examples'] ) < 3 && ! in_array( (string) $value, $s['examples'], true ) ) {
+			$s['examples'][] = mb_strimwidth( (string) $value, 0, 40, '…' );
+		}
+
+		return false;
 	}
 
 	/**
@@ -351,30 +406,63 @@ class Normalizer {
 	}
 
 	/**
-	 * A weight or length in the shop's unit (woocommerce_weight_unit, woocommerce_dimension_unit),
-	 * converted from the unit beside it; without a unit the number is taken as it is.
+	 * A weight or length in the shop's unit (woocommerce_weight_unit, woocommerce_dimension_unit).
+	 * Its unit: the one in the value ("9100 g"), else the one beside it (spec unit), else the
+	 * source's (source_unit), else the shop's.
 	 *
-	 * @param mixed $spec A path or {path, unit}.
+	 * @param mixed $spec A path or {path, unit, source_unit}.
+	 * @return float|null|false Null when the feed gives none, false when it cannot be read.
 	 */
-	private function size( Node_Interface $node, string $field, $spec ): ?float {
-		$value  = $this->raw( $node, $spec )[0] ?? null;
-		$number = is_string( $value ) ? $this->decimal( $value, $field ) : ( is_numeric( $value ) ? (float) $value : null );
+	private function size( Node_Interface $node, string $field, $spec ) {
+		$value = $this->raw( $node, $spec )[0] ?? null;
 
-		if ( null === $number ) {
+		if ( null === $value || ( is_string( $value ) && '' === trim( $value ) ) ) {
 			return null;
 		}
 
 		$kind  = $this->types[ $field ];
 		$table = self::UNITS[ $kind ];
 		$shop  = strtolower( (string) get_option( 'weight' === $kind ? 'woocommerce_weight_unit' : 'woocommerce_dimension_unit', 'weight' === $kind ? 'kg' : 'cm' ) );
-		$unit  = is_array( $spec ) && isset( $spec['unit'] ) ? strtolower( trim( (string) ( $node->values( (string) $spec['unit'] )[0] ?? '' ), " .\t" ) ) : '';
+		$given = is_array( $spec ) ? strtolower( (string) ( $spec['source_unit'] ?? '' ) ) : '';
+		$unit  = '';
+		$m     = array();
 
-		if ( '' !== $unit && $unit !== $shop ) {
-			if ( isset( $table[ $unit ], $table[ $shop ] ) ) {
-				$number = $number * $table[ $unit ] / $table[ $shop ];
-			} else {
-				$this->units[ $field ][ $unit ] = true;
+		if ( is_string( $value ) ) {
+			if ( preg_match( '/^\s*([+-]?\d[\d.,\s]*?)\s*([^\d\s.,]+)\.?\s*$/u', $value, $m ) ) {
+				$unit = mb_strtolower( $m[2] );
+			} elseif ( ! preg_match( '/^\s*[+-]?\d[\d.,\s]*$/', $value ) ) {
+				return $this->skip( $field, 'number', $value );
 			}
+		}
+
+		if ( '' === $unit && is_array( $spec ) && isset( $spec['unit'] ) ) {
+			$unit = strtolower( trim( (string) ( $node->values( (string) $spec['unit'] )[0] ?? '' ), " .\t" ) );
+
+			if ( '' === $unit ) {
+				return $this->skip( $field, 'no_unit', $value );
+			}
+		}
+
+		if ( '' === $unit ) {
+			if ( 'value' === $given ) {
+				return $this->skip( $field, 'no_unit', $value );
+			}
+
+			$unit = '' !== $given ? $given : $shop;
+		}
+
+		$number = is_string( $value ) ? $this->decimal( '' === ( $m[1] ?? '' ) ? $value : $m[1], $field ) : ( is_numeric( $value ) ? (float) $value : null );
+
+		if ( null === $number ) {
+			return $this->skip( $field, 'number', $value );
+		}
+
+		if ( $unit !== $shop ) {
+			if ( ! isset( $table[ $unit ], $table[ $shop ] ) ) {
+				return $this->skip( $field, 'unit', $value . ( str_ends_with( (string) $value, $unit ) ? '' : ' ' . $unit ) );
+			}
+
+			$number = $number * $table[ $unit ] / $table[ $shop ];
 		}
 
 		return round( $number, 4 );

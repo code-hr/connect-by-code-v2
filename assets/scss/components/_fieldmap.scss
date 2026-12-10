@@ -156,13 +156,31 @@
                                     gap: 4px;
                                 }
 
-                                input {
+                                input,
+                                select,
+                                textarea {
                                     width: 100%;
                                 }
 
                                 p {
                                     margin: 0;
                                     word-break: break-word;
+                                }
+
+                                // The engine's rules, closed unless one is set.
+                                .fieldmap__more {
+                                    display: flex;
+                                    flex-direction: column;
+                                    gap: 6px;
+
+                                    summary {
+                                        cursor: pointer;
+                                        width: max-content;
+                                    }
+
+                                    > [hidden] {
+                                        display: none;
+                                    }
                                 }
                             }
                         }

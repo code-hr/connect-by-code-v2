@@ -2,14 +2,16 @@
  * Field mapping (templates/partials/field-map.php) for the wizard's step 3 and the supplier page's
  * tab Mapiranje. The tables come from the server (partials/field-map-sources.php): per source one
  * row per feed key with "Uvozi kao". Within a source a choice goes to one key only (besides Slika
- * and Svojstvo), so it is disabled in the other rows; a choice shows the settings it needs under it.
+ * and Svojstvo), so it is disabled in the other rows; a choice shows the settings it needs under it
+ * (data-fieldmap-setting: the choices it is for; data-fieldmap-if="vat": only with VAT included)
+ * and sends the shown ones (data-fieldmap-opt).
  * Another source than the main one is joined by a key: shown, changeable, or asked for; a new sku
  * in the main source looks for the joins again (options.join). An emptied key of a saved mapping
  * shows that products keep their old value.
  *
  *     const map = window.cbcFieldMap( root, { join: ( key ) => post( 'cbc_wizard_join', … ) } );
  *     map.load( html ); // the tables from cbc_wizard_poll
- *     map.read();       // { id: { keys: { index: { key, as, split, stock } }, vat, join } }; throws one sentence of what is missing
+ *     map.read();       // { id: { keys: { index: { key, as, …settings } }, vat, join } }; throws one sentence of what is missing
  *
  * Vanilla JS.
  */
@@ -42,8 +44,9 @@
 
 				tr.querySelectorAll( '[data-fieldmap-setting]' ).forEach( ( setting ) => {
 					const kind = setting.dataset.fieldmapSetting;
+					const vat = tr.querySelector( '[data-fieldmap-opt="vat"]' );
 
-					setting.hidden = ! ( 'cat' === kind ? mine.startsWith( 'cat' ) : ( 'msrp' === kind ? 'msrp' === target( mine || 'x' ) : kind === mine ) );
+					setting.hidden = ! ( 'msrp' === kind ? 'msrp' === target( mine || 'x' ) : kind.split( ' ' ).includes( mine ) ) || ( setting.hasAttribute( 'data-fieldmap-if' ) && '1' !== vat.value );
 				} );
 
 				if ( dropped ) {
@@ -114,7 +117,14 @@
 						return;
 					}
 
-					keys[ tr.dataset.fieldmapKey ] = { key: tr.dataset.fieldmapPath, as: as, split: tr.querySelector( '[data-fieldmap-split]' ).value, stock: tr.querySelector( '[data-fieldmap-stock]' ).value };
+					keys[ tr.dataset.fieldmapKey ] = { key: tr.dataset.fieldmapPath, as: as };
+
+					// The settings shown with the choice, each by its name (Field_Map::OPTS).
+					tr.querySelectorAll( '[data-fieldmap-opt]' ).forEach( ( input ) => {
+						if ( ! input.closest( '[data-fieldmap-setting][hidden]' ) ) {
+							keys[ tr.dataset.fieldmapKey ][ input.dataset.fieldmapOpt ] = input.value;
+						}
+					} );
 					filled.add( target( as ) );
 
 					if ( 'msrp' === target( as ) ) {
@@ -150,12 +160,12 @@
 			const as = event.target.closest( '[data-fieldmap-as]' );
 			const pick = event.target.closest( '[data-fieldmap-join-select]' );
 
-			if ( as ) {
-				const section = as.closest( '[data-fieldmap-source]' );
+			if ( as || event.target.matches( '[data-fieldmap-opt="vat"]' ) ) {
+				const section = event.target.closest( '[data-fieldmap-source]' );
 
 				sync( section );
 
-				if ( section.hasAttribute( 'data-fieldmap-main' ) && 'sku' === as.value ) {
+				if ( as && section.hasAttribute( 'data-fieldmap-main' ) && 'sku' === as.value ) {
 					rejoin( section );
 				}
 			}

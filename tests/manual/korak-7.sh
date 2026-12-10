@@ -385,7 +385,7 @@ switch ( $phase ) {
 		$check( 'prijedlog po nazivu i primjeru (barkod ostaje korisniku)', 'sku//name/cost/stock/cat1', implode( '/', array_map( $as, array( 'sifra', 'barkod', 'naziv', 'nabavna_cijena', 'kolicina', 'kategorija' ) ) ) );
 		$check( 'izbornik "Uvozi kao": Ne uvozi i 18 opcija', '19/', count( $keys[0]['options'] ?? array() ) . '/' . ( $keys[0]['options'][0] ?? '-' ) );
 		$check( 'izbornik iz registra ciljeva, po skupinama', 'Proizvod,Kategorija,Cijena i zaliha,Težina i mjere,Slike i svojstva', preg_match( '#<select data-fieldmap-as.*?</select>#s', (string) ( $probe['map'] ?? '' ), $m ) && preg_match_all( '#<optgroup label="([^"]+)"#', $m[0], $g ) ? implode( ',', $g[1] ) : '-' );
-		$check( 'postavke samo uz izbor koji ih traži (zaliha, kategorija)', 'stock/cat', implode( ',', $keys[ $by['kolicina'] ?? -1 ]['shown'] ?? array() ) . '/' . implode( ',', $keys[ $by['kategorija'] ?? -1 ]['shown'] ?? array() ) );
+		$check( 'postavke samo uz izbor koji ih traži (zaliha, kategorija)', 'stock/cat1 cat2 cat3', implode( ',', $keys[ $by['kolicina'] ?? -1 ]['shown'] ?? array() ) . '/' . implode( ',', $keys[ $by['kategorija'] ?? -1 ]['shown'] ?? array() ) );
 		$check( 'bez pretraživanja do 15 ključeva; broj zapisa uz izvor', 'ne/4 zapisa', ( ( $map['feed']['search'] ?? true ) ? 'da' : 'ne' ) . '/' . ( $map['feed']['count'] ?? '' ) );
 		$pick    = static fn( array $change ) => cbc_test_field_map_post( $map, array( 'feed' => $change ) );
 		$recent  = wp_json_encode( get_option( 'cbc_recent' ) );

@@ -155,6 +155,17 @@ function cbc_test_field_map( string $html ): array {
 			$select = $xp->query( './/select[@data-fieldmap-as]', $tr )->item( 0 );
 			$option = $xp->query( './/option[@selected]', $select )->item( 0 ) ?? $xp->query( './/option', $select )->item( 0 );
 			$input  = static fn( string $hook ) => $xp->query( ".//input[@{$hook}]", $tr )->item( 0 )?->getAttribute( 'value' );
+			$opts   = static function ( $tr ) use ( $xp ) {
+				$out = array();
+
+				foreach ( $xp->query( './/*[@data-fieldmap-opt][not(ancestor::*[@data-fieldmap-setting][@hidden])]', $tr ) as $node ) {
+					$value = 'select' === $node->nodeName ? ( $xp->query( './/option[@selected]', $node )->item( 0 ) ?? $xp->query( './/option', $node )->item( 0 ) )->getAttribute( 'value' ) : ( 'textarea' === $node->nodeName ? $node->textContent : $node->getAttribute( 'value' ) );
+
+					$out[ $node->getAttribute( 'data-fieldmap-opt' ) ] = $value;
+				}
+
+				return $out;
+			};
 
 			$keys[ (int) $tr->getAttribute( 'data-fieldmap-key' ) ] = array(
 				'label'   => $tr->getAttribute( 'data-fieldmap-path' ),
@@ -163,10 +174,13 @@ function cbc_test_field_map( string $html ): array {
 				'as'      => $option->getAttribute( 'value' ),
 				'text'    => $text( $option ),
 				'options' => array_map( static fn( $o ) => $o->getAttribute( 'value' ), iterator_to_array( $xp->query( './/option', $select ) ) ),
-				'split'   => $input( 'data-fieldmap-split' ),
-				'stock'   => $input( 'data-fieldmap-stock' ),
+				'split'   => $input( 'data-fieldmap-opt="split"' ),
+				'stock'   => $input( 'data-fieldmap-opt="stock"' ),
+				// Settings shown with the choice, as the form sends them (field-map.js read()).
+				'opts'    => $opts( $tr ),
 				'levels'  => $text( $xp->query( './/p[@data-fieldmap-setting="keep:stock"]', $tr )->item( 0 ) ),
-				'shown'   => array_map( static fn( $n ) => $n->getAttribute( 'data-fieldmap-setting' ), iterator_to_array( $xp->query( './/*[@data-fieldmap-setting][not(@hidden)]', $tr ) ) ),
+				// The settings under the select, without "Napredno".
+				'shown'   => array_map( static fn( $n ) => $n->getAttribute( 'data-fieldmap-setting' ), iterator_to_array( $xp->query( './/div[contains(@class,"fieldmap__settings")]/*[@data-fieldmap-setting][not(@hidden)][not(self::details)]', $tr ) ) ),
 			);
 		}
 
@@ -203,12 +217,12 @@ function cbc_test_field_map_post( array $map, array $change = array() ): string 
 		$keys = array();
 
 		foreach ( $source['keys'] as $i => $key ) {
-			$keys[ $i ] = array( 'key' => $key['label'], 'as' => $key['as'], 'split' => (string) $key['split'], 'stock' => (string) $key['stock'] );
+			$keys[ $i ] = array( 'key' => $key['label'], 'as' => $key['as'] ) + $key['opts'];
 		}
 
 		foreach ( $change[ $id ] ?? array() as $label => $to ) {
 			if ( 'join' !== $label ) {
-				$keys[ $source['by'][ $label ] ] = array_merge( array( 'key' => $label, 'split' => '', 'stock' => '' ), is_array( $to ) ? $to : array( 'as' => $to ) );
+				$keys[ $source['by'][ $label ] ] = array_merge( array( 'key' => $label ), is_array( $to ) ? $to : array( 'as' => $to ) );
 			}
 		}
 

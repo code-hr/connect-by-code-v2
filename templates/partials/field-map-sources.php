@@ -5,7 +5,10 @@
  * separator, values that mean "in stock", VAT of the recommended price) under it. Another source
  * than the main one says by which key it is joined, or asks for it and says why (Probe::join_text()). Over 15 keys a search filters
  * the table. A saved mapping (supplier page) warns when a mapped key is emptied: products keep the
- * old value. A row shows the key's name (no "@") and sends its path (data-fieldmap-path); a unit
+ * old value. Each setting (data-fieldmap-setting: the choices it is for) sends data-fieldmap-opt
+ * (Field_Map::OPTS) while shown: the cost's VAT and its rate, the unit of a weight or a size (the
+ * shop's by default, said in the option), and under "Napredno" the engine's rules (fallback key,
+ * value map, template, URL prefix, what means out of stock, stock levels, unknown values). A row shows the key's name (no "@") and sends its path (data-fieldmap-path); a unit
  * is not a row of its own but part of its element's. The wizard gets it from cbc_wizard_poll
  * (Field_Map::html()).
  *
@@ -15,6 +18,8 @@
  */
 
 use ConnectByCode\Admin\Field_Map;
+use ConnectByCode\Import\Normalizer;
+use ConnectByCode\Import\Pricing;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -24,6 +29,24 @@ $cbc_map_groups = array();
 foreach ( Field_Map::choices() as $cbc_choice => $cbc_target ) {
 	$cbc_map_groups[ $cbc_target['group'] ][ $cbc_choice ] = $cbc_target['label'];
 }
+
+// Units a size can come in: the shop's first, then the fixed ones, a key beside it, or the value itself.
+$cbc_units = array(
+	'weight'              => array( (string) get_option( 'woocommerce_weight_unit', 'kg' ), array_keys( Normalizer::UNITS['weight'] ) ),
+	'length width height' => array( (string) get_option( 'woocommerce_dimension_unit', 'cm' ), array_keys( Normalizer::UNITS['dimension'] ) ),
+);
+$cbc_opt   = static fn( array $key, string $name ) => (string) ( $key['opts'][ $name ] ?? '' );
+$cbc_for   = static fn( string $name ) => implode( ' ', Field_Map::opt_for( $name ) );
+$cbc_hide  = static fn( string $as, string $name ) => in_array( $as, Field_Map::opt_for( $name ), true ) ? '' : ' hidden';
+$cbc_more  = array(
+	'fallback' => array( __( 'Ako je prazno, uzmi ključ', 'connect-by-code' ), __( 'naziv ključa', 'connect-by-code' ) ),
+	'map'      => array( __( 'Pretvorba vrijednosti (po retku: vrijednost = rezultat; * su ostale)', 'connect-by-code' ), __( 'npr. Da = 1', 'connect-by-code' ) ),
+	'template' => array( __( 'Oblik vrijednosti ({value} je ova vrijednost, {ključ} vrijednost drugog ključa)', 'connect-by-code' ), __( 'npr. {value} {boja}', 'connect-by-code' ) ),
+	'prefix'   => array( __( 'Početak adrese (tekst, ili ključ koji počinje s / ili @)', 'connect-by-code' ), __( 'npr. https://cdn.example.com/', 'connect-by-code' ) ),
+	'out'      => array( __( 'Nema na zalihi kad je', 'connect-by-code' ), __( 'npr. Po narudžbi*', 'connect-by-code' ) ),
+	'levels'   => array( __( 'Razine u količine (po retku: vrijednost = količina; prazno je nepoznato)', 'connect-by-code' ), __( 'npr. 4 = 50', 'connect-by-code' ) ),
+	'unknown'  => array( __( 'Vrijednosti bez podatka o zalihi', 'connect-by-code' ), __( 'npr. -, n/a', 'connect-by-code' ) ),
+);
 
 foreach ( $cbc_map as $cbc_src ) :
 	// Mapped keys first; each keeps its index, which is what the form sends.
@@ -84,6 +107,14 @@ foreach ( $cbc_map as $cbc_src ) :
 	</div>
 	<?php endif; ?>
 
+	<datalist id="cbc-fieldmap-keys-<?php echo esc_attr( $cbc_src['id'] ); ?>">
+		<?php foreach ( $cbc_src['keys'] as $cbc_key ) : ?>
+			<?php if ( ! $cbc_key['pairs'] ) : ?>
+		<option value="<?php echo esc_attr( $cbc_key['label'] ); ?>"></option>
+			<?php endif; ?>
+		<?php endforeach; ?>
+	</datalist>
+
 	<table class="table fieldmap__table">
 		<thead>
 			<tr>
@@ -124,8 +155,35 @@ foreach ( $cbc_map as $cbc_src ) :
 						<?php endforeach; ?>
 					</select>
 					<div class="fieldmap__settings">
-						<label data-fieldmap-setting="cat"<?php echo str_starts_with( $cbc_as, 'cat' ) ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Razine razdvaja znak', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_key['split'] ); ?>" placeholder="<?php echo esc_attr__( 'npr. > ili -', 'connect-by-code' ); ?>" data-fieldmap-split></label>
-						<label data-fieldmap-setting="stock"<?php echo 'stock' === $cbc_as ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Na zalihi kad je', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_key['stock'] ); ?>" placeholder="<?php echo esc_attr__( 'prazno: broj komada', 'connect-by-code' ); ?>" data-fieldmap-stock></label>
+						<label data-fieldmap-setting="<?php echo esc_attr( $cbc_for( 'split' ) ); ?>"<?php echo $cbc_hide( $cbc_as, 'split' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- a fixed attribute. ?>><span><?php echo esc_html__( 'Razine razdvaja znak', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, 'split' ) ); ?>" placeholder="<?php echo esc_attr__( 'npr. > ili -', 'connect-by-code' ); ?>" data-fieldmap-opt="split"></label>
+						<label data-fieldmap-setting="stock"<?php echo 'stock' === $cbc_as ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Na zalihi kad je', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, 'stock' ) ); ?>" placeholder="<?php echo esc_attr__( 'prazno: broj komada', 'connect-by-code' ); ?>" data-fieldmap-opt="stock"></label>
+						<label data-fieldmap-setting="cost"<?php echo 'cost' === $cbc_as ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'PDV', 'connect-by-code' ); ?></span>
+							<select data-fieldmap-opt="vat">
+								<option value=""><?php echo esc_html__( 'cijena je bez PDV-a', 'connect-by-code' ); ?></option>
+								<option value="1"<?php selected( $cbc_opt( $cbc_key, 'vat' ), '1' ); ?>><?php echo esc_html__( 'cijena uključuje PDV (uklanja se)', 'connect-by-code' ); ?></option>
+							</select>
+						</label>
+						<label data-fieldmap-setting="cost" data-fieldmap-if="vat"<?php echo 'cost' === $cbc_as && '1' === $cbc_opt( $cbc_key, 'vat' ) ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Stopa PDV-a (%) ili ključ sa stopom', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, 'rate' ) ); ?>" placeholder="<?php /* translators: %s: the shop's VAT rate */ echo esc_attr( sprintf( __( 'stopa trgovine: %s', 'connect-by-code' ), wc_format_localized_decimal( Pricing::vat() ) ) ); ?>" list="cbc-fieldmap-keys-<?php echo esc_attr( $cbc_src['id'] ); ?>" data-fieldmap-opt="rate"></label>
+						<?php foreach ( $cbc_units as $cbc_sizes => [ $cbc_shop, $cbc_list ] ) : ?>
+							<?php
+							// A key with a unit beside it reads that unit, unless the size says otherwise.
+							$cbc_unit = (string) ( $cbc_key['opts']['unit'] ?? ( '' === $cbc_key['measure'] ? '' : 'key' ) );
+							?>
+						<label data-fieldmap-setting="<?php echo esc_attr( $cbc_sizes ); ?>"<?php echo in_array( $cbc_as, explode( ' ', $cbc_sizes ), true ) ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Jedinica u feedu', 'connect-by-code' ); ?></span>
+							<select data-fieldmap-opt="unit">
+								<?php /* translators: %s: the shop's unit */ ?>
+								<option value=""><?php echo esc_html( sprintf( __( 'kao u trgovini (%s)', 'connect-by-code' ), $cbc_shop ) ); ?></option>
+								<?php if ( '' !== $cbc_key['measure'] ) : ?>
+								<?php /* translators: %s: feed key */ ?>
+								<option value="key"<?php selected( $cbc_unit, 'key' ); ?>><?php echo esc_html( sprintf( __( 'iz ključa %s', 'connect-by-code' ), $cbc_key['measure'] ) ); ?></option>
+								<?php endif; ?>
+								<?php foreach ( $cbc_list as $cbc_code ) : ?>
+								<option value="<?php echo esc_attr( $cbc_code ); ?>"<?php selected( $cbc_unit, $cbc_code ); ?>><?php echo esc_html( $cbc_code ); ?></option>
+								<?php endforeach; ?>
+								<option value="value"<?php selected( $cbc_unit, 'value' ); ?>><?php echo esc_html__( 'u samoj vrijednosti (npr. 9100 g)', 'connect-by-code' ); ?></option>
+							</select>
+						</label>
+						<?php endforeach; ?>
 						<?php if ( '' !== $cbc_key['levels'] ) : ?>
 						<?php /* translators: %s: feed values and the quantities they stand for */ ?>
 						<p data-fieldmap-setting="keep:stock"><?php echo esc_html( sprintf( __( 'Razine u količine: %s', 'connect-by-code' ), $cbc_key['levels'] ) ); ?></p>
@@ -136,6 +194,22 @@ foreach ( $cbc_map as $cbc_src ) :
 								<option value="0"<?php selected( ! $cbc_src['vat'] ); ?>><?php echo esc_html__( 'cijena je bez PDV-a', 'connect-by-code' ); ?></option>
 							</select>
 						</label>
+						<?php
+						$cbc_with = array_unique( array_merge( ...array_map( array( Field_Map::class, 'opt_for' ), array_keys( $cbc_more ) ) ) );
+						$cbc_set  = array_intersect_key( $cbc_key['opts'], $cbc_more );
+						?>
+						<details class="fieldmap__more" data-fieldmap-setting="<?php echo esc_attr( implode( ' ', $cbc_with ) ); ?>"<?php echo ( in_array( $cbc_as, $cbc_with, true ) ? '' : ' hidden' ) . ( $cbc_set ? ' open' : '' ); ?>>
+							<summary><?php echo esc_html__( 'Napredno', 'connect-by-code' ); ?></summary>
+							<?php foreach ( $cbc_more as $cbc_name => [ $cbc_label, $cbc_hint ] ) : ?>
+							<label data-fieldmap-setting="<?php echo esc_attr( $cbc_for( $cbc_name ) ); ?>"<?php echo $cbc_hide( $cbc_as, $cbc_name ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- a fixed attribute. ?>><span><?php echo esc_html( $cbc_label ); ?></span>
+								<?php if ( in_array( $cbc_name, array( 'map', 'levels' ), true ) ) : ?>
+								<textarea rows="3" placeholder="<?php echo esc_attr( $cbc_hint ); ?>" data-fieldmap-opt="<?php echo esc_attr( $cbc_name ); ?>"><?php echo esc_textarea( $cbc_opt( $cbc_key, $cbc_name ) ); ?></textarea>
+								<?php else : ?>
+								<input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, $cbc_name ) ); ?>" placeholder="<?php echo esc_attr( $cbc_hint ); ?>"<?php echo 'fallback' === $cbc_name ? ' list="cbc-fieldmap-keys-' . esc_attr( $cbc_src['id'] ) . '"' : ''; ?> data-fieldmap-opt="<?php echo esc_attr( $cbc_name ); ?>">
+								<?php endif; ?>
+							</label>
+							<?php endforeach; ?>
+						</details>
 						<?php if ( $cbc_src['saved'] && '' !== $cbc_as ) : ?>
 						<p class="fieldmap__dropped" data-fieldmap-dropped hidden><?php echo esc_html__( 'Postojeći proizvodi zadržavaju staru vrijednost; polje se više ne ažurira.', 'connect-by-code' ); ?></p>
 						<?php endif; ?>

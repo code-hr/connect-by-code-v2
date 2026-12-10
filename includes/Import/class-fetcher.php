@@ -232,9 +232,22 @@ class Fetcher {
 			);
 		}
 
-		foreach ( $normalizer->units as $field => $units ) {
-			/* translators: 1: source id, 2: field, 3: units */
-			Log::warning( $profile->id, 'unknown_unit', sprintf( __( 'Izvor %1$s, polje %2$s: nepoznata jedinica %3$s. Vrijednosti su upisane bez pretvorbe.', 'connect-by-code' ), $source['id'], $field, implode( ', ', array_keys( $units ) ) ) );
+		$why = array(
+			'number'   => __( 'nije broj', 'connect-by-code' ),
+			'unit'     => __( 'nepoznata jedinica', 'connect-by-code' ),
+			'no_unit'  => __( 'nema jedinice', 'connect-by-code' ),
+			'vat_rate' => __( 'nema stope PDV-a', 'connect-by-code' ),
+		);
+
+		foreach ( $normalizer->skipped as $field => $reasons ) {
+			foreach ( $reasons as $reason => $info ) {
+				Log::warning(
+					$profile->id,
+					'skipped_value',
+					/* translators: 1: source id, 2: field, 3: count, 4: reason, 5: examples */
+					sprintf( __( 'Izvor %1$s, polje %2$s: %3$d vrijednosti nisu upisane (%4$s, npr. %5$s). Postojeći proizvodi zadržavaju prethodnu vrijednost, novi ostaju bez nje.', 'connect-by-code' ), $source['id'], Profile::targets()[ $field ]['label'] ?? $field, $info['count'], $why[ $reason ], implode( ', ', $info['examples'] ) )
+				);
+			}
 		}
 
 		$staged = $result['records'] - $result['skipped'];
