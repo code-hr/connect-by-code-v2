@@ -527,7 +527,7 @@ class Probe {
 
 	/** A normalized row as the wizard shows it. */
 	private static function brief( array $row ): array {
-		return array_intersect_key( $row, array_flip( self::BRIEF ) ) + array( 'category' => implode( Rules::SEPARATOR, (array) ( $row['category_path'] ?? array() ) ), 'images' => count( (array) ( $row['images'] ?? array() ) ) );
+		return array_intersect_key( $row, array_flip( self::BRIEF ) ) + array( 'category' => implode( Rules::SEPARATOR, (array) ( $row['category_path'] ?? array() ) ), 'images' => count( array_unique( array_merge( (array) ( $row['image'] ?? array() ), (array) ( $row['gallery'] ?? array() ), (array) ( $row['images'] ?? array() ) ) ) ) );
 	}
 
 	/**

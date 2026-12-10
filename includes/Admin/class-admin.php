@@ -101,9 +101,10 @@ class Admin {
 			'cbc-admin',
 			'cbcAdmin',
 			array(
-				'ajax'  => admin_url( 'admin-ajax.php' ),
-				'nonce' => wp_create_nonce( self::NONCE ),
-				'error' => __( 'Zahtjev nije uspio. Osvježi stranicu i pokušaj ponovo.', 'connect-by-code' ),
+				'ajax'       => admin_url( 'admin-ajax.php' ),
+				'nonce'      => wp_create_nonce( self::NONCE ),
+				'error'      => __( 'Zahtjev nije uspio. Osvježi stranicu i pokušaj ponovo.', 'connect-by-code' ),
+				'searchText' => __( 'Pretraži…', 'connect-by-code' ),
 			)
 		);
 	}

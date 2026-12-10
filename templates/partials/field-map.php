@@ -10,17 +10,20 @@
  */
 
 use ConnectByCode\Admin\Field_Map;
+use ConnectByCode\Profile\Profile;
 
 defined( 'ABSPATH' ) || exit;
 
 $cbc_map ??= array();
-// For field-map.js: the field each choice fills, the choices more than one key may take.
+// For field-map.js: the field each choice fills, the choices more than one key may take, fields that may not go together.
 $cbc_map_choices = Field_Map::choices();
 $cbc_map_data    = array(
 	'choices'  => array_map( static fn( $t ) => $t['field'], $cbc_map_choices ),
 	'multi'    => array_keys( array_filter( $cbc_map_choices, static fn( $t ) => $t['multi'] ) ),
 	'required' => Field_Map::required(),
 	'parts'    => Field_Map::parts(),
+	'clash'    => Field_Map::conflicts(),
+	'labels'   => array_map( static fn( $t ) => $t['label'], array_intersect_key( Profile::targets(), Field_Map::conflicts() ) ),
 );
 ?>
 <div class="fieldmap" data-fieldmap>

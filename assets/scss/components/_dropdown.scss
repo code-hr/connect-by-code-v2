@@ -1,5 +1,8 @@
 // Dropdown with a listbox ([data-cbc-dropdown], admin.js): a trigger with the chosen label and a menu
 // of options; an optional hidden input carries the value. States: is-open, is-drop-up, is-selected.
+// .dropdown--select is a native <select> drawn as this dropdown (cbcAdmin.select): the select stays
+// hidden in the form; the menu may have a search and groups (.dropdown__group). A menu that holds a
+// search and a list (.dropdown--select, .cattree__picker) scrolls the list.
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -78,6 +81,93 @@
           background: $brand;
           color: $white;
           font-weight: 600;
+        }
+
+        &[hidden] {
+          display: none;
+        }
+      }
+
+      .search {
+        padding: 8px;
+        border-bottom: 1px solid $border;
+
+        input {
+          width: 100%;
+        }
+      }
+
+      ul {
+        max-height: 280px;
+        margin: 0;
+        padding: 4px 0;
+        overflow-y: auto;
+      }
+    }
+
+    &.dropdown--select {
+      display: block;
+      width: 100%;
+
+      select {
+        display: none;
+      }
+
+      .dropdown__trigger {
+        height: 30px;
+
+        span {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        &:disabled {
+          cursor: not-allowed;
+          opacity: 0.55;
+        }
+      }
+
+      .dropdown__menu {
+        width: max-content;
+        max-width: min(360px, 90vw);
+
+        li {
+          &.is-active {
+            background: $brand-tint;
+            color: $brand;
+          }
+
+          &.is-selected {
+            &.is-active {
+              background: $brand;
+              color: $white;
+            }
+          }
+
+          &[aria-disabled="true"] {
+            color: $muted;
+            cursor: not-allowed;
+
+            &:hover {
+              background: none;
+              color: $muted;
+            }
+          }
+
+          &.dropdown__group {
+            padding: 10px 12px 4px;
+            color: $text;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            cursor: default;
+
+            &:hover {
+              background: none;
+              color: $text;
+            }
+          }
         }
       }
     }

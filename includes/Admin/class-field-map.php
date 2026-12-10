@@ -2,7 +2,7 @@
 /**
  * Field mapping of a profile's sources, shared by the wizard (step 3) and the supplier page: every
  * key of a source (the detected fields, and the paths its mapping uses that the sample lacks) gets
- * one choice "Uvozi kao". Within a source a choice goes to one key only, besides images, tags and
+ * one choice "Uvozi kao". Within a source a choice goes to one key only, besides the gallery, tags and
  * attributes. A spec that is more than such choices and their settings (a suffix, two keys of one
  * category level, a map the form cannot write…) stays as it is and shows as one choice on its first key ("Zaliha: … · prema predlošku"). The main source (the first
  * catalog) picks the sku; every other source is joined to it by its own key, its sku spec, which
@@ -49,10 +49,10 @@ class Field_Map {
 		'vat'      => array( 'cost' ),
 		'rate'     => array( 'cost' ),
 		'unit'     => self::SIZES,
-		'fallback' => array( 'sku', 'ean', 'name', 'short_description', 'brand', 'cost', 'weight', 'length', 'width', 'height', 'shipping_class', 'image' ),
+		'fallback' => array( 'sku', 'ean', 'name', 'short_description', 'brand', 'cost', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery' ),
 		'map'      => array( 'sku', 'name', 'brand', 'tag', 'shipping_class' ),
-		'template' => array( 'sku', 'name', 'short_description', 'brand', 'image' ),
-		'prefix'   => array( 'image' ),
+		'template' => array( 'sku', 'name', 'short_description', 'brand', 'image', 'gallery' ),
+		'prefix'   => array( 'image', 'gallery' ),
 	);
 
 	/** @return string[] The choices a setting is shown for (partials/field-map-sources.php). */
@@ -87,6 +87,38 @@ class Field_Map {
 		return $out;
 	}
 
+	/** @return array<string, string[]> Per field the fields a mapping may not have with it (Profile::targets() excludes, both ways). */
+	public static function conflicts(): array {
+		$out = array();
+
+		foreach ( Profile::targets() as $field => $target ) {
+			foreach ( $target['excludes'] as $other ) {
+				$out[ $field ][] = $other;
+				$out[ $other ][] = $field;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The sentence for two mapped fields that may not go together (field-map.js builds the same).
+	 *
+	 * @param string[] $fields Mapped fields.
+	 * @return string '' when none clash.
+	 */
+	private static function clash( array $fields ): string {
+		foreach ( $fields as $field ) {
+			foreach ( self::conflicts()[ $field ] ?? array() as $other ) {
+				if ( in_array( $other, $fields, true ) ) {
+					return sprintf( self::parts()['clash'], self::name( $field ), self::name( $other ) );
+				}
+			}
+		}
+
+		return '';
+	}
+
 	/** @return string[] Fields some source must fill; the main source also fills sku, every other one is joined. */
 	public static function required(): array {
 		return array_keys( array_filter( Profile::targets(), static fn( $t ) => '' !== $t['required'] ) );
@@ -105,7 +137,7 @@ class Field_Map {
 	 * @param array  $scan   Its probe: detected fields, records, cut, join.
 	 * @param bool   $main   The main source: it picks the sku; another one is joined by a key.
 	 * @param string $from   Where the mapping comes from: template, suggestion or saved.
-	 * @return array{id: string, name: string, label: string, note: string, format: string, records: int, cut: bool, main: bool, saved: bool, from: string, vat: bool, keys: array[], join: int|string|null, keep: string}
+	 * @return array{id: string, name: string, label: string, note: string, format: string, records: int, cut: bool, main: bool, saved: bool, from: string, vat: bool, keys: array[], join: int|string|null, keep: string, clash: string}
 	 *         keys: label (the path, which the form sends back), name (shown), example, pairs, unit (a unit's row), measure (the name of its unit's key), as, keep, split, stock, opts (OPTS), levels.
 	 */
 	public static function view( array $source, array $scan, bool $main, string $from ): array {
@@ -186,6 +218,8 @@ class Field_Map {
 			'keys'    => $rows,
 			'join'    => $join,
 			'keep'    => $kept,
+			// A mapping saved with fields that may not go together: shown, left to the user.
+			'clash'   => self::clash( array_keys( $fields ) ),
 		);
 	}
 
@@ -246,6 +280,11 @@ class Field_Map {
 			throw new \InvalidArgumentException( self::missing( $missing ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 		}
 
+		// Never saved together (the first photos and the new ones): the user picks one, nothing is dropped.
+		if ( '' !== self::clash( array_keys( $all ) ) ) {
+			throw new \InvalidArgumentException( self::clash( array_keys( $all ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
 		return $sources;
 	}
 
@@ -261,7 +300,7 @@ class Field_Map {
 		return str_replace( '%s', implode( ', ', $names ), $parts['sentence'] );
 	}
 
-	/** @return array<string, string> The sentence and the names of what can be missing (required fields from the registry). */
+	/** @return array<string, string> The sentence, the names of what can be missing (required fields from the registry) and the rules the form cannot read. */
 	public static function parts(): array {
 		return array(
 			/* translators: %s: what is missing, comma-separated */
@@ -269,6 +308,11 @@ class Field_Map {
 			'sku'      => __( 'šifru u glavnom izvoru', 'connect-by-code' ),
 			/* translators: %s: source id */
 			'join'     => __( 'ključ spajanja izvora %s', 'connect-by-code' ),
+			/* translators: %s: the line */
+			'rule'     => __( 'Pravilo "%s" nije oblika vrijednost = rezultat (za zalihu rezultat je broj ili prazno).', 'connect-by-code' ),
+			'rate'     => __( 'Stopa PDV-a: upiši broj ili naziv ključa iz feeda.', 'connect-by-code' ),
+			/* translators: 1, 2: shop fields */
+			'clash'    => __( '„%1$s” i „%2$s” ne mogu se uvoziti zajedno. Jedno od njih postavi na „Ne uvozi”.', 'connect-by-code' ),
 		) + array_map( static fn( $t ) => $t['required'], array_intersect_key( Profile::targets(), array_flip( self::required() ) ) );
 	}
 
@@ -390,9 +434,9 @@ class Field_Map {
 
 				return count( $items ) <= 3 ? self::valid( $picks ) : null;
 
-			case 'images':
+			case 'gallery':
 			case 'tags':
-				return self::valid( array_map( static fn( $item ) => self::unspec( 'images' === $target ? 'image' : 'tag', $item, $keys ), $items ) );
+				return self::valid( array_map( static fn( $item ) => self::unspec( 'gallery' === $target ? 'gallery' : 'tag', $item, $keys ), $items ) );
 
 			case 'attributes':
 				$picks = array();
@@ -471,7 +515,7 @@ class Field_Map {
 		[ $i, $choice, $o ] = $pick;
 
 		$path = $keys[ $i ]['path'];
-		$spec = isset( $o['fallback'] ) ? array( 'paths' => array( $path, $o['fallback'] ) ) + ( 'image' === $choice ? array( 'first' => true ) : array() ) : array( 'path' => $path );
+		$spec = isset( $o['fallback'] ) ? array( 'paths' => array( $path, $o['fallback'] ) ) + ( 'gallery' === $choice ? array( 'first' => true ) : array() ) : array( 'path' => $path );
 		$unit = $o['unit'] ?? '';
 
 		if ( isset( $o['map'] ) ) {
@@ -576,8 +620,7 @@ class Field_Map {
 			$parts = array_map( 'trim', explode( '=', $line, 2 ) );
 
 			if ( 2 !== count( $parts ) || '' === $parts[0] || ( 'quantity' === $type && '' !== $parts[1] && ! preg_match( '/^\d+$/', $parts[1] ) ) ) {
-				/* translators: %s: the line */
-				throw new \InvalidArgumentException( esc_html( sprintf( __( 'Pravilo "%s" nije oblika vrijednost = rezultat (za zalihu rezultat je broj ili prazno).', 'connect-by-code' ), $line ) ) );
+				throw new \InvalidArgumentException( esc_html( str_replace( '%s', $line, self::parts()['rule'] ) ) );
 			}
 
 			$map[ $parts[0] ] = '' === $parts[1] ? null : ( 'quantity' === $type ? (int) $parts[1] : $parts[1] );
@@ -648,7 +691,7 @@ class Field_Map {
 
 			$target = self::choices()[ $as ]['field'] ?? null;
 
-			// One key per choice, besides images, tags and attributes; a pairs field is only an attribute; the sku only in the main source.
+			// One key per choice, besides the gallery, tags and attributes; a pairs field is only an attribute; the sku only in the main source.
 			if ( null === $target || isset( $used[ $as ] ) || ( is_array( $keys[ $i ]['path'] ) && 'attribute' !== $as ) || ( 'sku' === $as && ! $main ) || 'keep' === ( $out[ $target ] ?? null ) ) {
 				continue;
 			}
@@ -721,7 +764,7 @@ class Field_Map {
 
 		if ( isset( $opts['rate'] ) ) {
 			$rate          = str_replace( ',', '.', $opts['rate'] );
-			$opts['rate']  = is_numeric( $rate ) && (float) $rate >= 0 ? $rate : ( $path( $opts['rate'] ) ?? throw new \InvalidArgumentException( esc_html__( 'Stopa PDV-a: upiši broj ili naziv ključa iz feeda.', 'connect-by-code' ) ) );
+			$opts['rate']  = is_numeric( $rate ) && (float) $rate >= 0 ? $rate : ( $path( $opts['rate'] ) ?? throw new \InvalidArgumentException( esc_html( self::parts()['rate'] ) ) );
 		}
 
 		return self::opts( $as, $opts );
@@ -740,7 +783,7 @@ class Field_Map {
 			case 'description':
 				return array( $target => $one( array_map( $path, $picks ) ) );
 
-			case 'images':
+			case 'gallery':
 			case 'tags':
 				return array( $target => $one( array_map( static fn( $p ) => self::spec( $p, $keys ), $picks ) ) );
 

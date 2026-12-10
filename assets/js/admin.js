@@ -125,6 +125,193 @@
 		}
 	} );
 
+	/*
+	 * A native <select> shown as the plugin's dropdown (cfg.select( select )): the select stays in the
+	 * form, hidden, and keeps its value, options and change events; the menu is drawn from it each time
+	 * it opens, so disabled options and optgroups (groups) are always current. A long list gets a
+	 * search. Keyboard: arrows, Home, End, Enter, Escape, Tab. A label change made in code without a
+	 * change event is shown after a 'cbc-paint' event on the select.
+	 */
+	const fold = ( value ) => String( value ).toLowerCase().normalize( 'NFD' ).replace( /[̀-ͯ]/g, '' ).replace( /đ/g, 'd' );
+	let selects = 0;
+
+	cfg.select = function ( select ) {
+		if ( select.closest( '[data-cbc-select]' ) ) {
+			return;
+		}
+
+		const id = 'cbc-select-' + ++selects;
+		const label = select.getAttribute( 'aria-label' ) || ( select.closest( 'label' ) && select.closest( 'label' ).querySelector( 'span' ) ? select.closest( 'label' ).querySelector( 'span' ).textContent.trim() : '' );
+		const trigger = cfg.el( 'button', { type: 'button', class: 'dropdown__trigger', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': id }, cfg.el( 'span', {} ) );
+		const list = cfg.el( 'ul', { role: 'listbox', id: id, tabindex: '-1' } );
+		const menu = cfg.el( 'div', { class: 'dropdown__menu' }, list );
+		const box = cfg.el( 'div', { class: 'dropdown dropdown--select', 'data-cbc-select': '' } );
+		let search = null;
+		let active = null;
+
+		if ( label ) {
+			trigger.setAttribute( 'aria-label', label );
+			list.setAttribute( 'aria-label', label );
+		}
+
+		select.before( box );
+		box.append( select, trigger, menu );
+
+		const items = () => [ ...list.querySelectorAll( '[role="option"]' ) ].filter( ( li ) => ! li.hidden && 'true' !== li.getAttribute( 'aria-disabled' ) );
+		const paint = () => {
+			const option = select.selectedOptions[ 0 ];
+
+			trigger.firstChild.textContent = option ? option.textContent.trim() : '';
+			trigger.disabled = select.disabled;
+		};
+
+		function point( li ) {
+			list.querySelectorAll( '.is-active' ).forEach( ( one ) => one.classList.remove( 'is-active' ) );
+			active = li || null;
+
+			if ( active ) {
+				active.classList.add( 'is-active' );
+				list.setAttribute( 'aria-activedescendant', active.id );
+				active.scrollIntoView && active.scrollIntoView( { block: 'nearest' } );
+			} else {
+				list.removeAttribute( 'aria-activedescendant' );
+			}
+		}
+
+		function build() {
+			let n = 0;
+			const option = ( node ) => cfg.el( 'li', {
+				role: 'option',
+				id: id + '-' + n++,
+				'data-value': node.value,
+				'aria-selected': node.selected ? 'true' : 'false',
+				'aria-disabled': node.disabled ? 'true' : 'false',
+				class: node.selected ? 'is-selected' : '',
+			}, node.textContent.trim() );
+
+			list.replaceChildren( ...[ ...select.children ].flatMap( ( node ) => ( 'OPTGROUP' === node.tagName
+				? [ cfg.el( 'li', { role: 'presentation', class: 'dropdown__group' }, node.label ) ].concat( [ ...node.children ].map( option ) )
+				: [ option( node ) ] ) ) );
+
+			// A long list gets a search, as the shop category picker.
+			if ( ! search && select.options.length > 10 ) {
+				search = cfg.el( 'input', { type: 'search', autocomplete: 'off', placeholder: cfg.searchText || '', 'aria-label': cfg.searchText || '', 'aria-controls': id } );
+				menu.prepend( cfg.el( 'div', { class: 'search' }, search ) );
+				search.addEventListener( 'input', filter );
+			}
+
+			if ( search ) {
+				search.value = '';
+			}
+		}
+
+		function filter() {
+			const words = fold( search.value.trim() );
+			let group = null;
+			let shown = 0;
+
+			[ ...list.children ].forEach( ( li ) => {
+				if ( li.classList.contains( 'dropdown__group' ) ) {
+					if ( group ) {
+						group.hidden = ! shown;
+					}
+					group = li;
+					shown = 0;
+					return;
+				}
+
+				li.hidden = '' !== words && ! fold( li.textContent ).includes( words );
+				shown += li.hidden ? 0 : 1;
+			} );
+
+			if ( group ) {
+				group.hidden = ! shown;
+			}
+
+			point( items()[ 0 ] );
+		}
+
+		function open() {
+			closeDropdowns( null );
+			document.querySelectorAll( '[data-cbc-select].is-open' ).forEach( ( other ) => other !== box && other.cbcClose( false ) );
+			build();
+			box.classList.add( 'is-open' );
+			trigger.setAttribute( 'aria-expanded', 'true' );
+
+			const rect = trigger.getBoundingClientRect();
+			const below = window.innerHeight - rect.bottom - 36;
+
+			box.classList.toggle( 'is-drop-up', below < menu.offsetHeight && rect.top > below );
+			point( list.querySelector( '.is-selected[aria-disabled="false"]' ) || items()[ 0 ] );
+			( search || list ).focus();
+		}
+
+		function close( focus ) {
+			box.classList.remove( 'is-open', 'is-drop-up' );
+			trigger.setAttribute( 'aria-expanded', 'false' );
+
+			if ( focus ) {
+				trigger.focus();
+			}
+		}
+
+		function pick( li ) {
+			if ( ! li || 'true' === li.getAttribute( 'aria-disabled' ) ) {
+				return;
+			}
+
+			close( true );
+
+			if ( select.value !== li.dataset.value ) {
+				select.value = li.dataset.value;
+				select.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+			}
+		}
+
+		box.cbcClose = close;
+
+		trigger.addEventListener( 'click', () => ( box.classList.contains( 'is-open' ) ? close( false ) : open() ) );
+		list.addEventListener( 'click', ( event ) => pick( event.target.closest( '[role="option"]' ) ) );
+		select.addEventListener( 'change', paint );
+		select.addEventListener( 'cbc-paint', paint );
+
+		box.addEventListener( 'keydown', ( event ) => {
+			const openNow = box.classList.contains( 'is-open' );
+			const all = items();
+			const at = all.indexOf( active );
+
+			if ( ! openNow ) {
+				if ( event.target === trigger && [ 'ArrowDown', 'ArrowUp', 'Enter', ' ' ].includes( event.key ) ) {
+					event.preventDefault();
+					open();
+				}
+				return;
+			}
+
+			if ( 'ArrowDown' === event.key || 'ArrowUp' === event.key ) {
+				event.preventDefault();
+				point( all[ Math.min( Math.max( at + ( 'ArrowDown' === event.key ? 1 : -1 ), 0 ), all.length - 1 ) ] );
+			} else if ( 'Home' === event.key || 'End' === event.key ) {
+				event.preventDefault();
+				point( all[ 'Home' === event.key ? 0 : all.length - 1 ] );
+			} else if ( 'Enter' === event.key ) {
+				event.preventDefault();
+				pick( active );
+			} else if ( 'Escape' === event.key ) {
+				event.stopPropagation();
+				close( true );
+			} else if ( 'Tab' === event.key ) {
+				close( false );
+			}
+		} );
+
+		paint();
+	};
+
+	document.addEventListener( 'click', function ( event ) {
+		document.querySelectorAll( '[data-cbc-select].is-open' ).forEach( ( box ) => ! box.contains( event.target ) && box.cbcClose( false ) );
+	} );
+
 	/* Clickable rows: the row opens its link unless a control inside it was clicked. */
 	document.addEventListener( 'click', function ( event ) {
 		const row = event.target.closest( 'tr[data-href]' );

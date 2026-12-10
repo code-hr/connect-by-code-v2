@@ -201,7 +201,7 @@ class Detector {
 	}
 
 	/**
-	 * Best field for each normalized field; images may take several. Each feed field is used once.
+	 * Best field for each normalized field; a gallery may take several. Each feed field is used once.
 	 *
 	 * @return array<string, mixed> Field specs, ready for a profile's "fields".
 	 */
@@ -241,21 +241,21 @@ class Detector {
 		$used       = array();
 
 		foreach ( $scores as [ $score, $target, $i ] ) {
-			if ( isset( $used[ $i ] ) || ( isset( $suggestion[ $target ] ) && 'images' !== $target ) ) {
+			if ( isset( $used[ $i ] ) || ( isset( $suggestion[ $target ] ) && 'gallery' !== $target ) ) {
 				continue;
 			}
 
 			$path = $fields[ $i ]['path'];
 
 			// Small thumbnails next to a large image are left out.
-			if ( 'images' === $target && isset( $suggestion['images'] ) && is_string( $path ) && preg_match( '/mala|small|thumb|_s$/i', $path ) ) {
+			if ( 'gallery' === $target && isset( $suggestion['gallery'] ) && is_string( $path ) && preg_match( '/mala|small|thumb|_s$/i', $path ) ) {
 				continue;
 			}
 
 			$used[ $i ] = true;
 
-			if ( 'images' === $target ) {
-				$suggestion['images'][] = $path;
+			if ( 'gallery' === $target ) {
+				$suggestion['gallery'][] = $path;
 			} else {
 				$suggestion[ $target ] = $path;
 			}

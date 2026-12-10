@@ -397,7 +397,10 @@ const settle = async () => {
 		fire( as( id, label ), 'change' );
 	};
 	const off = ( id, label, value ) => q( 'option[value="' + value + '"]', as( id, label ) ).disabled;
-	const shown = ( id, label ) => qa( '.fieldmap__settings > [data-fieldmap-setting]:not([hidden]):not(details)', tr( id, label ) ).map( ( n ) => n.dataset.fieldmapSetting ).join( ',' );
+	const ex = ( id, path ) => tr( id, path ).nextElementSibling;
+	const rules = [ 'fallback', 'map', 'template', 'prefix', 'out', 'levels', 'unknown' ].map( ( name ) => '[data-fieldmap-opt="' + name + '"]' ).join( ',' );
+	// The choice's own settings, without the engine's rules.
+	const shown = ( id, label ) => qa( '.fieldmap__settings > [data-fieldmap-setting]:not([hidden])', ex( id, label ) ).filter( ( n ) => ! n.querySelector( rules ) ).map( ( n ) => n.dataset.fieldmapSetting ).join( ',' );
 	const join = () => section( 'prices' ).querySelector( '[data-fieldmap-join]' );
 	const joinState = () => ( q( '[data-fieldmap-joined]', join() ).hidden ? '-' : q( '[data-fieldmap-join-name]', join() ).textContent ) + '/' + ( q( '[data-fieldmap-join-ask]', join() ).hidden ? 'bez pitanja' : 'pitanje' ) + '/' + ( q( '[data-fieldmap-join-pick]', join() ).hidden ? 'bez izbornika' : 'izbornik' );
 
@@ -406,11 +409,16 @@ const settle = async () => {
 	check( 'sporedni izvor: linija spajanja preko sifra, bez pitanja i izbornika, bez opcije Šifra', 'sifra/bez pitanja/bez izbornika/0', joinState() + '/' + qa( '[data-fieldmap-as] option[value="sku"]', section( 'prices' ) ).length );
 	check( 'ključevi bez "@" (stanje, cijena), šalje se putanja', 'stanje/cijena/@stanje/0', tr( 'prices', '@stanje' ).cells[ 0 ].textContent.trim() + '/' + tr( 'prices', '@cijena' ).cells[ 0 ].textContent.trim() + '/' + tr( 'prices', '@stanje' ).dataset.fieldmapPath + '/' + qa( '[data-fieldmap-key] th', map ).filter( ( th ) => th.textContent.trim().startsWith( '@' ) ).length );
 	check( 'jedinica u retku roditelja: masa "9,1 kg", bez retka masa/@uom', '9,1 kg/ne', tr( 'catalog', 'masa' ).cells[ 1 ].textContent.trim() + '/' + ( tr( 'catalog', 'masa/@uom' ) ? 'da' : 'ne' ) );
-	check( 'Prema predlošku: slike s prefiksom na ključu slika', 'keep:images/Slike: slika, s pretvorbom · prema predlošku', as( 'catalog', 'slika' ).value + '/' + as( 'catalog', 'slika' ).selectedOptions[ 0 ].textContent.trim() );
+	check( 'Prema predlošku: slike s prefiksom na ključu slika', 'keep:images/Slike: slika, s pretvorbom (prvi oblik: prva je slika proizvoda, ostale galerija; uvoz fotografija dolazi kasnije) · prema predlošku', as( 'catalog', 'slika' ).value + '/' + as( 'catalog', 'slika' ).selectedOptions[ 0 ].textContent.trim() );
 
 	// One key per choice: taken options are disabled in the other rows; Slika (when not kept) and Svojstvo are not; "Ne uvozi" always is free.
 	check( 'zauzeto: Naziv i Kategorija 1 onemogućeni u drugim retcima, Ne uvozi slobodno', 'da/da/ne/ne', [ off( 'catalog', 'opis', 'name' ), off( 'catalog', 'opis', 'cat1' ), off( 'catalog', 'opis', '' ), off( 'catalog', 'naziv', 'name' ) ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) );
-	check( 'Prema predlošku zauzima Sliku u drugim retcima', 'da', off( 'catalog', 'opis', 'image' ) ? 'da' : 'ne' );
+	check( 'stare Slike (prema predlošku) isključuju Sliku proizvoda i Galeriju', 'da/da', ( off( 'catalog', 'opis', 'image' ) ? 'da' : 'ne' ) + '/' + ( off( 'catalog', 'opis', 'gallery' ) ? 'da' : 'ne' ) );
+	pick( 'catalog', 'slika', '' );
+	pick( 'catalog', 'opis', 'image' );
+	check( 'bez starih Slika: Slika proizvoda jednom ključu, Galerija slobodna', 'da/ne', ( off( 'catalog', 'model', 'image' ) ? 'da' : 'ne' ) + '/' + ( off( 'catalog', 'model', 'gallery' ) ? 'da' : 'ne' ) );
+	pick( 'catalog', 'opis', '' );
+	pick( 'catalog', 'slika', 'keep:images' );
 	pick( 'catalog', 'boja', 'attribute' );
 	check( 'Svojstvo ostaje slobodno i kad ga jedan ključ ima', 'ne', off( 'catalog', 'model', 'attribute' ) ? 'da' : 'ne' );
 	pick( 'catalog', 'naziv', '' );
@@ -420,7 +428,7 @@ const settle = async () => {
 
 	// Settings under the select, only for a choice that needs them.
 	check( 'postavke: razdvajač uz kategoriju, ništa uz naziv', 'cat1 cat2 cat3/', shown( 'catalog', 'podgrupa' ) + '/' + shown( 'catalog', 'naziv' ) );
-	check( 'Zaliha na tekstu: "Na zalihi kad je" s vrijednostima predloška', 'stock/Ima*', shown( 'prices', '@stanje' ) + '/' + q( '[data-fieldmap-opt="stock"]', tr( 'prices', '@stanje' ) ).value );
+	check( 'Zaliha na tekstu: "Na zalihi kad je" s vrijednostima predloška', 'stock/Ima*', shown( 'prices', '@stanje' ) + '/' + q( '[data-fieldmap-opt="stock"]', ex( 'prices', '@stanje' ) ).value );
 	check( 'zauzeta Zaliha je onemogućena na @kolicina', 'da', off( 'prices', '@kolicina', 'stock' ) ? 'da' : 'ne' );
 	check( 'Preporučena cijena se ne nudi; postojeća prema predlošku s napomenom i izborom PDV-a', '0/keep:msrp/da/msrp', qa( '[data-fieldmap-as] option[value="msrp"]', map ).length + '/' + as( 'prices', '@mpc' ).value + '/' + ( as( 'prices', '@mpc' ).selectedOptions[ 0 ].textContent.includes( 'ne utječe na prodajnu cijenu' ) ? 'da' : 'ne' ) + '/' + shown( 'prices', '@mpc' ) );
 
@@ -478,21 +486,69 @@ const settle = async () => {
 	pick( 'catalog', 'masa', 'weight' );
 	pick( 'catalog', 'boja', 'attribute' );
 	pick( 'catalog', 'model', 'attribute' );
-	q( '[data-fieldmap-opt="split"]', tr( 'catalog', 'podgrupa' ) ).value = ' / ';
-	q( '[data-fieldmap-vat]', tr( 'prices', '@mpc' ) ).value = '0';
+	q( '[data-fieldmap-opt="split"]', ex( 'catalog', 'podgrupa' ) ).value = ' / ';
+	q( '[data-fieldmap-vat]', ex( 'prices', '@mpc' ) ).value = '0';
 	pick( 'prices', '@stanje', '' );
 	pick( 'prices', '@kolicina', 'stock' );
 	check( 'Zaliha prebačena: postavka uz novi ključ, ne uz stari', 'stock/', shown( 'prices', '@kolicina' ) + '/' + shown( 'prices', '@stanje' ) );
-	const unit = qa( '[data-fieldmap-opt="unit"]', tr( 'catalog', 'masa' ) ).find( ( n ) => ! n.closest( '[hidden]' ) );
-	check( 'Težina: jedinica iz ključa uom zadana, "Napredno" zatvoreno', 'weight/key/zatvoreno', shown( 'catalog', 'masa' ) + '/' + ( unit ? unit.value : '-' ) + '/' + ( q( '.fieldmap__more', tr( 'catalog', 'masa' ) ).open ? 'otvoreno' : 'zatvoreno' ) );
-	const vat = q( '[data-fieldmap-opt="vat"]', tr( 'prices', '@cijena' ) );
+	const unit = qa( '[data-fieldmap-opt="unit"]', ex( 'catalog', 'masa' ) ).find( ( n ) => ! n.closest( '[data-fieldmap-setting][hidden]' ) );
+	const gear = ( id, path ) => q( '[data-fieldmap-gear]', tr( id, path ) );
+	const gearState = ( id, path ) => ( gear( id, path ).hidden ? 'bez' : 'zupčanik' ) + ( gear( id, path ).classList.contains( 'is-active' ) ? '+' : '' ) + '/' + ( ex( id, path ).hidden ? 'zatvoreno' : 'otvoreno' );
+	check( 'Težina: jedinica iz ključa uom zadana, postavke zatvorene, zupčanik bez oznake', 'weight/key/zupčanik/zatvoreno', shown( 'catalog', 'masa' ) + '/' + ( unit ? unit.value : '-' ) + '/' + gearState( 'catalog', 'masa' ) );
+	const vat = q( '[data-fieldmap-opt="vat"]', ex( 'prices', '@cijena' ) );
 	vat.value = '1';
 	fire( vat, 'change' );
-	q( '[data-fieldmap-opt="rate"]', tr( 'prices', '@cijena' ) ).value = '13';
+	q( '[data-fieldmap-opt="rate"]', ex( 'prices', '@cijena' ) ).value = '13';
 	check( 'Nabavna: PDV uključen otkriva stopu', 'cost,cost', shown( 'prices', '@cijena' ) );
 	vat.value = '';
 	fire( vat, 'change' );
 	check( 'Nabavna bez PDV-a: stopa skrivena', 'cost', shown( 'prices', '@cijena' ) );
+
+	// The plugin's dropdown over each select: groups, taken options disabled, picked by click or keys.
+	const box = as( 'catalog', 'opis' ).closest( '[data-cbc-select]' );
+	const key = ( node, name ) => node.dispatchEvent( new w.KeyboardEvent( 'keydown', { key: name, bubbles: true } ) );
+	pick( 'catalog', 'opis', '' );
+	q( '.dropdown__trigger', box ).click();
+	const menu = [ box.classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren', qa( '.dropdown__group', box )[ 0 ].textContent, q( '[role="option"][data-value="name"]', box ).getAttribute( 'aria-disabled' ), q( '.search input', box ) ? 'traži' : '-' ].join( '/' );
+	q( 'body' ).click();
+	check( 'dropdown: skupine, zauzeto onemogućeno, pretraga, zatvara se klikom izvan', 'otvoren/Proizvod/true/traži/zatvoren', menu + '/' + ( box.classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) );
+	q( '.dropdown__trigger', box ).click();
+	q( '[role="option"][data-value="name"]', box ).click();
+	const blocked = as( 'catalog', 'opis' ).value;
+	q( '[role="option"][data-value="description"]', box ).click();
+	check( 'dropdown: klik na zauzeto ne mijenja, klik na slobodno bira i mijenja oznaku', '/description/Opis/zatvoren', blocked + '/' + as( 'catalog', 'opis' ).value + '/' + q( '.dropdown__trigger span', box ).textContent + '/' + ( box.classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) );
+	key( q( '.dropdown__trigger', box ), 'ArrowDown' );
+	key( q( '.search input', box ), 'Home' );
+	key( q( '.search input', box ), 'Enter' );
+	check( 'dropdown tipkovnicom: strelica otvara, Home pa Enter bira prvu (Ne uvozi)', '/zatvoren', as( 'catalog', 'opis' ).value + '/' + ( box.classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) );
+	pick( 'catalog', 'opis', 'description' );
+	const searchBox = q( '.search input', box );
+	q( '.dropdown__trigger', box ).click();
+	searchBox.value = 'tezin';
+	fire( searchBox, 'input' );
+	check( 'dropdown pretraga bez dijakritika: Težina, skupina bez pogodaka skrivena', 'weight/1', qa( '[role="option"]:not([hidden])', box ).map( ( li ) => li.dataset.value ).join( ',' ) + '/' + qa( '.dropdown__group:not([hidden])', box ).length );
+	key( searchBox, 'Escape' );
+
+	// The gear: only with settings, opens and closes them without changing them, marked when one is set.
+	gear( 'catalog', 'masa' ).click();
+	const opened = ex( 'catalog', 'masa' ).hidden ? 'zatvoreno' : 'otvoreno';
+	unit.value = 'g';
+	fire( unit, 'change' );
+	gear( 'catalog', 'masa' ).click();
+	check( 'zupčanik: otvara, zatvaranje čuva postavku, oznaka uz postavljeno; bez zupčanika uz opis', 'otvoreno/g/zupčanik+/zatvoreno/bez', opened + '/' + unit.value + '/' + gearState( 'catalog', 'masa' ) + '/' + ( gear( 'catalog', 'opis' ).hidden ? 'bez' : 'zupčanik' ) );
+	unit.value = 'key';
+	fire( unit, 'change' );
+
+	// A rule that cannot be read: its closed row opens, the field is marked, nothing is sent.
+	const rule = q( '[data-fieldmap-opt="map"]', ex( 'catalog', 'naziv' ) );
+	before = wiz.calls.length;
+	rule.value = 'bez jednakosti';
+	q( '[data-step="3"] [data-wizard="next"]' ).click();
+	await settle();
+	check( 'neispravno pravilo u zatvorenim postavkama: red se otvara, polje označeno, bez zahtjeva', 'otvoreno/true/0/da', ( ex( 'catalog', 'naziv' ).hidden ? 'zatvoreno' : 'otvoreno' ) + '/' + rule.getAttribute( 'aria-invalid' ) + '/' + ( wiz.calls.length - before ) + '/' + ( error().includes( 'bez jednakosti' ) ? 'da' : 'ne' ) );
+	rule.value = '';
+	fire( rule, 'input' );
+	gear( 'catalog', 'naziv' ).click();
 
 	q( '[data-step="3"] [data-wizard="next"]' ).click();
 	await settle();

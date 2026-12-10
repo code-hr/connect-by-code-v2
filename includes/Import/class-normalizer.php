@@ -2,7 +2,11 @@
 /**
  * Turns one record into the normalized fields a source maps:
  * sku, ean, name, description, short_description, brand, tags[], category_path[], cost, msrp, stock,
- * in_stock, images[], attributes{}, weight, length, width, height (in the shop's units), shipping_class.
+ * in_stock, image, gallery[], images[], attributes{}, weight, length, width, height (in the shop's units),
+ * shipping_class.
+ * Photos (stored, written to the shop in step 9): image is the first valid URL, gallery every valid
+ * URL once in feed order; a record without one leaves the field out. images, the first mapping of
+ * photos (one list), stays as it was.
  * Tags: every value of every key (split by a spec's split), plain text, once each; a record without
  * one leaves the field out, so a product keeps its tags. A shipping class is the slug of the shop's
  * one class whose slug or name the value is; none or more than one leave the field out (the
@@ -158,7 +162,13 @@ class Normalizer {
 					$out[ $field ] = self::boolean( $this->raw( $node, $spec )[0] ?? null );
 					break;
 				case 'urls':
-					$out[ $field ] = $this->images( $node );
+				case 'url':
+					$urls = $this->images( $node, $spec );
+
+					// The first mapping (images) stays as it was; the new photo fields leave out what has no URL.
+					if ( 'images' === $field || $urls ) {
+						$out[ $field ] = 'url' === $this->types[ $field ] ? $urls[0] : $urls;
+					}
 					break;
 				case 'levels':
 					$out[ $field ] = array_values( array_filter( array_map( array( self::class, 'plain' ), $this->raw( $node, $spec, true ) ) ) );
@@ -430,10 +440,11 @@ class Normalizer {
 		return reset( $fits )->slug;
 	}
 
-	private function images( Node_Interface $node ): array {
+	/** @return string[] The valid URLs of a spec, each once, in feed order. */
+	private function images( Node_Interface $node, $spec ): array {
 		$urls = array();
 
-		foreach ( $this->raw( $node, $this->fields['images'], true ) as $url ) {
+		foreach ( $this->raw( $node, $spec, true ) as $url ) {
 			$url = str_replace( ' ', '%20', trim( (string) $url ) );
 
 			if ( preg_match( '#^https?://[^\s]+$#i', $url ) ) {

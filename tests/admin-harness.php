@@ -154,7 +154,9 @@ function cbc_test_field_map( string $html ): array {
 		foreach ( $xp->query( './/tr[@data-fieldmap-key]', $section ) as $tr ) {
 			$select = $xp->query( './/select[@data-fieldmap-as]', $tr )->item( 0 );
 			$option = $xp->query( './/option[@selected]', $select )->item( 0 ) ?? $xp->query( './/option', $select )->item( 0 );
-			$input  = static fn( string $hook ) => $xp->query( ".//input[@{$hook}]", $tr )->item( 0 )?->getAttribute( 'value' );
+			// The settings wait in the next row (data-fieldmap-extra), opened by the gear or not.
+			$extra  = $xp->query( 'following-sibling::tr[1][@data-fieldmap-extra]', $tr )->item( 0 );
+			$input  = static fn( string $hook ) => $xp->query( ".//input[@{$hook}]", $extra )->item( 0 )?->getAttribute( 'value' );
 			$opts   = static function ( $tr ) use ( $xp ) {
 				$out = array();
 
@@ -177,10 +179,11 @@ function cbc_test_field_map( string $html ): array {
 				'split'   => $input( 'data-fieldmap-opt="split"' ),
 				'stock'   => $input( 'data-fieldmap-opt="stock"' ),
 				// Settings shown with the choice, as the form sends them (field-map.js read()).
-				'opts'    => $opts( $tr ),
-				'levels'  => $text( $xp->query( './/p[@data-fieldmap-setting="keep:stock"]', $tr )->item( 0 ) ),
-				// The settings under the select, without "Napredno".
-				'shown'   => array_map( static fn( $n ) => $n->getAttribute( 'data-fieldmap-setting' ), iterator_to_array( $xp->query( './/div[contains(@class,"fieldmap__settings")]/*[@data-fieldmap-setting][not(@hidden)][not(self::details)]', $tr ) ) ),
+				'opts'    => $opts( $extra ),
+				'levels'  => $text( $xp->query( './/p[@data-fieldmap-setting="keep:stock"]', $extra )->item( 0 ) ),
+				// The choice's own settings, without the engine's rules (fallback, map, template, …).
+				'shown'   => array_map( static fn( $n ) => $n->getAttribute( 'data-fieldmap-setting' ), iterator_to_array( $xp->query( './/div[contains(@class,"fieldmap__settings")]/*[@data-fieldmap-setting][not(@hidden)][not(.//*[@data-fieldmap-opt="fallback" or @data-fieldmap-opt="map" or @data-fieldmap-opt="template" or @data-fieldmap-opt="prefix" or @data-fieldmap-opt="out" or @data-fieldmap-opt="levels" or @data-fieldmap-opt="unknown"])]', $extra ) ) ),
+				'gear'    => (bool) $xp->query( './/*[@data-fieldmap-gear]', $tr )->length,
 			);
 		}
 

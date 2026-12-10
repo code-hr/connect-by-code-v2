@@ -192,21 +192,7 @@
       width: 320px;
       overflow: visible;
 
-      .search {
-        padding: 8px;
-        border-bottom: 1px solid $border;
-
-        input {
-          width: 100%;
-        }
-      }
-
       ul {
-        max-height: 280px;
-        margin: 0;
-        padding: 4px 0;
-        overflow-y: auto;
-
         .cattree__option {
           display: flex;
           align-items: center;

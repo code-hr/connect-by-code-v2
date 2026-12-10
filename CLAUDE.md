@@ -74,7 +74,11 @@ Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji)
    - kombiniranje razina zalihe i dostupnosti (MSAN: razine uz mapu dostupnosti s `*` = nepoznato);
    - složeni uvjetni opisi (MUK: `opis[@id=…]`, više od dva ključa opisa);
    - preostale transformacije samo u JSON-u (stopa PDV-a na razini izvora, `first` izvan slika, `split` izvan kategorija i oznaka, varijable profila u obliku vrijednosti).
-9. Slike, zatim čvrstoća i testovi.
+9. Slike, zatim čvrstoća i testovi. Pravila (mapiranje je pripremljeno: "Slika proizvoda" `image`, "Galerija proizvoda" `gallery`; stari `images` = prva slika + galerija, čuva se):
+   - odvojeno mapirane slika i galerija koriste se kako su mapirane; samo slika daje samo istaknutu sliku; samo popis daje prvu ispravnu kao istaknutu, ostale u galeriju;
+   - istaknuta se ne ponavlja u galeriji (po URL-u; ASBIS `Image` je drugi URL, moguće ista slika: provjeriti, po potrebi hash sadržaja);
+   - slike iz dodatnog izvora spajaju se postojećim pravilima spajanja; redoslijed galerije stabilan;
+   - prazni ili neispravni podaci nikad ne brišu postojeće slike.
 
 ## Pravila koda
 

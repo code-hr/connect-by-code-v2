@@ -313,14 +313,15 @@ try {
 			'brand'       => 'blagovnaZnamka',
 			'cost'        => 'nabavnaCena',
 			'stock'       => 'zaloga',
-			'images'      => array( 'slikaVelika', 'dodatneSlike/dodatnaSlika*' ),
+			'image'       => 'slikaVelika',
+			'gallery'     => array( 'dodatneSlike/dodatnaSlika*' ),
 			'attributes'  => array(
 				'path'  => 'dodatneLastnosti/lastnost',
 				'name'  => '@naziv',
 				'value' => '.',
 			),
 		);
-		$check( array_intersect_key( $suggestion, $expected ) == $expected && ! isset( $suggestion['msrp'] ), 'MUK: prijedlog mapiranja (sl. nazivi; kratki opis, bez preporučene cijene)', $suggestion ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual
+		$check( array_intersect_key( $suggestion, $expected ) == $expected && ! isset( $suggestion['msrp'] ), 'MUK: prijedlog mapiranja (sl. nazivi; kratki opis, bez preporučene cijene)', $suggestion ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual
 	}
 
 	if ( $northwind ) {
@@ -994,14 +995,14 @@ try {
 
 	$fm_targets = $fm::choices();
 	$fm_fields  = Profile::targets();
-	$check( array( 'sku', 'ean', 'name', 'description', 'short_description', 'brand', 'category_path', 'tags', 'cost', 'msrp', 'stock', 'in_stock', 'weight', 'length', 'width', 'height', 'shipping_class', 'images', 'attributes' ) === Profile::fields(), 'registar polja: postojeći identifikatori, redoslijed prijedloga', Profile::fields() );
+	$check( array( 'sku', 'ean', 'name', 'description', 'short_description', 'brand', 'category_path', 'tags', 'cost', 'msrp', 'stock', 'in_stock', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery', 'images', 'attributes' ) === Profile::fields(), 'registar polja: postojeći identifikatori, redoslijed prijedloga', Profile::fields() );
 	$check(
-		array( 'cost', 'msrp', 'stock', 'in_stock' ) === Profile::fields( 'part', 'offer' ) && array( 'tags', 'images', 'attributes' ) === Profile::fields( 'gather' ) && array( 'name', 'cost', 'stock' ) === $fm::required() && array( 'msrp', 'in_stock' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => ! $t['choices'] ) ) && array( 'msrp' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => '' !== $t['note'] ) ) && array( '' ) === array_values( array_unique( array_column( $fm_fields, 'license' ) ) ),
+		array( 'cost', 'msrp', 'stock', 'in_stock' ) === Profile::fields( 'part', 'offer' ) && array( 'tags', 'gallery', 'images', 'attributes' ) === Profile::fields( 'gather' ) && array( 'name', 'cost', 'stock' ) === $fm::required() && array( 'msrp', 'in_stock', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => ! $t['choices'] ) ) && array( 'msrp', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => '' !== $t['note'] ) ) && array( '' ) === array_values( array_unique( array_column( $fm_fields, 'license' ) ) ),
 		'registar polja: ponuda, skupljanje ponovljenih redaka, obavezna polja, dostupnost i preporučena cijena bez vlastitog izbora, bez ograničenja licence'
 	);
-	$check( ! array_diff( array_column( $fm_fields, 'type' ), array( 'id', 'gtin', 'text', 'html', 'price', 'quantity', 'availability', 'levels', 'tags', 'shipping', 'weight', 'dimension', 'urls', 'pairs' ) ), 'registar polja: svaki tip čita Normalizer', array_column( $fm_fields, 'type', 'label' ) );
+	$check( ! array_diff( array_column( $fm_fields, 'type' ), array( 'id', 'gtin', 'text', 'html', 'price', 'quantity', 'availability', 'levels', 'tags', 'shipping', 'weight', 'dimension', 'url', 'urls', 'pairs' ) ), 'registar polja: svaki tip čita Normalizer', array_column( $fm_fields, 'type', 'label' ) );
 	$check( ! array_diff( array_column( $fm_targets, 'field' ), Profile::fields() ) && array( 'core' ) === array_values( array_unique( array_column( $fm_targets, 'kind' ) ) ), 'registar ciljeva: svaki cilj puni normalizirano polje, vrsta core', array_column( $fm_targets, 'field', 'label' ) );
-	$check( array( 'cost', 'stock' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => 'offer' === $t['write'] ) ) && array( 'tag', 'image', 'attribute' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => $t['multi'] ) ), 'registar: brzi put samo cijena i zaliha; Oznaka, Slika i Svojstvo na više ključeva' );
+	$check( array( 'cost', 'stock' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => 'offer' === $t['write'] ) ) && array( 'tag', 'gallery', 'attribute' ) === array_keys( array_filter( $fm_targets, static fn( $t ) => $t['multi'] ) ), 'registar: brzi put samo cijena i zaliha; Oznaka, Galerija i Svojstvo na više ključeva' );
 
 	foreach ( $fm_tpls as $fm_id => $fm_tpl ) {
 		$fm_found = array();
@@ -1032,7 +1033,31 @@ try {
 		$fm_out = $fm::apply( $fm_tpls['asbis']['sources'], $fm_found, $fm_post_all )[0]['fields']['category_path'];
 		$check( array( 'ProductCategory', array( 'path' => 'ProductType', 'split' => ' / ' ) ) === $fm_out, 'novi razdvajač (s razmacima) samo za tu razinu', $fm_out );
 		$fm_img = $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'Images/Image' ) ] ?? array();
-		$check( 'image/Image' === ( $fm_img['as'] ?? '' ) . '/' . ( $fm_img['opts']['fallback'] ?? '' ), 'slike sa zamjenskom putanjom: Slika na prvom ključu, zamjenski ključ u postavci', $fm_img );
+		$check( 'keep:images' === ( $fm_img['as'] ?? '' ) && str_contains( $fm_img['keep'] ?? '', 'prvi oblik' ), 'prvi oblik slika (images) sa zamjenskom putanjom: sačuvan prema predlošku, s napomenom', $fm_img );
+
+		// The first photos and the new ones never go together: refused, shown, replaced only on purpose.
+		$fm_try = static function ( array $post, array $sources ) use ( $fm, $fm_found ) {
+			try {
+				return $fm::apply( $sources, $fm_found, $post );
+			} catch ( \InvalidArgumentException $e ) {
+				return $e->getMessage();
+			}
+		};
+		$fm_i   = $fm_index( $fm_view['catalog'], 'Image' );
+		$fm_g   = $fm_index( $fm_view['catalog'], 'Images/Image' );
+		$fm_mix = array_map( $fm_post, $fm_view );
+		$fm_mix['catalog']['keys'][ $fm_i ] = array( 'key' => 'Image', 'as' => 'image' );
+		$fm_out = $fm_try( $fm_mix, $fm_tpls['asbis']['sources'] );
+		$check( is_string( $fm_out ) && str_contains( $fm_out, '„Slike” i „Slika proizvoda” ne mogu se uvoziti zajedno' ), 'stare Slike uz novu Sliku proizvoda: spremanje odbijeno s porukom', $fm_out );
+		$fm_mix['catalog']['keys'][ $fm_i ] = array( 'key' => 'Image', 'as' => 'image' );
+		$fm_mix['catalog']['keys'][ $fm_g ] = array( 'key' => 'Images/Image', 'as' => 'gallery' );
+		$fm_out = $fm_try( $fm_mix, $fm_tpls['asbis']['sources'] );
+		$check( is_array( $fm_out ) && array( 'Image', 'Images/Image', '-' ) === array( $fm_out[0]['fields']['image'] ?? '', $fm_out[0]['fields']['gallery'] ?? '', isset( $fm_out[0]['fields']['images'] ) ? 'images' : '-' ), 'namjerna zamjena: Slike na Ne uvozi, Image kao slika, Images/Image kao galerija', is_array( $fm_out ) ? $fm_out[0]['fields'] : $fm_out );
+		$fm_mixed                               = $fm_tpls['asbis']['sources'];
+		$fm_mixed[0]['fields']['image']         = 'Image';
+		$fm_mixed_view                          = $fm_views( $fm_mixed, $fm_found );
+		$check( str_contains( $fm_mixed_view['catalog']['clash'], 'ne mogu se uvoziti zajedno' ) && 'image' === $fm_mixed_view['catalog']['keys'][ $fm_i ]['as'] && 'keep:images' === $fm_mixed_view['catalog']['keys'][ $fm_g ]['as'], 'već miješano mapiranje: poruka, oba izbora ostaju kakva jesu', $fm_mixed_view['catalog']['clash'] );
+		$check( is_string( $fm_try( array_map( $fm_post, $fm_mixed_view ), $fm_mixed ) ), 'već miješano mapiranje se ne sprema dok ga korisnik ne ispravi', null );
 		$check( 'attribute' === ( $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'AttrList/element' ) ]['as'] ?? '' ), 'parovi naziv–vrijednost su Svojstvo', $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'AttrList/element' ) ] ?? null );
 	}
 

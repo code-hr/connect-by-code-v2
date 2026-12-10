@@ -1,16 +1,19 @@
 <?php
 /**
  * The sources of the field mapping (partials/field-map.php): per source one table of its keys, the
- * mapped ones first, each with an example and "Uvozi kao"; the settings a choice needs (category
- * separator, values that mean "in stock", VAT of the recommended price) under it. Another source
- * than the main one says by which key it is joined, or asks for it and says why (Probe::join_text()). Over 15 keys a search filters
- * the table. A saved mapping (supplier page) warns when a mapped key is emptied: products keep the
- * old value. Each setting (data-fieldmap-setting: the choices it is for) sends data-fieldmap-opt
- * (Field_Map::OPTS) while shown: the cost's VAT and its rate, the unit of a weight or a size (the
- * shop's by default, said in the option), and under "Napredno" the engine's rules (fallback key,
- * value map, template, URL prefix, what means out of stock, stock levels, unknown values). A row shows the key's name (no "@") and sends its path (data-fieldmap-path); a unit
- * is not a row of its own but part of its element's. The wizard gets it from cbc_wizard_poll
- * (Field_Map::html()).
+ * mapped ones first, each with an example (a long one cut, whole in its tooltip) and "Uvozi kao".
+ * Another source than the main one says by which key it is joined, or asks for it and says why
+ * (Probe::join_text()). Over 15 keys a search filters the table. A saved mapping (supplier page)
+ * warns when a mapped key is emptied: products keep the old value.
+ * The settings of a choice wait in the row after the key's (data-fieldmap-extra), opened by the gear
+ * beside the select; field-map.js shows the gear only for a choice with settings and marks it when
+ * one is set. Each setting (data-fieldmap-setting: the choices it is for) sends data-fieldmap-opt
+ * (Field_Map::OPTS) while its choice is taken, opened or not: separators, what means in stock, the
+ * cost's VAT and its rate, the unit of a weight or a size (the shop's by default, said in the option),
+ * and the engine's rules (fallback key, value map, template, URL prefix, what means out of stock,
+ * stock levels, unknown values). A row shows the key's name (no "@") and sends its path
+ * (data-fieldmap-path); a unit is not a row of its own but part of its element's. The wizard gets
+ * it from cbc_wizard_poll (Field_Map::html()).
  *
  * @var array[] $cbc_map Field_Map::view() of each source.
  *
@@ -39,7 +42,7 @@ $cbc_opt   = static fn( array $key, string $name ) => (string) ( $key['opts'][ $
 $cbc_for   = static fn( string $name ) => implode( ' ', Field_Map::opt_for( $name ) );
 $cbc_hide  = static fn( string $as, string $name ) => in_array( $as, Field_Map::opt_for( $name ), true ) ? '' : ' hidden';
 $cbc_more  = array(
-	'fallback' => array( __( 'Ako je prazno, uzmi ključ', 'connect-by-code' ), __( 'naziv ključa', 'connect-by-code' ) ),
+	'fallback' => array( __( 'Ako je prazno, uzmi ključ', 'connect-by-code' ), '' ),
 	'map'      => array( __( 'Pretvorba vrijednosti (po retku: vrijednost = rezultat; * su ostale)', 'connect-by-code' ), __( 'npr. Da = 1', 'connect-by-code' ) ),
 	'template' => array( __( 'Oblik vrijednosti ({value} je ova vrijednost, {ključ} vrijednost drugog ključa)', 'connect-by-code' ), __( 'npr. {value} {boja}', 'connect-by-code' ) ),
 	'prefix'   => array( __( 'Početak adrese (tekst, ili ključ koji počinje s / ili @)', 'connect-by-code' ), __( 'npr. https://cdn.example.com/', 'connect-by-code' ) ),
@@ -101,6 +104,13 @@ foreach ( $cbc_map as $cbc_src ) :
 	</div>
 	<?php endif; ?>
 
+	<?php if ( '' !== $cbc_src['clash'] ) : ?>
+	<div class="alert alert--warning" role="alert" data-fieldmap-clash>
+		<span class="alert__icon" aria-hidden="true"></span>
+		<p><?php echo esc_html( $cbc_src['clash'] ); ?></p>
+	</div>
+	<?php endif; ?>
+
 	<?php if ( count( $cbc_src['keys'] ) > 15 ) : ?>
 	<div class="search">
 		<input type="search" placeholder="<?php echo esc_attr__( 'Traži ključ ili vrijednost…', 'connect-by-code' ); ?>" aria-label="<?php echo esc_attr__( 'Traži ključ', 'connect-by-code' ); ?>" data-fieldmap-search>
@@ -131,29 +141,46 @@ foreach ( $cbc_map as $cbc_src ) :
 				?>
 			<tr data-fieldmap-key="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>">
 				<th><?php echo esc_html( $cbc_key['name'] ); ?></th>
-				<td class="fieldmap__example"><?php echo esc_html( '' !== $cbc_key['example'] ? $cbc_key['example'] : '—' ); ?></td>
+				<td class="fieldmap__example">
+					<?php if ( mb_strlen( $cbc_key['example'] ) > 30 ) : ?>
+					<span class="fieldmap__value" tabindex="0" data-tooltip="<?php echo esc_attr( $cbc_key['example'] ); ?>"><span><?php echo esc_html( $cbc_key['example'] ); ?></span></span>
+					<?php else : ?>
+					<span class="fieldmap__value"><span><?php echo esc_html( '' !== $cbc_key['example'] ? $cbc_key['example'] : '—' ); ?></span></span>
+					<?php endif; ?>
+				</td>
 				<td>
-					<select data-fieldmap-as aria-label="<?php echo esc_attr( sprintf( /* translators: %s: feed key */ __( 'Uvozi %s kao', 'connect-by-code' ), $cbc_key['name'] ) ); ?>">
-						<option value=""><?php echo esc_html__( 'Ne uvozi', 'connect-by-code' ); ?></option>
-						<?php if ( '' !== $cbc_key['keep'] ) : ?>
-						<option value="<?php echo esc_attr( $cbc_as ); ?>" selected><?php echo esc_html( sprintf( $cbc_src['from'], $cbc_key['keep'] ) ); ?></option>
-						<?php endif; ?>
-						<?php
-						foreach ( $cbc_map_groups as $cbc_group => $cbc_labels ) :
-							// A pairs field is only an attribute; the sku only in the main source.
-							$cbc_labels = array_filter( $cbc_labels, static fn( $c ) => ( 'sku' !== $c || $cbc_src['main'] ) && ( ! $cbc_key['pairs'] || 'attribute' === $c ), ARRAY_FILTER_USE_KEY );
+					<div class="fieldmap__choice">
+						<select data-fieldmap-as aria-label="<?php echo esc_attr( sprintf( /* translators: %s: feed key */ __( 'Uvozi %s kao', 'connect-by-code' ), $cbc_key['name'] ) ); ?>">
+							<option value=""><?php echo esc_html__( 'Ne uvozi', 'connect-by-code' ); ?></option>
+							<?php if ( '' !== $cbc_key['keep'] ) : ?>
+							<option value="<?php echo esc_attr( $cbc_as ); ?>" selected><?php echo esc_html( sprintf( $cbc_src['from'], $cbc_key['keep'] ) ); ?></option>
+							<?php endif; ?>
+							<?php
+							foreach ( $cbc_map_groups as $cbc_group => $cbc_labels ) :
+								// A pairs field is only an attribute; the sku only in the main source.
+								$cbc_labels = array_filter( $cbc_labels, static fn( $c ) => ( 'sku' !== $c || $cbc_src['main'] ) && ( ! $cbc_key['pairs'] || 'attribute' === $c ), ARRAY_FILTER_USE_KEY );
 
-							if ( ! $cbc_labels ) {
-								continue;
-							}
-							?>
-						<optgroup label="<?php echo esc_attr( $cbc_group ); ?>">
-							<?php foreach ( $cbc_labels as $cbc_choice => $cbc_label ) : ?>
-							<option value="<?php echo esc_attr( $cbc_choice ); ?>"<?php selected( $cbc_as, $cbc_choice ); ?>><?php echo esc_html( $cbc_label ); ?></option>
+								if ( ! $cbc_labels ) {
+									continue;
+								}
+								?>
+							<optgroup label="<?php echo esc_attr( $cbc_group ); ?>">
+								<?php foreach ( $cbc_labels as $cbc_choice => $cbc_label ) : ?>
+								<option value="<?php echo esc_attr( $cbc_choice ); ?>"<?php selected( $cbc_as, $cbc_choice ); ?>><?php echo esc_html( $cbc_label ); ?></option>
+								<?php endforeach; ?>
+							</optgroup>
 							<?php endforeach; ?>
-						</optgroup>
-						<?php endforeach; ?>
-					</select>
+						</select>
+						<?php /* translators: %s: feed key */ ?>
+						<button type="button" class="fieldmap__gear" data-tooltip="<?php echo esc_attr__( 'Postavke polja', 'connect-by-code' ); ?>" aria-label="<?php echo esc_attr( sprintf( __( 'Postavke polja %s', 'connect-by-code' ), $cbc_key['name'] ) ); ?>" aria-expanded="false" aria-controls="cbc-fieldmap-<?php echo esc_attr( $cbc_src['id'] . '-' . $cbc_i ); ?>" data-fieldmap-gear hidden></button>
+					</div>
+					<?php if ( $cbc_src['saved'] && '' !== $cbc_as ) : ?>
+					<p class="fieldmap__dropped" data-fieldmap-dropped hidden><?php echo esc_html__( 'Postojeći proizvodi zadržavaju staru vrijednost; polje se više ne ažurira.', 'connect-by-code' ); ?></p>
+					<?php endif; ?>
+				</td>
+			</tr>
+			<tr class="fieldmap__extra" id="cbc-fieldmap-<?php echo esc_attr( $cbc_src['id'] . '-' . $cbc_i ); ?>" data-fieldmap-extra hidden>
+				<td colspan="3">
 					<div class="fieldmap__settings">
 						<label data-fieldmap-setting="cat1 cat2 cat3"<?php echo str_starts_with( $cbc_as, 'cat' ) ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Razine razdvaja znak', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, 'split' ) ); ?>" placeholder="<?php echo esc_attr__( 'npr. > ili -', 'connect-by-code' ); ?>" data-fieldmap-opt="split"></label>
 						<label data-fieldmap-setting="tag"<?php echo 'tag' === $cbc_as ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Više oznaka razdvaja znak', 'connect-by-code' ); ?></span><input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, 'split' ) ); ?>" placeholder="<?php echo esc_attr__( 'prazno: cijela vrijednost je jedna oznaka', 'connect-by-code' ); ?>" data-fieldmap-opt="split"></label>
@@ -171,7 +198,7 @@ foreach ( $cbc_map as $cbc_src ) :
 							$cbc_unit = (string) ( $cbc_key['opts']['unit'] ?? ( '' === $cbc_key['measure'] ? '' : 'key' ) );
 							?>
 						<label data-fieldmap-setting="<?php echo esc_attr( $cbc_sizes ); ?>"<?php echo in_array( $cbc_as, explode( ' ', $cbc_sizes ), true ) ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'Jedinica u feedu', 'connect-by-code' ); ?></span>
-							<select data-fieldmap-opt="unit">
+							<select data-fieldmap-opt="unit" data-fieldmap-default="<?php echo esc_attr( '' === $cbc_key['measure'] ? '' : 'key' ); ?>">
 								<?php /* translators: %s: the shop's unit */ ?>
 								<option value=""><?php echo esc_html( sprintf( __( 'kao u trgovini (%s)', 'connect-by-code' ), $cbc_shop ) ); ?></option>
 								<?php if ( '' !== $cbc_key['measure'] ) : ?>
@@ -190,30 +217,33 @@ foreach ( $cbc_map as $cbc_src ) :
 						<p data-fieldmap-setting="keep:stock"><?php echo esc_html( sprintf( __( 'Razine u količine: %s', 'connect-by-code' ), $cbc_key['levels'] ) ); ?></p>
 						<?php endif; ?>
 						<label data-fieldmap-setting="msrp"<?php echo in_array( $cbc_as, array( 'msrp', 'keep:msrp' ), true ) ? '' : ' hidden'; ?>><span><?php echo esc_html__( 'PDV', 'connect-by-code' ); ?></span>
-							<select data-fieldmap-vat>
+							<select data-fieldmap-vat data-fieldmap-default="1">
 								<option value="1"<?php selected( $cbc_src['vat'] ); ?>><?php echo esc_html__( 'cijena uključuje PDV', 'connect-by-code' ); ?></option>
 								<option value="0"<?php selected( ! $cbc_src['vat'] ); ?>><?php echo esc_html__( 'cijena je bez PDV-a', 'connect-by-code' ); ?></option>
 							</select>
 						</label>
-						<?php
-						$cbc_with = array_unique( array_merge( ...array_map( array( Field_Map::class, 'opt_for' ), array_keys( $cbc_more ) ) ) );
-						$cbc_set  = array_intersect_key( $cbc_key['opts'], $cbc_more );
-						?>
-						<details class="fieldmap__more" data-fieldmap-setting="<?php echo esc_attr( implode( ' ', $cbc_with ) ); ?>"<?php echo ( in_array( $cbc_as, $cbc_with, true ) ? '' : ' hidden' ) . ( $cbc_set ? ' open' : '' ); ?>>
-							<summary><?php echo esc_html__( 'Napredno', 'connect-by-code' ); ?></summary>
-							<?php foreach ( $cbc_more as $cbc_name => [ $cbc_label, $cbc_hint ] ) : ?>
-							<label data-fieldmap-setting="<?php echo esc_attr( $cbc_for( $cbc_name ) ); ?>"<?php echo $cbc_hide( $cbc_as, $cbc_name ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- a fixed attribute. ?>><span><?php echo esc_html( $cbc_label ); ?></span>
-								<?php if ( in_array( $cbc_name, array( 'map', 'levels' ), true ) ) : ?>
-								<textarea rows="3" placeholder="<?php echo esc_attr( $cbc_hint ); ?>" data-fieldmap-opt="<?php echo esc_attr( $cbc_name ); ?>"><?php echo esc_textarea( $cbc_opt( $cbc_key, $cbc_name ) ); ?></textarea>
-								<?php else : ?>
-								<input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, $cbc_name ) ); ?>" placeholder="<?php echo esc_attr( $cbc_hint ); ?>"<?php echo 'fallback' === $cbc_name ? ' list="cbc-fieldmap-keys-' . esc_attr( $cbc_src['id'] ) . '"' : ''; ?> data-fieldmap-opt="<?php echo esc_attr( $cbc_name ); ?>">
-								<?php endif; ?>
-							</label>
-							<?php endforeach; ?>
-						</details>
-						<?php if ( $cbc_src['saved'] && '' !== $cbc_as ) : ?>
-						<p class="fieldmap__dropped" data-fieldmap-dropped hidden><?php echo esc_html__( 'Postojeći proizvodi zadržavaju staru vrijednost; polje se više ne ažurira.', 'connect-by-code' ); ?></p>
-						<?php endif; ?>
+						<?php foreach ( $cbc_more as $cbc_name => [ $cbc_label, $cbc_hint ] ) : ?>
+						<label data-fieldmap-setting="<?php echo esc_attr( $cbc_for( $cbc_name ) ); ?>"<?php echo $cbc_hide( $cbc_as, $cbc_name ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- a fixed attribute. ?>><span><?php echo esc_html( $cbc_label ); ?></span>
+							<?php if ( 'fallback' === $cbc_name ) : ?>
+							<select data-fieldmap-opt="fallback">
+								<option value=""><?php echo esc_html__( '— nijedan —', 'connect-by-code' ); ?></option>
+								<?php
+								// A fallback the keys no longer have stays chosen, as it was saved.
+								$cbc_was   = $cbc_opt( $cbc_key, 'fallback' );
+								$cbc_fall  = array_column( array_filter( $cbc_src['keys'], static fn( $k ) => ! $k['pairs'] ), 'name', 'label' );
+								$cbc_fall += '' === $cbc_was ? array() : array( $cbc_was => $cbc_was );
+								foreach ( $cbc_fall as $cbc_path => $cbc_shown ) :
+									?>
+								<option value="<?php echo esc_attr( $cbc_path ); ?>"<?php selected( $cbc_was, (string) $cbc_path ); ?>><?php echo esc_html( $cbc_shown ); ?></option>
+								<?php endforeach; ?>
+							</select>
+							<?php elseif ( in_array( $cbc_name, array( 'map', 'levels' ), true ) ) : ?>
+							<textarea rows="3" placeholder="<?php echo esc_attr( $cbc_hint ); ?>" data-fieldmap-opt="<?php echo esc_attr( $cbc_name ); ?>"><?php echo esc_textarea( $cbc_opt( $cbc_key, $cbc_name ) ); ?></textarea>
+							<?php else : ?>
+							<input type="text" value="<?php echo esc_attr( $cbc_opt( $cbc_key, $cbc_name ) ); ?>" placeholder="<?php echo esc_attr( $cbc_hint ); ?>" data-fieldmap-opt="<?php echo esc_attr( $cbc_name ); ?>">
+							<?php endif; ?>
+						</label>
+						<?php endforeach; ?>
 					</div>
 				</td>
 			</tr>

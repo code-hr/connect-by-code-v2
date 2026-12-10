@@ -279,7 +279,7 @@ class Profile {
 	 *   label     the field's name (a kept rule shows it)
 	 *   group     menu group of its choices
 	 *   type      how a value is read (Normalizer): id, gtin, text, html, price, quantity,
-	 *             availability, levels, tags, shipping, weight, dimension, urls, pairs
+	 *             availability, levels, tags, shipping, weight, dimension, url, urls, pairs
 	 *   part      offer (the bulk price and stock path, its own hash) or content (WC_Product::save)
 	 *   gather    values from repeated rows of one sku are collected, not replaced (Staging)
 	 *   choices   "Uvozi kao": choice id => [label, more than one key may take it]; none: the field
@@ -289,8 +289,9 @@ class Profile {
 	 *   kinds     kinds of detected values the suggestion accepts (Detector)
 	 *   license   licence capability a target needs ('' for every field now)
 	 *   note      a field no longer offered: a mapping that has it keeps it and shows this note
+	 *   excludes  fields a mapping may not have together with this one (both ways)
 	 *
-	 * @return array<string, array{label: string, group: string, type: string, part: string, gather: bool, choices: array, required: string, names: string[], kinds: string[], license: string, note: string}>
+	 * @return array<string, array{label: string, group: string, type: string, part: string, gather: bool, choices: array, required: string, names: string[], kinds: string[], license: string, note: string, excludes: string[]}>
 	 */
 	public static function targets(): array {
 		static $cache = array();
@@ -305,7 +306,8 @@ class Profile {
 		$tree    = __( 'Kategorija', 'connect-by-code' );
 		$offer   = __( 'Cijena i zaliha', 'connect-by-code' );
 		$size    = __( 'Težina i mjere', 'connect-by-code' );
-		$more    = __( 'Slike i svojstva', 'connect-by-code' );
+		$more    = __( 'Svojstva', 'connect-by-code' );
+		$photo   = __( 'Fotografije (uvoz u pripremi)', 'connect-by-code' );
 		$number  = array( 'int', 'decimal' );
 		$field   = static fn( string $label, string $group, string $type, array $choices, array $names = array(), array $kinds = array(), array $extra = array() ) => array_merge(
 			array(
@@ -320,6 +322,7 @@ class Profile {
 				'kinds'    => $kinds,
 				'license'  => '',
 				'note'     => '',
+				'excludes' => array(),
 			),
 			$extra
 		);
@@ -364,7 +367,11 @@ class Profile {
 			'width'         => $field( __( 'Širina', 'connect-by-code' ), $size, 'dimension', array( 'width' => array( __( 'Širina', 'connect-by-code' ), false ) ) ),
 			'height'        => $field( __( 'Visina', 'connect-by-code' ), $size, 'dimension', array( 'height' => array( __( 'Visina', 'connect-by-code' ), false ) ) ),
 			'shipping_class' => $field( __( 'Klasa dostave', 'connect-by-code' ), $size, 'shipping', array( 'shipping_class' => array( __( 'Klasa dostave', 'connect-by-code' ), false ) ), array( 'shippingclass', 'klasadostave', 'deliveryclass', 'shippinggroup' ), array( 'text' ) ),
-			'images'        => $field( __( 'Slike', 'connect-by-code' ), $more, 'urls', array( 'image' => array( __( 'Slika', 'connect-by-code' ), true ) ), array( 'slikavelika', 'dodatnaslika', 'image', 'images', 'slika', 'picture', 'pictureurl', 'pictureurlhighresolution', 'gallery', 'photo', 'foto', 'img', 'thumbnail' ), array( 'image', 'url' ), array( 'gather' => true ) ),
+			// Photos come in step 9: until then they are read and staged, not written to the shop.
+			'image'         => $field( __( 'Slika proizvoda', 'connect-by-code' ), $photo, 'url', array( 'image' => array( __( 'Slika proizvoda', 'connect-by-code' ), false ) ), array( 'image', 'mainimage', 'featuredimage', 'slika', 'slikavelika', 'glavnaslika', 'picture', 'pictureurl', 'pictureurlhighresolution', 'imageurl', 'photo', 'foto', 'img' ), array( 'image', 'url' ) ),
+			'gallery'       => $field( __( 'Galerija proizvoda', 'connect-by-code' ), $photo, 'urls', array( 'gallery' => array( __( 'Galerija proizvoda', 'connect-by-code' ), true ) ), array( 'gallery', 'galerija', 'images', 'slike', 'dodatneslike', 'dodatnaslika', 'additionalimages', 'moreimages', 'pictures', 'photos' ), array( 'image', 'url' ), array( 'gather' => true ) ),
+			// The first mapping of photos (one list): kept where a mapping has it, no longer offered.
+			'images'        => $field( __( 'Slike', 'connect-by-code' ), $photo, 'urls', array(), array(), array(), array( 'gather' => true, 'note' => __( 'prvi oblik: prva je slika proizvoda, ostale galerija; uvoz fotografija dolazi kasnije', 'connect-by-code' ), 'excludes' => array( 'image', 'gallery' ) ) ),
 			'attributes'    => $field( __( 'Svojstva', 'connect-by-code' ), $more, 'pairs', array( 'attribute' => array( __( 'Svojstvo', 'connect-by-code' ), true ) ), array( 'lastnost', 'dodatnelastnosti', 'attributes', 'attribute', 'attrlist', 'property', 'properties', 'specs', 'specifications', 'parametri', 'svojstva' ), array( 'pairs' ), array( 'gather' => true ) ),
 		);
 

@@ -1,6 +1,9 @@
-// Field mapping (templates/partials/field-map.php, field-map.js): a table per source, one row per feed
-// key with its example and "Uvozi kao"; the settings of a choice under its select. Another source than
-// the main one shows its join key (or asks for it) above the table; a long table gets a search.
+// Field mapping (templates/partials/field-map.php, field-map.js): a table per source in the look of
+// the category table, one compact row per feed key with its example (cut, whole in a tooltip) and
+// "Uvozi kao" (the plugin's dropdown) with its gear; the settings of a choice in the next row
+// (.fieldmap__extra), opened by the gear. Gear states: is-active (a setting is set), is-open. Another
+// source than the main one shows its join key (or asks for it) above the table; a long table gets a
+// search.
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -79,8 +82,8 @@
                     color: $heading;
                     font-size: 13px;
 
-                    select {
-                        @include select;
+                    .dropdown--select {
+                        width: auto;
                         min-width: 220px;
                     }
 
@@ -112,78 +115,176 @@
                             display: none;
                         }
 
+                        // The key cell is a th: it gets the look of the cells beside it.
                         th {
+                            padding: 4px 10px;
+                            border-bottom: 1px solid $surface-alt;
                             color: $heading;
                             font-size: 13px;
-                            font-weight: 600;
+                            font-weight: 400;
                             text-align: left;
-                            vertical-align: top;
+                            vertical-align: middle;
                             word-break: break-word;
                         }
 
                         td {
-                            vertical-align: top;
-
                             &.fieldmap__example {
                                 color: $text;
                                 font-size: 12px;
-                                word-break: break-word;
-                            }
-
-                            select {
-                                @include select;
-                                width: 100%;
-                            }
-
-                            .fieldmap__settings {
-                                display: flex;
-                                flex-direction: column;
-                                gap: 6px;
-                                color: $text;
-                                font-size: 12px;
-
-                                &:has(> :not([hidden])) {
-                                    margin-top: 6px;
-                                }
-
-                                > [hidden] {
-                                    display: none;
-                                }
-
-                                label {
-                                    display: flex;
-                                    flex-direction: column;
-                                    gap: 4px;
-                                }
-
-                                input,
-                                select,
-                                textarea {
-                                    width: 100%;
-                                }
-
-                                p {
-                                    margin: 0;
-                                    word-break: break-word;
-                                }
-
-                                // The engine's rules, closed unless one is set.
-                                .fieldmap__more {
-                                    display: flex;
-                                    flex-direction: column;
-                                    gap: 6px;
-
-                                    summary {
-                                        cursor: pointer;
-                                        width: max-content;
-                                    }
-
-                                    > [hidden] {
-                                        display: none;
-                                    }
-                                }
                             }
                         }
+
+                        &:last-child {
+                            th {
+                                border-bottom: none;
+                            }
+                        }
+
+                        // The last key's settings row is hidden: the key closes the table.
+                        &:has(+ .fieldmap__extra[hidden]:last-child) {
+                            th,
+                            td {
+                                border-bottom: none;
+                            }
+                        }
+
+                        &.fieldmap__extra {
+                            td {
+                                padding: 10px;
+                                background: $surface-head;
+                            }
+                        }
+                    }
+
+                    // An opened settings row goes with its key when the search hides it.
+                    tr[hidden] + .fieldmap__extra {
+                        display: none;
+                    }
+                }
+
+                .fieldmap__value {
+                    position: relative;
+                    display: block;
+
+                    > span {
+                        display: block;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        white-space: nowrap;
+                    }
+
+                    &[data-tooltip] {
+                        cursor: help;
+
+                        &:hover,
+                        &:focus-visible {
+                            outline: none;
+
+                            &::after {
+                                @include tooltip;
+                                left: 0;
+                                overflow-wrap: anywhere;
+                            }
+                        }
+                    }
+                }
+
+                .fieldmap__choice {
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+
+                    .dropdown--select {
+                        flex: 1;
+                        min-width: 0;
+                    }
+                }
+
+                .fieldmap__gear {
+                    position: relative;
+                    display: inline-flex;
+                    flex-shrink: 0;
+                    align-items: center;
+                    justify-content: center;
+                    width: 30px;
+                    height: 30px;
+                    padding: 0;
+                    border: 1px solid $border-control;
+                    border-radius: $radius-small;
+                    background: $white;
+                    color: $text;
+                    cursor: pointer;
+                    transition: border-color 0.15s, color 0.15s;
+
+                    &::before {
+                        @include glyph($glyph-generic, 18px);
+                    }
+
+                    &[hidden] {
+                        display: none;
+                    }
+
+                    &:hover,
+                    &:focus-visible {
+                        outline: none;
+                        border-color: $brand;
+                        color: $brand;
+
+                        &::after {
+                            @include tooltip;
+                            right: 0;
+                        }
+                    }
+
+                    &.is-active {
+                        border-color: $brand;
+                        color: $brand;
+                    }
+
+                    &.is-open {
+                        background: $brand-tint;
+                    }
+                }
+
+                .fieldmap__dropped {
+                    margin: 4px 0 0;
+                    color: $text;
+                    font-size: 12px;
+                }
+
+                .fieldmap__settings {
+                    display: grid;
+                    grid-template-columns: 1fr;
+                    gap: 10px 16px;
+                    color: $text;
+                    font-size: 12px;
+
+                    @media (min-width: $tablet) {
+                        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+                    }
+
+                    > [hidden] {
+                        display: none;
+                    }
+
+                    label {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 4px;
+                    }
+
+                    input,
+                    textarea {
+                        width: 100%;
+
+                        &[aria-invalid="true"] {
+                            border-color: $danger;
+                        }
+                    }
+
+                    p {
+                        margin: 0;
+                        word-break: break-word;
                     }
                 }
             }
