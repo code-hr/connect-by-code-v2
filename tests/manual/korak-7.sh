@@ -644,7 +644,18 @@ switch ( $phase ) {
 		$term     = (int) ( get_term_by( 'name', 'Monitori', 'product_cat' ) ?: null )?->term_id;
 		$cats     = static fn( array $rows ) => wp_json_encode( $rows );
 		$check( 'negativna marža kategorije', 'odbijeno/0.3', $saved( $form( 'categories', array( 'margin' => '40', 'unmapped' => 'mirror', 'categories' => $cats( array( array( 'key' => $monitori, 'term' => '', 'margin' => '-5' ) ) ) ) ) ) . '/' . Rules::for( Profiles::get( $id ) )->category( array( 'Laptopi' ) )['margin'] );
-		$r = $form(
+		// Starter only for this form, in memory (never stored, the server is never asked): a development copy without a license opens every limit (Offers::dev()).
+		$as_starter = static function ( callable $fn ) {
+			$secret = \ConnectByCode\Support\Crypto::encrypt( (string) wp_json_encode( array( 'token' => 'cbc-test-k7', 'key' => 'CBC-TEST-K7' ) ) );
+			$filter = static fn() => array( 'secret' => $secret, 'host' => 'cbc-test-k7.local', 'license' => array( 'plan' => 'starter', 'suppliers' => 10, 'ean' => false, 'offers' => false, 'status' => 'active', 'expires_at' => 0 ), 'activated_at' => time(), 'checked_at' => time() );
+			add_filter( 'pre_option_cbc_hub_site', $filter );
+			try {
+				return $fn();
+			} finally {
+				remove_filter( 'pre_option_cbc_hub_site', $filter );
+			}
+		};
+		$r = $as_starter( static fn() => $form(
 			'categories',
 			array(
 				'margin'     => '40',
@@ -658,11 +669,11 @@ switch ( $phase ) {
 				),
 				'brands'     => array( 'name' => array( 'Acme' ), 'margin' => array( '90' ) ),
 			)
-		);
+		) );
 		$rules = Rules::for( Profiles::get( $id ) );
 		$check( 'spremanje kategorija i marži', 'spremljeno', $saved( $r ) );
 		$check( 'zadana 40 %, Laptopi → Monitori bez marže, Monitori 10 %', "0.4/{$term}/-/0.1", $rules->data['default_margin'] . '/' . $rules->category( array( 'Laptopi' ) )['term'] . '/' . ( $rules->data['categories'][ $laptopi ]['margin'] ?? '-' ) . '/' . $rules->category( array( 'Monitori' ) )['margin'] );
-		$check( 'nepoznata kategorija i brend bez licence se ne spremaju', '2/0', count( $rules->data['categories'] ) . '/' . count( $rules->data['brands'] ) );
+		$check( 'nepoznata kategorija i brend na Starteru (licenca u memoriji) se ne spremaju', '2/0', count( $rules->data['categories'] ) . '/' . count( $rules->data['brands'] ) );
 		cbc_test_call( array( Supplier_List::class, 'run' ), array( 'supplier' => $id, 'kind' => 'offer' ), $admin, true );
 		$info( sprintf( 'ciklus cijena i zaliha: izvršeno zadataka %d', $run_ours() ) );
 		$check( 'nova cijena Laptopi: zadana 40 % (100 × 1,4)', '140', (string) (float) $product( 'CBC-TEST-UI-W1' )->get_regular_price() );
@@ -680,7 +691,7 @@ switch ( $phase ) {
 		$check( 'ponovno označena kategorija: zaliha vraćena', '9/instock', $product( 'CBC-TEST-UI-W3' )->get_stock_quantity() . '/' . $product( 'CBC-TEST-UI-W3' )->get_stock_status() );
 
 		echo "== Ponuda i postavke\n";
-		$check( 'prioritet bez licence s ponudama ostaje cijena', 'spremljeno/price/0', $saved( $form( 'offer', array( 'winner_rule' => 'priority', 'priority' => '50' ) ) ) . '/' . Rules::for( Profiles::get( $id ) )->data['winner_rule'] . '/' . Rules::for( Profiles::get( $id ) )->data['priority'] );
+		$check( 'prioritet na Starteru (licenca u memoriji) ostaje cijena', 'spremljeno/price/0', $saved( $as_starter( static fn() => $form( 'offer', array( 'winner_rule' => 'priority', 'priority' => '50' ) ) ) ) . '/' . Rules::for( Profiles::get( $id ) )->data['winner_rule'] . '/' . Rules::for( Profiles::get( $id ) )->data['priority'] );
 		$r = cbc_test_call( array( Supplier_List::class, 'pause' ), array( 'cbc_suppliers' => array( $id ), 'cbc_paused' => '1', 'cbc_back' => $id ), $admin, true );
 		$check( 'pauza sa stranice vraća na tab Postavke', 'da/ne', ( str_contains( (string) $r['redirect'], 'page=connect-by-code-supplier&supplier=test-ui-wizard&tab=settings' ) && str_contains( (string) $r['redirect'], 'cbc_done=paused' ) ? 'da' : 'ne' ) . '/' . ( Scheduler::settings( Profiles::get( $id ) )['enabled'] ? 'da' : 'ne' ) );
 		$check( 'zapisi o promjenama u logu', 15, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = 'settings'", $id ) ) );

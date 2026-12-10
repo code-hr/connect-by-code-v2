@@ -10,11 +10,12 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Import\Offers;
 use ConnectByCode\License\License;
 
 defined( 'ABSPATH' ) || exit;
 
-$cbc_offers = License::allows_offers();
+$cbc_offers = Offers::licensed( License::allows_offers() );
 $cbc_rule   = $cbc_offers ? $cbc_rules->data['winner_rule'] : 'price';
 ?>
 <form class="panel panel--randomize" method="post" action="<?php echo esc_url( $cbc_post_url ); ?>">

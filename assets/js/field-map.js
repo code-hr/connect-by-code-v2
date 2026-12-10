@@ -69,12 +69,13 @@
 						: others.includes( 'keep:' + target( value ) ) || ( ! data.multi.includes( value ) && others.includes( value ) );
 					const excluded = others.some( ( other ) => clash( target( value ), target( other ) ) ) || brand.includes( value );
 
-					option.disabled = '' !== value && ( taken || excluded ) && value !== mine;
+					// Locked: a target the licence does not include (the server refuses it too).
+					option.disabled = option.hasAttribute( 'data-fieldmap-locked' ) || ( '' !== value && ( taken || excluded ) && value !== mine );
 				} );
 
 				// A taxonomy mapped on its own is not one the brand may switch on (a saved one stays to switch off).
 				extra( tr ).querySelectorAll( '[data-fieldmap-taxonomy]' ).forEach( ( box ) => {
-					box.disabled = ! box.checked && own.includes( 'tax:' + box.value );
+					box.disabled = ! box.checked && ( box.hasAttribute( 'data-fieldmap-locked' ) || own.includes( 'tax:' + box.value ) );
 				} );
 
 				extra( tr ).querySelectorAll( '[data-fieldmap-setting]' ).forEach( ( setting ) => {

@@ -14,6 +14,7 @@ namespace ConnectByCode\Admin;
 
 use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Links;
+use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Import\Staging;
 use ConnectByCode\License\License;
@@ -562,8 +563,8 @@ class Supplier_Page {
 		$rules = Rules::for( $profile );
 		$rule  = sanitize_key( $post['winner_rule'] ?? 'price' );
 
-		$rules->data['winner_rule'] = in_array( $rule, Rules::WINNER_RULES, true ) && ( 'price' === $rule || License::allows_offers() ) ? $rule : 'price';
-		$rules->data['priority']    = License::allows_offers() ? max( -100, min( 100, (int) ( $post['priority'] ?? 0 ) ) ) : $rules->data['priority'];
+		$rules->data['winner_rule'] = in_array( $rule, Rules::WINNER_RULES, true ) && ( 'price' === $rule || Offers::licensed( License::allows_offers() ) ) ? $rule : 'price';
+		$rules->data['priority']    = Offers::licensed( License::allows_offers() ) ? max( -100, min( 100, (int) ( $post['priority'] ?? 0 ) ) ) : $rules->data['priority'];
 		$rules->save();
 	}
 

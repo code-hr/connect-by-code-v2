@@ -462,6 +462,19 @@ const settle = async () => {
 		fire( boxes[ 0 ], 'change' );
 		check( 'Brend: zadano WooCommerce brendovi, sve isključeno se šalje kao "," i označava zupčanik, vraćeno na zadano ne', dflt + '/' + dflt + '/ne|' + ( dflt ? ',/da' : '/ne' ) + '|' + dflt + '/ne', start + '|' + none + '|' + hidden.value + '/' + brandGear() );
 
+		// A target the licence does not include (data-fieldmap-locked, as the server renders it) stays disabled after any sync.
+		const lockedOpt = q( '[data-fieldmap-as] option[value^="tax:"]', tr( 'catalog', 'model' ) );
+		const lockedBox = boxes.find( ( box ) => 'product_brand' !== box.value );
+		if ( lockedOpt && lockedBox ) {
+			lockedOpt.setAttribute( 'data-fieldmap-locked', '' );
+			lockedBox.setAttribute( 'data-fieldmap-locked', '' );
+			fire( boxes[ 0 ], 'change' );
+			check( 'licenca: zaključana opcija i prekidač ostaju onemogućeni nakon promjene', 'da/da', ( lockedOpt.disabled ? 'da' : 'ne' ) + '/' + ( lockedBox.disabled ? 'da' : 'ne' ) );
+			lockedOpt.removeAttribute( 'data-fieldmap-locked' );
+			lockedBox.removeAttribute( 'data-fieldmap-locked' );
+			fire( boxes[ 0 ], 'change' );
+		}
+
 		const other = boxes.find( ( box ) => 'product_brand' !== box.value );
 		const row = freeRow();
 		if ( other && row ) {

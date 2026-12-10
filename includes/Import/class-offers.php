@@ -59,10 +59,19 @@ class Offers {
 	}
 
 	/**
-	 * A license feature, or any feature outside production while no license is active (as apply).
+	 * A license feature, or any feature in a development copy (dev()).
 	 */
 	public static function licensed( bool $allowed ): bool {
-		return $allowed || ( ! License::is_active() && 'production' !== wp_get_environment_type() );
+		return $allowed || self::dev();
+	}
+
+	/**
+	 * The plugin's git copy (tests/ is never in the distributed ZIP: .gitattributes) outside
+	 * production while no license is active: every limit is open, to develop and test. The
+	 * environment type alone opens nothing.
+	 */
+	public static function dev(): bool {
+		return ! License::is_active() && 'production' !== wp_get_environment_type() && is_file( CBC_PATH . 'tests/run.php' );
 	}
 
 	public function touch( int $id ): void {

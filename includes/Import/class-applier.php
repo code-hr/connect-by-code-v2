@@ -103,7 +103,7 @@ class Applier {
 		}
 
 		if ( ! License::is_active() ) {
-			Log::warning( $profile->id, 'no_license', __( 'Licenca nije aktivna; primjena je dopuštena samo izvan produkcije.', 'connect-by-code' ) );
+			Log::warning( $profile->id, 'no_license', __( 'Licenca nije aktivna; primjena je dopuštena samo u razvojnoj kopiji plugina izvan produkcije.', 'connect-by-code' ) );
 		}
 
 		$cursor  = (int) ( $state['apply_cursor'] ?? 0 );

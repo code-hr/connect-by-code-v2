@@ -33,6 +33,12 @@ foreach ( Field_Map::choices() as $cbc_choice => $cbc_target ) {
 	$cbc_map_groups[ $cbc_target['group'] ][ $cbc_choice ] = $cbc_target['label'];
 }
 
+// The shop's targets the licence does not include: in their group, disabled, with the reason.
+$cbc_locked = Field_Map::locked();
+foreach ( $cbc_locked as $cbc_choice => $cbc_target ) {
+	$cbc_map_groups[ $cbc_target['group'] ][ $cbc_choice ] = $cbc_target['label'] . ' · ' . __( 'viši paket licence', 'connect-by-code' );
+}
+
 // Units a size can come in: the shop's first, then the fixed ones, a key beside it, or the value itself.
 $cbc_units = array(
 	'weight'              => array( (string) get_option( 'woocommerce_weight_unit', 'kg' ), array_keys( Normalizer::UNITS['weight'] ) ),
@@ -44,8 +50,8 @@ $cbc_for   = static fn( string $name ) => implode( ' ', Field_Map::opt_for( $nam
 $cbc_lists = implode( ' ', array_diff( Field_Map::opt_for( 'split' ), array( 'cat1', 'cat2', 'cat3', 'tag' ) ) );
 // The taxonomies the brand may go to, by name: WooCommerce's brands, then the shop's (Targets).
 $cbc_brand = taxonomy_exists( 'product_brand' ) ? array( 'product_brand' => __( 'WooCommerce brendovi', 'connect-by-code' ) ) : array();
-foreach ( Field_Map::choices() as $cbc_choice => $cbc_target ) {
-	if ( 'tax' === $cbc_target['kind'] ) {
+foreach ( Field_Map::choices() + $cbc_locked as $cbc_choice => $cbc_target ) {
+	if ( str_starts_with( $cbc_choice, 'tax:' ) ) {
 		$cbc_brand[ substr( $cbc_choice, 4 ) ] = $cbc_target['label'];
 	}
 }
@@ -186,7 +192,7 @@ foreach ( $cbc_map as $cbc_src ) :
 								?>
 							<optgroup label="<?php echo esc_attr( $cbc_group ); ?>">
 								<?php foreach ( $cbc_labels as $cbc_choice => $cbc_label ) : ?>
-								<option value="<?php echo esc_attr( $cbc_choice ); ?>"<?php selected( $cbc_as, $cbc_choice ); ?>><?php echo esc_html( $cbc_label ); ?></option>
+								<option value="<?php echo esc_attr( $cbc_choice ); ?>"<?php selected( $cbc_as, $cbc_choice ); ?><?php echo isset( $cbc_locked[ $cbc_choice ] ) ? ' disabled data-fieldmap-locked' : ''; ?>><?php echo esc_html( $cbc_label ); ?></option>
 								<?php endforeach; ?>
 							</optgroup>
 							<?php endforeach; ?>
@@ -218,10 +224,15 @@ foreach ( $cbc_map as $cbc_src ) :
 							<?php // A saved taxonomy the shop no longer has stays, so it can be switched off. ?>
 							<?php foreach ( $cbc_brand + array_fill_keys( array_diff( $cbc_taxes, array_keys( $cbc_brand ) ), '' ) as $cbc_tax => $cbc_tax_label ) : ?>
 							<label class="toggle">
-								<input type="checkbox" value="<?php echo esc_attr( $cbc_tax ); ?>" data-fieldmap-taxonomy<?php checked( in_array( (string) $cbc_tax, $cbc_taxes, true ) ); ?>>
+								<?php
+								// The licence's: one not included is disabled with the reason; a saved one stays to switch off.
+								$cbc_on   = in_array( (string) $cbc_tax, $cbc_taxes, true );
+								$cbc_lock = isset( $cbc_locked[ 'tax:' . $cbc_tax ] );
+								?>
+								<input type="checkbox" value="<?php echo esc_attr( $cbc_tax ); ?>" data-fieldmap-taxonomy<?php checked( $cbc_on ); ?><?php echo $cbc_lock ? ' data-fieldmap-locked' . ( $cbc_on ? '' : ' disabled' ) : ''; ?>>
 								<span></span>
 								<?php /* translators: %s: taxonomy name */ ?>
-								<?php echo esc_html( '' === $cbc_tax_label ? sprintf( __( '%s (trenutačno nije dostupno)', 'connect-by-code' ), $cbc_tax ) : $cbc_tax_label ); ?>
+								<?php echo esc_html( '' === $cbc_tax_label ? sprintf( __( '%s (trenutačno nije dostupno)', 'connect-by-code' ), $cbc_tax ) : ( $cbc_lock ? $cbc_tax_label . ' · ' . ( $cbc_on ? __( 'nije uključeno u licencu; ne upisuje se', 'connect-by-code' ) : __( 'viši paket licence', 'connect-by-code' ) ) : $cbc_tax_label ) ); ?>
 							</label>
 							<?php endforeach; ?>
 						</div>

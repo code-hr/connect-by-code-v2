@@ -7,6 +7,7 @@
 
 namespace ConnectByCode\Profile;
 
+use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\License\License;
 use ConnectByCode\Schedule\Lock;
@@ -133,11 +134,11 @@ class Profiles {
 	}
 
 	/**
-	 * Why the shop may not add a supplier now, or ''. Outside production a missing license is allowed.
+	 * Why the shop may not add a supplier now, or ''. A development copy needs no license (Offers::dev()).
 	 */
 	public static function can_add(): string {
 		if ( ! License::is_active() ) {
-			return 'production' === wp_get_environment_type() ? __( 'Za dodavanje dobavljača aktiviraj licencu.', 'connect-by-code' ) : '';
+			return Offers::dev() ? '' : __( 'Za dodavanje dobavljača aktiviraj licencu.', 'connect-by-code' );
 		}
 
 		if ( count( self::all() ) >= License::suppliers_limit() ) {
@@ -149,12 +150,12 @@ class Profiles {
 	}
 
 	/**
-	 * Why the license does not cover this supplier, or ''. Outside production a missing license
-	 * is allowed (development); the plan's supplier limit counts in the order suppliers were added.
+	 * Why the license does not cover this supplier, or ''. A development copy needs no license
+	 * (Offers::dev()); the plan's supplier limit counts in the order suppliers were added.
 	 */
 	public static function licensed( Profile $profile ): string {
 		if ( ! License::is_active() ) {
-			return 'production' === wp_get_environment_type() ? __( 'Licenca nije aktivna.', 'connect-by-code' ) : '';
+			return Offers::dev() ? '' : __( 'Licenca nije aktivna.', 'connect-by-code' );
 		}
 
 		$position = array_search( $profile->id, array_keys( self::all() ), true );

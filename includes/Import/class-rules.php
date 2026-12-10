@@ -66,7 +66,7 @@ class Rules {
 	 * @param bool|null $article Article margins count; null asks the license.
 	 */
 	public static function for( Profile $profile, ?bool $brand = null, ?bool $article = null ): self {
-		return new self( $profile->id, $profile->default_margin, $brand ?? License::allows_brand_margin(), $article ?? License::allows_article_margin() );
+		return new self( $profile->id, $profile->default_margin, $brand ?? Offers::licensed( License::allows_brand_margin() ), $article ?? Offers::licensed( License::allows_article_margin() ) );
 	}
 
 	public function save(): void {

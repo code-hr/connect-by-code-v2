@@ -9,6 +9,9 @@
  *   meta:<meta key>       a product meta key a plugin registers for products (register_post_meta), or
  *                         one the filter cbc_meta_targets allows; never a protected (_) or our own key
  *
+ * Taxonomies, ACF fields and meta keys are extended mapping (License::allows_extended_targets());
+ * attributes are on every plan.
+ *
  * The id is what the shop never renames: an attribute's id, a taxonomy's name, an ACF field key, a
  * meta key; the label is only shown. A mapped target the shop no longer has stays in the mapping
  * and is not written (Product_Writer), until it is back.
@@ -50,25 +53,31 @@ class Targets {
 	/** @var array|null Found once per request; reset() forgets it. */
 	private static ?array $found = null;
 
+	/** @var array<string, bool>|null What the licence allows, read once per request; reset() forgets it. */
+	private static ?array $licence = null;
+
 	public static function is( string $id ): bool {
 		return (bool) preg_match( self::ID, $id );
 	}
 
 	/**
-	 * Whether the licence lets a target be written: '' is every plan; acf and taxonomies are the
-	 * extended targets (outside production without a licence too, as the other limits).
+	 * Whether the licence lets a target be written: '' is every plan; acf, taxonomies and meta are
+	 * the extended targets (in a development copy too, as the other limits: Offers::dev()).
 	 */
 	public static function allowed( array $target ): bool {
-		return match ( $target['license'] ) {
+		self::$licence ??= array(
 			'acf'        => Offers::licensed( License::allows_acf() ),
 			'taxonomies' => Offers::licensed( License::allows_plugin_taxonomies() ),
-			default      => true,
-		};
+			'meta'       => Offers::licensed( License::allows_extended_targets() ),
+		);
+
+		return self::$licence[ $target['license'] ] ?? true;
 	}
 
-	/** Found again on the next call (an attribute or a field was just added). */
+	/** Found and licensed again on the next call (an attribute or a field was just added, another plan). */
 	public static function reset(): void {
-		self::$found = null;
+		self::$found   = null;
+		self::$licence = null;
 	}
 
 	/**
@@ -112,7 +121,7 @@ class Targets {
 
 		foreach ( self::meta() as $key => [ $label, $type ] ) {
 			$id         = 'meta:' . $key;
-			$out[ $id ] = $field( $label, __( 'Prilagođena polja', 'connect-by-code' ), $type, array( $id => array( $label, false ) ), array(), array(), array( 'opts' => array( 'fallback', 'map', 'template' ), 'write' => array( 'meta' => $key ) ) );
+			$out[ $id ] = $field( $label, __( 'Prilagođena polja', 'connect-by-code' ), $type, array( $id => array( $label, false ) ), array(), array(), array( 'license' => 'meta', 'opts' => array( 'fallback', 'map', 'template' ), 'write' => array( 'meta' => $key ) ) );
 		}
 
 		self::$found = $out;

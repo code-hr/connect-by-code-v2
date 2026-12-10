@@ -69,7 +69,8 @@ class Field_Map {
 	 * in menu order: id => label, group (an optgroup), kind (core, or attr, tax, acf, meta for the
 	 * shop's), field, multi, write and opts. A core choice fills a normalized field; the shop's choice
 	 * is its target's id. write is the field's part: offer (the bulk price and stock write) or content.
-	 * multi: more than one key may take it. A target the licence does not include is not offered.
+	 * multi: more than one key may take it. A target the licence does not include is not offered
+	 * (locked() shows it, disabled).
 	 *
 	 * @return array<string, array{label: string, group: string, kind: string, field: string, multi: bool, write: string, opts: string[]}>
 	 */
@@ -90,6 +91,27 @@ class Field_Map {
 					'multi' => $multi,
 					'write' => $target['part'],
 					'opts'  => $target['opts'],
+				);
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The shop's targets the licence does not include: id => label, group. The menu shows them
+	 * disabled with the reason; apply() refuses them.
+	 *
+	 * @return array<string, array{label: string, group: string}>
+	 */
+	public static function locked(): array {
+		$out = array();
+
+		foreach ( Profile::targets( true ) as $field => $target ) {
+			if ( ! Targets::allowed( $target ) ) {
+				$out[ $field ] = array(
+					'label' => $target['label'],
+					'group' => $target['group'],
 				);
 			}
 		}
@@ -183,7 +205,7 @@ class Field_Map {
 			return __( 'trenutačno nije dostupno u trgovini; ne upisuje se dok se ne vrati', 'connect-by-code' );
 		}
 
-		return Targets::allowed( $found ) ? '' : __( 'nije uključeno u licencu; ne upisuje se', 'connect-by-code' );
+		return Targets::allowed( $found ) ? '' : __( 'nije uključeno u licencu (dostupno u višem paketu); ne upisuje se dok ga licenca ne uključi', 'connect-by-code' );
 	}
 
 	/**
@@ -326,6 +348,15 @@ class Field_Map {
 				$source['msrp_vat_included'] = ! empty( $posted[ $id ]['vat'] );
 			}
 
+			// A taxonomy the brand newly goes to must be one the licence includes; a saved one stays.
+			$taxes = static fn( array $f ) => is_array( $f['brand'] ?? null ) ? (array) ( $f['brand']['taxonomies'] ?? array() ) : array();
+
+			foreach ( array_diff( $taxes( $fields ), $taxes( $old ) ) as $taxonomy ) {
+				if ( isset( self::locked()[ 'tax:' . $taxonomy ] ) ) {
+					throw new \InvalidArgumentException( sprintf( self::parts()['locked'], self::name( 'tax:' . $taxonomy ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+				}
+			}
+
 			$source['fields'] = $fields;
 			$all             += $fields + ( isset( $fields['in_stock'] ) ? array( 'stock' => 1 ) : array() );
 		}
@@ -374,6 +405,8 @@ class Field_Map {
 			'rate'     => __( 'Stopa PDV-a: upiši broj ili naziv ključa iz feeda.', 'connect-by-code' ),
 			/* translators: 1, 2: shop fields */
 			'clash'    => __( '„%1$s” i „%2$s” ne mogu se uvoziti zajedno. Jedno od njih postavi na „Ne uvozi”.', 'connect-by-code' ),
+			/* translators: %s: a field of the shop */
+			'locked'   => __( '„%s” nije uključeno u licencu. Dostupno u višem paketu licence.', 'connect-by-code' ),
 			/* translators: %s: a taxonomy of the shop */
 			'brand'    => __( 'Taksonomija „%s” uključena je u postavkama Brenda i mapirana zasebno. Isključi je u postavkama Brenda ili zasebno mapiranje postavi na „Ne uvozi”.', 'connect-by-code' ),
 		) + array_map( static fn( $t ) => $t['required'], array_intersect_key( Profile::targets(), array_flip( self::required() ) ) );
@@ -631,9 +664,27 @@ class Field_Map {
 		return $opts;
 	}
 
-	/** Two specs are the same: keys in any order, numbers as numbers; a value map keeps its order. */
+	/**
+	 * Two specs are the same: keys in any order, numbers as numbers; a value map keeps its order; the
+	 * brand's taxonomies set to the default are the same as none set.
+	 */
 	private static function same( $a, $b ): bool {
-		return self::canon( $a ) === self::canon( $b );
+		return self::canon( self::plain( $a ) ) === self::canon( self::plain( $b ) );
+	}
+
+	/**
+	 * @param mixed $spec A spec, or specs by field.
+	 * @return mixed
+	 */
+	private static function plain( $spec ) {
+		if ( is_array( $spec ) && isset( $spec['brand'] ) ) {
+			$spec['brand'] = self::plain( $spec['brand'] );
+		} elseif ( is_array( $spec ) && isset( $spec['taxonomies'] ) && self::brand_taxonomies() === $spec['taxonomies'] ) {
+			unset( $spec['taxonomies'] );
+			$spec = array( 'path' ) === array_keys( $spec ) ? $spec['path'] : $spec;
+		}
+
+		return $spec;
 	}
 
 	/**
@@ -764,6 +815,11 @@ class Field_Map {
 			if ( str_starts_with( $as, 'keep:' ) ) {
 				$out[ substr( $as, 5 ) ] = 'keep';
 				continue;
+			}
+
+			// One the licence does not include is refused, whatever the form sent; a saved one is kept (keep:).
+			if ( isset( self::locked()[ $as ] ) ) {
+				throw new \InvalidArgumentException( sprintf( self::parts()['locked'], self::name( $as ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 			}
 
 			$target = self::choices()[ $as ]['field'] ?? null;

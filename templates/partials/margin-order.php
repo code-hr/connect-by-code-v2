@@ -5,13 +5,14 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Import\Offers;
 use ConnectByCode\License\License;
 
 defined( 'ABSPATH' ) || exit;
 
-if ( License::allows_article_margin() ) {
+if ( Offers::licensed( License::allows_article_margin() ) ) {
 	$cbc_margin_order = __( 'Prvo vrijedi marža artikla, zatim marža brenda u kategoriji, zatim marža brenda, zatim najdublje kategorije s upisanom maržom, zatim zadana marža dobavljača, pa ona iz Postavki.', 'connect-by-code' );
-} elseif ( License::allows_brand_margin() ) {
+} elseif ( Offers::licensed( License::allows_brand_margin() ) ) {
 	$cbc_margin_order = __( 'Prvo vrijedi marža brenda u kategoriji, zatim marža brenda, zatim najdublje kategorije s upisanom maržom, zatim zadana marža dobavljača, pa ona iz Postavki.', 'connect-by-code' );
 } else {
 	$cbc_margin_order = __( 'Prvo vrijedi marža najdublje kategorije s upisanom maržom, zatim zadana marža dobavljača, pa ona iz Postavki.', 'connect-by-code' );
