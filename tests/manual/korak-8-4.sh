@@ -208,6 +208,8 @@ try {
 	$check( 'staging bez nemapiranih polja (isti hash kao prije 8.4)', 'nema/nema/nema', implode( '/', array_map( static fn( $f ) => $val( $row( $id, 'CBC-TEST-K84-N1' ), $f ), array( 'short_description', 'tags', 'shipping_class' ) ) ) );
 	$id2 = 'test-k84-tudi';
 	$save( $id2, array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'qty', 'short_description' => 'kratko', 'tags' => 'oznaka' ) );
+	// The shop's own product stays its own whatever the shop's global rule is ("Ne mijenjaj" for this supplier).
+	ConnectByCode\Support\Settings::save_custom( $id2, true, array_merge( array_map( static fn( $v ) => is_bool( $v ) ? ( $v ? '1' : '' ) : $v, ConnectByCode\Support\Settings::PRODUCT ), array( 'adopt' => 'none' ) ) );
 	$own = new \WC_Product_Simple();
 	$own->set_sku( 'CBC-TEST-K84-SHOP' );
 	$own->set_name( 'CBC test K84 trgovina' );

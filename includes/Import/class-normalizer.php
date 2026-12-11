@@ -742,7 +742,14 @@ class Normalizer {
 		return is_numeric( $value ) ? (float) $value > 0 : null;
 	}
 
-	private static function plain( $value ): string {
-		return trim( preg_replace( '/\s+/u', ' ', wp_strip_all_tags( (string) $value ) ) );
+	/**
+	 * Plain text: tags (with script and style content) go, the text stays. A < or > that starts no
+	 * tag (USB <> USB, struja <8 A) is kept as an entity, so what is left can never be markup.
+	 */
+	public static function plain( $value ): string {
+		$value = preg_replace( '#<(script|style)\b[^>]*>.*?</\1>#is', '', (string) $value ) ?? '';
+		$value = preg_replace( '#</?[a-z!][^<>]*>#i', '', $value ) ?? '';
+
+		return trim( preg_replace( '/\s+/u', ' ', str_replace( array( '<', '>' ), array( '&lt;', '&gt;' ), $value ) ) );
 	}
 }

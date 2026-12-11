@@ -62,9 +62,19 @@ class Crypto {
 	/** False when the file is damaged, cut or was encrypted with other salts. */
 	public static function decrypt_file( string $from, string $to ): bool {
 		// phpcs:disable WordPress.WP.AlternativeFunctions -- streamed files.
-		$in    = fopen( $from, 'rb' );
-		$out   = fopen( $to, 'wb' );
-		$state = sodium_crypto_secretstream_xchacha20poly1305_init_pull( (string) fread( $in, SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES ), self::key() );
+		$in     = fopen( $from, 'rb' );
+		$out    = fopen( $to, 'wb' );
+		$header = (string) fread( $in, SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES );
+
+		// Shorter than the header: not one of ours (sodium would throw).
+		if ( SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES !== strlen( $header ) ) {
+			fclose( $in );
+			fclose( $out );
+
+			return false;
+		}
+
+		$state = sodium_crypto_secretstream_xchacha20poly1305_init_pull( $header, self::key() );
 		$tag   = null;
 
 		while ( SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL !== $tag && ! feof( $in ) ) {

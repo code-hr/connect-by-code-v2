@@ -240,21 +240,25 @@ class Cycle {
 		$id      = $profile->id;
 		$state   = Scheduler::state( $id );
 		$cycle   = &$state[ $kind ];
-		$sources = array_column( Scheduler::sources( $profile, $kind ), null, 'id' );
+		$own     = array_column( Scheduler::sources( $profile, $kind ), 'id' );
+		$sources = array_column( $profile->sources, null, 'id' );
 
 		if ( '' === $cycle['phase'] ) {
 			Progress::finish( $id );
+			// A source of the other cycle whose mapping changed is read again too, locally (Fetcher).
+			$local = array_values( array_diff( Fetcher::stale( $profile ), $own ) );
 			$cycle = array_merge(
 				$cycle,
 				array(
 					'phase'   => 'fetch',
-					'sources' => array_keys( $sources ),
+					'sources' => array_merge( $own, $local ),
+					'local'   => $local,
 					'counts'  => array(),
 				)
 			);
 		}
 
-		Progress::start( $id, $kind, count( $sources ) );
+		Progress::start( $id, $kind, count( $cycle['sources'] ) );
 
 		while ( 'fetch' === $cycle['phase'] ) {
 			$source = reset( $cycle['sources'] );
@@ -264,9 +268,9 @@ class Cycle {
 				break;
 			}
 
-			Progress::phase( 'download', 0, (int) array_search( $source, array_keys( $sources ), true ), Progress::label( $sources[ $source ] ) );
+			Progress::phase( 'download', 0, (int) array_search( $source, array_merge( $own, (array) ( $cycle['local'] ?? array() ) ), true ), Progress::label( $sources[ $source ] ) );
 
-			$result = ( new Fetcher() )->run( $profile, $source, false, array(), $budget )[0] ?? array( 'status' => 'ok' );
+			$result = ( new Fetcher() )->run( $profile, $source, false, array(), $budget, in_array( $source, (array) ( $cycle['local'] ?? array() ), true ) )[0] ?? array( 'status' => 'ok' );
 
 			if ( 'failed' === $result['status'] ) {
 				Scheduler::save_state( $id, $state );

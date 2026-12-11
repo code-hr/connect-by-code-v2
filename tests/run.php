@@ -202,6 +202,20 @@ try {
 	$comma = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'decimal' => 'comma', 'fields' => array( 'sku' => 'a' ) ) ) ) );
 	$check( 1234.0 === ( new Normalizer( $comma->sources[0], $comma ) )->decimal( '1.234' ), 'comma: 1.234 → 1234' );
 
+	WP_CLI::line( 'Čisti tekst' );
+
+	foreach (
+		array(
+			'USB CM 3.1Gen2 <> USB CM, 1m'                 => 'USB CM 3.1Gen2 &lt;&gt; USB CM, 1m',
+			'struja <8 A, napon >5 V'                       => 'struja &lt;8 A, napon &gt;5 V',
+			'<b>Adapter</b>  <script>alert(1)</script>65W' => 'Adapter 65W',
+			'<scr<script>ipt>alert(1)</script>'             => '&lt;scr',
+			'Kabel <!-- x --> 2 m & više'                   => 'Kabel 2 m & više',
+		) as $in => $out
+	) {
+		$check( $out === Normalizer::plain( $in ) && $out === Normalizer::plain( Normalizer::plain( $in ) ), "čisti tekst: {$in}", Normalizer::plain( $in ) );
+	}
+
 	WP_CLI::line( 'Maskiranje tajni' );
 
 	Log::secret( 'TajniToken99' );
@@ -618,6 +632,8 @@ try {
 		$pair        = $temp( '<podjetje><izdelki><izdelek><izdelekID>CBC-TEST-ADOPT-1</izdelekID><izdelekIme>CBC test adopt 1</izdelekIme><kategorija>cbc-test Adopt</kategorija><nabavnaCena>10.0</nabavnaCena><zaloga>3</zaloga></izdelek><izdelek><izdelekID>CBC-TEST-ADOPT-2</izdelekID><izdelekIme>CBC test adopt 2</izdelekIme><kategorija>cbc-test Adopt</kategorija><nabavnaCena>20.0</nabavnaCena><zaloga>1</zaloga></izdelek></izdelki></podjetje>' );
 		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $pair ) );
 
+		// "Ne mijenjaj" for this supplier, whatever the shop's global rule is.
+		ConnectByCode\Support\Settings::save_custom( 'test-adopt', true, array_merge( array_map( static fn( $v ) => is_bool( $v ) ? ( $v ? '1' : '' ) : $v, ConnectByCode\Support\Settings::PRODUCT ), array( 'adopt' => 'none' ) ) );
 		$off = $solo( $profile );
 		$check( 1 === ( $off['skipped']['exists'] ?? 0 ) && 1 === $off['created'] && '1' === wc_get_product( $own_id )->get_regular_price(), 'povezivanje isključeno (Ne mijenjaj): postojeći se preskače i ne dira', $off );
 

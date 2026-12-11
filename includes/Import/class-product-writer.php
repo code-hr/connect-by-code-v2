@@ -458,6 +458,6 @@ class Product_Writer {
 	private static function plain( string $value ): string {
 		$value = preg_replace( '#<br\s*/?>#i', ', ', $value ) ?? $value;
 
-		return trim( preg_replace( '/\s+/u', ' ', wp_strip_all_tags( $value ) ) );
+		return Normalizer::plain( $value );
 	}
 }

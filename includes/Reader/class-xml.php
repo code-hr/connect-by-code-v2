@@ -49,7 +49,8 @@ class Xml implements Reader_Interface {
 				$stack                   = array_slice( $stack, 0, $reader->depth + 1 );
 
 				if ( $reader->depth === $depth && $stack === $target ) {
-					$element = $reader->expand( $doc );
+					// A broken record is reported by check_errors() (libxml), not as a PHP warning.
+					$element = @$reader->expand( $doc ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 
 					if ( $element instanceof \DOMElement ) {
 						yield new Xml_Node( $element, $above );

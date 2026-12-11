@@ -12,6 +12,11 @@
  * lost between tasks is downloaded again; lost MAX_LOST times in a row, the fetch counts as failed.
  * Records of one sku that are far apart in the feed and fall into different tasks are not merged.
  *
+ * Fetching and processing are apart: each source remembers the mapping it was staged with. A source
+ * whose mapping changed since is read again from its last valid download (Recent) while the
+ * supplier may not be called yet or answers "not modified", and a cycle reads every such source of
+ * the supplier locally, also one it does not fetch. The time of the last real fetch stays as it was.
+ *
  * @package ConnectByCode
  */
 
@@ -25,6 +30,7 @@ use ConnectByCode\Reader\Xml;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Source\Fetched;
 use ConnectByCode\Source\File;
+use ConnectByCode\Source\Recent;
 use ConnectByCode\Source\Sources;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Budget;
@@ -51,9 +57,10 @@ class Fetcher {
 	 * @param bool                  $force   Ignore min_interval and the cached ETag.
 	 * @param array<string, string> $files   Local files instead of a source's transport (WP-CLI).
 	 * @param Budget|null           $budget  Time and memory of this task; unlimited when null.
+	 * @param bool                  $local   Never call the supplier: only a stale source is read again from its kept download.
 	 * @return array<int, array> One result per source; status partial: continue in the next task.
 	 */
-	public function run( Profile $profile, string $only = '', bool $force = false, array $files = array(), ?Budget $budget = null ): array {
+	public function run( Profile $profile, string $only = '', bool $force = false, array $files = array(), ?Budget $budget = null, bool $local = false ): array {
 		$state        = Profiles::state( $profile->id );
 		$results      = array();
 		$this->budget = $budget ?? Budget::unlimited();
@@ -63,7 +70,7 @@ class Fetcher {
 				continue;
 			}
 
-			$results[] = $this->source( $profile, $source, $state, $force, $files[ $source['id'] ] ?? '' );
+			$results[] = $this->source( $profile, $source, $state, $force, $files[ $source['id'] ] ?? '', $local );
 
 			Profiles::save_state( $profile->id, $state );
 
@@ -72,10 +79,37 @@ class Fetcher {
 			}
 		}
 
+		if ( ! self::stale( $profile ) ) {
+			Alerts::clear( $profile->id, 'mapping' );
+		}
+
 		return $results;
 	}
 
-	private function source( Profile $profile, array $source, array &$state, bool $force, string $file ): array {
+	/**
+	 * What of a source decides how its records are read (not how it is fetched): a change means the
+	 * staged rows are no longer what the source says.
+	 */
+	public static function mapping( array $source ): string {
+		return md5( (string) wp_json_encode( array_diff_key( $source, array_flip( array( 'name', 'transport', 'url', 'auth', 'cert', 'min_interval', 'timeout' ) ) ) ) );
+	}
+
+	/**
+	 * @return string[] Ids of the supplier's sources staged with another mapping than they have now
+	 *                  (or before the mapping was remembered).
+	 */
+	public static function stale( Profile $profile ): array {
+		$state = Profiles::state( $profile->id );
+
+		return array_values(
+			array_map(
+				static fn( $s ) => $s['id'],
+				array_filter( $profile->sources, static fn( $s ) => ( $state['sources'][ $s['id'] ]['mapping'] ?? '' ) !== self::mapping( $s ) )
+			)
+		);
+	}
+
+	private function source( Profile $profile, array $source, array &$state, bool $force, string $file, bool $local ): array {
 		$started = microtime( true );
 		$own     = (array) ( $state['sources'][ $source['id'] ] ?? array() );
 		$result  = array(
@@ -108,16 +142,37 @@ class Fetcher {
 			}
 		}
 
+		$stale = ( $own['mapping'] ?? '' ) !== self::mapping( $source );
+
 		if ( $resume ) {
 			$fetched = new Fetched( Fetched::OK, (string) $resume['file'], (bool) $resume['temporary'] );
 		} else {
-			$fetched = '' !== $file ? File::open( $file ) : Sources::fetch( $source, $profile, $force ? array() : $own, empty( $own['fetched'] ) ? Sources::FIRST : '', $force );
+			if ( '' !== $file ) {
+				$fetched = File::open( $file );
+			} elseif ( $local && 'file' !== $source['transport'] ) {
+				if ( ! $stale ) {
+					return array_merge( $result, array( 'status' => 'skipped' ) );
+				}
+
+				$fetched = new Fetched( Fetched::WAIT );
+			} else {
+				$fetched = Sources::fetch( $source, $profile, $force ? array() : $own, empty( $own['fetched'] ) ? Sources::FIRST : '', $force );
+			}
+
+			// The supplier may not be called (or did not change) but the mapping did: its last valid download is read again.
+			if ( $stale && '' === $file && in_array( $fetched->status, array( Fetched::WAIT, Fetched::NOT_MODIFIED ), true ) ) {
+				$fetched = Recent::kept( Recent::key( $source, $profile ), 0 ) ?? $this->unread( $profile->id, $source, $fetched );
+			}
 
 			if ( Fetched::WAIT === $fetched->status ) {
 				return array_merge( $result, array( 'status' => 'skipped', 'message' => $fetched->error ) );
 			}
 
-			$own['fetched'] = time();
+			// The time of the last download from the supplier: a kept download keeps the time it was
+			// fetched (old prices are never shown as fresh) and an operator's file is no download.
+			if ( '' === $file ) {
+				$own['fetched'] = max( (int) ( $own['fetched'] ?? 0 ), time() - $fetched->age );
+			}
 		}
 
 		try {
@@ -129,6 +184,23 @@ class Fetcher {
 				$own['etag']     = $resume ? $own['etag'] ?? '' : $fetched->etag;
 				$own['modified'] = $resume ? $own['modified'] ?? '' : $fetched->modified;
 				$result          = $this->stage( $profile, $source, $state, $own, $fetched, $result, (array) $resume, $lost );
+
+				if ( 'ok' === $result['status'] ) {
+					$own['mapping'] = self::mapping( $source );
+
+					// The last valid download of a supplier's source, read again when the mapping changes.
+					if ( '' === $file && ! $fetched->age && 'file' !== $source['transport'] ) {
+						Recent::keep( Recent::key( $source, $profile ), $fetched );
+					}
+
+					if ( '' !== $file ) {
+						/* translators: 1: source id, 2: file name */
+						Log::info( $profile->id, 'read_file', sprintf( __( 'Izvor %1$s obrađen je iz datoteke %2$s koju je dao operater; to nije dohvat od dobavljača, vrijeme zadnjeg dohvata i ograničenje poziva ostaju.', 'connect-by-code' ), $source['id'], wp_basename( $file ) ) );
+					} elseif ( $fetched->age ) {
+						/* translators: 1: source id, 2: date and time of the download */
+						Log::info( $profile->id, 'read_kept', sprintf( __( 'Izvor %1$s ponovno je obrađen prema novom mapiranju iz lokalne kopije dohvaćene %2$s, bez poziva dobavljaču.', 'connect-by-code' ), $source['id'], wp_date( 'j.n.Y. H:i', time() - $fetched->age ) ) );
+					}
+				}
 			}
 		} finally {
 			if ( 'partial' !== $result['status'] ) {
@@ -153,7 +225,8 @@ class Fetcher {
 		$run        = (int) ( $resume['run'] ?? ( $catalog ? (int) $state['run'] + 1 : max( 1, (int) $state['run'] ) ) );
 		$normalizer = new Normalizer( $source, $profile );
 		$main       = Profile::main( $profile->sources );
-		$staging    = new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped(), $main !== $source['id'] && ! empty( $state['sources'][ $main ]['good_count'] ) ? $main : '' );
+		$all        = array_merge( ...array_map( static fn( $s ) => ( new Normalizer( $s, $profile ) )->mapped(), $profile->sources ) );
+		$staging    = new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped(), $main !== $source['id'] && ! empty( $state['sources'][ $main ]['good_count'] ) ? $main : '', $all );
 		$file       = $fetched->file;
 		$offset     = (int) ( $resume['offset'] ?? 0 );
 		$index      = 0;
@@ -325,6 +398,19 @@ class Fetcher {
 		);
 
 		return $result;
+	}
+
+	/**
+	 * A stale source with no kept download: why its new mapping waits for the next fetch.
+	 */
+	private function unread( string $supplier, array $source, Fetched $fetched ): Fetched {
+		/* translators: 1: source id, 2: why it was not fetched now */
+		$message = sprintf( __( 'Mapiranje izvora %1$s je promijenjeno, a lokalna kopija zadnjeg dohvata ne postoji; nove vrijednosti upisuju se nakon sljedećeg dohvata. %2$s', 'connect-by-code' ), $source['id'], Fetched::WAIT === $fetched->status ? $fetched->error : '' );
+
+		Alerts::set( $supplier, 'mapping', trim( $message ) );
+		Log::warning( $supplier, 'stale_mapping', trim( $message ) );
+
+		return Fetched::NOT_MODIFIED === $fetched->status ? $fetched : new Fetched( Fetched::WAIT, '', false, trim( $message ) );
 	}
 
 	/**

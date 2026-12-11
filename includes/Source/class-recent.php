@@ -2,9 +2,15 @@
 /**
  * The last call to each source, by what is asked (transport, address, login), so the wizard and the
  * schedule count the same calls: a supplier's min_interval holds before a profile exists, across
- * repeated tests and for the first import. The last whole download of a limited source is kept for
- * a day, encrypted, outside the public web folder: a probe within the limit reads it instead of
- * calling, also after the supplier was deleted and added again, and the first import starts from it.
+ * repeated tests and for the first import.
+ *
+ * The last valid download of each source (one file per source, encrypted, outside the public web
+ * folder) is kept, so fetching and processing stay apart: a changed mapping is read again from it
+ * at any time without calling the supplier (Fetcher), a probe within the limit reads it instead of
+ * calling, and the first import starts from it. A cycle keeps a download only after it was staged
+ * without error; the wizard's probe keeps a whole one (never one cut at the sample's limit). A file
+ * whose source no supplier has any more goes after a day (deleted and added again within the day,
+ * the supplier still starts from it).
  *
  * @package ConnectByCode
  */
@@ -12,6 +18,7 @@
 namespace ConnectByCode\Source;
 
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Support\Crypto;
 
 defined( 'ABSPATH' ) || exit;
@@ -45,8 +52,26 @@ class Recent {
 	}
 
 	public static function keep( string $key, Fetched $fetched ): void {
+		global $wpdb;
+
+		// The profiles as stored, not a filtered view of them: no supplier may lose its kept download.
+		$stored = maybe_unserialize( (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'cbc_profiles' ) ) );
+		$used   = array();
+
+		foreach ( is_array( $stored ) ? $stored : array() as $id => $data ) {
+			try {
+				$profile = Profile::from_array( (array) $data, Profiles::values( (string) $id ) );
+			} catch ( \Throwable $e ) {
+				continue;
+			}
+
+			foreach ( $profile->sources as $source ) {
+				$used[ self::file( self::key( $source, $profile ) ) ] = true;
+			}
+		}
+
 		foreach ( (array) glob( Certs::dir( true ) . '/feed-*.bin' ) as $old ) {
-			if ( filemtime( $old ) < time() - self::TTL ) {
+			if ( ! isset( $used[ $old ] ) && filemtime( $old ) < time() - self::TTL ) {
 				wp_delete_file( $old );
 			}
 		}
@@ -62,11 +87,15 @@ class Recent {
 		}
 	}
 
-	/** The kept download as a temp file, while it is fresh. */
-	public static function kept( string $key ): ?Fetched {
+	/**
+	 * The kept download as a temp file.
+	 *
+	 * @param int $max_age Seconds; 0: any age (the last valid download, to read a source again).
+	 */
+	public static function kept( string $key, int $max_age = self::TTL ): ?Fetched {
 		$file = self::file( $key );
 
-		if ( ! is_file( $file ) || filemtime( $file ) < time() - self::TTL ) {
+		if ( ! is_file( $file ) || ( $max_age > 0 && filemtime( $file ) < time() - $max_age ) ) {
 			return null;
 		}
 

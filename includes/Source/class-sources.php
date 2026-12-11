@@ -76,10 +76,11 @@ class Sources {
 
 		Recent::mark( $key, $fetched );
 
-		// The last whole download is kept; one cut at the probe's limit is not the whole feed.
-		if ( $source['min_interval'] > 0 && $fetched->ok() && filesize( $fetched->file ) < (int) ( $state['max_bytes'] ?? PHP_INT_MAX ) ) {
+		// A probe keeps a whole download (one cut at its limit is not the whole feed), so the first
+		// import of a limited source starts from it; a cycle keeps one after staging it (Fetcher).
+		if ( self::PROBE === $use && $source['min_interval'] > 0 && $fetched->ok() && filesize( $fetched->file ) < (int) ( $state['max_bytes'] ?? PHP_INT_MAX ) ) {
 			Recent::keep( $key, $fetched );
-		} elseif ( $source['min_interval'] > 0 && Fetched::NOT_MODIFIED === $fetched->status ) {
+		} elseif ( Fetched::NOT_MODIFIED === $fetched->status ) {
 			Recent::touch( $key );
 		}
 

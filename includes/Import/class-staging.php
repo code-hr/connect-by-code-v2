@@ -43,8 +43,9 @@ class Staging {
 	 * @param bool     $catalog  Catalog sources mark rows with the run; price sources do not.
 	 * @param string[] $fields   Fields the source maps.
 	 * @param string   $main     The main source, when this is another one: counts its skus the main source has (joined).
+	 * @param string[] $all      Fields any source of the supplier maps: a field no source maps any more leaves the row.
 	 */
-	public function __construct( private string $supplier, private string $source, private int $run, private bool $catalog, private array $fields, private string $main = '' ) {
+	public function __construct( private string $supplier, private string $source, private int $run, private bool $catalog, private array $fields, private string $main = '', private array $all = array() ) {
 		if ( '' !== $main ) {
 			$this->counts['joined'] = 0;
 		}
@@ -99,6 +100,10 @@ class Staging {
 
 			if ( '' !== $this->main && ! isset( $this->touched[ $sku ] ) && in_array( $this->main, (array) ( $data['_sources'] ?? array() ), true ) ) {
 				++$this->counts['joined'];
+			}
+
+			if ( $this->all ) {
+				$data = array_intersect_key( $data, array_flip( array_merge( $this->all, array( '_sources' ) ) ) );
 			}
 
 			// A sku seen again in this run (rows split across batches) adds to what it wrote before.
