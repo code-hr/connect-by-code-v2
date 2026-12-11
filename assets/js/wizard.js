@@ -1,9 +1,10 @@
 /**
- * Novi dobavljač: five steps over cbc_wizard_start, _poll, _preview, _join and _save. Every step is
- * shown, also for a template: step 2 the sources (sources.js: add, change, main, remove) with the
- * records and first products of the sample, step 3 maps the
- * fields (field-map.js; going on reads the samples again with that mapping, for the categories),
- * step 4 the categories (category-tree.js). Vanilla JS; uses cbcAdmin.post.
+ * Novi dobavljač: the steps in their order (data.steps, from Wizard::steps(): five, or six with the
+ * margins per brand) over cbc_wizard_start, _poll, _preview, _join and _save. Every step is shown,
+ * also for a template: connect the sources (sources.js: add, change, main, remove) while the sample
+ * is fetched; mapping the fields (field-map.js; going on reads the samples again with that mapping,
+ * for the categories and brands); categories (category-tree.js), and optionally which keys of each
+ * source they come from; brands (their margins); summary and save. Vanilla JS; uses cbcAdmin.post.
  */
 ( function () {
 	'use strict';
@@ -19,7 +20,9 @@
 	const text = data.text;
 	const post = window.cbcAdmin.post;
 	const $ = ( selector ) => form.querySelector( selector );
-	const state = { step: 1, token: '', custom: false, probe: null, mapping: {}, map: '', tree: '' };
+	const steps = data.steps;
+	// category: corrected category sources by source id (levels, split), sent with the mapping.
+	const state = { step: steps[ 0 ], token: '', custom: false, probe: null, mapping: {}, category: {}, map: '', tree: '', brands: '' };
 
 	const el = window.cbcAdmin.el;
 
@@ -33,12 +36,10 @@
 	function show( step ) {
 		state.step = step;
 		error( '' );
-		form.querySelectorAll( '[data-wizard-panel]' ).forEach( ( panel ) => panel.classList.toggle( 'is-active', Number( panel.dataset.step ) === step ) );
+		form.querySelectorAll( '[data-wizard-panel]' ).forEach( ( panel ) => panel.classList.toggle( 'is-active', panel.dataset.step === step ) );
 		document.querySelectorAll( '[data-wizard-step]' ).forEach( ( item ) => {
-			const n = Number( item.dataset.step );
-
-			item.classList.toggle( 'is-active', n === step );
-			item.classList.toggle( 'is-done', n < step );
+			item.classList.toggle( 'is-active', item.dataset.step === step );
+			item.classList.toggle( 'is-done', steps.indexOf( item.dataset.step ) < steps.indexOf( step ) );
 		} );
 		window.scrollTo( 0, 0 );
 	}
@@ -56,7 +57,22 @@
 			set.hidden = ! on;
 			set.disabled = ! on;
 		} );
-		$( '[data-wizard-note]' ).hidden = ! value;
+		$( '[data-wizard-note]' ).hidden = 'custom' !== value;
+	}
+
+	/* A template card picked by the user: its credentials come into view, below the admin bar, once drawn. */
+	function reveal( value ) {
+		const set = $( '[data-wizard-form="' + value + '"]' );
+		const bar = document.getElementById( 'wpadminbar' );
+
+		window.requestAnimationFrame( () => {
+			const below = bar && 'fixed' === window.getComputedStyle( bar ).position ? bar.offsetHeight : 0;
+
+			window.scrollTo( {
+				top: Math.max( 0, set.getBoundingClientRect().top + window.scrollY - below - 16 ),
+				behavior: window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches ? 'auto' : 'smooth',
+			} );
+		} );
 	}
 
 	/* A custom source: the source form (sources.js) picks the address schemes and which access fields are sent. */
@@ -98,6 +114,10 @@
 			creds( custom ? 'custom' : '' );
 		} else if ( 'template' === event.target.name ) {
 			creds( event.target.value );
+
+			if ( 'custom' !== event.target.value ) {
+				reveal( event.target.value );
+			}
 		} else if ( event.target.matches( '[data-wizard-form="custom"] [data-source-transport]' ) ) {
 			source.fields( custom() );
 		}
@@ -128,14 +148,14 @@
 			.then( ( result ) => {
 				state.token = result.token;
 				state.custom = 'custom' === pick.value;
-				show( 2 );
+				show( 'connect' );
 				poll( Date.now() );
 			} )
 			.catch( ( e ) => error( e.message ) )
 			.finally( () => busy( button, false ) );
 	}
 
-	/* Step 2: the sources; a change runs the probe again (only a new or changed source is fetched). */
+	/* Connect: the sources; a change runs the probe again (only a new or changed source is fetched). */
 	const sources = window.cbcSources( $( '[data-sources]' ), {
 		token: () => state.token,
 		changed: ( token ) => {
@@ -144,14 +164,13 @@
 		},
 	} );
 
-	/* Step 2: the probe runs in Action Scheduler; poll until done or failed. */
+	/* Connect: the probe runs in Action Scheduler; poll until done or failed. */
 	function poll( since ) {
-		const panel = $( '[data-step="2"]' );
+		const panel = $( '[data-step="connect"]' );
 		const status = $( '[data-wizard-status]' );
 		const bar = $( '[data-cbc-progress=""]' );
 
 		$( '[data-wizard-busy]' ).hidden = false;
-		$( '[data-wizard-result]' ).replaceChildren();
 		panel.querySelector( '[data-wizard="next"]' ).disabled = true;
 
 		post( 'cbc_wizard_poll', { token: state.token } )
@@ -162,7 +181,7 @@
 					window.cbcAdmin.progress( bar, Object.assign( { title: text.probe }, probe.progress ) );
 					status.textContent = Date.now() - since > 90000 ? text.slow : '';
 
-					return window.setTimeout( () => 2 === state.step && poll( since ), 1500 );
+					return window.setTimeout( () => 'connect' === state.step && poll( since ), 1500 );
 				}
 
 				$( '[data-wizard-busy]' ).hidden = true;
@@ -172,7 +191,7 @@
 				}
 
 				state.probe = probe;
-				scans( $( '[data-wizard-result]' ), probe );
+				state.category = {};
 				panel.querySelector( '[data-wizard="next"]' ).disabled = false;
 			} )
 			.catch( ( e ) => {
@@ -181,56 +200,7 @@
 			} );
 	}
 
-	/* The first products, completed from every source (Probe::products()); only columns with a value. */
-	function productTable( products ) {
-		if ( ! products.length ) {
-			return el( 'p', { class: 'sample__empty' }, text.none );
-		}
-
-		const value = ( row, key ) => {
-			if ( 'stock' === key && undefined === row.stock && undefined !== row.in_stock ) {
-				return row.in_stock ? text.yes : text.no;
-			}
-
-			return undefined === row[ key ] ? '' : String( row[ key ] );
-		};
-		const cols = Object.keys( text.col ).filter( ( key ) => products.some( ( row ) => '' !== value( row, key ) ) );
-
-		return el( 'div', { class: 'panel panel--spreadsheet' }, [
-			el( 'div', { class: 'panel__head' }, el( 'strong', {}, text.products ) ),
-			el( 'div', { class: 'panel__body' }, el( 'table', { class: 'table' }, [
-				el( 'thead', {}, el( 'tr', {}, cols.map( ( key ) => el( 'th', {}, text.col[ key ] ) ) ) ),
-				el( 'tbody', {}, products.map( ( row ) => el( 'tr', {}, cols.map( ( key ) => el( 'td', {}, value( row, key ) || '—' ) ) ) ) ),
-			] ) ),
-		] );
-	}
-
-	/* Seconds as "40 min" or "3 h 5 min". */
-	function duration( seconds ) {
-		const minutes = Math.max( 1, Math.ceil( ( seconds || 0 ) / 60 ) );
-		const hours = Math.floor( minutes / 60 );
-
-		return ( hours ? hours + ' h' : '' ) + ( minutes % 60 ? ( hours ? ' ' : '' ) + ( minutes % 60 ) + ' min' : '' );
-	}
-
-	/* Step 2: records of each source and one table of the first products. */
-	function scans( out, probe ) {
-		const counts = Object.keys( probe.sources ).map( ( id ) => {
-			const scan = probe.sources[ id ];
-
-			return el( 'p', { class: 'sample__count' }, [
-				el( 'strong', {}, text.source + ' ' + id + ' ' ),
-				el( 'span', { class: 'sample__tag' }, String( scan.format ).toUpperCase() ),
-				' ' + text.records + ': ' + ( scan.cut ? text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) + ' ',
-				// A limited source answers from its last download instead of a new call.
-				scan.age ? el( 'span', { class: 'sample__tag', title: text.keptTip }, text.kept.replace( '%1$s', duration( scan.age ) ).replace( '%2$s', duration( scan.wait ) ) ) : '',
-			] );
-		} );
-
-		out.replaceChildren( ...counts, productTable( probe.products || [] ) );
-	}
-
-	/* Step 3: the mapping of every source, from the template or the suggestion; a new probe starts it again. */
+	/* Mapping: every source's, from the template or the suggestion; a new probe starts it again. */
 	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key ) => post( 'cbc_wizard_join', { token: state.token, key: key } ) } );
 
 	function renderFields() {
@@ -242,23 +212,32 @@
 		}
 	}
 
-	/* Step 3 → 4: the samples read again with the mapping, for their categories. */
-	function preview( button ) {
+	/* The mapping with the corrected category sources. */
+	function mapping() {
+		const out = JSON.parse( JSON.stringify( state.mapping ) );
+
+		Object.keys( state.category ).forEach( ( id ) => ( out[ id ] = Object.assign( out[ id ] || {}, { category: state.category[ id ] } ) ) );
+
+		return out;
+	}
+
+	/* Mapping → categories: the samples read again with the mapping, for their categories and brands. */
+	function preview( button, read ) {
 		try {
-			state.mapping = map.read();
+			state.mapping = read ? map.read() : state.mapping;
 		} catch ( e ) {
 			return Promise.reject( e );
 		}
 
 		busy( button, true );
 
-		return post( 'cbc_wizard_preview', { token: state.token, mapping: JSON.stringify( state.mapping ) } )
+		return post( 'cbc_wizard_preview', { token: state.token, mapping: JSON.stringify( mapping() ) } )
 			.then( ( result ) => Object.keys( result.sources ).forEach( ( id ) => Object.assign( state.probe.sources[ id ], result.sources[ id ] ) ) )
 			.finally( () => busy( button, false ) );
 	}
 
-	/* Step 4: the categories of every source as a tree (category-tree.js). */
-	const tree = window.cbcCategoryTree( $( '[data-cattree]' ), {
+	/* Categories: every source's as a tree (category-tree.js). */
+	const tree = window.cbcCategoryTree( $( '[data-step="categories"] [data-cattree]' ), {
 		margin: () => $( '[data-wizard-margin]' ).value.trim(),
 		unmapped: () => $( '[data-wizard-unmapped]' ).value,
 	} );
@@ -281,7 +260,168 @@
 		return tree.read().categories.filter( ( cat ) => cat.term || '' !== cat.margin );
 	}
 
-	/* Step 5: summary of what will be saved. */
+	/* Categories come from one source: its levels as set now (a correction, or what was detected or the template's). */
+	const current = ( cat ) => ( state.category[ cat.id ] ? state.category[ cat.id ] : { levels: cat.levels, split: cat.split } );
+	const gives = ( cat ) => null === current( cat ).levels || current( cat ).levels.length > 0;
+
+	/* The source select (the source giving the categories first picked) and that source's levels. */
+	function renderSources() {
+		const select = $( '[data-wizard-catsource-source]' );
+		const from = state.probe.category.find( gives );
+
+		$( '[data-wizard-catsource-now]' ).textContent = from ? text.catFrom.replace( '%s', from.name ) : text.catNone;
+		select.replaceChildren( ...state.probe.category.map( ( cat ) => el( 'option', { value: cat.id }, cat.name ) ) );
+		select.value = ( from || state.probe.category[ 0 ] || {} ).id || '';
+		window.cbcAdmin.select( select );
+		select.dispatchEvent( new Event( 'cbc-paint' ) );
+		renderLevels();
+	}
+
+	function renderLevels() {
+		const cat = state.probe.category.find( ( c ) => c.id === $( '[data-wizard-catsource-source]' ).value );
+		const own = cat ? current( cat ) : { levels: [], split: '' };
+		const rule = $( '[data-wizard-catsource-rule]' );
+		const rows = $( '[data-levels]' );
+
+		rule.textContent = cat && null === own.levels ? text.rule.replace( '%s', cat.rule ) : text.noCategory;
+		rule.hidden = ! cat || ( null !== own.levels && own.levels.length > 0 );
+		rows.replaceChildren( ...( own.levels && own.levels.length ? own.levels : [ '' ] ).map( ( key, i ) => level( cat, key, i + 1 ) ) );
+		rows.querySelectorAll( 'select' ).forEach( window.cbcAdmin.select );
+		$( '[data-split]' ).value = own.split || '';
+	}
+
+	/* One level: the source's keys, none first; a level after the first can be removed. */
+	function level( cat, key, n ) {
+		const keys = cat ? cat.keys : {};
+		const select = el( 'select', { 'aria-label': text.level.replace( '%d', n ), 'data-level': '' }, [ el( 'option', { value: '' }, text.none ) ].concat( Object.keys( keys ).map( ( path ) => el( 'option', { value: path }, keys[ path ] ) ) ) );
+
+		select.value = key || '';
+
+		return el( 'div', { class: 'wizard__catsource-level' }, [ select, el( 'button', { type: 'button', class: 'btn btn--ghost btn--icon btn--trash', 'aria-label': text.removeLevel, 'data-tooltip': text.removeLevel, 'data-level-remove': '' } ) ] );
+	}
+
+	/**
+	 * The corrections the form asks for: the picked source gets its levels (its template rule stays when
+	 * none is picked), every other source that gives categories now gives none (a replacement).
+	 *
+	 * @return {Object} Corrections by source id, as state.category.
+	 */
+	function candidate() {
+		const id = $( '[data-wizard-catsource-source]' ).value;
+		const levels = [ ...$( '[data-levels]' ).querySelectorAll( '[data-level]' ) ].map( ( select ) => select.value ).filter( Boolean );
+		const split = $( '[data-split]' ).value;
+		const out = {};
+
+		state.probe.category.forEach( ( cat ) => {
+			let want = null;
+
+			if ( cat.id === id && levels.length ) {
+				want = { levels: levels, split: split };
+			} else if ( cat.id === id && null === cat.levels ) {
+				want = null;
+			} else if ( cat.id === id ) {
+				throw new Error( text.needLevel );
+			} else if ( null === cat.levels || cat.levels.length ) {
+				want = { levels: [], split: '' };
+			}
+
+			// The same as detected or the template's is no correction.
+			if ( want && JSON.stringify( [ want.levels, want.split ] ) !== JSON.stringify( [ cat.levels, cat.split ] ) ) {
+				out[ cat.id ] = want;
+			}
+		} );
+
+		return out;
+	}
+
+	/* "Primijeni": the samples read again with the candidate; only then it becomes the state, else nothing changes. */
+	function applySources( button ) {
+		let next;
+
+		try {
+			next = candidate();
+		} catch ( e ) {
+			return error( e.message );
+		}
+
+		if ( JSON.stringify( next ) === JSON.stringify( state.category ) ) {
+			return error( '' );
+		}
+
+		const run = () => {
+			const was = state.category;
+			const scans = JSON.parse( JSON.stringify( state.probe.sources ) );
+
+			state.category = next;
+			error( '' );
+			preview( button, false )
+				.then( () => {
+					// Other categories: the trees start again (no rule goes to a category of a similar name).
+					state.tree = '';
+					state.brands = '';
+					brandTree && brandTree.load( [] );
+					renderCategories();
+					renderSources();
+				} )
+				.catch( ( e ) => {
+					state.category = was;
+					state.probe.sources = scans;
+					error( e.message );
+				} );
+		};
+
+		// Choices already made in the trees go: say so first.
+		if ( readCategories().length || tree.read().excluded.length || readBrands().length ) {
+			return window.cbcConfirm.open( { title: text.catTitle, message: text.catChange, confirm: text.catChangeOk, danger: true, onConfirm: run } );
+		}
+
+		run();
+	}
+
+	/* Brands: those of the sample with products in the categories going into the shop, a margin each. */
+	/* Brands: the sample's brands' tree (category-tree.js), without the categories left out of the shop. */
+	const brandTree = $( '[data-wizard-brands] [data-cattree]' ) && window.cbcCategoryTree( $( '[data-wizard-brands] [data-cattree]' ), {
+		margin: () => $( '[data-wizard-margin]' ).value.trim(),
+		unmapped: () => '',
+	} );
+
+	function renderBrands() {
+		const off = tree.read().excluded;
+		const out = ( key ) => '' !== key && off.some( ( o ) => key === o || key.startsWith( o + ' > ' ) );
+		const nodes = {};
+		const branded = new Set();
+		const shown = new Set();
+
+		// Rows of the brands' tree (a draft from before has none: its next reading brings them).
+		Object.values( state.probe.sources ).forEach( ( scan ) => Object.entries( scan.brands || {} ).forEach( ( [ key, node ] ) => Array.isArray( node.path ) && ( nodes[ key ] = node ) ) );
+		Object.values( nodes ).filter( ( node ) => node.path.length > 1 ).forEach( ( node ) => {
+			branded.add( node.path[ 0 ] );
+
+			if ( ! out( node.category ) ) {
+				shown.add( node.path[ 0 ] );
+			}
+		} );
+
+		// A brand whose every category is left out goes too; one without categories (another source has them) stays.
+		const keys = Object.keys( nodes ).sort().filter( ( key ) => ( nodes[ key ].path.length > 1 ? ! out( nodes[ key ].category ) : ! branded.has( nodes[ key ].path[ 0 ] ) || shown.has( nodes[ key ].path[ 0 ] ) ) );
+
+		$( '[data-wizard-brands-none]' ).hidden = keys.length > 0;
+
+		// A new sample, mapping or choice of categories brings other rows; back and forward keep the margins.
+		if ( state.brands !== state.token + keys.join( '|' ) ) {
+			const kept = Object.fromEntries( readBrands().map( ( row ) => [ row.key, row.margin ] ) );
+
+			state.brands = state.token + keys.join( '|' );
+			brandTree.load( keys.map( ( key ) => Object.assign( { key, margin: kept[ key ] || '' }, nodes[ key ] ) ) );
+		}
+	}
+
+	/** @return {Object[]} Key and margin of the brands' rows with a margin (0 is one). */
+	function readBrands() {
+		return brandTree ? brandTree.read().categories.filter( ( row ) => '' !== row.margin ).map( ( row ) => ( { key: row.key, margin: row.margin } ) ) : [];
+	}
+
+	/* Summary of what will be saved. */
 	function renderSummary() {
 		const cats = readCategories();
 		const records = Object.values( state.probe.sources ).map( ( scan ) => ( scan.cut ? text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) );
@@ -292,7 +432,7 @@
 			[ text.categories, cats.length + ' ' + text.mapped ],
 			[ text.unmapped, text[ $( '[data-wizard-unmapped]' ).value ] ],
 			[ text.excluded, tree.read().excluded.length ],
-		];
+		].concat( steps.includes( 'brands' ) ? [ [ text.brands, readBrands().length ] ] : [] );
 
 		$( '[data-wizard-summary]' ).replaceChildren( ...lines.flatMap( ( line ) => [ el( 'dt', {}, line[ 0 ] ), el( 'dd', {}, line[ 1 ] ) ] ) );
 	}
@@ -305,7 +445,8 @@
 			unmapped: $( '[data-wizard-unmapped]' ).value,
 			categories: JSON.stringify( readCategories() ),
 			excluded: JSON.stringify( tree.read().excluded ),
-			mapping: JSON.stringify( state.mapping ),
+			brands: JSON.stringify( steps.includes( 'brands' ) ? readBrands() : [] ),
+			mapping: JSON.stringify( mapping() ),
 			run: button.dataset.run,
 		} )
 			.then( ( result ) => window.location.assign( result.redirect ) )
@@ -315,32 +456,36 @@
 			} );
 	}
 
+	/* Entering a step draws it from what the earlier ones set; going back keeps what was chosen. */
+	const enter = {
+		mapping: renderFields,
+		categories: () => {
+			renderCategories();
+			renderSources();
+		},
+		brands: renderBrands,
+		summary: renderSummary,
+	};
+
+	/* Leaving a step forward checks it (a promise: the mapping reads the samples again). */
+	const leave = {
+		mapping: () => preview( $( '[data-step="mapping"] [data-wizard="next"]' ), true ),
+		categories: () => ( '' === $( '[data-wizard-margin]' ).value.trim() || Number( $( '[data-wizard-margin]' ).value ) < 0 ? Promise.reject( new Error( text.margin ) ) : Promise.resolve() ),
+	};
+
 	function next() {
-		if ( 2 === state.step ) {
-			renderFields();
+		const to = steps[ steps.indexOf( state.step ) + 1 ];
 
-			return show( 3 );
-		}
-
-		if ( 3 === state.step ) {
-			return preview( $( '[data-step="3"] [data-wizard="next"]' ) )
-				.then( () => {
-					renderCategories();
-					show( 4 );
-				} )
-				.catch( ( e ) => error( e.message ) );
-		}
-
-		if ( '' === $( '[data-wizard-margin]' ).value.trim() || Number( $( '[data-wizard-margin]' ).value ) < 0 ) {
-			return error( text.margin );
-		}
-
-		renderSummary();
-		show( 5 );
+		( leave[ state.step ] || ( () => Promise.resolve() ) )()
+			.then( () => {
+				( enter[ to ] || ( () => {} ) )();
+				show( to );
+			} )
+			.catch( ( e ) => error( e.message ) );
 	}
 
 	function back() {
-		show( Math.max( 1, state.step - 1 ) );
+		show( steps[ Math.max( 0, steps.indexOf( state.step ) - 1 ) ] );
 	}
 
 	form.addEventListener( 'click', ( event ) => {
@@ -360,6 +505,30 @@
 		actions[ button.dataset.wizard ]();
 	} );
 
+	// Category source: another source shows its levels, a level more or less, and "Primijeni".
+	form.addEventListener( 'click', ( event ) => {
+		const add = event.target.closest( '[data-level-add]' );
+		const remove = event.target.closest( '[data-level-remove]' );
+		const apply = event.target.closest( '[data-wizard-catsource-apply]' );
+
+		if ( add ) {
+			const levels = $( '[data-levels]' );
+			const row = level( state.probe.category.find( ( c ) => c.id === $( '[data-wizard-catsource-source]' ).value ), '', levels.children.length + 1 );
+
+			levels.append( row );
+			window.cbcAdmin.select( row.querySelector( 'select' ) );
+		}
+
+		if ( remove && remove.closest( '[data-levels]' ).children.length > 1 ) {
+			remove.closest( '.wizard__catsource-level' ).remove();
+		}
+
+		if ( apply ) {
+			applySources( apply );
+		}
+	} );
+
+	form.addEventListener( 'change', ( event ) => event.target.matches( '[data-wizard-catsource-source]' ) && renderLevels() );
 	form.addEventListener( 'input', ( event ) => event.target.matches( '[data-wizard-margin]' ) && tree.refresh() );
 	form.addEventListener( 'change', ( event ) => event.target.matches( '[data-wizard-unmapped]' ) && tree.refresh() );
 	form.addEventListener( 'submit', ( event ) => event.preventDefault() );

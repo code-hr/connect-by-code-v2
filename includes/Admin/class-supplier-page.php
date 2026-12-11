@@ -3,9 +3,10 @@
  * Screen Dobavljač: tabs for one supplier. Summary (numbers, cycles, warnings, recent log, run
  * now), connection (variables, secrets never printed; per source format, record path, decimal
  * separator and how often it may be fetched), field mapping (the wizard's component on a sample
- * fetched by the wizard's probe), schedule, categories and margins
- * (brands and articles when the plan allows them), offer rule, and pause or delete. Every form
- * posts to cbc_supplier_save, which passes Admin::guard() and changes only what its section owns.
+ * fetched by the wizard's probe), schedule, categories and margins (articles when the plan allows
+ * them), margins per brand (a tab of its own when the plan allows them), offer rule, and on Postavke
+ * the product rules (global or its own), their effect on existing products, pause and delete. Every
+ * form posts to cbc_supplier_save, which passes Admin::guard() and changes only what its section owns.
  *
  * @package ConnectByCode
  */
@@ -17,26 +18,33 @@ use ConnectByCode\Import\Links;
 use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Import\Staging;
+use ConnectByCode\Import\Stock;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Lock;
+use ConnectByCode\Schedule\Restock;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Schedule\Sweep;
 use ConnectByCode\Source\Certs;
 use ConnectByCode\Source\Ftp;
 use ConnectByCode\Support\Log;
+use ConnectByCode\Support\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
 class Supplier_Page {
 
-	public const TABS = array( 'summary', 'connection', 'mapping', 'schedule', 'categories', 'offer', 'settings' );
-
-	/** Intervals offered for a schedule, in seconds; those below a source's min_interval are refused. */
-	public const INTERVALS = array( 600, 900, 1800, 3600, 7200, 21600, 43200, 86400, 604800 );
+	public const TABS = array( 'summary', 'connection', 'mapping', 'schedule', 'categories', 'brands', 'offer', 'settings' );
 
 	/** Error shown once after a refused save, per user. */
 	private const ERROR = 'cbc_supplier_error_';
+
+	/** The last preview of the product rules' effect (Sweep::preview), per supplier. */
+	public const PREVIEW = 'cbc_preview_';
+
+	/** Sections that save on another tab than their own name: the forms of Postavke. */
+	private const ON_SETTINGS = array( 'products', 'preview', 'apply', 'adopt' );
 
 	/** Token of the user's sample of a supplier (a Probe draft), per user and supplier. */
 	private const SAMPLE = 'cbc_sample_';
@@ -52,7 +60,7 @@ class Supplier_Page {
 
 	/** @return array<string, string> Tab => label; the template draws each tab's icon from its name. */
 	public static function tabs(): array {
-		return array_combine(
+		$tabs = array_combine(
 			self::TABS,
 			array(
 				__( 'Pregled', 'connect-by-code' ),
@@ -60,10 +68,14 @@ class Supplier_Page {
 				__( 'Mapiranje', 'connect-by-code' ),
 				__( 'Raspored', 'connect-by-code' ),
 				__( 'Kategorije i marže', 'connect-by-code' ),
+				__( 'Marže po brendu', 'connect-by-code' ),
 				__( 'Ponuda', 'connect-by-code' ),
 				__( 'Postavke', 'connect-by-code' ),
 			)
 		);
+
+		// Margins per brand only when the licence includes them.
+		return Offers::licensed( License::allows_brand_margin() ) ? $tabs : array_diff_key( $tabs, array( 'brands' => 1 ) );
 	}
 
 	public static function render(): void {
@@ -77,7 +89,7 @@ class Supplier_Page {
 		$cbc_saved        = sanitize_key( wp_unslash( $_GET['cbc_saved'] ?? '' ) );
 		// phpcs:enable
 
-		$cbc_supplier_tab = in_array( $cbc_supplier_tab, self::TABS, true ) ? $cbc_supplier_tab : 'summary';
+		$cbc_supplier_tab = isset( self::tabs()[ $cbc_supplier_tab ] ) ? $cbc_supplier_tab : 'summary';
 		$cbc_rows         = array_values( array_filter( Supplier_List::rows(), static fn( $r ) => $r['id'] === $cbc_supplier_id ) );
 
 		if ( ! $cbc_rows ) {
@@ -94,7 +106,7 @@ class Supplier_Page {
 	}
 
 	/**
-	 * @return array[] Variables of the connection form: name, label, secret, value (never a secret's), set.
+	 * @return array[] Variables of the connection form: name, label, hint, secret, value (never a secret's), set.
 	 */
 	public static function variables( Profile $profile ): array {
 		$out    = array();
@@ -105,6 +117,7 @@ class Supplier_Page {
 			$out[] = array(
 				'name'    => (string) $name,
 				'label'   => (string) ( $def['label'] ?? $name ),
+				'hint'    => (string) ( $def['hint'] ?? '' ),
 				'secret'  => ! empty( $def['secret'] ),
 				'type'    => (string) ( $def['type'] ?? '' ),
 				'value'   => empty( $def['secret'] ) ? $value : '',
@@ -126,7 +139,7 @@ class Supplier_Page {
 		[ $token, $draft ] = self::sample_draft( $profile->id );
 		$sources           = (array) Profiles::all()[ $profile->id ]['sources'];
 
-		return array( Wizard::views( $draft ?? array( 'probe' => array( 'status' => '' ) ), $sources, 'saved' ), $draft ? $token : '', $draft );
+		return array( Wizard::views( $draft ?? array( 'probe' => array( 'status' => '' ) ), $sources ), $draft ? $token : '', $draft );
 	}
 
 	/** @return array{0: string, 1: ?array} The user's sample of the supplier (a Probe draft) and its token, or '' and null. */
@@ -175,7 +188,7 @@ class Supplier_Page {
 			$floor = $tpl['id'] === $source['id'] ? (int) ( $tpl['min_interval'] ?? 0 ) : $floor;
 		}
 
-		$out = array_merge( array( 0 ), self::INTERVALS, array( (int) ( $source['min_interval'] ?? 0 ) ) );
+		$out = array_merge( array( 0 ), Scheduler::INTERVALS, array( (int) ( $source['min_interval'] ?? 0 ) ) );
 		$out = array_unique( array_filter( $out, static fn( $s ) => $s >= $floor ) );
 		sort( $out );
 
@@ -229,20 +242,90 @@ class Supplier_Page {
 		// phpcs:enable
 
 		$profile = self::profile( $id );
+		$tab     = in_array( $section, self::ON_SETTINGS, true ) ? 'settings' : $section;
 
-		if ( ! $profile || ! in_array( $section, array( 'connection', 'mapping', 'schedule', 'categories', 'offer' ), true ) ) {
+		if ( ! $profile || ! in_array( $section, array_merge( array( 'connection', 'mapping', 'schedule', 'categories', 'brands', 'offer' ), self::ON_SETTINGS ), true ) || ! isset( self::tabs()[ $tab ] ) ) {
 			wp_die( esc_html__( 'Dobavljač ne postoji ili je obrisan.', 'connect-by-code' ), '', array( 'response' => 400 ) );
 		}
 
 		try {
 			$saved = ( array( self::class, "save_{$section}" ) )( $profile, $post );
-			Log::info( $id, 'settings', __( 'Postavke dobavljača su promijenjene u sučelju.', 'connect-by-code' ), array( 'section' => $section ) );
+
+			if ( 'preview' !== $section ) {
+				Log::info( $id, 'settings', __( 'Postavke dobavljača su promijenjene u sučelju.', 'connect-by-code' ), array( 'section' => $section ) );
+			}
 		} catch ( \InvalidArgumentException $e ) {
 			set_transient( self::ERROR . get_current_user_id(), $e->getMessage(), MINUTE_IN_SECONDS );
-			self::back( $id, $section, '' );
+			self::back( $id, $tab, '' );
 		}
 
-		self::back( $id, $section, is_string( $saved ) ? $saved : 'saved' );
+		self::back( $id, $tab, is_string( $saved ) ? $saved : 'saved' );
+	}
+
+	/**
+	 * Product rules: the global ones, or the supplier's own (first time on: a copy of the global ones;
+	 * back to global: the copy stays). Nothing changes on products until the next cycle or Primijeni.
+	 */
+	private static function save_products( Profile $profile, array $post ): string {
+		$custom = 'custom' === ( $post['rules'] ?? '' );
+
+		// The fields come only when they were open: otherwise the copy stays as it is.
+		Settings::save_custom( $profile->id, $custom, $custom && isset( $post['status'] ) ? $post : null );
+		delete_transient( self::PREVIEW . $profile->id );
+
+		return 'rules';
+	}
+
+	/**
+	 * What the product rules would change on this supplier's products now; nothing is written.
+	 */
+	private static function save_preview( Profile $profile ): string {
+		set_transient(
+			self::PREVIEW . $profile->id,
+			Sweep::preview( $profile->id ) + array(
+				'rules' => Settings::for( $profile->id ),
+				'at'    => time(),
+			),
+			HOUR_IN_SECONDS
+		);
+
+		return 'preview';
+	}
+
+	/**
+	 * Applies the previewed rules in the background (Sweep), under the supplier's lock.
+	 *
+	 * @throws \InvalidArgumentException Without a current preview of the same rules.
+	 */
+	private static function save_apply( Profile $profile ): string {
+		$preview = get_transient( self::PREVIEW . $profile->id );
+
+		if ( ! is_array( $preview ) || ( $preview['rules'] ?? null ) !== Settings::for( $profile->id ) ) {
+			throw new \InvalidArgumentException( esc_html__( 'Pregled učinka više ne odgovara pravilima. Ponovno pregledaj učinak pa primijeni.', 'connect-by-code' ) );
+		}
+
+		delete_transient( self::PREVIEW . $profile->id );
+		Sweep::start( $profile->id );
+
+		return 'apply';
+	}
+
+	/**
+	 * Confirms linking the shop's own products with the same SKU or EAN by the current rule; they are
+	 * linked in the next cycle.
+	 *
+	 * @throws \InvalidArgumentException When the rule leaves them alone.
+	 */
+	private static function save_adopt( Profile $profile ): string {
+		$adopt = Settings::for( $profile->id )['adopt'];
+
+		if ( 'none' === $adopt ) {
+			throw new \InvalidArgumentException( esc_html__( 'Pravilo „Ne mijenjaj” ne povezuje postojeće proizvode trgovine.', 'connect-by-code' ) );
+		}
+
+		Settings::adopt( $profile->id, $adopt );
+
+		return 'adopt';
 	}
 
 	/**
@@ -258,7 +341,7 @@ class Supplier_Page {
 		$tpl  = self::template( $profile->id );
 
 		if ( ! empty( $post['reset'] ) && $tpl ) {
-			$keys = array_flip( array( 'fields', 'msrp_vat_included', 'format', 'record', 'decimal' ) );
+			$keys = array_flip( array( 'fields', 'msrp_vat_included', 'url_base', 'format', 'record', 'decimal' ) );
 
 			foreach ( $data['sources'] as &$source ) {
 				foreach ( $tpl['sources'] as $from ) {
@@ -272,16 +355,19 @@ class Supplier_Page {
 			[ , $token, $draft ] = self::mapping( $profile );
 			$posted              = json_decode( (string) ( $post['mapping'] ?? '' ), true );
 			$sample              = (string) ( $post['sample'] ?? '' );
-			$found               = $draft && '' !== $sample && $token === $sample && 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : null;
+
+			try {
+				$found = $draft && '' !== $sample && $token === $sample && 'done' === $draft['probe']['status'] ? Probe::scans( $draft ) : null;
+			} catch ( \RuntimeException $e ) {
+				throw new \InvalidArgumentException( $e->getMessage() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+			}
 
 			// The keys are counted in the sample the form came from; without it they are only the saved ones.
 			if ( '' !== $sample && null === $found ) {
 				throw new \InvalidArgumentException( esc_html__( 'Uzorak više nije dostupan. Osvježi uzorak i ponovno odaberi ključeve.', 'connect-by-code' ) );
 			}
 
-
-			$data['sources']       = Field_Map::apply( $data['sources'], array_map( static fn( $s ) => $s['fields'] ?? array(), (array) $found ), is_array( $posted ) ? $posted : array() );
-			$data['only_in_stock'] = ! empty( $post['only_in_stock'] );
+			$data['sources']       = Field_Map::apply( $data['sources'], array_map( static fn( $s ) => $s['fields'] ?? array(), (array) $found ), is_array( $posted ) ? $posted : array(), array_map( static fn( $s ) => $s['values'] ?? array(), (array) $found ) );
 		}
 
 		if ( $data === $old ) {
@@ -290,17 +376,47 @@ class Supplier_Page {
 
 		Profiles::save( $data );
 
-		if ( ! empty( $data['only_in_stock'] ) !== ! empty( $old['only_in_stock'] ) ) {
-			Staging::reapply( $profile->id );
-		}
-
 		if ( $data['sources'] === $old['sources'] ) {
 			return 'saved';
+		}
+
+		// Only the stock's mode or rules on the same key: read again from the kept values, no fetch.
+		if ( self::restock( $old['sources'], $data['sources'] ) ) {
+			Restock::start( $profile->id );
+			Log::info( $profile->id, 'stock_rules', __( 'Pravila zalihe su promijenjena: zaliha se ponovno izračunava iz spremljenih vrijednosti dobavljača, bez dohvata.', 'connect-by-code' ) );
+
+			return 'saved';
+		}
+
+		if ( self::stock_of( $old['sources'] ) !== self::stock_of( $data['sources'] ) ) {
+			Log::info( $profile->id, 'stock_rules', __( 'Zaliha je promijenjena zajedno s ključem ili drugim mapiranjem: primjenjuje se nakon sljedećeg ispravnog dohvata.', 'connect-by-code' ) );
 		}
 
 		self::rewrite( $profile->id );
 
 		return 'rewrite';
+	}
+
+	/**
+	 * Whether two mappings differ only in the stock's mode or rules, on the same key (Stock).
+	 */
+	private static function restock( array $old, array $new ): bool {
+		$strip = static fn( array $sources ) => array_map( static fn( $s ) => array_merge( $s, array( 'fields' => array_diff_key( (array) $s['fields'], array( 'stock' => 1, 'in_stock' => 1 ) ) ) ), $sources );
+		$was   = Stock::spec( self::stock_of( $old ) );
+		$now   = Stock::spec( self::stock_of( $new ) );
+
+		return $strip( $old ) === $strip( $new ) && null !== $was && null !== $now && $was['path'] === $now['path'];
+	}
+
+	/** @return mixed The stock spec of a mapping (one source has it), or null. */
+	private static function stock_of( array $sources ) {
+		foreach ( $sources as $source ) {
+			if ( isset( $source['fields']['stock'] ) || isset( $source['fields']['in_stock'] ) ) {
+				return isset( $source['fields']['in_stock'] ) ? array( $source['fields']['stock'] ?? null, $source['fields']['in_stock'] ) : $source['fields']['stock'];
+			}
+		}
+
+		return null;
 	}
 
 	/** The next cycle fetches every source in full (no "not modified") and writes all content again. */
@@ -494,7 +610,7 @@ class Supplier_Page {
 		foreach ( Scheduler::KINDS as $kind ) {
 			$every = (int) ( $post[ $kind ] ?? 0 );
 
-			if ( ! in_array( $every, self::INTERVALS, true ) || $every < Scheduler::minimum( $profile, $kind ) ) {
+			if ( ! in_array( $every, Scheduler::INTERVALS, true ) || $every < Scheduler::minimum( $profile, $kind ) ) {
 				/* translators: %d: minutes */
 				throw new \InvalidArgumentException( esc_html( sprintf( __( 'Dobavljač dopušta dohvat najviše svakih %d min.', 'connect-by-code' ), ceil( Scheduler::minimum( $profile, $kind ) / 60 ) ) ) );
 			}
@@ -505,7 +621,7 @@ class Supplier_Page {
 		Scheduler::save_settings( $profile, $changes );
 	}
 
-	/** Default margin, unmapped rule, every category row (set or cleared), unticked categories, brands and articles. */
+	/** Default margin, unmapped rule, every category row (set or cleared), unticked categories and articles. */
 	private static function save_categories( Profile $profile, array $post ): void {
 		$rules = Rules::for( $profile );
 		$share = static fn( $v ) => '' === trim( (string) $v ) ? null : Rules::share( is_numeric( $v ) ? (float) $v / 100 : $v );
@@ -540,22 +656,57 @@ class Supplier_Page {
 			$rules->set_excluded( array_values( $paths ) );
 		}
 
-		foreach ( array( 'brands' => 'brand', 'skus' => 'sku' ) as $field => $setter ) {
-			if ( ( 'brand' === $setter ? $rules->brand_level : $rules->article_level ) && isset( $post[ $field ]['name'] ) ) {
-				$rules->data[ $field ] = array();
-
-				foreach ( (array) $post[ $field ]['name'] as $i => $name ) {
-					$name   = sanitize_text_field( (string) $name );
-					$margin = $share( $post[ $field ]['margin'][ $i ] ?? '' );
-
-					if ( '' !== $name && null !== $margin ) {
-						$rules->{"set_{$setter}"}( $name, $margin );
-					}
-				}
-			}
+		if ( $rules->article_level ) {
+			self::margins( $rules, $post );
 		}
 
 		$rules->save();
+	}
+
+	/** Margins per brand (the tab is there only when the licence includes them). */
+	/**
+	 * The brands' tree as sent (supplier.js): each row's margin, a brand's or a brand's in a
+	 * category; an empty one clears it. Rows the tree does not have stay as they are.
+	 */
+	private static function save_brands( Profile $profile, array $post ): void {
+		$rules = Rules::for( $profile );
+		$tree  = Categories::brands( $profile->id, $rules );
+		$rows  = json_decode( (string) ( $post['brands'] ?? '[]' ), true );
+		$set   = array();
+
+		// Every margin checked first, so a wrong one changes nothing.
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			$node   = $tree[ (string) ( $row['key'] ?? '' ) ] ?? null;
+			$margin = trim( (string) ( $row['margin'] ?? '' ) );
+
+			if ( $node ) {
+				$set[] = array( $node['path'], '' === $margin ? null : Rules::share( is_numeric( $margin ) ? (float) $margin / 100 : $margin ) );
+			}
+		}
+
+		foreach ( $set as [ $path, $margin ] ) {
+			$rules->set_brand( $path[0], $margin, array_slice( $path, 1 ) );
+		}
+
+		$rules->save();
+	}
+
+	/** The posted table of articles in place of the saved one: a row with a sku and a margin. */
+	private static function margins( Rules $rules, array $post ): void {
+		if ( ! isset( $post['skus']['name'] ) ) {
+			return;
+		}
+
+		$rules->data['skus'] = array();
+
+		foreach ( (array) $post['skus']['name'] as $i => $name ) {
+			$name   = sanitize_text_field( (string) $name );
+			$margin = trim( (string) ( $post['skus']['margin'][ $i ] ?? '' ) );
+
+			if ( '' !== $name && '' !== $margin ) {
+				$rules->set_sku( $name, Rules::share( is_numeric( $margin ) ? (float) $margin / 100 : $margin ) );
+			}
+		}
 	}
 
 	/** Which offer goes on a product shared with other suppliers; priority needs the plan. */

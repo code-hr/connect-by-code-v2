@@ -1,6 +1,6 @@
 <?php
 /**
- * Step 3: field mapping of every source (partials/field-map.php), filled in from the template or,
+ * Step mapping: field mapping of every source (partials/field-map.php), filled in from the template or,
  * for an own source, from detection. Every key can be changed.
  *
  * @package ConnectByCode
@@ -8,7 +8,7 @@
 
 defined( 'ABSPATH' ) || exit;
 ?>
-<section class="wizard__panel wizard__panel--aside" data-step="3" data-wizard-panel>
+<section class="wizard__panel wizard__panel--aside" data-step="mapping" data-wizard-panel>
 	<div class="wizard__main">
 		<div class="wizard__box">
 			<div class="intro intro--tag">
@@ -20,7 +20,7 @@ defined( 'ABSPATH' ) || exit;
 
 			<div class="alert" role="status" data-wizard-template-note hidden>
 				<span class="alert__icon" aria-hidden="true"></span>
-				<p><?php echo esc_html__( 'Polja su povezana prema predlošku.', 'connect-by-code' ); ?></p>
+				<p><?php echo esc_html__( 'Početni prijedlog dolazi iz predloška. Svaki izbor možeš promijeniti.', 'connect-by-code' ); ?></p>
 			</div>
 
 			<?php include CBC_PATH . 'templates/partials/field-map.php'; ?>
@@ -37,11 +37,11 @@ defined( 'ABSPATH' ) || exit;
 	<aside class="wizard__aside">
 		<div class="tip">
 			<h3><?php echo esc_html__( 'Prijedlog mapiranja', 'connect-by-code' ); ?></h3>
-			<p><?php echo esc_html__( 'Plugin samo predlaže: predložak ili nazivi i primjeri vrijednosti. Svaka opcija ide na jedan ključ, osim Slike i Svojstva. Izbor s oznakom "prema predlošku" je pravilo s pretvorbom (npr. sufiks šifre ili adresa slika); zadrži ga ili odaberi drugo. Ostali izvori spajaju se s glavnim po ključu koji je šifra proizvoda.', 'connect-by-code' ); ?></p>
+			<p><?php echo esc_html__( 'Plugin samo predlaže: iz predloška, ili po nazivima i primjerima vrijednosti. Za svaki ključ odabereš u koje se polje proizvoda uvozi. Svako polje puni se iz jednog ključa cijelog dobavljača; više ključeva primaju samo galerija, oznake i svojstva. Isti ključ možeš uvesti u više polja.', 'connect-by-code' ); ?></p>
 		</div>
 		<div class="tip tip--yes">
-			<h3><?php echo esc_html__( 'Pretvorbe', 'connect-by-code' ); ?></h3>
-			<p><?php echo esc_html__( 'Pojavljuju se ispod izbora. Kategorija: znak koji razdvaja razine (npr. "Računala > Laptopi"). Zaliha: broj komada, ili vrijednosti koje znače na zalihi, odvojene zarezom; * zamjenjuje bilo koji tekst. Preporučena cijena: s PDV-om ili bez.', 'connect-by-code' ); ?></p>
+			<h3><?php echo esc_html__( 'Više izvora', 'connect-by-code' ); ?></h3>
+			<p><?php echo esc_html__( 'Svaki dodatni izvor povezuje se s glavnim preko identifikatora proizvoda: ključa čije su vrijednosti šifre proizvoda glavnog izvora. Kategorije se postavljaju u sljedećem koraku.', 'connect-by-code' ); ?></p>
 		</div>
 	</aside>
 </section>

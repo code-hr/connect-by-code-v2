@@ -44,9 +44,18 @@ class Margin_Command {
 			$rows[] = array(
 				'razina' => 'brand',
 				'za'     => $brand['name'],
-				'marža'  => $brand['margin'],
+				'marža'  => $brand['margin'] ?? '—',
 				'stanje' => $rules->brand_level ? '' : $off,
 			);
+
+			foreach ( $brand['categories'] ?? array() as $category ) {
+				$rows[] = array(
+					'razina' => 'brand_category',
+					'za'     => $brand['name'] . Rules::SEPARATOR . $category['path'],
+					'marža'  => $category['margin'],
+					'stanje' => $rules->brand_level ? '' : $off,
+				);
+			}
 		}
 
 		foreach ( $rules->data['skus'] as $sku => $margin ) {

@@ -713,6 +713,10 @@ class Source_Edit {
 				'format'    => strtoupper( (string) ( $scan['format'] ?? $source['format'] ?? '' ) ),
 				'records'   => (int) ( $scan['records'] ?? 0 ),
 				'cut'       => ! empty( $scan['cut'] ),
+				// A limited source answered from its last download (seconds since, seconds until a new call).
+				'age'       => (int) ( $scan['age'] ?? 0 ),
+				'wait'      => (int) ( $scan['wait'] ?? 0 ),
+				'interval'  => (int) ( $source['min_interval'] ?? 0 ),
 				'tested'    => isset( $scan['records'] ),
 				'error'     => (string) ( $draft['errors'][ $id ] ?? '' ),
 				'join'      => $check,

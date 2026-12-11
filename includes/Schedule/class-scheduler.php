@@ -28,6 +28,9 @@ class Scheduler {
 	public const PRUNE = 'cbc_prune';
 	public const KINDS = array( 'offer', 'content' );
 
+	/** Intervals the shop may pick, in seconds. */
+	public const INTERVALS = array( 600, 900, 1800, 3600, 7200, 21600, 43200, 86400, 604800 );
+
 	/** Failures in a row before the supplier is paused. */
 	public const MAX_FAILURES = 5;
 

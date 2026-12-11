@@ -1,5 +1,5 @@
-// Novi dobavljač (templates/wizard.php, templates/wizard/step-1…5.php; the sample, the field rows and
-// the category rows come from wizard.js).
+// Novi dobavljač (templates/wizard.php, templates/wizard/step-<name>.php in the order of
+// Wizard::steps(); the category rows, the category sources and the brands' rows come from wizard.js).
 @use "variables" as *;
 @use "mixins" as *;
 
@@ -309,6 +309,45 @@
                                     display: none !important;
                                 }
 
+                                // A template's access data: one block with the supplier, a title and why.
+                                &.wizard__creds {
+                                    margin-top: 16px;
+                                    padding: 20px;
+                                    border: 1px solid $border;
+                                    border-radius: $radius;
+                                    background: $white;
+
+                                    .wizard__note {
+                                        margin: 0;
+                                    }
+                                }
+
+                                .wizard__creds-head {
+                                    display: grid;
+                                    gap: 2px;
+
+                                    .wizard__creds-supplier {
+                                        color: $text;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        text-transform: uppercase;
+                                        letter-spacing: 0.5px;
+                                    }
+
+                                    h3 {
+                                        margin: 0;
+                                        color: $heading;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+
+                                    p {
+                                        margin: 4px 0 0;
+                                        color: $text;
+                                        font-size: 13px;
+                                    }
+                                }
+
                                 // Template values that are the same for every shop: closed by default.
                                 .wizard__advanced {
                                     display: grid;
@@ -498,9 +537,100 @@
                                 }
                             }
 
-                            // Step 4: the tree under the settings.
+                            // Categories: the tree under the settings.
                             .cattree {
                                 margin-top: 16px;
+                            }
+
+                            // Categories: the one source they come from and its keys, closed by default.
+                            .wizard__catsource {
+                                display: grid;
+                                gap: 12px;
+                                margin-top: 16px;
+                                color: $text;
+                                font-size: 13px;
+
+                                summary {
+                                    color: $heading;
+                                    font-weight: 600;
+                                    cursor: pointer;
+                                    width: max-content;
+                                }
+
+                                p {
+                                    margin: 0;
+                                }
+
+                                .wizard__catsource-now {
+                                    color: $heading;
+                                    font-weight: 600;
+                                }
+
+                                // The picked source's template rule, or that it gives no categories now.
+                                .wizard__catsource-rule {
+                                    color: $text;
+                                    font-size: 12px;
+                                }
+
+                                // One source: its select, then its levels (any depth) and the separator.
+                                .wizard__catsource-source {
+                                    display: flex;
+                                    align-items: center;
+                                    gap: 8px;
+
+                                    label {
+                                        color: $heading;
+                                        font-weight: 600;
+                                    }
+
+                                    .dropdown--select {
+                                        flex: 1;
+                                        min-width: 0;
+                                        max-width: 320px;
+                                    }
+                                }
+
+                                .wizard__catsource-levels {
+                                    display: grid;
+                                    gap: 6px;
+
+                                    .wizard__catsource-level {
+                                        display: flex;
+                                        align-items: center;
+                                        gap: 6px;
+
+                                        .dropdown--select {
+                                            flex: 1;
+                                            min-width: 0;
+                                        }
+                                    }
+                                }
+
+                                .wizard__catsource-more {
+                                    display: flex;
+                                    flex-direction: column;
+                                    gap: 8px;
+
+                                    @media (min-width: $tablet) {
+                                        flex-direction: row;
+                                        align-items: center;
+                                        justify-content: space-between;
+                                    }
+
+                                    label {
+                                        display: flex;
+                                        align-items: center;
+                                        gap: 8px;
+
+                                        input {
+                                            width: 80px;
+                                        }
+                                    }
+                                }
+
+                                .wizard__catsource-actions {
+                                    margin-top: 4px;
+                                }
                             }
 
                             .wizard__summary {

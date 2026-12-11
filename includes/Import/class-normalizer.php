@@ -23,13 +23,20 @@
  *   path | paths   where the value is
  *   first          lists only: take the first of the paths that has values (a fallback)
  *   map            {"value": result, "Dovoljno*": true, "*": false}; keys may use * and ?
- *   unknown        values that mean "not known" (stock: -1 and text are unknown anyway, other negatives are 0)
- *   prefix         literal or path (/items/@baseURLForPictures) put before relative URLs
+ *   unknown        values that mean "not known"
+ *   prefix         literal or path (/items/@baseURLForPictures) put before relative URLs; the
+ *                  source's url_base does the same for every photo field (a property of the feed)
  *   template       "https://x/{value}?sci={sci}": profile variables, then other keys of the record
  *                  ("{naziv} {boja}")
  *   split          separator for category levels, e.g. " - "
  *   vat_included   cost includes VAT; vat_rate is a number or a path (also per source), the shop's
  *                  standard rate without one (Pricing::vat()). Only here is VAT taken off a cost.
+ *
+ * stock is a path or {path, mode, rules} (Stock): stock, in_stock, stock_status (instock, outofstock,
+ * onbackorder, unknown; null for a quantity) and stock_raw (the value as the feed has it, so a
+ * change of the rules can be applied to the staged rows without a fetch). A value no rule and no
+ * quantity covers is unknown (never available) and counted in $unknown by why. An older stock spec
+ * (a value map) is read as before: -1 and text say nothing, another negative is 0.
  *
  * msrp follows the source's msrp_vat_included (true or false). Without it msrp is not stored.
  *   suffix         sku only: a spec whose value is appended, e.g. {"path": "@isKit", "map": {"true": "#kit", "*": ""}}
@@ -86,10 +93,16 @@ class Normalizer {
 		),
 	);
 
+	/** @var array<string, array{count: int, examples: string[]}> Unknown stock values by why (Stock::why()). */
+	public array $unknown = array();
+
 	/** Set when msrp is mapped but the source does not say whether it includes VAT. */
 	public bool $msrp_vat_unknown = false;
 
 	private array $fields;
+
+	/** The stock spec (Stock::spec()), or null: none, or an older form. */
+	private ?array $stock;
 
 	/** @var array<string, string> Type of each field (Profile::targets()). */
 	private array $types;
@@ -106,6 +119,9 @@ class Normalizer {
 	/** @var float|string|null VAT rate in percent, a path to it, or null: the shop's. */
 	private $vat_rate;
 
+	/** Where the feed's relative URLs start (url_base): literal, a path, or ''. */
+	private string $url_base;
+
 	public function __construct( array $source, private Profile $profile ) {
 		$this->fields   = $source['fields'];
 		$this->targets  = Profile::targets( (bool) array_filter( array_map( 'strval', array_keys( $this->fields ) ), array( Targets::class, 'is' ) ) );
@@ -113,6 +129,8 @@ class Normalizer {
 		$this->decimal  = $source['decimal'];
 		$this->msrp_vat = $source['msrp_vat'] ?? null;
 		$this->vat_rate = $source['vat_rate'] ?? null;
+		$this->url_base = (string) ( $source['url_base'] ?? '' );
+		$this->stock    = isset( $this->fields['stock'] ) ? Stock::spec( $this->fields['stock'] ) : null;
 	}
 
 	/**
@@ -125,7 +143,7 @@ class Normalizer {
 			$fields[] = 'in_stock';
 		}
 
-		return $fields;
+		return array_merge( $fields, null === $this->stock ? array() : array( 'stock_status', 'stock_raw' ) );
 	}
 
 	/**
@@ -170,7 +188,7 @@ class Normalizer {
 					}
 					break;
 				case 'quantity':
-					$out[ $field ] = $this->stock( $node );
+					$out = null === $this->stock ? array_merge( $out, array( 'stock' => $this->stock( $node ) ) ) : array_merge( $out, $this->quantity( $node ) );
 					break;
 				case 'availability':
 					$out[ $field ] = self::boolean( $this->raw( $node, $spec )[0] ?? null );
@@ -302,10 +320,8 @@ class Normalizer {
 				continue;
 			}
 
-			if ( isset( $spec['prefix'] ) && '' !== $value && ! preg_match( '#^https?://#i', $value ) ) {
-				$prefix = (string) $spec['prefix'];
-				$prefix = preg_match( '#^[/@]#', $prefix ) ? (string) ( $node->values( $prefix )[0] ?? '' ) : $prefix;
-				$value  = '' === $prefix ? $value : rtrim( $prefix, '/' ) . '/' . ltrim( $value, '/' );
+			if ( isset( $spec['prefix'] ) ) {
+				$value = $this->absolute( $node, $value, (string) $spec['prefix'] );
 			}
 
 			if ( isset( $spec['template'] ) ) {
@@ -396,8 +412,32 @@ class Normalizer {
 	}
 
 	/**
-	 * A quantity, or null when the feed does not say how many: -1, text, unknown values. Other
-	 * negative numbers are sold-out reservations (Microline -2…-500 "Nije na putu"), so 0.
+	 * Stock by the source's mode and rules (Stock::read()).
+	 *
+	 * @return array{stock: ?int, in_stock: bool, stock_status: ?string, stock_raw: ?string}
+	 */
+	private function quantity( Node_Interface $node ): array {
+		$path = $this->stock['path'];
+		$raw  = $node->values( $path )[0] ?? null;
+		$out  = Stock::fields( $this->stock, $raw, $this->decimal );
+
+		if ( 'unknown' === $out['stock_status'] ) {
+			$u = &$this->unknown[ Stock::why( $this->stock, $raw, null === $raw && $node->has( $path ), $this->decimal ) ];
+			$u ??= array( 'count' => 0, 'examples' => array() );
+
+			++$u['count'];
+
+			if ( null !== $raw && count( $u['examples'] ) < 5 && ! in_array( $raw, $u['examples'], true ) ) {
+				$u['examples'][] = mb_strimwidth( $raw, 0, 40, '…' );
+			}
+		}
+
+		return $out + array( 'stock_raw' => $raw );
+	}
+
+	/**
+	 * An older stock spec (a value map): a quantity, or null when the feed does not say how many:
+	 * -1, text, unknown values. Other negative numbers are 0.
 	 */
 	private function stock( Node_Interface $node ): ?int {
 		$value = $this->raw( $node, $this->fields['stock'] )[0] ?? null;
@@ -502,12 +542,23 @@ class Normalizer {
 		return reset( $fits )->slug;
 	}
 
-	/** @return string[] The valid URLs of a spec, each once, in feed order. */
+	/** A relative URL with its base put before it (literal, or a path of the feed); others as they are. */
+	private function absolute( Node_Interface $node, string $value, string $base ): string {
+		if ( '' === $value || '' === $base || preg_match( '#^https?://#i', $value ) ) {
+			return $value;
+		}
+
+		$base = preg_match( '#^[/@]#', $base ) ? (string) ( $node->values( $base )[0] ?? '' ) : $base;
+
+		return '' === $base ? $value : rtrim( $base, '/' ) . '/' . ltrim( $value, '/' );
+	}
+
+	/** @return string[] The valid URLs of a spec (relative ones from the source's url_base), each once, in feed order. */
 	private function images( Node_Interface $node, $spec ): array {
 		$urls = array();
 
 		foreach ( $this->raw( $node, $spec, true ) as $url ) {
-			$url = str_replace( ' ', '%20', trim( (string) $url ) );
+			$url = str_replace( ' ', '%20', $this->absolute( $node, trim( (string) $url ), $this->url_base ) );
 
 			if ( preg_match( '#^https?://[^\s]+$#i', $url ) ) {
 				$urls[ $url ] = true;
@@ -669,7 +720,7 @@ class Normalizer {
 	/**
 	 * @param mixed $value From the feed or a map.
 	 */
-	private static function boolean( $value ): ?bool {
+	public static function boolean( $value ): ?bool {
 		if ( is_bool( $value ) || null === $value ) {
 			return $value;
 		}

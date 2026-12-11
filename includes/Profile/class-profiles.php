@@ -134,6 +134,15 @@ class Profiles {
 	}
 
 	/**
+	 * A source is blocked or the catalog was never fetched: temporary, so its products stay as they are.
+	 */
+	public static function blocked( Profile $profile ): bool {
+		$state = self::state( $profile->id );
+
+		return (bool) array_filter( array_column( $state['sources'], 'blocked' ) ) || ( (int) $state['good_run'] < 1 && $profile->catalog_sources() );
+	}
+
+	/**
 	 * Why the shop may not add a supplier now, or ''. A development copy needs no license (Offers::dev()).
 	 */
 	public static function can_add(): string {

@@ -1,7 +1,7 @@
 <?php
 /**
  * The shop price from the supplier's cost and the margin Rules picks for the item
- * (article > brand > category > default).
+ * (article > brand in its category > brand > category > default).
  *
  * @package ConnectByCode
  */

@@ -38,18 +38,13 @@
       "fields": {
         "sku": "ProductCode",
         "name": "ProductName",
-        "description": {
-          "paths": [
-            "MarketingDescription",
-            "TechnicalDescription"
-          ]
-        },
+        "description": "MarketingDescription",
         "brand": "Brand",
         "category_path": {
           "path": "ProductType",
           "split": " - "
         },
-        "images": "ProductImageUrl",
+        "image": "ProductImageUrl",
         "attributes": {
           "path": "PartNo",
           "label": "PartNo"
@@ -72,28 +67,7 @@
       "fields": {
         "sku": "ProductCode",
         "cost": "ProductPartnerPrice",
-        "stock": {
-          "path": "ProductAvailability",
-          "map": {
-            "0": 0,
-            "1": 1,
-            "2": 3,
-            "3": 10,
-            "4": 50,
-            "*": null
-          }
-        },
-        "in_stock": {
-          "path": "ProductAvailability",
-          "map": {
-            "0": false,
-            "1": true,
-            "2": true,
-            "3": true,
-            "4": true,
-            "*": null
-          }
-        }
+        "stock": { "path": "ProductAvailability", "mode": "status", "rules": [] }
       }
     }
   ]

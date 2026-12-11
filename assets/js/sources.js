@@ -81,6 +81,7 @@
 
 		function load( html ) {
 			list.innerHTML = html || '';
+			window.cbcAdmin.selects( list );
 		}
 
 		/* The form, empty for a new source or with what an edited one shows (never a secret). */
@@ -96,6 +97,7 @@
 
 				input.value = secret || ! data || undefined === data[ key ] ? ( 'transport' === key ? 'http' : '' ) : data[ key ];
 				input.placeholder = secret && editing ? text.keep : '';
+				input.dispatchEvent( new Event( 'cbc-paint' ) );
 			} );
 			const shared = form.querySelector( '[data-source-shared]' );
 

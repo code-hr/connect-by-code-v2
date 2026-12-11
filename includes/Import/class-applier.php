@@ -6,8 +6,10 @@
  *                          winner's price and stock go through the fast path (Offer_Writer, no save())
  *   content_hash changed → content through WC_Product, only for products this supplier created
  *   new row              → linked to another supplier's product with the same key (EAN, or sku when
- *                          the profile says so), linked to an existing one (adopt_existing), or created
- *   left the catalog     → the offer leaves; with no offer left, stock 0. Nothing is ever deleted
+ *                          the profile says so), linked to the shop's own (rule adopt), or created as
+ *                          the product rules say (Settings: create, skip out of stock, backorder, status)
+ *   left the catalog     → the offer leaves; with no offer left, the rule for it (Lifecycle). Nothing
+ *                          is ever deleted
  *   rules changed        → Repricer pass over the supplier's products (prices, categories)
  *
  * Prices come from Rules (article > brand > category > default margin); a price changed in the
@@ -29,6 +31,7 @@ use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
+use ConnectByCode\Support\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -46,6 +49,12 @@ class Applier {
 	private Categories $categories;
 	private Repricer $repricer;
 	private Offers $offers;
+
+	/** The supplier's product rules (Settings::for()), read once per run. */
+	private array $settings;
+
+	/** The shop's own products may be linked now (rule adopt, confirmed when the supplier has products). */
+	private bool $adopt = false;
 
 	/** Suppliers may share products; null asks the license (tests set it). */
 	public ?bool $sharing = null;
@@ -123,7 +132,11 @@ class Applier {
 
 		wp_defer_term_counting( true );
 
-		if ( ! isset( Links::counts()[ $profile->id ] ) ) {
+		$first          = ! isset( Links::counts()[ $profile->id ] );
+		$this->settings = Settings::for( $profile->id );
+		$this->adopt    = 'none' !== $this->settings['adopt'] && ( $first || Settings::adopted( $profile->id ) === $this->settings['adopt'] );
+
+		if ( $first ) {
 			Progress::creating();
 		}
 
@@ -173,6 +186,10 @@ class Applier {
 			$this->orphans( $profile );
 		}
 
+		if ( $this->counts['done'] && 'content' !== $this->mode && empty( $this->counts['skipped']['adopt_pending'] ) ) {
+			Alerts::clear( $profile->id, 'adopt' );
+		}
+
 		if ( $this->counts['done'] && 'content' !== $this->mode && ! empty( $state['released'] ) ) {
 			$this->offers->rejoin( $profile->id );
 			$this->commit();
@@ -204,40 +221,19 @@ class Applier {
 	}
 
 	/**
-	 * Products this supplier made that nothing links to any more and its feed no longer has (left
-	 * from before the supplier was deleted and added again) go out of stock, like rows gone from the
-	 * feed. Other suppliers' products and products made by hand carry no or another owner mark.
+	 * Products this supplier made that nothing links to any more (Lifecycle::orphans()); more than a
+	 * few at once wait for the shop's confirmation on the tab Postavke.
 	 */
 	private function orphans( Profile $profile ): void {
-		global $wpdb;
+		$found = $this->offers->lifecycle->orphans( $profile->id, $this->rules, true );
 
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names.
-		$ids = $wpdb->get_col(
-			$wpdb->prepare(
-				"SELECT p.ID FROM {$wpdb->posts} p
-				JOIN {$wpdb->postmeta} o ON o.post_id = p.ID AND o.meta_key = %s AND o.meta_value = %s
-				LEFT JOIN {$wpdb->postmeta} st ON st.post_id = p.ID AND st.meta_key = '_stock_status'
-				LEFT JOIN {$wpdb->postmeta} sk ON sk.post_id = p.ID AND sk.meta_key = '_sku'
-				WHERE p.post_type = 'product' AND p.post_status IN ('publish', 'private', 'draft', 'pending', 'future')
-				AND COALESCE(st.meta_value, '') <> 'outofstock'
-				AND NOT EXISTS (SELECT 1 FROM " . Schema::links() . ' l WHERE l.product_id = p.ID)
-				AND NOT EXISTS (SELECT 1 FROM ' . Schema::feed() . ' f WHERE f.supplier = %s AND f.sku = sk.meta_value)',
-				Product_Writer::OWNER_META,
-				$profile->id,
-				$profile->id
-			)
-		);
-		// phpcs:enable
+		$this->counts['gone'] += $found['excluded'] + $found['gone'];
 
-		foreach ( $ids as $id ) {
-			$product = wc_get_product( (int) $id );
-
-			if ( $product ) {
-				$product->set_stock_quantity( 0 );
-				$product->set_stock_status( 'outofstock' );
-				$product->save();
-				++$this->counts['gone'];
-			}
+		if ( $found['pending'] ) {
+			/* translators: %d: number of products */
+			Alerts::set( $profile->id, 'lifecycle', sprintf( __( 'Proizvoda ovog dobavljača bez aktivne ponude (nisu u feedu ili su u isključenim kategorijama): %d. Pravila proizvoda nisu primijenjena automatski jer bi promijenila mnogo proizvoda odjednom; pregledaj učinak i potvrdi na tabu Postavke.', 'connect-by-code' ), $found['found'] ) );
+		} else {
+			Alerts::clear( $profile->id, 'lifecycle' );
 		}
 	}
 
@@ -323,14 +319,15 @@ class Applier {
 		if ( $link ) {
 			$id = (int) $link['product_id'];
 
-			if ( ! in_array( get_post_status( $id ), array( 'publish', 'private', 'draft', 'pending', 'future' ), true ) ) {
-				// Deleted or trashed in the shop: the shop's choice, it is not created again.
+			if ( ! in_array( get_post_status( $id ), array( 'publish', 'private', 'draft', 'pending', 'future' ), true ) && ! Lifecycle::auto( $id ) ) {
+				// Deleted or trashed in the shop: the shop's choice, it is not created again. One a rule
+				// put in the trash comes back (Lifecycle).
 				$this->skip( 'deleted_in_shop' );
 
 				return $done;
 			}
 
-			if ( $content && $row['content_hash'] !== $row['content_applied'] && $writer->owned( $id ) ) {
+			if ( $content && $row['content_hash'] !== $row['content_applied'] && (int) $link['owner'] ) {
 				$writer->update_content( $id, $data );
 				++$this->counts['content'];
 			}
@@ -378,6 +375,13 @@ class Applier {
 			return null;
 		}
 
+		if ( isset( $place['id'] ) && ! empty( $place['adopted'] ) && ! $this->adopt ) {
+			// Linking the shop's own products waits for the shop's confirmation (tab Postavke).
+			$this->skip( 'adopt_pending' );
+
+			return null;
+		}
+
 		if ( isset( $place['id'] ) ) {
 			$cost = isset( $data['cost'] ) ? (float) $data['cost'] : null;
 
@@ -387,7 +391,7 @@ class Applier {
 			++$this->counts[ $place['as'] ];
 
 			// A product of ours linked again gets its content now, also in an offer run.
-			if ( $place['owner'] && $row['content_hash'] !== $row['content_applied'] && $writer->owned( $place['id'] ) ) {
+			if ( $place['owner'] && $row['content_hash'] !== $row['content_applied'] ) {
 				$writer->update_content( $place['id'], $data );
 				++$this->counts['content'];
 				$done[0] = $row['content_hash'];
@@ -438,7 +442,18 @@ class Applier {
 			return 'no_margin';
 		}
 
-		if ( $profile->only_in_stock && true !== ( $data['in_stock'] ?? null ) ) {
+		$backorder = 'onbackorder' === ( $data['stock_status'] ?? null );
+
+		if ( ! $this->settings['create'] ) {
+			return 'create_off';
+		}
+
+		if ( $backorder && ! $this->settings['backorder'] ) {
+			return 'backorder';
+		}
+
+		// Created later, when it is in stock.
+		if ( $this->settings['skip_out_of_stock'] && true !== ( $data['in_stock'] ?? null ) && ! $backorder ) {
 			return 'out_of_stock';
 		}
 
@@ -461,6 +476,11 @@ class Applier {
 			$examples = array_map( static fn( $k, $s ) => $k . ': ' . implode( ', ', $s ), array_keys( $c['duplicate_ean'] ), $c['duplicate_ean'] );
 			/* translators: 1: number of keys, 2: examples */
 			Log::warning( $profile->id, 'duplicate_ean', sprintf( __( 'Isti EAN kod više šifri ovog dobavljača: %1$d. Prva šifra dijeli proizvod s drugim dobavljačima, ostale su zasebni proizvodi. Npr. %2$s', 'connect-by-code' ), count( $c['duplicate_ean'] ), implode( '; ', array_slice( $examples, 0, 5 ) ) ) );
+		}
+
+		if ( ! empty( $c['skipped']['adopt_pending'] ) ) {
+			/* translators: %d: number of products */
+			Alerts::set( $profile->id, 'adopt', sprintf( __( 'Postojećih proizvoda trgovine s istom šifrom ili EAN-om koji čekaju povezivanje: %d. Povezuju se tek kad potvrdiš na tabu Postavke.', 'connect-by-code' ), $c['skipped']['adopt_pending'] ) );
 		}
 
 		if ( ! empty( $c['skipped']['no_margin'] ) ) {

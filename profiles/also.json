@@ -2,7 +2,7 @@
   "id": "also",
   "name": "ALSO",
   "vars": {
-    "catalog_url": { "secret": true, "label": "URL XML kataloga (s j_u i j_p)" }
+    "catalog_url": { "secret": true, "label": "URL kataloga", "hint": "Adresa XML kataloga s parametrima j_u i j_p, kako ju je dao ALSO." }
   },
   "sources": [
     {

@@ -2,14 +2,15 @@
 /**
  * Tab Kategorije i marže: default margin, the rule for unmapped categories, the supplier's
  * categories (from staging) as a tree (partials/category-tree.php: which go into the shop, shop
- * category, margin), and margins per brand and article when the plan allows them. supplier.js sends
- * the tree as two JSON fields (max_input_vars).
+ * category, margin), and margins per article when the plan allows them (brands have their own tab,
+ * brands.php). supplier.js sends the tree as two JSON fields (max_input_vars).
  *
  * @var string   $cbc_supplier_id
  * @var Rules    $cbc_rules
  * @var string   $cbc_post_url
  * @var callable $cbc_hidden
  * @var callable $cbc_hint
+ * @var callable $cbc_pct
  *
  * @package ConnectByCode
  */
@@ -19,7 +20,6 @@ use ConnectByCode\Import\Rules;
 
 defined( 'ABSPATH' ) || exit;
 
-$cbc_pct  = static fn( $v ): string => null === $v ? '' : rtrim( rtrim( number_format( (float) $v * 100, 2, '.', '' ), '0' ), '.' );
 $cbc_nodes = array();
 
 foreach ( Categories::tree( $cbc_supplier_id ) as $cbc_key => $cbc_node ) {
@@ -35,8 +35,7 @@ foreach ( Categories::tree( $cbc_supplier_id ) as $cbc_key => $cbc_node ) {
 	);
 }
 $cbc_more = array(
-	'brands' => array( $cbc_rules->brand_level, __( 'Marže po brendu', 'connect-by-code' ), __( 'Brend', 'connect-by-code' ), array_map( static fn( $b ) => array( $b['name'], $b['margin'] ), $cbc_rules->data['brands'] ) ),
-	'skus'   => array( $cbc_rules->article_level, __( 'Marže po artiklu', 'connect-by-code' ), __( 'Šifra artikla', 'connect-by-code' ), array_map( null, array_keys( $cbc_rules->data['skus'] ), array_values( $cbc_rules->data['skus'] ) ) ),
+	'skus' => array( $cbc_rules->article_level, __( 'Marže po artiklu', 'connect-by-code' ), __( 'Šifra artikla', 'connect-by-code' ), array_map( null, array_keys( $cbc_rules->data['skus'] ), array_values( $cbc_rules->data['skus'] ) ) ),
 );
 ?>
 <form class="supplier__split" method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" data-supplier-categories>
@@ -65,7 +64,7 @@ $cbc_more = array(
 				</div>
 				<div class="panel__row">
 					<label for="cbc-unmapped"><?php echo esc_html__( 'Kategorije bez odabrane kategorije trgovine', 'connect-by-code' ); ?></label>
-					<select id="cbc-unmapped" name="unmapped">
+					<select id="cbc-unmapped" name="unmapped" aria-label="<?php echo esc_attr__( 'Kategorije bez odabrane kategorije trgovine', 'connect-by-code' ); ?>" data-cbc-dropdown>
 						<option value="mirror" <?php selected( $cbc_rules->data['unmapped'], 'mirror' ); ?>><?php echo esc_html__( 'Stvori kategoriju istog imena u trgovini', 'connect-by-code' ); ?></option>
 						<option value="skip" <?php selected( $cbc_rules->data['unmapped'], 'skip' ); ?>><?php echo esc_html__( 'Proizvod bez kategorije plugina', 'connect-by-code' ); ?></option>
 					</select>

@@ -12,13 +12,12 @@
 # svaka provjera ispisuje OK ili FAIL s očekivanim i dobivenim; izlazni kod je 0 samo ako su sve OK.
 #
 # Pokriva: čarobnjak od koraka 1 do spremanja (vlastiti izvor, proba i tablica proizvoda, mapiranje
-# ključeva dvaju izvora, kategorije, sažetak); u mapiranju: opcija zauzeta u jednom retku je
-# onemogućena u ostalima (osim Slike i Svojstvo, "Prema predlošku" zauzima svoju opciju), pretvorbe
-# ispod izbora samo uz izbor koji ih traži, pretraživanje, validaciju jednom rečenicom, ključ
-# spajanja sporednog izvora (linija, "Promijeni", pitanje kad nema poklapanja, novo traženje kad se
-# promijeni šifra glavnog izvora; izbornik ključa samo bez spajanja ili nakon "Promijeni"), prikaz
-# ključeva bez "@" i jedinicu u retku roditelja ("9,1 kg"); tab Mapiranje: Osvježi uzorak, napomenu uz odspojeni ključ,
-# slanje forme.
+# ključeva dvaju izvora, kategorije, sažetak); u mapiranju (od 8.7.3 jednostavna tablica, bez
+# naprednih postavki): opcija zauzeta u jednom retku je onemogućena u ostalima (osim Galerije i
+# Svojstva), pretraživanje, validaciju jednom rečenicom, identifikator dodatnog izvora (izbornik,
+# pitanje kad nema poklapanja, novo traženje kad se promijeni šifra glavnog izvora), prikaz ključeva
+# bez "@" i jedinicu u retku roditelja ("9,1 kg"), automatsko pomicanje do obrasca predloška;
+# tab Mapiranje: Osvježi uzorak, slanje forme.
 #
 # Privremeni dobavljač test-js-sup i nacrti čarobnjaka (test-js-*) čitaju XML iz privremene mape i
 # uklanjaju se na kraju (i pri prekidu). U trgovinu se ne piše ništa drugo.
@@ -74,9 +73,8 @@ $check = static function ( string $label, $expected, $actual ): bool {
 };
 $admin = (int) get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ) )[0];
 $sup   = 'test-js-sup';
-// Two sources as a template has them: a catalog (images with a prefix: "Prema predlošku") and a
-// price list joined by sku with an availability as "Zaliha"; MPC, the description and ten more
-// keys are in the feed but not mapped.
+// Two sources: a catalog and a price list joined by sku with an availability on "Zaliha"; MPC, the
+// description and ten more keys are in the feed but not mapped.
 $two = array(
 	'id'      => 'test-js-two',
 	'name'    => 'Test JS',
@@ -88,7 +86,7 @@ $two = array(
 			'path'      => "{$work}/catalog.xml",
 			'format'    => 'xml',
 			'record'    => '/items/item',
-			'fields'    => array( 'sku' => 'sifra', 'name' => 'naziv', 'brand' => 'brend', 'category_path' => array( 'grupa', 'podgrupa' ), 'images' => array( 'path' => 'slika', 'prefix' => 'https://cdn.example.invalid/', 'split' => '|' ) ),
+			'fields'    => array( 'sku' => 'sifra', 'name' => 'naziv', 'brand' => 'brend', 'category_path' => array( 'grupa', 'podgrupa' ), 'image' => 'slika' ),
 		),
 		array(
 			'id'        => 'prices',
@@ -98,12 +96,18 @@ $two = array(
 			'format'    => 'xml',
 			'record'    => '/cjenik/stavka',
 			'fields'    => array(
-				'sku'      => '@sifra',
-				'cost'     => '@cijena',
-				'msrp'     => '@mpc',
-				'in_stock' => array( 'path' => '@stanje', 'map' => array( 'Ima*' => true, '*' => false ) ),
+				'sku'   => '@sifra',
+				'cost'  => '@cijena',
+				'stock' => array(
+					'path'  => '@stanje',
+					'mode'  => 'status',
+					'rules' => array(
+						array( 'op' => '=', 'value' => 'Da', 'status' => 'instock' ),
+						array( 'op' => '=', 'value' => 'Nema', 'status' => 'outofstock' ),
+						array( 'op' => '=', 'value' => 'Na zalihi', 'status' => 'instock' ),
+					),
+				),
 			),
-			'msrp_vat_included' => true,
 		),
 	),
 );
@@ -144,9 +148,9 @@ switch ( $phase ) {
 		$rows  = '';
 		$feed  = '';
 		// Twelve records: a join is only taken on its own from ten shared values on (Probe::JOIN_MIN).
-		$list = array( array( 1, 'Laptopi', '100.00', 5, 'Ima' ), array( 2, 'Monitori', '50.00', 0, 'Nema' ), array( 3, 'Laptopi', '75.50', 2, 'Ima malo' ) );
+		$list = array( array( 1, 'Laptopi', '100.00', 5, 'Da' ), array( 2, 'Monitori', '50.00', 0, 'Nema' ), array( 3, 'Laptopi', '75.50', 2, 'Na zalihi' ) );
 		for ( $n = 4; $n <= 12; $n++ ) {
-			$list[] = array( $n, 'Laptopi', '20.00', 1, 'Ima' );
+			$list[] = array( $n, 'Laptopi', '20.00', 1, 'Da' );
 		}
 		foreach ( $list as [ $n, $sub, $cost, $qty, $state ] ) {
 			$more   = implode( '', array_map( static fn( $k ) => 'masa' === $k ? "<masa uom=\"kg\">9,{$n}</masa>" : "<{$k}>{$k} {$n}</{$k}>", array( 'boja', 'model', 'serija', 'jamstvo', 'porijeklo', 'materijal', 'napon', 'snaga', 'masa', 'velicina' ) ) );
@@ -191,11 +195,21 @@ switch ( $phase ) {
 					'page'    => $page,
 					'sample'  => $sample,
 					'spoll'   => $spoll,
+					// WooCommerce's names in the admin's language, for what the menus show.
+					'labels'  => array(
+						'inventory'   => __( 'Inventory', 'woocommerce' ),
+						'images'      => __( 'Images', 'woocommerce' ),
+						'weight'      => __( 'Weight', 'woocommerce' ),
+						'description' => __( 'Product description', 'woocommerce' ),
+						'name'        => __( 'Product name', 'woocommerce' ),
+						'image'       => \ConnectByCode\Profile\Profile::targets()['image']['label'],
+						'instock'     => \ConnectByCode\Import\Stock::statuses()['instock'],
+					),
 				)
 			)
 		);
 		// phpcs:enable
-		$check( 'proba čarobnjaka i uzorak dobavljača gotovi, 3 proizvoda u koraku 2', 'done/done/3', ( $poll['status'] ?? '' ) . ( $poll['message'] ?? '' ) . '/' . ( $spoll['status'] ?? '' ) . ( $spoll['message'] ?? '' ) . '/' . count( $poll['products'] ?? array() ) );
+		$check( 'proba čarobnjaka i uzorak dobavljača gotovi, bez uzorka proizvoda u odgovoru; brend uzorka', 'done/done/ne/Acme', ( $poll['status'] ?? '' ) . ( $poll['message'] ?? '' ) . '/' . ( $spoll['status'] ?? '' ) . ( $spoll['message'] ?? '' ) . '/' . ( isset( $poll['products'] ) ? 'da' : 'ne' ) . '/' . implode( ',', array_map( static fn( $n ) => $n['path'][0], array_filter( $preview['sources']['catalog']['brands'] ?? array(), static fn( $n ) => 1 === count( $n['path'] ) ) ) ) );
 		$check( 'spajanje za jsdom: šifra → @sifra, opis → pitanje', '@sifra/pitanje', ( $map['prices']['keys'][ $join( 'sifra' )['joins']['prices'] ?? -1 ]['label'] ?? '-' ) . '/' . ( array_key_exists( 'prices', $join( 'opis' )['joins'] ?? array() ) && null === $join( 'opis' )['joins']['prices'] ? 'pitanje' : '-' ) );
 		$check( 'stranice za jsdom: čarobnjak i tab Mapiranje', 'da/da', ( str_contains( $wizard, 'data-wizard-form' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $page, 'data-supplier-mapping' ) ? 'da' : 'ne' ) );
 		break;
@@ -222,12 +236,16 @@ switch ( $phase ) {
 		$check( 'read() bez izmjena: polja točno kao u profilu', 'isti', is_array( $same ) && $same === $two['sources'] ? 'isti' : wp_json_encode( $same ) );
 		$changed = $apply( (string) ( $sent['changed'] ?? '' ) );
 		$attrs   = is_array( $changed ) ? (array) ( $changed[0]['fields']['attributes'] ?? array() ) : array();
-		$check( 'izmjene: opis, MPC bez PDV-a, razdvajač druge razine', 'opis/@mpc/bez/ / ', is_array( $changed ) ? ( $changed[0]['fields']['description'] ?? '-' ) . '/' . ( $changed[1]['fields']['msrp'] ?? '-' ) . '/' . ( empty( $changed[1]['msrp_vat_included'] ) ? 'bez' : 's' ) . '/' . ( $changed[0]['fields']['category_path'][1]['split'] ?? '-' ) : (string) $changed );
+		$check( 'izmjene: opis; kategorije bez ispravka ostaju', 'opis/isto', is_array( $changed ) ? ( $changed[0]['fields']['description'] ?? '-' ) . '/' . ( ( $changed[0]['fields']['category_path'] ?? null ) === $two['sources'][0]['fields']['category_path'] ? 'isto' : 'različito' ) : (string) $changed );
 		$check( 'izmjene: Težina u pravom polju s jedinicom, dva svojstva', 'masa/masa/@uom/boja:boja,model:model', ( $changed[0]['fields']['weight']['path'] ?? '-' ) . '/' . ( $changed[0]['fields']['weight']['unit'] ?? '-' ) . '/' . implode( ',', array_map( static fn( $a ) => ( $a['label'] ?? '' ) . ':' . ( $a['path'] ?? '' ), $attrs ) ) );
-		$check( 'izmjene: Zaliha na količini (broj), slike i dalje prema predlošku', '@kolicina/-/da', is_array( $changed ) ? ( $changed[1]['fields']['stock'] ?? '-' ) . '/' . ( $changed[1]['fields']['in_stock'] ?? '-' ) . '/' . ( ( $changed[0]['fields']['images'] ?? null ) === $two['sources'][0]['fields']['images'] ? 'da' : 'ne' ) : '-' );
-		$check( 'spremanje čarobnjaka šalje isto mapiranje kao zadnji Nastavi u koraku 3', 'isto', ( $sent['saved'] ?? '' ) === ( $sent['changed'] ?? '-' ) ? 'isto' : 'različito' );
-		$r = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => (string) ( $sent['changed'] ?? '' ) ), $admin, true );
-		$check( 'server prihvaća izmijenjeno mapiranje (ponovno čitanje uzoraka)', '200/3', $r['status'] . '/' . count( $r['json']['data']['sources']['catalog']['sample'] ?? array() ) );
+		$check( 'izmjene: Zaliha na količini (broj), dostupnost više ne, slika ostaje', '@kolicina/-/slika', is_array( $changed ) ? ( $changed[1]['fields']['stock'] ?? '-' ) . '/' . ( $changed[1]['fields']['in_stock'] ?? '-' ) . '/' . ( $changed[0]['fields']['image'] ?? '-' ) : '-' );
+		$check( 'isti ključ na još jedno polje (dodani redak): naziv i kao kratki opis, naziv ostaje naziv', 'naziv/naziv', is_array( $changed ) ? ( $changed[0]['fields']['short_description'] ?? '-' ) . '/' . ( $changed[0]['fields']['name'] ?? '-' ) : '-' );
+		// Saving sends the last mapping with the category source corrected on the categories' step.
+		$saved = $apply( (string) ( $sent['saved'] ?? '' ) );
+		$check( 'spremanje: mapiranje koraka Mapiranje i ispravljen izvor kategorija (razine, razdvajač s razmacima)', 'isto/[{"path":"grupa","split":" / "},{"path":"podgrupa","split":" / "}]', ( is_array( $saved ) && is_array( $changed ) && array_diff_key( $saved[0]['fields'], array( 'category_path' => 1 ) ) === array_diff_key( $changed[0]['fields'], array( 'category_path' => 1 ) ) && $saved[1] === $changed[1] ? 'isto' : 'različito' ) . '/' . wp_json_encode( is_array( $saved ) ? $saved[0]['fields']['category_path'] ?? null : $saved, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+		$check( 'spremanje: marže stabla brendova (cijeli brend 15, brend u kategoriji eksplicitno 0)', '[{"key":"acme","margin":"15"},{"key":"acme > racunala","margin":"0"}]', (string) ( $sent['brands'] ?? '' ) );
+		$r = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => (string) ( $sent['saved'] ?? '' ) ), $admin, true );
+		$check( 'server prihvaća izmijenjeno mapiranje (ponovno čitanje uzoraka): zapisi, kategorije iz ispravljenog izvora', '200/12/Računala', $r['status'] . '/' . ( $r['json']['data']['sources']['catalog']['records'] ?? 0 ) . '/' . ( current( $r['json']['data']['sources']['catalog']['categories'] ?? array() )['path'][0] ?? '' ) );
 
 		$r = cbc_test_call( array( Supplier_Page::class, 'save' ), array( 'cbc_supplier' => $sup, 'cbc_section' => 'mapping', 'mapping' => (string) ( $sent['supplier'] ?? '' ), 'sample' => (string) ( $sent['sample'] ?? '' ) ), $admin, true );
 		$check( 'tab Mapiranje: poslana forma spremljena (naziv iz brend, brend iz naziv)', 'rewrite/brend/naziv', ( preg_match( '#cbc_saved=(\w+)#', (string) $r['redirect'], $m ) ? $m[1] : 'odbijeno' ) . '/' . ( Profiles::all()[ $sup ]['sources'][0]['fields']['name'] ?? '-' ) . '/' . ( Profiles::all()[ $sup ]['sources'][0]['fields']['brand'] ?? '-' ) );
@@ -282,9 +300,11 @@ function page( html, scripts, respond ) {
 	const w = dom.window;
 	const calls = [];
 
-	w.cbcAdmin = { ajax: 'http://shop.local/wp-admin/admin-ajax.php', nonce: 'nonce', error: 'Zahtjev nije uspio.' };
+	w.cbcAdmin = { ajax: 'http://shop.local/wp-admin/admin-ajax.php', nonce: 'nonce', error: 'Zahtjev nije uspio.', removeText: 'Ukloni: %s' };
 	w.cbcConfirm = {};
-	w.scrollTo = () => {};
+	w.scrolls = [];
+	w.scrollTo = ( o ) => w.scrolls.push( o );
+	w.matchMedia = () => ( { matches: false } );
 	w.fetch = ( url, options ) => {
 		const body = Object.fromEntries( new w.URLSearchParams( String( options.body ) ) );
 		const data = respond( body.action, body );
@@ -309,16 +329,23 @@ const settle = async () => {
 	/* ---------- Čarobnjak ---------- */
 	console.log( '== Čarobnjak (jsdom)' );
 
+	// failPreview: the server refuses the next readings (a category source it does not take).
+	let failPreview = false;
 	const wiz = page( fx.wizard, [ 'admin.js', 'category-tree.js', 'field-map.js', 'sources.js', 'wizard.js' ], ( action, body ) => ( {
 		cbc_wizard_start: { token: fx.token },
 		cbc_wizard_poll: fx.poll,
-		cbc_wizard_preview: fx.preview,
+		cbc_wizard_preview: failPreview ? undefined : fx.preview,
 		cbc_wizard_join: fx.joins[ body.key ],
 		cbc_wizard_save: { redirect: 'http://shop.local/wp-admin/admin.php?page=connect-by-code&cbc_done=added' },
 		cbc_source_put: { token: fx.token, id: 'src_test' },
 		cbc_source_name: { sources: fx.poll.list },
 	} )[ action ] );
 	const { d, w } = wiz;
+	const confirms = [];
+	w.cbcConfirm.open = ( o ) => {
+		confirms.push( o.message );
+		o.onConfirm();
+	};
 	const fire = ( node, type ) => node.dispatchEvent( new w.Event( type, { bubbles: true } ) );
 	const q = ( selector, root ) => ( root || d ).querySelector( selector );
 	const qa = ( selector, root ) => [ ...( root || d ).querySelectorAll( selector ) ];
@@ -328,6 +355,15 @@ const settle = async () => {
 
 	check( 'skripte se učitaju bez greške', 0, wiz.errors.length + ( wiz.errors.length ? ' ' + wiz.errors[ 0 ] : '' ) );
 	check( 'korak 1: test čeka odabir izvora', 'da', q( '[data-wizard="start"]' ).disabled ? 'da' : 'ne' );
+
+	// A template's card: its access form drawn, then scrolled to (smoothly); nothing on load.
+	await settle();
+	const onLoad = w.scrolls.length;
+	const card = q( 'input[name="template"]:not([value="custom"])' );
+	card.checked = true;
+	fire( card, 'change' );
+	await new Promise( ( resolve ) => w.requestAnimationFrame( () => setTimeout( resolve, 0 ) ) );
+	check( 'predložak: pomak do obrasca pristupnih podataka (glatko), ne pri učitavanju', '0/1/smooth/' + card.value, onLoad + '/' + w.scrolls.length + '/' + ( w.scrolls[ 0 ]?.behavior ?? '-' ) + '/' + ( q( '[data-wizard-form="' + card.value + '"]' ) ? card.value : '-' ) );
 
 	const mode = q( 'input[name="cbc_source_mode"][value="custom"]' );
 	mode.checked = true;
@@ -339,10 +375,8 @@ const settle = async () => {
 
 	q( '[data-wizard="start"]' ).click();
 	await settle();
-	const result = q( '[data-wizard-result]' );
-	check( 'korak 2: start i poll, broj zapisa po izvoru, jedna tablica proizvoda', '2/start,poll/2/3', active() + '/' + actions() + '/' + qa( '.sample__count', result ).length + '/' + qa( 'tbody tr', result ).length );
-	check( 'korak 2: tablica samo sa stupcima koji imaju vrijednost', 'Šifra,Naziv,Brend,Nabavna cijena,Zaliha,Kategorija,Slika', qa( 'thead th', result ).map( ( th ) => th.textContent ).join( ',' ) );
-	check( 'korak 2: spojeni proizvod (naziv iz kataloga, cijena i zaliha iz cjenika)', 'CBC-TEST-JS-2/CBC test JS 2/50/ne', [ ...( qa( 'tbody tr', result )[ 1 ]?.children || [] ) ].map( ( td ) => td.textContent ).filter( ( t, i ) => [ 0, 1, 3, 4 ].includes( i ) ).join( '/' ) );
+	check( 'povezivanje: start i poll, bez prikaza uzorka (tablica proizvoda, zapisi po izvoru)', 'connect/start,poll/0/0', active() + '/' + actions() + '/' + qa( '[data-wizard-result], .sample__count' ).length + '/' + qa( '[data-step="connect"] .sample tbody tr' ).length );
+	check( 'povezivanje: koraci po zajedničkoj definiciji, numerirani redom', 'source,connect,mapping,categories,brands,summary/1,2,3,4,5,6', qa( '[data-wizard-step]' ).map( ( li ) => li.dataset.step ).join( ',' ) + '/' + qa( '.wizard__step-num' ).map( ( n ) => n.textContent ).join( ',' ) );
 
 	// Step 2: the sources (sources.js): the list from the poll, "Dodaj izvor" and its form.
 	const sources = q( '[data-sources]' );
@@ -386,7 +420,7 @@ const settle = async () => {
 	check( 'izvor koji dijeli pristupne podatke: napomena s nazivom drugog izvora', 'vidljiva/da', ( q( '[data-source-shared]', sform ).hidden ? 'skrivena' : 'vidljiva' ) + '/' + ( q( '[data-source-shared]', sform ).textContent.includes( 'Katalog' ) ? 'da' : 'ne' ) );
 	q( '[data-source-cancel]', sources ).click();
 
-	q( '[data-step="2"] [data-wizard="next"]' ).click();
+	q( '[data-step="connect"] [data-wizard="next"]' ).click();
 	await settle();
 	const map = q( '[data-fieldmap]' );
 	const section = ( id ) => q( '[data-fieldmap-source="' + id + '"]', map );
@@ -397,28 +431,20 @@ const settle = async () => {
 		fire( as( id, label ), 'change' );
 	};
 	const off = ( id, label, value ) => q( 'option[value="' + value + '"]', as( id, label ) ).disabled;
-	const ex = ( id, path ) => tr( id, path ).nextElementSibling;
-	const rules = [ 'fallback', 'map', 'template', 'prefix', 'out', 'levels', 'unknown' ].map( ( name ) => '[data-fieldmap-opt="' + name + '"]' ).join( ',' );
-	// The choice's own settings, without the engine's rules.
-	const shown = ( id, label ) => qa( '.fieldmap__settings > [data-fieldmap-setting]:not([hidden])', ex( id, label ) ).filter( ( n ) => ! n.querySelector( rules ) ).map( ( n ) => n.dataset.fieldmapSetting ).join( ',' );
 	const join = () => section( 'prices' ).querySelector( '[data-fieldmap-join]' );
-	const joinState = () => ( q( '[data-fieldmap-joined]', join() ).hidden ? '-' : q( '[data-fieldmap-join-name]', join() ).textContent ) + '/' + ( q( '[data-fieldmap-join-ask]', join() ).hidden ? 'bez pitanja' : 'pitanje' ) + '/' + ( q( '[data-fieldmap-join-pick]', join() ).hidden ? 'bez izbornika' : 'izbornik' );
+	const joinState = () => ( q( '[data-fieldmap-join-select]', join() ).selectedOptions[ 0 ]?.value ? q( '[data-fieldmap-join-select]', join() ).selectedOptions[ 0 ].textContent : '-' ) + '/' + ( q( '[data-fieldmap-join-ask]', join() ).hidden ? 'bez pitanja' : 'pitanje' );
 
-	check( 'korak 3: tablice obaju izvora iz polla, bez pregleda proizvoda', '3/catalog,prices/0', active() + '/' + qa( '[data-fieldmap-source]', map ).map( ( s ) => s.dataset.fieldmapSource ).join( ',' ) + '/' + qa( '[data-wizard-preview]' ).length );
-	check( 'svaki ključ kataloga u svom retku, povezani na vrhu', '17/sifra', qa( '[data-fieldmap-key]', section( 'catalog' ) ).length + '/' + qa( '[data-fieldmap-key]', section( 'catalog' ) )[ 0 ].cells[ 0 ].textContent.trim() );
-	check( 'sporedni izvor: linija spajanja preko sifra, bez pitanja i izbornika, bez opcije Šifra', 'sifra/bez pitanja/bez izbornika/0', joinState() + '/' + qa( '[data-fieldmap-as] option[value="sku"]', section( 'prices' ) ).length );
+	check( 'mapiranje: tablice obaju izvora iz polla, bez pregleda proizvoda', 'mapping/catalog,prices/0', active() + '/' + qa( '[data-fieldmap-source]', map ).map( ( s ) => s.dataset.fieldmapSource ).join( ',' ) + '/' + qa( '[data-wizard-preview]' ).length );
+	check( 'svaki ključ kataloga u svom retku, povezani na vrhu; tri stupca, bez zupčanika, naprednih postavki i napomena', '17/sifra/3/0/0/0', qa( '[data-fieldmap-key]', section( 'catalog' ) ).length + '/' + qa( '[data-fieldmap-key]', section( 'catalog' ) )[ 0 ].cells[ 0 ].textContent.trim() + '/' + qa( '.fieldmap__table thead th', section( 'catalog' ) ).length + '/' + qa( '[data-fieldmap-gear], .fieldmap__gear', map ).length + '/' + qa( 'details, [data-fieldmap-advanced], [data-fieldmap-extra]', map ).length + '/' + qa( '.fieldmap__note', map ).length );
+	check( 'dodatni izvor: Identifikator proizvoda sifra, bez pitanja, bez opcije Šifra; bez „prema predlošku”', 'sifra/bez pitanja/0/ne', joinState() + '/' + qa( '[data-fieldmap-as] option[value="sku"]', section( 'prices' ) ).length + '/' + ( map.textContent.includes( 'prema predlošku' ) ? 'da' : 'ne' ) );
 	check( 'ključevi bez "@" (stanje, cijena), šalje se putanja', 'stanje/cijena/@stanje/0', tr( 'prices', '@stanje' ).cells[ 0 ].textContent.trim() + '/' + tr( 'prices', '@cijena' ).cells[ 0 ].textContent.trim() + '/' + tr( 'prices', '@stanje' ).dataset.fieldmapPath + '/' + qa( '[data-fieldmap-key] th', map ).filter( ( th ) => th.textContent.trim().startsWith( '@' ) ).length );
 	check( 'jedinica u retku roditelja: masa "9,1 kg", bez retka masa/@uom', '9,1 kg/ne', tr( 'catalog', 'masa' ).cells[ 1 ].textContent.trim() + '/' + ( tr( 'catalog', 'masa/@uom' ) ? 'da' : 'ne' ) );
-	check( 'Prema predlošku: slike s prefiksom na ključu slika', 'keep:images/Slike: slika, s pretvorbom (prvi oblik: prva je slika proizvoda, ostale galerija; uvoz fotografija dolazi kasnije) · prema predlošku', as( 'catalog', 'slika' ).value + '/' + as( 'catalog', 'slika' ).selectedOptions[ 0 ].textContent.trim() );
+	check( 'čisti nazivi izbora: Slika proizvoda bez tehničkog teksta', 'image/' + fx.labels.image, as( 'catalog', 'slika' ).value + '/' + as( 'catalog', 'slika' ).selectedOptions[ 0 ].textContent.trim() );
 
-	// One key per choice: taken options are disabled in the other rows; Slika (when not kept) and Svojstvo are not; "Ne uvozi" always is free.
-	check( 'zauzeto: Naziv i Kategorija 1 onemogućeni u drugim retcima, Ne uvozi slobodno', 'da/da/ne/ne', [ off( 'catalog', 'opis', 'name' ), off( 'catalog', 'opis', 'cat1' ), off( 'catalog', 'opis', '' ), off( 'catalog', 'naziv', 'name' ) ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) );
-	check( 'stare Slike (prema predlošku) isključuju Sliku proizvoda i Galeriju', 'da/da', ( off( 'catalog', 'opis', 'image' ) ? 'da' : 'ne' ) + '/' + ( off( 'catalog', 'opis', 'gallery' ) ? 'da' : 'ne' ) );
-	pick( 'catalog', 'slika', '' );
-	pick( 'catalog', 'opis', 'image' );
-	check( 'bez starih Slika: Slika proizvoda jednom ključu, Galerija slobodna', 'da/ne', ( off( 'catalog', 'model', 'image' ) ? 'da' : 'ne' ) + '/' + ( off( 'catalog', 'model', 'gallery' ) ? 'da' : 'ne' ) );
-	pick( 'catalog', 'opis', '' );
-	pick( 'catalog', 'slika', 'keep:images' );
+	// One key per choice: taken options are disabled in the other rows; Galerija and Svojstvo are not; "Ne uvozi" always is free.
+	check( 'zauzeto: Naziv onemogućen u drugim retcima s razlogom, Ne uvozi slobodno; bez internih izbora (razine kategorija, rezervni opis)', 'da/ne/ne/' + fx.labels.name + '/Zauzeto/Već mapirano: naziv/0', [ off( 'catalog', 'opis', 'name' ), off( 'catalog', 'opis', '' ), off( 'catalog', 'naziv', 'name' ) ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) + '/' + q( 'option[value="name"]', as( 'catalog', 'opis' ) ).textContent + '/' + q( 'option[value="name"]', as( 'catalog', 'opis' ) ).dataset.cbcBadge + '/' + q( 'option[value="name"]', as( 'catalog', 'opis' ) ).title + '/' + qa( 'option[value^="cat"], option[value="description2"]', map ).length );
+	check( 'jedinstveno kroz izvore: Naziv iz kataloga onemogućen u cjeniku, razlog s izvorom', 'da/' + fx.labels.name + '/Već mapirano: naziv · ' + q( '[data-fieldmap-source="catalog"] h3' ).textContent.trim() + '/ne', ( off( 'prices', '@kolicina', 'name' ) ? 'da' : 'ne' ) + '/' + q( 'option[value="name"]', as( 'prices', '@kolicina' ) ).textContent + '/' + q( 'option[value="name"]', as( 'prices', '@kolicina' ) ).title + '/' + ( q( 'option[value="name"]', as( 'prices', '@kolicina' ) ).title.includes( 'catalog' ) ? 'da' : 'ne' ) );
+	check( 'Slika proizvoda jednom ključu, Galerija slobodna', 'da/ne', ( off( 'catalog', 'opis', 'image' ) ? 'da' : 'ne' ) + '/' + ( off( 'catalog', 'opis', 'gallery' ) ? 'da' : 'ne' ) );
 	pick( 'catalog', 'boja', 'attribute' );
 	check( 'Svojstvo ostaje slobodno i kad ga jedan ključ ima', 'ne', off( 'catalog', 'model', 'attribute' ) ? 'da' : 'ne' );
 	pick( 'catalog', 'naziv', '' );
@@ -426,11 +452,19 @@ const settle = async () => {
 	pick( 'catalog', 'naziv', 'name' );
 	pick( 'catalog', 'boja', '' );
 
-	// Settings under the select, only for a choice that needs them.
-	check( 'postavke: razdvajač uz kategoriju, ništa uz naziv', 'cat1 cat2 cat3/', shown( 'catalog', 'podgrupa' ) + '/' + shown( 'catalog', 'naziv' ) );
-	check( 'Zaliha na tekstu: "Na zalihi kad je" s vrijednostima predloška', 'stock/Ima*', shown( 'prices', '@stanje' ) + '/' + q( '[data-fieldmap-opt="stock"]', ex( 'prices', '@stanje' ) ).value );
-	check( 'zauzeta Zaliha je onemogućena na @kolicina', 'da', off( 'prices', '@kolicina', 'stock' ) ? 'da' : 'ne' );
-	check( 'Preporučena cijena se ne nudi; postojeća prema predlošku s napomenom i izborom PDV-a', '0/keep:msrp/da/msrp', qa( '[data-fieldmap-as] option[value="msrp"]', map ).length + '/' + as( 'prices', '@mpc' ).value + '/' + ( as( 'prices', '@mpc' ).selectedOptions[ 0 ].textContent.includes( 'ne utječe na prodajnu cijenu' ) ? 'da' : 'ne' ) + '/' + shown( 'prices', '@mpc' ) );
+	check( 'kategorije: ključevi bez izbora (postavljaju se u koraku Kategorije i marže)', '/', as( 'catalog', 'grupa' ).value + '/' + as( 'catalog', 'podgrupa' ).value );
+	check( 'dostupnost (tekst) kao Zaliha; zauzeta Zaliha onemogućena na @kolicina', 'stock/da', as( 'prices', '@stanje' ).value + '/' + ( off( 'prices', '@kolicina', 'stock' ) ? 'da' : 'ne' ) );
+	{
+		const box = q( '[data-fieldmap-stock]', section( 'prices' ) );
+		const shown = qa( '[data-fieldmap-values]:not([hidden]) [data-fieldmap-stock-for]:not([hidden])', box ).map( ( p ) => p.textContent.trim() ).join( '|' );
+		check( 'blok zalihe samo uz Količinu: način, pravila, vrijednosti ključa s brojem zapisa', 'ne/da/status/3/Vrijednosti: Da (10), Nema (1), Na zalihi (1)', ( q( '[data-fieldmap-stock]', section( 'catalog' ) ).hidden ? 'ne' : 'da' ) + '/' + ( box.hidden ? 'ne' : 'da' ) + '/' + q( '[data-fieldmap-stock-mode]', box ).value + '/' + qa( '[data-fieldmap-rule]:not([data-fieldmap-template])', box ).length + '/' + shown );
+		check( 'pravila: operator, vrijednost, WooCommerce status (oznake WooCommercea), radnja', 'Operator|Vrijednost dobavljača|WooCommerce status|Radnja/' + fx.labels.instock, qa( '.fieldmap__rules thead th', box ).map( ( th ) => th.textContent.trim() ).join( '|' ) + '/' + q( '[data-fieldmap-rule]:not([data-fieldmap-template]) [data-fieldmap-rule-status] option[value="instock"]', box ).textContent );
+		q( '[data-fieldmap-rule-add]', box ).click();
+		const added = qa( '[data-fieldmap-rule]:not([data-fieldmap-template])', box ).length;
+		q( '[data-fieldmap-rule]:not([data-fieldmap-template]):nth-last-child(2) [data-fieldmap-rule-remove]', box ).click();
+		check( 'Dodaj vrijednost dodaje redak, ukloni ga uklanja', '4/3', added + '/' + qa( '[data-fieldmap-rule]:not([data-fieldmap-template])', box ).length );
+	}
+	check( 'Preporučena cijena se ne nudi', '0/', qa( '[data-fieldmap-as] option[value="msrp"]', map ).length + '/' + as( 'prices', '@mpc' ).value );
 
 	// Search over 15 keys.
 	const search = q( '[data-fieldmap-search]', section( 'catalog' ) );
@@ -441,144 +475,66 @@ const settle = async () => {
 	fire( search, 'input' );
 	check( 'pretraživanje iznad tablice s više od 15 ključeva (cjenik ga nema)', 'brend/0/17', visible + '/' + qa( '[data-fieldmap-search]', section( 'prices' ) ).length + '/' + qa( '[data-fieldmap-key]:not([hidden])', section( 'catalog' ) ).length );
 
-	// The brand's taxonomies (only when the shop has some): the switches send one setting and mark the
-	// gear; WooCommerce's brands are on by default; a taxonomy mapped on its own is not switchable and
-	// back, across sources.
-	const brandWas = as( 'catalog', 'brend' ).value;
-	pick( 'catalog', 'brend', 'brand' );
-	const brandTax = q( '[data-fieldmap-setting="brand"]', ex( 'catalog', 'brend' ) );
-	const freeRow = () => qa( '[data-fieldmap-key]', section( 'prices' ) ).find( ( row ) => '' === q( '[data-fieldmap-as]', row ).value );
-	if ( brandTax ) {
-		const boxes = qa( '[data-fieldmap-taxonomy]', brandTax );
-		const hidden = q( '[data-fieldmap-opt="taxonomies"]', brandTax );
-		const dflt = hidden.dataset.fieldmapDefault;
-		const brandGear = () => ( q( '[data-fieldmap-gear]', tr( 'catalog', 'brend' ) ).classList.contains( 'is-active' ) ? 'da' : 'ne' );
-		const on = () => boxes.filter( ( box ) => box.checked ).map( ( box ) => box.value ).join( ',' );
-		const start = hidden.value + '/' + on() + '/' + brandGear();
-		boxes.forEach( ( box ) => ( box.checked = false ) );
-		fire( boxes[ 0 ], 'change' );
-		const none = hidden.value + '/' + brandGear();
-		boxes.forEach( ( box ) => ( box.checked = box.value === dflt ) );
-		fire( boxes[ 0 ], 'change' );
-		check( 'Brend: zadano WooCommerce brendovi, sve isključeno se šalje kao "," i označava zupčanik, vraćeno na zadano ne', dflt + '/' + dflt + '/ne|' + ( dflt ? ',/da' : '/ne' ) + '|' + dflt + '/ne', start + '|' + none + '|' + hidden.value + '/' + brandGear() );
+	// A target the licence does not include (data-fieldmap-locked, as the server renders it) stays disabled after any sync.
+	const lockedOpt = q( '[data-fieldmap-as] option[value="brand"]', tr( 'catalog', 'model' ) );
+	lockedOpt.setAttribute( 'data-fieldmap-locked', '' );
+	pick( 'catalog', 'boja', 'attribute' );
+	check( 'licenca: zaključana opcija ostaje onemogućena nakon promjene', 'da', lockedOpt.disabled ? 'da' : 'ne' );
+	lockedOpt.removeAttribute( 'data-fieldmap-locked' );
+	pick( 'catalog', 'boja', '' );
 
-		// A target the licence does not include (data-fieldmap-locked, as the server renders it) stays disabled after any sync.
-		const lockedOpt = q( '[data-fieldmap-as] option[value^="tax:"]', tr( 'catalog', 'model' ) );
-		const lockedBox = boxes.find( ( box ) => 'product_brand' !== box.value );
-		if ( lockedOpt && lockedBox ) {
-			lockedOpt.setAttribute( 'data-fieldmap-locked', '' );
-			lockedBox.setAttribute( 'data-fieldmap-locked', '' );
-			fire( boxes[ 0 ], 'change' );
-			check( 'licenca: zaključana opcija i prekidač ostaju onemogućeni nakon promjene', 'da/da', ( lockedOpt.disabled ? 'da' : 'ne' ) + '/' + ( lockedBox.disabled ? 'da' : 'ne' ) );
-			lockedOpt.removeAttribute( 'data-fieldmap-locked' );
-			lockedBox.removeAttribute( 'data-fieldmap-locked' );
-			fire( boxes[ 0 ], 'change' );
-		}
-
-		const other = boxes.find( ( box ) => 'product_brand' !== box.value );
-		const row = freeRow();
-		if ( other && row ) {
-			const sel = q( '[data-fieldmap-as]', row );
-			sel.value = 'tax:' + other.value;
-			fire( sel, 'change' );
-			const lockedBox = other.disabled;
-			sel.value = '';
-			fire( sel, 'change' );
-			const freedBox = other.disabled;
-			other.checked = true;
-			fire( other, 'change' );
-			const lockedOption = q( 'option[value="tax:' + other.value + '"]', sel ).disabled;
-			const sent = hidden.value;
-			other.checked = false;
-			fire( other, 'change' );
-			check( 'konflikt kroz izvore: zasebno mapirana taksonomija onemogućuje prekidač Brenda, uključen prekidač onemogućuje opciju u drugom izvoru', 'da/ne/da/' + [ dflt, other.value ].filter( Boolean ).join( ',' ) + '/ne', [ lockedBox, freedBox, lockedOption ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) + '/' + sent + '/' + ( q( 'option[value="tax:' + other.value + '"]', sel ).disabled ? 'da' : 'ne' ) );
-		}
-	} else {
-		console.log( '      preskočeno: trgovina nema taksonomija za Brend' );
-	}
-	pick( 'catalog', 'brend', brandWas );
-
-	// Nastavi without changes: the samples are read again with read(), step 4.
-	q( '[data-step="3"] [data-wizard="next"]' ).click();
+	// Nastavi without changes: the samples are read again with read(), the categories.
+	q( '[data-step="mapping"] [data-wizard="next"]' ).click();
 	await settle();
 	sent.unchanged = wiz.calls.at( -1 ).mapping;
-	check( 'Nastavi bez izmjena: read() i korak 4', 'preview/4', wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + active() );
-	q( '[data-step="4"] [data-wizard="back"]' ).click();
+	check( 'Nastavi bez izmjena: read() i korak Kategorije i marže', 'preview/categories', wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + active() );
+	q( '[data-step="categories"] [data-wizard="back"]' ).click();
 
 	// Validation: one red sentence of what is missing, no request.
 	let before = wiz.calls.length;
 	pick( 'catalog', 'naziv', '' );
 	pick( 'prices', '@cijena', '' );
-	q( '[data-step="3"] [data-wizard="next"]' ).click();
+	q( '[data-step="mapping"] [data-wizard="next"]' ).click();
 	await settle();
-	check( 'bez naziva i nabavne cijene: jedna rečenica, bez zahtjeva', 'Za nastavak odaberi još: naziv, nabavnu cijenu./0/3', error() + '/' + ( wiz.calls.length - before ) + '/' + active() );
+	check( 'bez naziva i nabavne cijene: jedna rečenica, bez zahtjeva', 'Za nastavak odaberi još: naziv proizvoda, nabavnu cijenu./0/mapping', error() + '/' + ( wiz.calls.length - before ) + '/' + active() );
 	pick( 'catalog', 'naziv', 'name' );
 	pick( 'prices', '@cijena', 'cost' );
 
-	// A saved clash of the brand's taxonomy and its own mapping (forced here, the menus prevent it): one sentence, no request.
-	const clashBox = q( '[data-fieldmap-setting="brand"] [data-fieldmap-taxonomy]:not([value="product_brand"])', ex( 'catalog', 'brend' ) );
-	if ( clashBox && 'brand' === as( 'catalog', 'brend' ).value && freeRow() ) {
-		const row = freeRow();
-		const sel = q( '[data-fieldmap-as]', row );
-		clashBox.checked = true;
-		fire( clashBox, 'change' );
-		sel.value = 'tax:' + clashBox.value;
-		fire( sel, 'change' );
-		before = wiz.calls.length;
-		q( '[data-step="3"] [data-wizard="next"]' ).click();
-		await settle();
-		check( 'Brend i zasebno mapirana taksonomija: jedna rečenica, bez zahtjeva', 'da/0', ( error().includes( 'uključena je u postavkama Brenda i mapirana zasebno' ) ? 'da' : 'ne' ) + '/' + ( wiz.calls.length - before ) );
-		sel.value = '';
-		fire( sel, 'change' );
-		clashBox.checked = false;
-		fire( clashBox, 'change' );
-	}
 
-	// A new main sku looks for the join again: none for "opis" (the question), @sifra back for "sifra".
+	// A new main sku looks for the identifier again: none for "opis" (asked, with why), @sifra back for "sifra".
 	pick( 'catalog', 'sifra', '' );
 	pick( 'catalog', 'opis', 'sku' );
 	await settle();
-	check( 'nova šifra glavnog izvora: novo traženje, bez poklapanja pitanje i izbornik', 'join/-/pitanje/izbornik', wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + joinState() );
+	check( 'nova šifra glavnog izvora: novo traženje, bez poklapanja prazan identifikator i pitanje', 'join/-/pitanje', wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + joinState() );
 	before = wiz.calls.length;
-	q( '[data-step="3"] [data-wizard="next"]' ).click();
+	q( '[data-step="mapping"] [data-wizard="next"]' ).click();
 	await settle();
-	check( 'Nastavi je blokiran dok nema ključa spajanja', 'Za nastavak odaberi još: ključ spajanja izvora prices./0', error() + '/' + ( wiz.calls.length - before ) );
+	check( 'Nastavi je blokiran dok nema identifikatora', 'Za nastavak odaberi još: identifikator proizvoda izvora ' + q( '[data-fieldmap-source="prices"] h3' ).textContent.trim() + './0', error() + '/' + ( wiz.calls.length - before ) );
 	pick( 'catalog', 'opis', '' );
 	pick( 'catalog', 'sifra', 'sku' );
 	await settle();
-	check( 'šifra natrag na sifra: spojeno preko sifra, izbornik skriven', 'sifra/bez pitanja/bez izbornika', joinState() );
-	q( '[data-fieldmap-join-change]', join() ).click();
-	check( '"Promijeni" otvara izbornik ključeva', 'sifra/bez pitanja/izbornik', joinState() );
+	check( 'šifra natrag na sifra: identifikator sifra, bez pitanja', 'sifra/bez pitanja', joinState() );
 	const joinSelect = q( '[data-fieldmap-join-select]', join() );
 	const joinValue = joinSelect.value;
 	joinSelect.value = [ ...joinSelect.options ].find( ( o ) => 'kolicina' === o.textContent ).value;
 	fire( joinSelect, 'change' );
-	check( '"Promijeni": novi ključ u liniji, izbornik se zatvara', 'kolicina/bez pitanja/bez izbornika', joinState() );
+	check( 'identifikator se bira izravno u izborniku (kolicina), bez dodatnog gumba', 'kolicina/bez pitanja/0', joinState() + '/' + qa( '[data-fieldmap-join-change]', map ).length );
 	joinSelect.value = joinValue;
 	fire( joinSelect, 'change' );
 
-	// Changes for the server: description, MPC without VAT, a separator, Težina and two attributes, Zaliha on the quantity.
+	// Changes for the server: description, Težina and two attributes, Zaliha on the quantity.
 	pick( 'catalog', 'opis', 'description' );
 	pick( 'catalog', 'masa', 'weight' );
 	pick( 'catalog', 'boja', 'attribute' );
 	pick( 'catalog', 'model', 'attribute' );
-	q( '[data-fieldmap-opt="split"]', ex( 'catalog', 'podgrupa' ) ).value = ' / ';
-	q( '[data-fieldmap-vat]', ex( 'prices', '@mpc' ) ).value = '0';
 	pick( 'prices', '@stanje', '' );
 	pick( 'prices', '@kolicina', 'stock' );
-	check( 'Zaliha prebačena: postavka uz novi ključ, ne uz stari', 'stock/', shown( 'prices', '@kolicina' ) + '/' + shown( 'prices', '@stanje' ) );
-	const unit = qa( '[data-fieldmap-opt="unit"]', ex( 'catalog', 'masa' ) ).find( ( n ) => ! n.closest( '[data-fieldmap-setting][hidden]' ) );
-	const gear = ( id, path ) => q( '[data-fieldmap-gear]', tr( id, path ) );
-	const gearState = ( id, path ) => ( gear( id, path ).hidden ? 'bez' : 'zupčanik' ) + ( gear( id, path ).classList.contains( 'is-active' ) ? '+' : '' ) + '/' + ( ex( id, path ).hidden ? 'zatvoreno' : 'otvoreno' );
-	check( 'Težina: jedinica iz ključa uom zadana, postavke zatvorene, zupčanik bez oznake', 'weight/key/zupčanik/zatvoreno', shown( 'catalog', 'masa' ) + '/' + ( unit ? unit.value : '-' ) + '/' + gearState( 'catalog', 'masa' ) );
-	const vat = q( '[data-fieldmap-opt="vat"]', ex( 'prices', '@cijena' ) );
-	vat.value = '1';
-	fire( vat, 'change' );
-	q( '[data-fieldmap-opt="rate"]', ex( 'prices', '@cijena' ) ).value = '13';
-	check( 'Nabavna: PDV uključen otkriva stopu', 'cost,cost', shown( 'prices', '@cijena' ) );
-	vat.value = '';
-	fire( vat, 'change' );
-	check( 'Nabavna bez PDV-a: stopa skrivena', 'cost', shown( 'prices', '@cijena' ) );
+	const stockMode = q( '[data-fieldmap-stock-mode]', section( 'prices' ) );
+	const stockRules = () => qa( '[data-fieldmap-rule]:not([data-fieldmap-template])', section( 'prices' ) );
+	check( 'zaliha na drugom ključu: pravila kreću iznova (status iz vrijednosti ključa, bez statusa za brojeve; najčešća prva)', 'status/4/=1:', stockMode.value + '/' + stockRules().length + '/' + q( '[data-fieldmap-rule-op]', stockRules()[ 0 ] ).value + q( '[data-fieldmap-rule-value]', stockRules()[ 0 ] ).value + ':' + q( '[data-fieldmap-rule-status]', stockRules()[ 0 ] ).value );
+	stockMode.value = 'quantity';
+	stockMode.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+	check( 'brojčana količina: bez pravila, prikazane vrijednosti koje nisu količina', '0/Sve vrijednosti su količine (0 ili više).', stockRules().length + '/' + qa( '[data-fieldmap-values]:not([hidden]) [data-fieldmap-stock-for]:not([hidden])', section( 'prices' ) ).map( ( p ) => p.textContent.trim() ).join( '|' ) );
 
 	// The plugin's dropdown over each select: groups, taken options disabled, picked by click or keys.
 	const box = as( 'catalog', 'opis' ).closest( '[data-cbc-select]' );
@@ -587,12 +543,12 @@ const settle = async () => {
 	q( '.dropdown__trigger', box ).click();
 	const menu = [ box.classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren', qa( '.dropdown__group', box )[ 0 ].textContent, q( '[role="option"][data-value="name"]', box ).getAttribute( 'aria-disabled' ), q( '.search input', box ) ? 'traži' : '-' ].join( '/' );
 	q( 'body' ).click();
-	check( 'dropdown: skupine, zauzeto onemogućeno, pretraga, zatvara se klikom izvan', 'otvoren/Proizvod/true/traži/zatvoren', menu + '/' + ( box.classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) );
+	check( 'dropdown: skupine (WooCommerce), zauzeto onemogućeno, pretraga, zatvara se klikom izvan', 'otvoren/' + fx.labels.inventory + '/true/traži/zatvoren', menu + '/' + ( box.classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) );
 	q( '.dropdown__trigger', box ).click();
 	q( '[role="option"][data-value="name"]', box ).click();
 	const blocked = as( 'catalog', 'opis' ).value;
 	q( '[role="option"][data-value="description"]', box ).click();
-	check( 'dropdown: klik na zauzeto ne mijenja, klik na slobodno bira i mijenja oznaku', '/description/Opis/zatvoren', blocked + '/' + as( 'catalog', 'opis' ).value + '/' + q( '.dropdown__trigger span', box ).textContent + '/' + ( box.classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) );
+	check( 'dropdown: klik na zauzeto ne mijenja, klik na slobodno bira i mijenja oznaku', '/description/' + fx.labels.description + '/zatvoren', blocked + '/' + as( 'catalog', 'opis' ).value + '/' + q( '.dropdown__trigger span', box ).textContent + '/' + ( box.classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) );
 	key( q( '.dropdown__trigger', box ), 'ArrowDown' );
 	key( q( '.search input', box ), 'Home' );
 	key( q( '.search input', box ), 'Enter' );
@@ -600,51 +556,125 @@ const settle = async () => {
 	pick( 'catalog', 'opis', 'description' );
 	const searchBox = q( '.search input', box );
 	q( '.dropdown__trigger', box ).click();
-	searchBox.value = 'tezin';
+	// Without diacritics: the start of WooCommerce's name of the weight.
+	searchBox.value = fx.labels.weight.toLowerCase().normalize( 'NFD' ).replace( /[\u0300-\u036f]/g, '' ).slice( 0, 5 );
 	fire( searchBox, 'input' );
 	check( 'dropdown pretraga bez dijakritika: Težina, skupina bez pogodaka skrivena', 'weight/1', qa( '[role="option"]:not([hidden])', box ).map( ( li ) => li.dataset.value ).join( ',' ) + '/' + qa( '.dropdown__group:not([hidden])', box ).length );
 	key( searchBox, 'Escape' );
 
-	// The gear: only with settings, opens and closes them without changing them, marked when one is set.
-	gear( 'catalog', 'masa' ).click();
-	const opened = ex( 'catalog', 'masa' ).hidden ? 'zatvoreno' : 'otvoreno';
-	unit.value = 'g';
-	fire( unit, 'change' );
-	gear( 'catalog', 'masa' ).click();
-	check( 'zupčanik: otvara, zatvaranje čuva postavku, oznaka uz postavljeno; bez zupčanika uz opis', 'otvoreno/g/zupčanik+/zatvoreno/bez', opened + '/' + unit.value + '/' + gearState( 'catalog', 'masa' ) + '/' + ( gear( 'catalog', 'opis' ).hidden ? 'bez' : 'zupčanik' ) );
-	unit.value = 'key';
-	fire( unit, 'change' );
 
-	// A rule that cannot be read: its closed row opens, the field is marked, nothing is sent.
-	const rule = q( '[data-fieldmap-opt="map"]', ex( 'catalog', 'naziv' ) );
-	before = wiz.calls.length;
-	rule.value = 'bez jednakosti';
-	q( '[data-step="3"] [data-wizard="next"]' ).click();
-	await settle();
-	check( 'neispravno pravilo u zatvorenim postavkama: red se otvara, polje označeno, bez zahtjeva', 'otvoreno/true/0/da', ( ex( 'catalog', 'naziv' ).hidden ? 'zatvoreno' : 'otvoreno' ) + '/' + rule.getAttribute( 'aria-invalid' ) + '/' + ( wiz.calls.length - before ) + '/' + ( error().includes( 'bez jednakosti' ) ? 'da' : 'ne' ) );
-	rule.value = '';
-	fire( rule, 'input' );
-	gear( 'catalog', 'naziv' ).click();
+	// "Dodaj još jedno polje": a row at the end of the source's table, any key (also a mapped one), its example, one more field.
+	const rowsBefore = qa( 'tbody tr', section( 'catalog' ) ).filter( ( row ) => ! row.hidden ).length;
+	q( '[data-fieldmap-more-add]', section( 'catalog' ) ).click();
+	q( '[data-fieldmap-more-add]', section( 'catalog' ) ).click();
+	const added = qa( '[data-fieldmap-more]:not([data-fieldmap-template])', section( 'catalog' ) );
+	const moreKey = q( '[data-fieldmap-more-key]', added[ 0 ] );
+	moreKey.value = [ ...moreKey.options ].find( ( o ) => 'naziv' === o.dataset.fieldmapPath ).value;
+	fire( moreKey, 'change' );
+	const moreAs = q( '[data-fieldmap-as]', added[ 0 ] );
+	const takenName = q( 'option[value="name"]', moreAs ).disabled;
+	moreAs.value = 'short_description';
+	fire( moreAs, 'change' );
+	check( 'Dodaj još jedno polje: redak na kraju tablice, ključ nikad onemogućen, primjer ključa, Naziv zauzet', ( rowsBefore + 2 ) + '/da/0/CBC test JS 1/da', qa( 'tbody tr', section( 'catalog' ) ).filter( ( row ) => ! row.hidden ).length + '/' + ( q( 'tbody', section( 'catalog' ) ).lastElementChild.previousElementSibling === added[ 1 ] ? 'da' : 'ne' ) + '/' + qa( 'option:disabled', moreKey ).length + '/' + q( '[data-fieldmap-more-example]', added[ 0 ] ).textContent.trim() + '/' + ( takenName ? 'da' : 'ne' ) );
+	q( '[data-fieldmap-more-remove]', added[ 1 ] ).click();
+	check( 'uklanjanje dodanog retka', '1', qa( '[data-fieldmap-more]:not([data-fieldmap-template])', section( 'catalog' ) ).length );
 
-	q( '[data-step="3"] [data-wizard="next"]' ).click();
+
+	q( '[data-step="mapping"] [data-wizard="next"]' ).click();
 	await settle();
 	sent.changed = wiz.calls.at( -1 ).mapping;
 	const read = JSON.parse( sent.changed || '{}' );
-	check( 'poslane samo vidljive postavke: jedinica težine, PDV bez skrivene stope', 'key/-/', ( read.catalog.keys[ tr( 'catalog', 'masa' ).dataset.fieldmapKey ].unit || '-' ) + '/' + ( read.prices.keys[ tr( 'prices', '@cijena' ).dataset.fieldmapKey ].rate || '-' ) + '/' + read.prices.keys[ tr( 'prices', '@cijena' ).dataset.fieldmapKey ].vat );
-	check( 'Nastavi: korak 4 sa stablom kategorija (korijen Računala)', 'preview/4/Računala', wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + active() + '/' + qa( '[data-cattree] tr[data-key]' ).map( ( row ) => ( row.textContent.includes( 'Računala' ) ? 'Računala' : row.textContent.trim() ) ).join( ',' ) );
+	check( 'poslano samo ključ i izbor po retku (bez postavki)', 'key,as/key,as', Object.keys( read.catalog.keys[ tr( 'catalog', 'masa' ).dataset.fieldmapKey ] ).join( ',' ) + '/' + Object.keys( read.prices.keys[ tr( 'prices', '@cijena' ).dataset.fieldmapKey ] ).join( ',' ) );
+	check( 'poslan dodani redak: ključ po indeksu i putanji, novo polje', 'naziv/short_description', ( read.catalog.more[ 0 ]?.key || '-' ) + '/' + ( read.catalog.more[ 0 ]?.as || '-' ) );
+	check( 'Nastavi: Kategorije i marže sa stablom kategorija (korijen Računala)', 'preview/categories/Računala', wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + active() + '/' + qa( '[data-cattree] tr[data-key]' ).map( ( row ) => ( row.textContent.includes( 'Računala' ) ? 'Računala' : row.textContent.trim() ) ).join( ',' ) );
+
+	// The category source (closed): one source (the one giving the categories) and its levels; Primijeni reads the samples again.
+	const catsource = q( '[data-wizard-catsource]' );
+	const srcSelect = q( '[data-wizard-catsource-source]', catsource );
+	const levelValues = () => qa( '[data-levels] [data-level]', catsource ).map( ( l ) => l.value ).join( ',' );
+	const treeKeys = () => qa( '[data-step="categories"] [data-cattree] tr[data-key]' ).map( ( tr ) => tr.dataset.key ).join( ',' );
+	const pickSource = ( id ) => {
+		srcSelect.value = id;
+		fire( srcSelect, 'change' );
+	};
+	check( 'izvor kategorija: zatvoreno, jedan izbornik izvora (dropdown plugina), odabran katalog s razinama prema mapiranju', 'zatvoreno/catalog,prices/da/catalog/grupa,podgrupa/' + 'da', [ catsource.open ? 'otvoreno' : 'zatvoreno', [ ...srcSelect.options ].map( ( o ) => o.value ).join( ',' ), srcSelect.closest( '[data-cbc-select]' ) ? 'da' : 'ne', srcSelect.value, levelValues(), q( '[data-wizard-catsource-now]', catsource ).textContent.includes( q( 'option[value="catalog"]', srcSelect ).textContent ) ? 'da' : 'ne' ].join( '/' ) );
+
+	// Another source without a level: refused with a sentence, nothing sent, nothing changed.
+	const keysBefore = treeKeys();
+	pickSource( 'prices' );
+	check( 'drugi izvor: njegove razine (jedna prazna) i napomena da sada ne daje kategorije', '/vidljiva', levelValues() + '/' + ( q( '[data-wizard-catsource-rule]', catsource ).hidden ? 'skrivena' : 'vidljiva' ) );
+	before = wiz.calls.length;
+	q( '[data-wizard-catsource-apply]' ).click();
+	await settle();
+	check( 'Primijeni bez ključa: poruka, bez zahtjeva', 'da/0', ( error().includes( 'barem jedan ključ' ) ? 'da' : 'ne' ) + '/' + ( wiz.calls.length - before ) );
+
+	// The server refuses the reading: the error shown, the tree and the corrections as they were.
+	const priceKey = [ ...qa( '[data-levels] [data-level]', catsource )[ 0 ].options ].map( ( o ) => o.value ).find( Boolean );
+	qa( '[data-levels] [data-level]', catsource )[ 0 ].value = priceKey;
+	const firstRow = qa( '[data-step="categories"] [data-cattree] tr[data-key]' )[ 0 ];
+	q( '[data-cattree-margin]', firstRow ).value = '12';
+	fire( q( '[data-cattree-margin]', firstRow ), 'input' );
+	failPreview = true;
+	before = wiz.calls.length;
+	q( '[data-wizard-catsource-apply]' ).click();
+	await settle();
+	failPreview = false;
+	const refused = JSON.parse( wiz.calls.at( -1 ).mapping || '{}' );
+	check( 'zamjena izvora: upozorenje o promjeni kategorija, zahtjev s cjenikom i katalogom bez kategorija', '1/1/' + priceKey + '/0', confirms.length + '/' + ( wiz.calls.length - before ) + '/' + ( refused.prices?.category?.levels || [] ).join( ',' ) + '/' + ( refused.catalog?.category?.levels?.length ?? '-' ) );
+	check( 'odbijeno: poruka, stablo, marža i trenutačni izvor ostaju', 'da/' + keysBefore + '/12/da', ( error() ? 'da' : 'ne' ) + '/' + treeKeys() + '/' + q( '[data-cattree-margin]', qa( '[data-step="categories"] [data-cattree] tr[data-key]' )[ 0 ] ).value + '/' + ( q( '[data-wizard-catsource-now]', catsource ).textContent.includes( q( 'option[value="catalog"]', srcSelect ).textContent ) ? 'da' : 'ne' ) );
+	q( '[data-cattree-margin]', firstRow ).value = '';
+	fire( q( '[data-cattree-margin]', firstRow ), 'input' );
+
+	// Back to the catalog: a level added and removed, a separator; only the catalog's correction is sent.
+	pickSource( 'catalog' );
+	q( '[data-level-add]', catsource ).click();
+	const third = qa( '[data-levels] [data-level]', catsource );
+	q( '[data-level-remove]', third[ 2 ].closest( '.wizard__catsource-level' ) ).click();
+	q( '[data-split]', catsource ).value = ' / ';
+	before = wiz.calls.length;
+	q( '[data-wizard-catsource-apply]' ).click();
+	await settle();
+	const applied = JSON.parse( wiz.calls.at( -1 ).mapping || '{}' );
+	check( 'izvor kategorija: razina dodana i uklonjena, Primijeni ponovno čita uzorke s ispravkom; neuspjeli cjenik nije poslan', '3/1/preview/grupa,podgrupa/ / /-', third.length + '/' + ( wiz.calls.length - before ) + '/' + wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + ( applied.catalog?.category?.levels || [] ).join( ',' ) + '/' + ( applied.catalog?.category?.split ?? '-' ) + '/' + ( applied.prices?.category ? 'poslan' : '-' ) );
 
 	q( '[data-wizard-margin]' ).value = '';
-	q( '[data-step="4"] [data-wizard="next"]' ).click();
-	check( 'korak 4 bez marže: ostaje uz poruku', '4/da', active() + '/' + ( error() ? 'da' : 'ne' ) );
+	q( '[data-step="categories"] [data-wizard="next"]' ).click();
+	await settle();
+	check( 'Kategorije i marže bez marže: ostaje uz poruku', 'categories/da', active() + '/' + ( error() ? 'da' : 'ne' ) );
 	q( '[data-wizard-margin]' ).value = '20';
 	fire( q( '[data-wizard-margin]' ), 'input' );
-	q( '[data-step="4"] [data-wizard="next"]' ).click();
-	check( 'korak 5: sažetak', '5/6', active() + '/' + qa( '[data-wizard-summary] dt' ).length );
+	q( '[data-step="categories"] [data-wizard="next"]' ).click();
+	await settle();
+
+	// Margins per brand: the sample's brands' tree (from the mapped brand): a brand on top, its
+	// categories under it when it is opened, a margin on any row; an empty one shows what it follows.
+	// By dataset: a key has " > " in it, which a selector would read as a combinator in jsdom.
+	const brandRow = ( key ) => qa( '[data-wizard-brands] tr[data-key]' ).find( ( tr ) => tr.dataset.key === key );
+	const brandKeys = () => qa( '[data-wizard-brands] [data-cattree-body] tr[data-key]' ).map( ( tr ) => tr.dataset.key ).join( ',' );
+	check( 'Marže po brendu: stablo brendova zatvoreno, bez stupaca odabira i kategorije trgovine, bez obavijesti', 'brands/acme/3/0/skrivena', active() + '/' + brandKeys() + '/' + qa( '[data-wizard-brands] thead th' ).length + '/' + qa( '[data-wizard-brands] [data-cattree-check], [data-wizard-brands] [data-cattree-term]' ).length + '/' + ( q( '[data-wizard-brands-none]' ).hidden ? 'skrivena' : 'vidljiva' ) );
+	q( '[data-cattree-toggle]', brandRow( 'acme' ) ).click();
+	check( 'otvoren brend: njegove kategorije ispod, uvučene', 'acme,acme > racunala/1', brandKeys() + '/' + ( brandRow( 'acme > racunala' )?.style.getPropertyValue( '--cattree-depth' ) ?? '-' ) );
+	q( '[data-cattree-margin]', brandRow( 'acme' ) ).value = '15';
+	fire( q( '[data-cattree-margin]', brandRow( 'acme' ) ), 'input' );
+	check( 'prazna marža kategorije brenda pokazuje maržu brenda', '15', q( '[data-cattree-margin]', brandRow( 'acme > racunala' ) ).placeholder );
+	q( '[data-cattree-margin]', brandRow( 'acme > racunala' ) ).value = '0';
+	fire( q( '[data-cattree-margin]', brandRow( 'acme > racunala' ) ), 'input' );
+	q( '[data-cattree-toggle]', brandRow( 'acme' ) ).click();
+	check( 'zatvaranje brenda ne briše marže njegovih kategorija', 'acme/15', brandKeys() + '/' + q( '[data-cattree-margin]', brandRow( 'acme' ) ).value );
+	q( '[data-step="brands"] [data-wizard="back"]' ).click();
+	q( '[data-step="categories"] [data-wizard="next"]' ).click();
+	await settle();
+	q( '[data-cattree-toggle]', brandRow( 'acme' ) ).click();
+	check( 'natrag i naprijed: marže brenda i brenda u kategoriji ostaju (0 je marža)', '15/0', q( '[data-cattree-margin]', brandRow( 'acme' ) ).value + '/' + q( '[data-cattree-margin]', brandRow( 'acme > racunala' ) ).value );
+	q( '[data-step="brands"] [data-wizard="next"]' ).click();
+	await settle();
+	check( 'sažetak (s maržama po brendu)', 'summary/7', active() + '/' + qa( '[data-wizard-summary] dt' ).length );
 
 	q( '[data-wizard="save"][data-run="1"]' ).click();
 	await settle();
 	const save = wiz.calls.at( -1 );
 	sent.saved = save.mapping;
+	sent.brands = save.brands;
 	check( 'spremanje: marža, prvi uvoz, mapiranje', 'save/20/1/da', save.action.replace( 'cbc_wizard_', '' ) + '/' + save.margin + '/' + save.run + '/' + ( save.mapping ? 'da' : 'ne' ) );
 
 	/* ---------- Tab Mapiranje ---------- */
@@ -673,13 +703,10 @@ const settle = async () => {
 	check( 'Osvježi uzorak: uzorak, poll, svi ključevi feeda', 'cbc_supplier_sample,cbc_wizard_poll/5/da', sup.calls.map( ( c ) => c.action ).join( ',' ) + '/' + sa( '[data-fieldmap-key]' ).length + '/' + ( srow( 'brend' ) ? 'da' : 'ne' ) );
 	check( 'status i token uzorka u formi', 'da/' + fx.sample, ( s( '[data-supplier-sample-status]' ).textContent.includes( 'Uzorak je učitan' ) ? 'da' : 'ne' ) + '/' + s( '[data-supplier-mapping-sample]' ).value );
 
-	const dropped = srow( 'naziv' ).querySelector( '[data-fieldmap-dropped]' );
 	spick( 'naziv', '' );
-	check( 'odspojeni ključ: napomena da proizvodi zadržavaju staru vrijednost', 'vidljivo/' + 'Postojeći proizvodi zadržavaju staru vrijednost; polje se više ne ažurira.', ( dropped && ! dropped.hidden ? 'vidljivo' : 'skriveno' ) + '/' + dropped?.textContent.trim() );
 	spick( 'brend', 'name' );
-	check( 'Naziv na brend: u retku naziv onemogućen, napomena ostaje', 'da/vidljivo', ( srow( 'naziv' ).querySelector( 'option[value="name"]' ).disabled ? 'da' : 'ne' ) + '/' + ( dropped.hidden ? 'skriveno' : 'vidljivo' ) );
+	check( 'Naziv na brend: u retku naziv onemogućen, bez napomena ispod izbornika', 'da/0', ( srow( 'naziv' ).querySelector( 'option[value="name"]' ).disabled ? 'da' : 'ne' ) + '/' + sa( '.fieldmap__note, [data-fieldmap-dropped]' ).length );
 	spick( 'naziv', 'brand' );
-	check( 'ponovno povezan ključ: napomena nestaje', 'skriveno', dropped.hidden ? 'skriveno' : 'vidljivo' );
 
 	// Sending the form: the mapping goes as JSON; without a sku it stays on the page with the error.
 	let submitted = null;
@@ -695,12 +722,42 @@ const settle = async () => {
 	sent.supplier = submitted;
 	sent.sample = s( '[data-supplier-mapping-sample]' ).value;
 	check( 'slanje: mapiranje kao JSON u formi', 'da', submitted && JSON.parse( submitted ).feed ? 'da' : 'ne' );
-	check( 'bez grešaka u konzoli', 0, wiz.errors.filter( ( e ) => ! e.includes( 'navigation' ) ).length + sup.errors.length );
+	/* ---------- Višestruki odabir (Postavke → Općenito: uloge s pristupom) ---------- */
+	console.log( '== Višestruki odabir (jsdom)' );
+	const roles = page( '<form data-cbc-dirty><label for="r">Uloge s pristupom</label><select id="r" name="roles[]" multiple data-cbc-dropdown><option value="administrator" selected disabled>Administrator</option><option value="shop_manager" selected>Voditelj trgovine</option><option value="editor">Urednik</option></select><p data-cbc-dirty-note hidden></p></form><select id="locked" multiple disabled data-cbc-dropdown><option value="a" selected>A</option></select>', [ 'admin.js' ], () => undefined );
+	const rq = ( sel ) => roles.d.querySelector( sel );
+	const chips = () => [ ...roles.d.querySelectorAll( '#r ~ .dropdown__chips .dropdown__chip' ) ].map( ( c ) => c.textContent ).join( ',' );
+	const chosen = () => [ ...rq( '#r' ).selectedOptions ].map( ( o ) => o.value ).join( ',' );
+	const option = ( text ) => [ ...roles.d.querySelectorAll( '[role="option"]' ) ].find( ( li ) => li.textContent === text );
+	check( 'odabrane uloge kao oznake u izborniku, oznaka iz labele, više odabira', 'Administrator,Voditelj trgovine/dropdown--multiple/Uloge s pristupom/true', chips() + '/' + ( rq( '.dropdown--multiple' ) ? 'dropdown--multiple' : '-' ) + '/' + rq( '.dropdown__trigger' ).getAttribute( 'aria-label' ) + '/' + rq( '[role="listbox"]' ).getAttribute( 'aria-multiselectable' ) );
+	rq( '.dropdown__trigger' ).click();
+	option( 'Urednik' ).click();
+	option( 'Voditelj trgovine' ).click();
+	check( 'klik dodaje i uklanja, izbornik ostaje otvoren', 'administrator,editor/Administrator,Urednik/otvoren', chosen() + '/' + chips() + '/' + ( rq( '[data-cbc-select]' ).classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) );
+	option( 'Administrator' ).click();
+	check( 'administrator se ne može ukloniti', 'administrator,editor', chosen() );
+	rq( '.dropdown__trigger' ).click();
+	const removes = () => [ ...roles.d.querySelectorAll( '#r ~ .dropdown__chips .dropdown__remove' ) ];
+	check( 'X samo uz uklonjive vrijednosti, s nazivom; onemogućeni izbornik bez X', 'Ukloni: Urednik/0', removes().map( ( x ) => x.getAttribute( 'aria-label' ) ).join( ',' ) + '/' + roles.d.querySelectorAll( '#locked ~ .dropdown__chips .dropdown__remove' ).length );
+	check( 'X je izvan okidača (gumb u gumbu ne postoji)', 0, roles.d.querySelectorAll( '.dropdown__trigger button' ).length );
+	check( 'izbor u izborniku je nespremljena promjena; prije X izbornik zatvoren', 'prikazano/zatvoren', ( rq( '[data-cbc-dirty-note]' ).hidden ? 'skriveno' : 'prikazano' ) + '/' + ( rq( '[data-cbc-select]' ).classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) );
+	rq( '[data-cbc-dirty-note]' ).hidden = true;
+	removes()[ 0 ].click();
+	check( 'klik na X: vrijednost uklonjena, izbornik se ne otvara, nespremljene promjene, fokus na polju', 'administrator/Administrator/zatvoren/prikazano/da', chosen() + '/' + chips() + '/' + ( rq( '[data-cbc-select]' ).classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' ) + '/' + ( rq( '[data-cbc-dirty-note]' ).hidden ? 'skriveno' : 'prikazano' ) + '/' + ( roles.d.activeElement === rq( '.dropdown__trigger' ) ? 'da' : 'ne' ) );
+	rq( '.dropdown__trigger' ).click();
+	option( 'Voditelj trgovine' ).click();
+	removes()[ 0 ].click();
+	rq( '[data-cbc-select]' ).cbcClose( false );
+	rq( '#r ~ .dropdown__chips .dropdown__chip span' ).click();
+	check( 'klik na oznaku (ne na X) otvara izbornik kao klik na polje', 'otvoren', rq( '[data-cbc-select]' ).classList.contains( 'is-open' ) ? 'otvoren' : 'zatvoren' );
+	check( 'X uz otvoren izbornik: opcija u izborniku odmah nije odabrana', 'administrator/false', chosen() + '/' + option( 'Voditelj trgovine' ).getAttribute( 'aria-selected' ) );
+	check( 'bez grešaka u konzoli', 0, wiz.errors.filter( ( e ) => ! e.includes( 'navigation' ) ).length + sup.errors.length + roles.errors.length );
 
 	fs.writeFileSync( path.join( WORK, 'sent.json' ), JSON.stringify( sent ) );
 	// The pages' timers (progress refresh) would keep Node running.
 	wiz.w.close();
 	sup.w.close();
+	roles.w.close();
 } )().catch( ( e ) => {
 	console.log( 'FAIL  skripta: ' + e.stack );
 	fs.writeFileSync( path.join( WORK, 'sent.json' ), JSON.stringify( sent ) );

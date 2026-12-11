@@ -16,6 +16,9 @@ interface Node_Interface {
 	 */
 	public function values( string $path ): array;
 
+	/** Whether the record has the key at all, even with an empty value. */
+	public function has( string $path ): bool;
+
 	/**
 	 * Name/value pairs, e.g. lastnost[@naziv] with the value as text, or element[@Name, @Value].
 	 *

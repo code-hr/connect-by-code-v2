@@ -21,6 +21,7 @@ namespace ConnectByCode\Import;
 
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Targets;
+use ConnectByCode\Support\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -37,7 +38,12 @@ class Product_Writer {
 	/** @var string[]|null Fields some source of the profile maps now. */
 	private ?array $mapped = null;
 
-	public function __construct( private Profile $profile ) {}
+	/** Status of a new product (the supplier's product rules). */
+	private string $status;
+
+	public function __construct( private Profile $profile ) {
+		$this->status = Settings::for( $profile->id )['status'];
+	}
 
 	/**
 	 * The shop's targets the profile maps: write (id => target) those the shop has and the licence
@@ -83,7 +89,7 @@ class Product_Writer {
 	public function create( array $data, ?float $price, int $term = 0 ): int {
 		$product = new \WC_Product_Simple();
 
-		$product->set_status( 'publish' );
+		$product->set_status( $this->status );
 		$product->set_sku( (string) $data['sku'] );
 		$product->update_meta_data( self::OWNER_META, $this->profile->id );
 
@@ -91,7 +97,7 @@ class Product_Writer {
 			$product->set_regular_price( (string) $price );
 		}
 
-		self::stock( $product, $data['stock'] ?? null, $data['in_stock'] ?? null );
+		self::stock( $product, $data['stock'] ?? null, Offer_Writer::status( $data['in_stock'] ?? null, $data['stock_status'] ?? null ) );
 		$this->content( $product, $data );
 
 		if ( $term ) {
@@ -185,13 +191,19 @@ class Product_Writer {
 	}
 
 	private function content( \WC_Product $product, array $data ): void {
+		// Only fields a source maps now: one no longer mapped (or never, on a linked shop product) is left as it is.
+		$has = fn( string $field ) => in_array( $field, $this->mapped(), true ) && array_key_exists( $field, $data );
+
 		$product->set_name( (string) ( $data['name'] ?? '' ) );
-		$product->set_description( self::html( (string) ( $data['description'] ?? '' ) ) );
 
-		$this->ean( $product, (string) ( $data['ean'] ?? '' ) );
+		if ( $has( 'description' ) ) {
+			$product->set_description( self::html( (string) $data['description'] ) );
+		}
 
-		// The fields below only when a source maps them now: one no longer mapped is left as it is.
-		$has    = fn( string $field ) => in_array( $field, $this->mapped(), true ) && array_key_exists( $field, $data );
+		if ( $has( 'ean' ) ) {
+			$this->ean( $product, (string) $data['ean'] );
+		}
+
 		$shop   = $this->shop()['write'];
 		$global = array();
 
@@ -414,20 +426,23 @@ class Product_Writer {
 	}
 
 	/**
-	 * @param \WC_Product $product  Product.
-	 * @param int|null    $stock    Quantity, or null when the supplier does not say.
-	 * @param bool|null   $in_stock Status, derived from the quantity when null.
+	 * A quantity is managed and WooCommerce derives the status from it on save (validate_props());
+	 * without one the status is the supplier's, and a product nobody says anything about is out of
+	 * stock.
+	 *
+	 * @param \WC_Product $product Product.
+	 * @param int|null    $stock   Quantity, or null when the supplier does not give one.
+	 * @param string|null $status  Without a quantity: Offer_Writer::status().
 	 */
-	private static function stock( \WC_Product $product, ?int $stock, ?bool $in_stock ): void {
+	private static function stock( \WC_Product $product, ?int $stock, ?string $status ): void {
 		$product->set_manage_stock( null !== $stock );
 
 		if ( null !== $stock ) {
 			$product->set_stock_quantity( $stock );
+			return;
 		}
 
-		$status = $in_stock ?? ( null !== $stock && $stock > 0 );
-
-		$product->set_stock_status( $status ? 'instock' : 'outofstock' );
+		$product->set_stock_status( $status ?? 'outofstock' );
 	}
 
 	/**

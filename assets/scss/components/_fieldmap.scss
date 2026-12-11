@@ -1,9 +1,10 @@
 // Field mapping (templates/partials/field-map.php, field-map.js): a table per source in the look of
-// the category table, one compact row per feed key with its example (cut, whole in a tooltip) and
-// "Uvozi kao" (the plugin's dropdown) with its gear; the settings of a choice in the next row
-// (.fieldmap__extra), opened by the gear. Gear states: is-active (a setting is set), is-open. Another
-// source than the main one shows its join key (or asks for it) above the table; a long table gets a
-// search.
+// the category table, three columns: the feed key, its example (cut, whole in a tooltip) and "Uvozi
+// kao" (the plugin's dropdown), nothing else in a row. Rows added under it pick their key too and
+// have a remove button; a button adds one. Each source has a header (name; role · format; records).
+// Another source than the main one has its product identifier, one dropdown, above the table; a
+// long table gets a search. Under the table of the source with "Količina", its stock: the mode, what
+// the sample holds of the key, and a table of rules (operator, value, status, remove).
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -20,29 +21,47 @@
             gap: 10px;
             min-width: 0;
 
-            h3 {
+            // The source's name, its role and format under it, the records at the right.
+            .fieldmap__head {
                 display: flex;
-                align-items: center;
-                gap: 8px;
-                margin: 0;
-                color: $heading;
-                font-size: 14px;
-                font-weight: 600;
+                align-items: flex-end;
+                justify-content: space-between;
+                gap: 12px;
+                padding-bottom: 8px;
+                border-bottom: 1px solid $border;
 
-                .fieldmap__tag {
-                    padding: 3px 10px;
-                    border: 1px solid $border;
-                    border-radius: $radius;
-                    background: $white;
-                    font-size: 11px;
-                    font-weight: 400;
+                h3 {
+                    margin: 0;
+                    color: $heading;
+                    font-size: 15px;
+                    font-weight: 600;
+                }
+
+                .fieldmap__meta {
+                    margin: 2px 0 0;
+                    color: $text;
+                    font-size: 12px;
                 }
 
                 .fieldmap__count {
-                    margin-left: auto;
+                    flex-shrink: 0;
                     color: $text;
                     font-size: 12px;
-                    font-weight: 400;
+                }
+            }
+
+            // "Identifikator proizvoda", "Način uvoza": a label and its dropdown on one line.
+            .fieldmap__pick {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 8px;
+                color: $heading;
+                font-size: 13px;
+
+                .dropdown--select {
+                    width: auto;
+                    min-width: 220px;
                 }
             }
 
@@ -51,50 +70,69 @@
                 flex-direction: column;
                 gap: 8px;
 
-                .fieldmap__joined {
-                    display: flex;
-                    flex-wrap: wrap;
-                    align-items: center;
-                    gap: 6px;
+                .alert {
                     margin: 0;
-                    color: $text;
-                    font-size: 12px;
+                }
+            }
 
-                    strong {
-                        color: $heading;
-                        font-weight: 600;
-                    }
+            .fieldmap__stock {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+                padding-top: 12px;
+                border-top: 1px solid $border;
 
-                    &[hidden] {
-                        display: none;
-                    }
+                &[hidden],
+                [hidden] {
+                    display: none;
+                }
+
+                h4 {
+                    margin: 0;
+                    color: $heading;
+                    font-size: 14px;
+                    font-weight: 600;
                 }
 
                 .alert {
                     margin: 0;
                 }
 
-                .fieldmap__pick {
-                    display: flex;
-                    flex-wrap: wrap;
-                    align-items: center;
-                    gap: 8px;
-                    color: $heading;
-                    font-size: 13px;
+                .fieldmap__meta {
+                    margin: 0;
+                    color: $text;
+                    font-size: 12px;
+                    overflow-wrap: anywhere;
+                }
+
+                .fieldmap__rules {
+                    margin-bottom: 0;
+                    table-layout: fixed;
+
+                    tr > :nth-child(1) {
+                        width: 110px;
+                    }
+
+                    tr > :nth-child(3) {
+                        width: 220px;
+                    }
+
+                    tr > :nth-child(4) {
+                        width: 70px;
+                    }
+
+                    input[type="text"] {
+                        width: 100%;
+                    }
 
                     .dropdown--select {
-                        width: auto;
-                        min-width: 220px;
-                    }
-
-                    &[hidden] {
-                        display: none;
+                        width: 100%;
                     }
                 }
+            }
 
-                [hidden] {
-                    display: none;
-                }
+            .fieldmap__add {
+                margin: 0;
             }
 
             .fieldmap__table {
@@ -139,26 +177,6 @@
                                 border-bottom: none;
                             }
                         }
-
-                        // The last key's settings row is hidden: the key closes the table.
-                        &:has(+ .fieldmap__extra[hidden]:last-child) {
-                            th,
-                            td {
-                                border-bottom: none;
-                            }
-                        }
-
-                        &.fieldmap__extra {
-                            td {
-                                padding: 10px;
-                                background: $surface-head;
-                            }
-                        }
-                    }
-
-                    // An opened settings row goes with its key when the search hides it.
-                    tr[hidden] + .fieldmap__extra {
-                        display: none;
                     }
                 }
 
@@ -200,102 +218,10 @@
                     }
                 }
 
-                .fieldmap__gear {
-                    position: relative;
-                    display: inline-flex;
-                    flex-shrink: 0;
-                    align-items: center;
-                    justify-content: center;
-                    width: 30px;
-                    height: 30px;
-                    padding: 0;
-                    border: 1px solid $border-control;
-                    border-radius: $radius-small;
-                    background: $white;
-                    color: $text;
-                    cursor: pointer;
-                    transition: border-color 0.15s, color 0.15s;
-
-                    &::before {
-                        @include glyph($glyph-generic, 18px);
-                    }
-
-                    &[hidden] {
-                        display: none;
-                    }
-
-                    &:hover,
-                    &:focus-visible {
-                        outline: none;
-                        border-color: $brand;
-                        color: $brand;
-
-                        &::after {
-                            @include tooltip;
-                            right: 0;
-                        }
-                    }
-
-                    &.is-active {
-                        border-color: $brand;
-                        color: $brand;
-                    }
-
-                    &.is-open {
-                        background: $brand-tint;
-                    }
-                }
-
-                .fieldmap__dropped {
-                    margin: 4px 0 0;
-                    color: $text;
-                    font-size: 12px;
-                }
-
-                .fieldmap__settings {
-                    display: grid;
-                    grid-template-columns: 1fr;
-                    gap: 10px 16px;
-                    color: $text;
-                    font-size: 12px;
-
-                    @media (min-width: $tablet) {
-                        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-                    }
-
-                    > [hidden] {
-                        display: none;
-                    }
-
-                    label {
-                        display: flex;
-                        flex-direction: column;
-                        gap: 4px;
-                    }
-
-                    .fieldmap__taxonomies {
-                        display: flex;
-                        flex-direction: column;
-                        align-items: flex-start;
-                        gap: 6px;
-                    }
-
-                    .toggle {
-                        flex-direction: row;
-                    }
-
-                    input,
-                    textarea {
+                // An added row picks its key with the plugin's dropdown.
+                th {
+                    .dropdown--select {
                         width: 100%;
-
-                        &[aria-invalid="true"] {
-                            border-color: $danger;
-                        }
-                    }
-
-                    p {
-                        margin: 0;
-                        word-break: break-word;
                     }
                 }
             }

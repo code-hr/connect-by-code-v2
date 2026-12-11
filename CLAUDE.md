@@ -31,6 +31,7 @@ Profil dobavljača (JSON) → Izvor → Čitač → Normalizacija → Staging �
 ```
 
 - **Profil** je podatak, ne kod: izvori (više URL-ova), putanja do zapisa, mapiranje polja, ključ spajanja. Wizard samo piše taj JSON. Poznati dobavljači (Asbis, Also, Microline, MSAN) su samo gotovi predlošci profila.
+- **Mapiranje je namjerno jednostavno, jedan mehanizam za predloške i vlastite dobavljače:** po izvoru tablica Ključ u feedu | Primjer vrijednosti | Uvozi kao; dodatni izvor ima samo "Identifikator proizvoda" (ključ spajanja, nije mapiranje šifre). Polje jedne vrijednosti puni se iz jednog ključa cijelog dobavljača (strogo, i za predloške; isti ključ smije u više polja, popisi na više ključeva). Nema naprednih postavki, pravila "prema predlošku" ni skrivenog mapiranja; predložak samo predpopunjava tablicu. Spremljeno pravilo koje tablica ne gradi navodi se u upozorenju, a spremanje ostavlja ono što tablica pokazuje. Normalizacija u JSON-u (npr. `#kit`, `url_base` izvora za relativne slike) ostaje dok je odabran isti ključ. Jedina iznimka je **zaliha**: uz Količinu blok s načinom (brojčana količina / samo status), vrijednostima iz uzorka i pravilima (operator, vrijednost, WooCommerce status); nepoznata vrijednost nikad nije dostupna; detalji u `docs/SUPPLIERS.md` (Zaliha).
 - **Detekcija strukture:** čitač nad uzorkom sam pronalazi zapise (ponavljajući XML element / JSON ključ / CSV stupce uz detekciju separatora i kodiranja), izlistava polja s primjerima vrijednosti i predlaže mapiranje na normalizirana polja po nazivima (price, cijena, EAN, kolicina...). Korisnik ne piše XPath, samo povezuje polja.
 - **Izvor** (transport): `Http`, `Ftp`, `Cert`, `Soap`. Isto sučelje: dohvati u privremenu datoteku.
 - **Profil ima više izvora s ulogom** (katalog, cijena/zaliha), spajaju se po ključu; svaki izvor ima `min_interval` (npr. MSAN 1x/10 min). Detalji i stvarni primjeri: `docs/SUPPLIERS.md`. **Nikad ne commitati pristupne podatke dobavljača, tokene, PIN ni .p12.**
@@ -68,25 +69,29 @@ Nema migracije iz stare `cbc_products` (nema aktivnih shopova na staroj verziji)
    - (c) Certs: provjeri ima li suvišnih grana ili provjera;
    - License se ne dira, prepisuje je korak 1b.
 8c. MSAN EAN preko SOAP-a (`GetProductsBarcodes`): dodatni izvor u profilu MSAN, spaja se po `ProductCode` i dodaje samo EAN; samo ako PHP SOAP postoji. Radi se nakon prvog pravog MSAN testa; do tada nema koda za to.
-8.8. Funkcionalna jednakost vlastitih dobavljača i gotovih predložaka. Otvorene stavke iz 8.3 (danas samo u JSON-u predložaka, sačuvane i prikazane kao "prema predlošku"):
-   - složena identifikacija proizvoda (Microline: šifra + `#kit` iz `@isKit`);
-   - zaliha iz više ključeva (Microline: količina iz `@quantityAvailable`, dostupnost iz `@availability`);
-   - kombiniranje razina zalihe i dostupnosti (MSAN: razine uz mapu dostupnosti s `*` = nepoznato);
-   - složeni uvjetni opisi (MUK: `opis[@id=…]`, više od dva ključa opisa);
-   - preostale transformacije samo u JSON-u (stopa PDV-a na razini izvora, `first` izvan slika, `split` izvan kategorija i oznaka, varijable profila u obliku vrijednosti).
+8.7.5. Globalne postavke i životni ciklus proizvoda: stranica Postavke (Proizvodi, Cijene, Sinkronizacija, Općenito, Napredno); pravila proizvoda globalna ili prilagođena po dobavljaču (tab Postavke dobavljača), jedan resolver `Settings::for()`; početne vrijednosti novih dobavljača (marža, pravilo pobjednika, raspored) kopiraju se jednom u čarobnjaku. Jedan mehanizam `Lifecycle` za nema zalihe, nestao iz kataloga, isključena kategorija, pauza i uklanjanje (nedostupan, skica, smeće, zadrži; skica i smeće samo za proizvode koje je stvorio plugin; ništa trajno; vraćanje uz zapis prijašnjeg stanja, ručni status ostaje). Pravilo vrijedi tek kad nijedan aktivni dobavljač ne nudi proizvod (pravilo vlasnika); neuspješan dohvat ništa ne mijenja. Proizvodi dobavljača bez veze: više od `Lifecycle::limit()` čeka pregled i „Primijeni” (`Sweep`). Proizvodi trgovine s istom šifrom/EAN-om: Ne mijenjaj / cijena i zaliha / potpuno, povezivanje tek uz potvrdu po dobavljaču. Nema minimalne zarade, zaokruživanja ni e-pošte (ne postoje u pluginu).
+8.8. Funkcionalna jednakost vlastitih dobavljača i gotovih predložaka. Od 8.7.3 predlošci koriste samo jednostavno mapiranje (osim navedenog); otvoreno prije stvarnog uvoza:
+   - MSAN: značenje razina zalihe 0–4 potvrditi s dobavljačem (predložak: samo status bez pravila; pravila postavlja korisnik);
+   - MSAN: zamjenski opis kad `MarketingDescription` nedostaje; MUK: dugi opis ponegdje prazan (tekst samo u kratkom opisu);
+   - MICROLINE: slika male rezolucije kad nema visoke (korak 9); zaliha −1 i negativne riješene pravilom `< 0` (8.7.4);
+   - ASBIS i MUK: preporučena cijena (uklonjena iz predložaka);
+   - vlastiti dobavljači ne mogu postaviti: osnovu relativnih URL-ova, pretvorbu vrijednosti (osim zalihe: od 8.7.4 način i pravila za sve dobavljače), PDV u nabavnoj, jedinicu bez zasebnog ključa, razdvajač oznaka, druge taksonomije brenda.
 9. Slike, zatim čvrstoća i testovi. Pravila (mapiranje je pripremljeno: "Slika proizvoda" `image`, "Galerija proizvoda" `gallery`; stari `images` = prva slika + galerija, čuva se):
    - odvojeno mapirane slika i galerija koriste se kako su mapirane; samo slika daje samo istaknutu sliku; samo popis daje prvu ispravnu kao istaknutu, ostale u galeriju;
    - istaknuta se ne ponavlja u galeriji (po URL-u; ASBIS `Image` je drugi URL, moguće ista slika: provjeriti, po potrebi hash sadržaja);
    - slike iz dodatnog izvora spajaju se postojećim pravilima spajanja; redoslijed galerije stabilan;
    - prazni ili neispravni podaci nikad ne brišu postojeće slike.
+   - MICROLINE: 308 proizvoda u uzorku nema sliku visoke rezolucije; tehnički podaci izvora o slikama se ne uklanjaju.
+   - pravilo novih proizvoda „Preskoči proizvode bez fotografije” (Postavke → Proizvodi) dodaje se tek ovdje, uz pravila slika.
 
 ## Pravila koda
 
 - PHP 8.0+, WordPress Coding Standards, namespace `ConnectByCode`, prefiks `cbc_`, autoloader već postoji.
-- Sigurnost: nonce + `current_user_can` na svakoj akciji, sanitizacija ulaza, escaping izlaza, `$wpdb->prepare`. Pristupni podaci dobavljača samo šifrirani (`Crypto`), certifikati izvan javnog web direktorija. Provjera SSRF kod korisničkih URL-ova.
+- Sigurnost: nonce + `current_user_can` na svakoj akciji (pristup pluginu: vlastita ovlast `Admin::CAPABILITY` na ulogama odabranim u Postavke → Općenito, `Access`; licenca, pristup i brisanje podataka samo `Admin::ADMIN`; pozadinski zadaci i WP-CLI ne provjeravaju ovlasti), sanitizacija ulaza, escaping izlaza, `$wpdb->prepare`. Pristupni podaci dobavljača samo šifrirani (`Crypto`), certifikati izvan javnog web direktorija. Provjera SSRF kod korisničkih URL-ova.
 - Velike datoteke nikad cijele u memoriju. Svaka dugotrajna radnja je Action Scheduler zadatak s kursorom.
 - Zaštita: ako broj proizvoda u feedu naglo padne (npr. više od 50%), uvoz staje s upozorenjem i ne briše katalog.
 - UI tekstovi na hrvatskom i kroz `__()` s text domainom `connect-by-code`. Kod, komentari i nazivi na engleskom.
+- **WooCommerce i WordPress standardi:** oslanjaj se na službenu dokumentaciju WooCommercea i javne API-je: CRUD objekte (`WC_Product` i srodni), WordPress API za taksonomije i pojmove (`get_taxonomy`, `wp_set_object_terms`…), službene nazive i prijevode (`__( '…', 'woocommerce' )`, oznake taksonomija). Interne klase WooCommercea samo uz jasan razlog; ne izmišljaj vlastite zamjene za ono što WooCommerce već ima. Izvorni kod WooCommercea (i drugih pluginova) nikad se ne mijenja. Nema REST/HTTP poziva prema vlastitom shopu kad postoji PHP API. Ovo nije poziv na općeniti audit: primjenjuje se na kod koji se piše ili mijenja.
 - Ograničenja po planu licence (`License::suppliers_limit()`, `allows_*`) ostaju i primjenjuju se u novoj logici.
 - Ne dodavati funkcije koje nisu na popisu koraka. Ne dodavati ovisnosti bez dogovora.
 - Frontend (predlošci, SCSS, JS kuke): `docs/FRONTEND.md`.

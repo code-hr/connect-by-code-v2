@@ -3,8 +3,9 @@
  * (sources.js). Mapiranje: the
  * field mapping (field-map.js) on a sample that "Osvježi uzorak" fetches with the wizard's probe
  * (cbc_supplier_sample, then cbc_wizard_poll); a new main sku looks for the joins in that sample
- * (cbc_wizard_join); the form sends the mapping as JSON. Kategorije i marže: the category tree (category-tree.js), sent
- * as two JSON fields: every row's shop category and margin, and the unticked categories. Vanilla JS.
+ * (cbc_wizard_join); the form sends the mapping as JSON. Marže po brendu: the brands' tree (category-tree.js), every row's margin as JSON. Kategorije i marže: the category tree (category-tree.js), sent
+ * as two JSON fields: every row's shop category and margin, and the unticked categories. Postavke:
+ * the custom product rules open only when chosen. Vanilla JS.
  */
 ( function () {
 	'use strict';
@@ -16,6 +17,17 @@
 		if ( input ) {
 			input.type = 'password' === input.type ? 'text' : 'password';
 			button.setAttribute( 'aria-pressed', 'text' === input.type ? 'true' : 'false' );
+		}
+	} );
+
+	// Postavke: the product rules' own fields are open (and sent) only with the custom rules.
+	document.addEventListener( 'change', ( event ) => {
+		const radio = event.target.closest( '[data-supplier-rules]' );
+		const fields = radio && radio.form.querySelector( '[data-supplier-rules-fields]' );
+
+		if ( fields ) {
+			fields.hidden = 'custom' !== radio.value;
+			fields.disabled = fields.hidden;
 		}
 	} );
 
@@ -106,6 +118,19 @@
 		if ( token ) {
 			poll();
 		}
+	}
+
+	// Marže po brendu: the brands' tree (category-tree.js), every row's margin as JSON.
+	const brands = document.querySelector( '[data-supplier-brands]' );
+
+	if ( brands ) {
+		const fallback = brands.querySelector( '[data-supplier-default]' ).value;
+		const brandTree = window.cbcCategoryTree( brands.querySelector( '[data-cattree]' ), { margin: () => fallback, unmapped: () => '' } );
+
+		brandTree.load( JSON.parse( brands.querySelector( '[data-cattree-data]' ).textContent ).nodes || [] );
+		brands.addEventListener( 'submit', () => {
+			brands.querySelector( '[data-supplier-json]' ).value = JSON.stringify( brandTree.read().categories.map( ( row ) => ( { key: row.key, margin: row.margin } ) ) );
+		} );
 	}
 
 	const form = document.querySelector( '[data-supplier-categories]' );

@@ -60,8 +60,8 @@ $cbc_dialogs = array(
 	'cbc-bulk-delete' => array( 'cbc_suppliers_delete', null, 'warning', __( 'Obrisati odabrane dobavljače?', 'connect-by-code' ), __( 'Profil, pristupni podaci, kategorije, marže i raspored brišu se trajno. Proizvodi ostaju u trgovini i obrađuju se u pozadini; zapisi u logu ostaju.', 'connect-by-code' ), __( 'Obriši', 'connect-by-code' ), true ),
 );
 $cbc_keep_choices = array(
-	'stock' => array( __( 'Označi proizvode koje nitko drugi ne nudi kao "nema na zalihi"', 'connect-by-code' ), __( 'Kao kad proizvod nestane iz feeda. Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ) ),
-	'keep'  => array( __( 'Ostavi proizvode kakvi jesu', 'connect-by-code' ), __( 'Cijena i zaliha ostaju zadnje upisane. Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ) ),
+	''     => array( __( 'Prema pravilu proizvoda svakog dobavljača', 'connect-by-code' ), __( 'Pravilo „Kada se ukloni dobavljač” iz Postavki (globalno ili dobavljača). Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ) ),
+	'keep' => array( __( 'Ostavi proizvode kakvi jesu', 'connect-by-code' ), __( 'Cijena i zaliha ostaju zadnje upisane i više se ne osvježavaju. Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ) ),
 );
 
 // Table.
@@ -171,7 +171,7 @@ $cbc_points  = array(
 							<legend><?php echo esc_html__( 'Proizvodi odabranih dobavljača', 'connect-by-code' ); ?></legend>
 							<?php foreach ( $cbc_keep_choices as $cbc_choice => list( $cbc_choice_title, $cbc_choice_text ) ) : ?>
 							<label class="pick__option">
-								<input type="radio" name="cbc_products" value="<?php echo esc_attr( $cbc_choice ); ?>"<?php checked( 'stock', $cbc_choice ); ?>>
+								<input type="radio" name="cbc_products" value="<?php echo esc_attr( $cbc_choice ); ?>"<?php checked( '', $cbc_choice ); ?>>
 								<span>
 									<strong><?php echo esc_html( $cbc_choice_title ); ?></strong>
 									<small><?php echo esc_html( $cbc_choice_text ); ?></small>

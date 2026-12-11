@@ -38,7 +38,7 @@ $cbc_text   = array(
 	<div class="intro">
 		<div>
 			<h2><?php echo esc_html__( 'Mapiranje polja', 'connect-by-code' ); ?></h2>
-			<p><?php echo esc_html__( 'Kako se uvozi koji ključ iz feeda. Promjena znači da sljedeći ciklus ponovno dohvaća cijeli feed i piše sadržaj proizvoda.', 'connect-by-code' ); ?></p>
+			<p><?php echo esc_html__( 'Kako se uvozi koji ključ iz feeda. Promjena vrijedi za sve proizvode pri sljedećem uvozu sadržaja (po rasporedu ili gumbom na Pregledu).', 'connect-by-code' ); ?></p>
 		</div>
 	</div>
 
@@ -61,14 +61,6 @@ $cbc_text   = array(
 	</div>
 
 	<?php include CBC_PATH . 'templates/partials/field-map.php'; ?>
-
-	<h3 class="supplier__subtitle"><?php echo esc_html__( 'Uvoz', 'connect-by-code' ); ?></h3>
-	<label class="toggle">
-		<input type="checkbox" name="only_in_stock" value="1" <?php checked( $cbc_profile->only_in_stock ); ?>>
-		<span></span>
-		<?php echo esc_html__( 'Uvezi samo artikle na zalihi', 'connect-by-code' ); ?>
-	</label>
-	<p class="supplier__note"><?php echo esc_html__( 'Novi proizvodi se kreiraju samo dok su na zalihi. Već uvezeni proizvodi ostaju i dalje se ažuriraju.', 'connect-by-code' ); ?></p>
 
 	<div class="supplier__foot">
 		<button type="submit" class="btn btn--primary btn--saved"><?php echo esc_html__( 'Spremi mapiranje', 'connect-by-code' ); ?></button>

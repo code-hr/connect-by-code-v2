@@ -9,6 +9,7 @@
 
 namespace ConnectByCode\Profile;
 
+use ConnectByCode\Import\Stock;
 use ConnectByCode\Support\Log;
 
 defined( 'ABSPATH' ) || exit;
@@ -44,12 +45,6 @@ class Profile {
 	/** Template margin as a share (0.2 = 20 %), only a fallback: Rules holds the shop's own. Null: none. */
 	public ?float $default_margin;
 
-	/** Link shop products that already have the SKU or EAN, and update only their price and stock. */
-	public bool $adopt_existing;
-
-	/** Create only products that are in stock. */
-	public bool $only_in_stock;
-
 	/** What matches this supplier's rows to other suppliers' products: ean (default) or sku. */
 	public string $match_key;
 
@@ -84,6 +79,8 @@ class Profile {
 			$profile->vars[ $name ] = array(
 				'secret'   => ! empty( $var['secret'] ),
 				'label'    => sanitize_text_field( (string) ( $var['label'] ?? $name ) ),
+				// What exactly to enter (the address's file and parameters), under the field.
+				'hint'     => sanitize_text_field( (string) ( $var['hint'] ?? '' ) ),
 				'type'     => 'certificate' === ( $var['type'] ?? '' ) ? 'certificate' : '',
 				// The same for every shop (e.g. a supplier's service address): an empty value means this.
 				'default'  => sanitize_text_field( (string) ( $var['default'] ?? '' ) ),
@@ -129,8 +126,6 @@ class Profile {
 		}
 
 		$profile->default_margin = null === $margin ? null : (float) $margin;
-		$profile->adopt_existing = ! empty( $data['adopt_existing'] );
-		$profile->only_in_stock  = ! empty( $data['only_in_stock'] );
 		$profile->match_key      = (string) ( $data['match_key'] ?? 'ean' );
 		$profile->currency       = strtoupper( (string) ( $data['currency'] ?? '' ) );
 
@@ -185,6 +180,8 @@ class Profile {
 			// No default: until the profile says whether msrp includes VAT, msrp is not stored.
 			'msrp_vat'     => isset( $s['msrp_vat_included'] ) ? (bool) $s['msrp_vat_included'] : null,
 			'vat_rate'     => $s['vat_rate'] ?? 25,
+			// Where a relative URL of the feed starts: literal, or a path of the feed (/items/@baseURLForPictures).
+			'url_base'     => (string) ( $s['url_base'] ?? '' ),
 			'fields'       => is_array( $s['fields'] ?? null ) ? $s['fields'] : array(),
 		);
 
@@ -224,6 +221,15 @@ class Profile {
 		if ( $unknown ) {
 			/* translators: 1: source label, 2: field names */
 			self::fail( sprintf( __( '%1$s: nepoznata polja %2$s.', 'connect-by-code' ), $label, implode( ', ', $unknown ) ) );
+		}
+
+		// Stock rules that are incomplete or give one value two statuses are refused (Stock::check()).
+		if ( is_array( $source['fields']['stock'] ?? null ) && isset( $source['fields']['stock']['mode'] ) ) {
+			try {
+				Stock::check( (array) ( $source['fields']['stock']['rules'] ?? array() ) );
+			} catch ( \InvalidArgumentException $e ) {
+				self::fail( $label . ': ' . $e->getMessage() );
+			}
 		}
 
 		preg_match_all( '/\{([a-z0-9_-]+)\}/', $source['url'] . wp_json_encode( $source['auth'] ) . wp_json_encode( $source['cert'] ), $used );
@@ -290,14 +296,13 @@ class Profile {
 	 *   names     feed names the suggestion matches, best first (Detector)
 	 *   kinds     kinds of detected values the suggestion accepts (Detector)
 	 *   license   licence capability a target needs: '' every plan, acf, taxonomies (Targets::allowed())
-	 *   note      a field no longer offered: a mapping that has it keeps it and shows this note
-	 *   excludes  fields a mapping may not have together with this one (both ways)
-	 *   opts, values, write   the shop's own targets only (Targets::found())
+	 *   note      a field no longer offered: a mapping that has it shows it as a rule to correct (Field_Map)
+	 *   values, write   the shop's own targets only (Targets::found())
 	 *
 	 * With $shop also the targets the shop defines (attributes, taxonomies, ACF, meta: Targets),
 	 * found once per request and only by those who need them, never on the price and stock path.
 	 *
-	 * @return array<string, array{label: string, group: string, type: string, part: string, gather: bool, choices: array, required: string, names: string[], kinds: string[], license: string, note: string, excludes: string[], opts: string[], values: array, write: array}>
+	 * @return array<string, array{label: string, group: string, type: string, part: string, gather: bool, choices: array, required: string, names: string[], kinds: string[], license: string, note: string, values: array, write: array}>
 	 */
 	public static function targets( bool $shop = false ): array {
 		static $cache = array();
@@ -327,8 +332,6 @@ class Profile {
 				'kinds'    => $kinds,
 				'license'  => '',
 				'note'     => '',
-				'excludes' => array(),
-				'opts'     => array(),
 				'values'   => array(),
 				'write'    => array(),
 			),
@@ -336,63 +339,74 @@ class Profile {
 		);
 	}
 
-	/** The fields the plugin knows itself (targets()). */
+	/**
+	 * The fields the plugin knows itself (targets()). A WooCommerce field is named as the product
+	 * screen names it, in WooCommerce's text domain (there is no public API for these labels); a
+	 * taxonomy by its registered labels. The cost and the recommended price are the plugin's own
+	 * (the supplier's offer, not a WooCommerce price). The category is not a choice of the mapping:
+	 * its keys are set with the categories (Field_Map keeps them).
+	 */
 	private static function registry(): array {
-		$product = __( 'Proizvod', 'connect-by-code' );
-		$tree    = __( 'Kategorija', 'connect-by-code' );
-		$offer   = __( 'Cijena i zaliha', 'connect-by-code' );
-		$size    = __( 'Težina i mjere', 'connect-by-code' );
-		$more    = __( 'Atributi', 'connect-by-code' );
-		$photo   = __( 'Fotografije (uvoz u pripremi)', 'connect-by-code' );
+		$tax     = static fn( string $taxonomy, string $label, string $fallback ) => taxonomy_exists( $taxonomy ) ? (string) get_taxonomy( $taxonomy )->labels->{$label} : $fallback;
+		$product = __( 'Product', 'woocommerce' );
+		$stock   = __( 'Inventory', 'woocommerce' );
+		$offer   = __( 'Podaci ponude (Connect by CODE.)', 'connect-by-code' );
+		$size    = __( 'Shipping', 'woocommerce' );
+		$more    = __( 'Attributes', 'woocommerce' );
+		/* translators: %s: WooCommerce's "Images" */
+		$photo   = sprintf( __( '%s (uvoz u pripremi)', 'connect-by-code' ), __( 'Images', 'woocommerce' ) );
 		$number  = array( 'int', 'decimal' );
 		$field   = array( self::class, 'target' );
+		$brand   = $tax( 'product_brand', 'singular_name', __( 'Brand', 'woocommerce' ) );
+		$tags    = $tax( 'product_tag', 'name', __( 'Tags', 'woocommerce' ) );
+		$label   = array(
+			'sku'               => __( 'SKU', 'woocommerce' ),
+			'ean'               => __( 'GTIN, UPC, EAN, or ISBN', 'woocommerce' ),
+			'name'              => __( 'Product name', 'woocommerce' ),
+			'description'       => __( 'Product description', 'woocommerce' ),
+			'short_description' => __( 'Product short description', 'woocommerce' ),
+			'stock'             => __( 'Quantity', 'woocommerce' ),
+			'weight'            => __( 'Weight', 'woocommerce' ),
+			'length'            => __( 'Length', 'woocommerce' ),
+			'width'             => __( 'Width', 'woocommerce' ),
+			'height'            => __( 'Height', 'woocommerce' ),
+			'shipping_class'    => __( 'Shipping class', 'woocommerce' ),
+			'image'             => __( 'Product image', 'woocommerce' ),
+			'gallery'           => __( 'Product gallery', 'woocommerce' ),
+		);
 
 		return array(
-			'sku'           => $field( __( 'Šifra', 'connect-by-code' ), $product, 'id', array( 'sku' => array( __( 'Šifra', 'connect-by-code' ), false ) ), array( 'sku', 'izdelekid', 'productcode', 'wic', 'key', 'sifra', 'itemcode', 'productid', 'articleid', 'artikl', 'partno', 'code', 'id' ), array( 'text', 'int', 'ean' ) ),
-			'ean'           => $field( __( 'EAN', 'connect-by-code' ), $product, 'gtin', array( 'ean' => array( __( 'EAN', 'connect-by-code' ), false ) ), array( 'ean', 'bar', 'barcode', 'gtin', 'ean13', 'upc', 'eancode', 'crtnikod' ), array( 'ean' ) ),
-			'name'          => $field( __( 'Naziv', 'connect-by-code' ), $product, 'text', array( 'name' => array( __( 'Naziv', 'connect-by-code' ), false ) ), array( 'name', 'naziv', 'izdelekime', 'ime', 'title', 'productname', 'nazivproizvoda', 'productdescription', 'description' ), array( 'text' ), array( 'required' => __( 'naziv', 'connect-by-code' ) ) ),
-			'description'   => $field(
-				__( 'Opis', 'connect-by-code' ),
-				$product,
-				'html',
-				array(
-					'description'  => array( __( 'Opis', 'connect-by-code' ), false ),
-					'description2' => array( __( 'Opis (rezerva)', 'connect-by-code' ), false ),
-				),
-				array( 'longdescription', 'opis', 'description', 'marketinginfo', 'dugiopis', 'fulldescription', 'body', 'details' ),
-				array( 'text', 'html' )
-			),
-			'short_description' => $field( __( 'Kratki opis', 'connect-by-code' ), $product, 'html', array( 'short_description' => array( __( 'Kratki opis', 'connect-by-code' ), false ) ), array( 'shortdescription', 'kratkiopis', 'shortdesc', 'excerpt', 'summary', 'sazetak', 'intro' ), array( 'text', 'html' ) ),
-			'brand'         => $field( __( 'Brend', 'connect-by-code' ), $product, 'text', array( 'brand' => array( __( 'Brend', 'connect-by-code' ), false ) ), array( 'brand', 'blagovnaznamka', 'znamka', 'vendor', 'vendorname', 'trademark', 'manufacturer', 'manufacturername', 'proizvodjac', 'proizvodac', 'marka' ), array( 'text' ) ),
+			'sku'           => $field( $label['sku'], $stock, 'id', array( 'sku' => array( $label['sku'], false ) ), array( 'sku', 'izdelekid', 'productcode', 'wic', 'key', 'sifra', 'itemcode', 'productid', 'articleid', 'artikl', 'partno', 'code', 'id' ), array( 'text', 'int', 'ean' ) ),
+			'ean'           => $field( $label['ean'], $stock, 'gtin', array( 'ean' => array( $label['ean'], false ) ), array( 'ean', 'bar', 'barcode', 'gtin', 'ean13', 'upc', 'eancode', 'crtnikod' ), array( 'ean' ) ),
+			'name'          => $field( $label['name'], $product, 'text', array( 'name' => array( $label['name'], false ) ), array( 'name', 'naziv', 'izdelekime', 'ime', 'title', 'productname', 'nazivproizvoda', 'productdescription', 'description' ), array( 'text' ), array( 'required' => __( 'naziv proizvoda', 'connect-by-code' ) ) ),
+			'description'   => $field( $label['description'], $product, 'html', array( 'description' => array( $label['description'], false ) ), array( 'longdescription', 'opis', 'description', 'marketinginfo', 'dugiopis', 'fulldescription', 'body', 'details' ), array( 'text', 'html' ) ),
+			'short_description' => $field( $label['short_description'], $product, 'html', array( 'short_description' => array( $label['short_description'], false ) ), array( 'shortdescription', 'kratkiopis', 'shortdesc', 'excerpt', 'summary', 'sazetak', 'intro' ), array( 'text', 'html' ) ),
+			'brand'         => $field( $brand, $product, 'text', array( 'brand' => array( $brand, false ) ), array( 'brand', 'blagovnaznamka', 'znamka', 'vendor', 'vendorname', 'trademark', 'manufacturer', 'manufacturername', 'proizvodjac', 'proizvodac', 'marka' ), array( 'text' ) ),
 			'category_path' => $field(
-				__( 'Kategorija', 'connect-by-code' ),
-				$tree,
+				$tax( 'product_cat', 'name', __( 'Categories', 'woocommerce' ) ),
+				$product,
 				'levels',
-				array(
-					'cat1' => array( __( 'Kategorija – razina 1', 'connect-by-code' ), false ),
-					'cat2' => array( __( 'Kategorija – razina 2', 'connect-by-code' ), false ),
-					'cat3' => array( __( 'Kategorija – razina 3', 'connect-by-code' ), false ),
-				),
+				array(),
 				array( 'kategorija', 'category', 'categoryname', 'productcategory', 'producttype', 'maincategory', 'group', 'groupname', 'grupa', 'skupina', 'vrsta', 'type' ),
 				array( 'text' )
 			),
-			'tags'          => $field( __( 'Oznake proizvoda', 'connect-by-code' ), $product, 'tags', array( 'tag' => array( __( 'Oznaka proizvoda', 'connect-by-code' ), true ) ), array( 'tags', 'tag', 'oznake', 'oznaka', 'keywords', 'kljucnerijeci' ), array( 'text' ), array( 'gather' => true ) ),
+			'tags'          => $field( $tags, $product, 'tags', array( 'tag' => array( $tags, true ) ), array( 'tags', 'tag', 'oznake', 'oznaka', 'keywords', 'kljucnerijeci' ), array( 'text' ), array( 'gather' => true ) ),
 			'cost'          => $field( __( 'Nabavna cijena', 'connect-by-code' ), $offer, 'price', array( 'cost' => array( __( 'Nabavna cijena', 'connect-by-code' ), false ) ), array( 'nabavnacena', 'nabavnacijena', 'cost', 'myprice', 'dc', 'nabavna', 'purchaseprice', 'netprice', 'dealerprice', 'vpc', 'sp', 'price', 'cijena', 'cena', 'unitprice', 'baseprice' ), $number, array( 'part' => 'offer', 'required' => __( 'nabavnu cijenu', 'connect-by-code' ) ) ),
 			// Stored as before, but not written to the shop: no longer offered.
 			'msrp'          => $field( __( 'Preporučena cijena', 'connect-by-code' ), $offer, 'price', array(), array(), $number, array( 'part' => 'offer', 'note' => __( 'ne utječe na prodajnu cijenu u trgovini', 'connect-by-code' ) ) ),
-			'stock'         => $field( __( 'Zaliha', 'connect-by-code' ), $offer, 'quantity', array( 'stock' => array( __( 'Zaliha', 'connect-by-code' ), false ) ), array( 'zaloga', 'zaliha', 'stock', 'kolicina', 'quantity', 'qty', 'avail', 'quantityavailable', 'stanje', 'onhand' ), array( 'int' ), array( 'part' => 'offer', 'required' => __( 'zalihu', 'connect-by-code' ) ) ),
-			'in_stock'      => $field( __( 'Dostupnost', 'connect-by-code' ), $offer, 'availability', array(), array( 'availability', 'availabilitystatus', 'dostupnost', 'raspolozivost', 'instock', 'available' ), array( 'text', 'bool' ), array( 'part' => 'offer' ) ),
-			'weight'        => $field( __( 'Težina', 'connect-by-code' ), $size, 'weight', array( 'weight' => array( __( 'Težina', 'connect-by-code' ), false ) ) ),
-			'length'        => $field( __( 'Dužina', 'connect-by-code' ), $size, 'dimension', array( 'length' => array( __( 'Dužina', 'connect-by-code' ), false ) ) ),
-			'width'         => $field( __( 'Širina', 'connect-by-code' ), $size, 'dimension', array( 'width' => array( __( 'Širina', 'connect-by-code' ), false ) ) ),
-			'height'        => $field( __( 'Visina', 'connect-by-code' ), $size, 'dimension', array( 'height' => array( __( 'Visina', 'connect-by-code' ), false ) ) ),
-			'shipping_class' => $field( __( 'Klasa dostave', 'connect-by-code' ), $size, 'shipping', array( 'shipping_class' => array( __( 'Klasa dostave', 'connect-by-code' ), false ) ), array( 'shippingclass', 'klasadostave', 'deliveryclass', 'shippinggroup' ), array( 'text' ) ),
+			'stock'         => $field( $label['stock'], $stock, 'quantity', array( 'stock' => array( $label['stock'], false ) ), array( 'zaloga', 'zaliha', 'stock', 'kolicina', 'quantity', 'qty', 'avail', 'quantityavailable', 'stanje', 'onhand' ), array( 'int' ), array( 'part' => 'offer', 'required' => __( 'količinu', 'connect-by-code' ) ) ),
+			'in_stock'      => $field( __( 'Stock status', 'woocommerce' ), $stock, 'availability', array(), array( 'availability', 'availabilitystatus', 'dostupnost', 'raspolozivost', 'instock', 'available' ), array( 'text', 'bool' ), array( 'part' => 'offer' ) ),
+			'weight'        => $field( $label['weight'], $size, 'weight', array( 'weight' => array( $label['weight'], false ) ) ),
+			'length'        => $field( $label['length'], $size, 'dimension', array( 'length' => array( $label['length'], false ) ) ),
+			'width'         => $field( $label['width'], $size, 'dimension', array( 'width' => array( $label['width'], false ) ) ),
+			'height'        => $field( $label['height'], $size, 'dimension', array( 'height' => array( $label['height'], false ) ) ),
+			'shipping_class' => $field( $label['shipping_class'], $size, 'shipping', array( 'shipping_class' => array( $label['shipping_class'], false ) ), array( 'shippingclass', 'klasadostave', 'deliveryclass', 'shippinggroup' ), array( 'text' ) ),
 			// Photos come in step 9: until then they are read and staged, not written to the shop.
-			'image'         => $field( __( 'Slika proizvoda', 'connect-by-code' ), $photo, 'url', array( 'image' => array( __( 'Slika proizvoda', 'connect-by-code' ), false ) ), array( 'image', 'mainimage', 'featuredimage', 'slika', 'slikavelika', 'glavnaslika', 'picture', 'pictureurl', 'pictureurlhighresolution', 'imageurl', 'photo', 'foto', 'img' ), array( 'image', 'url' ) ),
-			'gallery'       => $field( __( 'Galerija proizvoda', 'connect-by-code' ), $photo, 'urls', array( 'gallery' => array( __( 'Galerija proizvoda', 'connect-by-code' ), true ) ), array( 'gallery', 'galerija', 'images', 'slike', 'dodatneslike', 'dodatnaslika', 'additionalimages', 'moreimages', 'pictures', 'photos' ), array( 'image', 'url' ), array( 'gather' => true ) ),
+			'image'         => $field( $label['image'], $photo, 'url', array( 'image' => array( $label['image'], false ) ), array( 'image', 'mainimage', 'featuredimage', 'slika', 'slikavelika', 'glavnaslika', 'picture', 'pictureurl', 'pictureurlhighresolution', 'imageurl', 'photo', 'foto', 'img' ), array( 'image', 'url' ) ),
+			'gallery'       => $field( $label['gallery'], $photo, 'urls', array( 'gallery' => array( $label['gallery'], true ) ), array( 'gallery', 'galerija', 'images', 'slike', 'dodatneslike', 'dodatnaslika', 'additionalimages', 'moreimages', 'pictures', 'photos' ), array( 'image', 'url' ), array( 'gather' => true ) ),
 			// The first mapping of photos (one list): kept where a mapping has it, no longer offered.
-			'images'        => $field( __( 'Slike', 'connect-by-code' ), $photo, 'urls', array(), array(), array(), array( 'gather' => true, 'note' => __( 'prvi oblik: prva je slika proizvoda, ostale galerija; uvoz fotografija dolazi kasnije', 'connect-by-code' ), 'excludes' => array( 'image', 'gallery' ) ) ),
-			'attributes'    => $field( __( 'Svojstva', 'connect-by-code' ), $more, 'pairs', array( 'attribute' => array( __( 'Svojstvo', 'connect-by-code' ), true ) ), array( 'lastnost', 'dodatnelastnosti', 'attributes', 'attribute', 'attrlist', 'property', 'properties', 'specs', 'specifications', 'parametri', 'svojstva' ), array( 'pairs' ), array( 'gather' => true ) ),
+			'images'        => $field( __( 'Images', 'woocommerce' ), $photo, 'urls', array(), array(), array(), array( 'gather' => true, 'note' => __( 'prvi oblik: prva je slika proizvoda, ostale galerija; uvoz fotografija dolazi kasnije', 'connect-by-code' ) ) ),
+			'attributes'    => $field( __( 'Lokalna svojstva', 'connect-by-code' ), $more, 'pairs', array( 'attribute' => array( __( 'Lokalno svojstvo (atribut proizvoda)', 'connect-by-code' ), true ) ), array( 'lastnost', 'dodatnelastnosti', 'attributes', 'attribute', 'attrlist', 'property', 'properties', 'specs', 'specifications', 'parametri', 'svojstva' ), array( 'pairs' ), array( 'gather' => true ) ),
 		);
 	}
 

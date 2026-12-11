@@ -10,6 +10,9 @@
  *     tree.read();         // { categories: [ { key, term, margin } ], excluded: [ key ] }
  *     tree.refresh();      // after the default margin or the unmapped rule changed
  *
+ * The brands' tree (data kind 'brands', Marže po brendu) is the same without the tick and the shop
+ * category: a brand per top row, its categories under it, a margin on any row.
+ *
  * Vanilla JS.
  */
 ( function () {
@@ -32,6 +35,8 @@
 		const find = root.querySelector( '[data-cattree-find]' );
 		const list = root.querySelector( '[data-cattree-options]' );
 		const shop = new Map( data.shop.map( ( cat ) => [ String( cat[ 0 ] ), cat[ 1 ] ] ) );
+		const brands = 'brands' === data.kind;
+		const columns = brands ? 3 : 5;
 		const open = new Set();
 		const rows = new Map();
 		let nodes = new Map();
@@ -71,7 +76,7 @@
 
 			return '';
 		};
-		const filled = ( node ) => empty.checked || ! ( node.available >= 0 ) || node.available > 0;
+		const filled = ( node ) => brands || empty.checked || ! ( node.available >= 0 ) || node.available > 0;
 		const matches = ( node ) => '' === query || node.text.includes( query ) || node.children.some( matches );
 
 		function visible() {
@@ -100,10 +105,10 @@
 
 				margin.value = node.margin;
 				rows.set( node.key, el( 'tr', { class: 'cattree__row', 'data-key': node.key, style: '--cattree-depth:' + ( node.path.length - 1 ) }, [
-					el( 'td', { class: 'cattree__check' }, el( 'input', { type: 'checkbox', 'aria-label': text.tick.replace( '%s', node.name ), 'data-cattree-check': '' } ) ),
+					brands ? '' : el( 'td', { class: 'cattree__check' }, el( 'input', { type: 'checkbox', 'aria-label': text.tick.replace( '%s', node.name ), 'data-cattree-check': '' } ) ),
 					el( 'td', { class: 'cattree__label' }, name ),
 					el( 'td', { class: 'cattree__count-cell' }, [ format( node.count ), node.available >= 0 ? el( 'span', { class: 'cattree__available' }, text.available.replace( '%s', format( node.available ) ) ) : '' ] ),
-					el( 'td', {}, el( 'div', { class: 'dropdown cattree__term' }, el( 'button', { type: 'button', class: 'dropdown__trigger', 'aria-haspopup': 'listbox', 'data-cattree-term': '' }, el( 'span', {} ) ) ) ),
+					brands ? '' : el( 'td', {}, el( 'div', { class: 'dropdown cattree__term' }, el( 'button', { type: 'button', class: 'dropdown__trigger', 'aria-haspopup': 'listbox', 'data-cattree-term': '' }, el( 'span', {} ) ) ) ),
 					el( 'td', { class: 'cattree__margin' }, margin ),
 				] ) );
 			}
@@ -120,25 +125,38 @@
 			const from = inherited( node, 'term' );
 			const opened = node.children.length > 0 && ( '' !== query || open.has( node.key ) );
 
-			check.checked = 'on' === now;
-			check.indeterminate = 'some' === now;
-			tr.classList.toggle( 'is-off', 'off' === now );
 			tr.classList.toggle( 'is-open', opened );
 
 			if ( toggle ) {
 				toggle.setAttribute( 'aria-expanded', opened ? 'true' : 'false' );
 			}
 
+			// A brand's row without a margin follows the category's or the default one (options.margin).
+			tr.querySelector( '[data-cattree-margin]' ).placeholder = inherited( node, 'margin' ) || options.margin();
+
+			if ( brands ) {
+				return;
+			}
+
+			check.checked = 'on' === now;
+			check.indeterminate = 'some' === now;
+			tr.classList.toggle( 'is-off', 'off' === now );
+
 			// Own choice in full; the parent's or the rule for unmapped categories, pale.
 			term.classList.toggle( 'is-inherited', ! node.term );
 			term.firstChild.textContent = node.term
 				? shop.get( node.term ) || '#' + node.term
 				: ( from ? text.under.replace( '%s', shop.get( from ) || '#' + from ) : text[ 'mirror' === options.unmapped() ? 'mirror' : 'none' ] );
-			tr.querySelector( '[data-cattree-margin]' ).placeholder = inherited( node, 'margin' ) || options.margin();
 		}
 
 		function repaint() {
 			rows.forEach( ( tr, key ) => tr.isConnected && paint( nodes.get( key ) ) );
+
+			if ( brands ) {
+				count.textContent = text.count.replace( '%1$s', format( roots.length ) );
+
+				return;
+			}
 
 			const now = combine( roots );
 			let ticked = 0;
@@ -154,7 +172,7 @@
 			const shown = visible();
 
 			close();
-			body.replaceChildren( ...( shown.length ? shown.map( row ) : [ el( 'tr', { class: 'cattree__none' }, el( 'td', { colspan: 5 }, nodes.size ? text.noMatch : text.empty ) ) ] ) );
+			body.replaceChildren( ...( shown.length ? shown.map( row ) : [ el( 'tr', { class: 'cattree__none' }, el( 'td', { colspan: columns }, nodes.size ? text.noMatch : text.empty ) ) ] ) );
 			repaint();
 		}
 
@@ -278,20 +296,27 @@
 			}
 		} );
 
-		/* With a search on, only the categories it shows. */
-		all.addEventListener( 'change', () => {
-			( query ? visible().filter( ( node ) => ! node.children.length ) : roots ).forEach( ( node ) => tick( node, all.checked ) );
-			repaint();
-		} );
-
 		search.addEventListener( 'input', () => {
 			query = fold( search.value );
 			render();
 		} );
-		empty.addEventListener( 'change', render );
-		find.addEventListener( 'input', filter );
 
-		list.addEventListener( 'click', ( event ) => {
+		// The brands' tree stops here: no tick, no empty categories, no shop category.
+		if ( ! brands ) {
+			/* With a search on, only the categories it shows. */
+			all.addEventListener( 'change', () => {
+				( query ? visible().filter( ( node ) => ! node.children.length ) : roots ).forEach( ( node ) => tick( node, all.checked ) );
+				repaint();
+			} );
+
+			empty.addEventListener( 'change', render );
+			find.addEventListener( 'input', filter );
+			list.addEventListener( 'click', pickOption );
+			document.addEventListener( 'click', ( event ) => picking && ! event.target.closest( '.cattree__term' ) && close() );
+			document.addEventListener( 'keydown', ( event ) => 'Escape' === event.key && close() );
+		}
+
+		function pickOption( event ) {
 			const li = event.target.closest( '[role="option"]' );
 			const item = li && choices().find( ( one ) => one.li === li );
 
@@ -303,10 +328,7 @@
 				close();
 				repaint();
 			}
-		} );
-
-		document.addEventListener( 'click', ( event ) => picking && ! event.target.closest( '.cattree__term' ) && close() );
-		document.addEventListener( 'keydown', ( event ) => 'Escape' === event.key && close() );
+		}
 
 		return {
 			load( items ) {
@@ -317,7 +339,8 @@
 				rows.clear();
 				open.clear();
 				items.forEach( ( item ) => {
-					const parent = byPath.get( item.path.slice( 0, -1 ).join( '\u0000' ) ) || null;
+					// Levels match folded, as the server's keys: one name written two ways is one parent.
+					const parent = byPath.get( item.path.slice( 0, -1 ).map( fold ).join( '\u0000' ) ) || null;
 					const node = {
 						key: item.key,
 						path: item.path,
@@ -333,7 +356,7 @@
 					};
 
 					( parent ? parent.children : roots ).push( node );
-					byPath.set( item.path.join( '\u0000' ), node );
+					byPath.set( item.path.map( fold ).join( '\u0000' ), node );
 					nodes.set( node.key, node );
 				} );
 				render();

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Ručna provjera koraka 8.3 (normalizacija po vrsti polja, jedinice, PDV nabavne cijene i pravila u
-# mapiranju): decimalni zarez i točka, vodeće nule, nula i neispravni brojevi, težina i mjere u
-# jedinicama trgovine, jedinica u vrijednosti i u zasebnom ključu, nepoznata jedinica, PDV nabavne,
-# pravila zalihe, napredna pravila mapiranja, isti obrazac u čarobnjaku i na tabu Mapiranje,
-# predlošci i bez suvišnih upisa.
+# Ručna provjera koraka 8.3 (normalizacija po vrsti polja, jedinice i PDV nabavne cijene), uz
+# jednostavno mapiranje iz 8.7.3: decimalni zarez i točka, vodeće nule, nula i neispravni brojevi,
+# težina i mjere u jedinicama trgovine, jedinica u vrijednosti i u zasebnom ključu, nepoznata
+# jedinica, PDV nabavne (u JSON-u profila), pravila zalihe, mapiranje samo ključevima (bez naprednih
+# postavki), isti obrazac u čarobnjaku i na tabu Mapiranje, predlošci i bez suvišnih upisa.
 #
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-8-3.sh            # provjera
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-8-3.sh --reset    # ukloni ostatke prekinutog pokretanja, pa provjera
@@ -181,98 +181,87 @@ try {
 	$id = 'test-k83-stock';
 	$save( $id, array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'qty' ) );
 	$fetch( $id, implode( '', array_map( static fn( $q, $i ) => $item( "S-{$i}", "<price>1</price><qty>{$q}</qty>" ), array( '>100', '100+', '-1', 'Na upit', '3,7', '-5', '12' ), array_keys( array_fill( 0, 7, 0 ) ) ) ) );
-	$check( '>100, 100+, -1, Na upit, 3,7, -5, 12', '100/100/null/null/3/0/12', implode( '/', array_map( static fn( $i ) => $val( $row( $id, "S-{$i}" ), 'stock' ), range( 0, 6 ) ) ) );
+	// 8.7.4: a negative without a rule is unknown (never sold), no longer 0.
+	$check( '>100, 100+, -1, Na upit, 3,7, -5, 12 (negativna bez pravila nepoznata)', '100/100/null/null/3/null/12', implode( '/', array_map( static fn( $i ) => $val( $row( $id, "S-{$i}" ), 'stock' ), range( 0, 6 ) ) ) );
 
-	echo "== 12. Napredna pravila: spremanje i ponovno učitavanje\n";
+	echo "== 12. Jednostavno mapiranje: spremanje i ponovno učitavanje\n";
 	$scan = array_map(
 		static fn( $p, $e ) => array( 'path' => $p, 'examples' => array( $e ), 'kind' => 'text' ),
 		array( 'code', 'alt', 'name', 'brand', 'price', 'pdv', 'avail', 'mass', 'len', 'img', 'img2' ),
-		array( 'A1', 'B1', 'Stol', 'acme', '125', '25', 'Da', '9100', '450', '1.jpg', '2.jpg' )
+		array( 'A1', 'B1', 'Stol', 'acme', '125', '25', 'Da', '9,1', '450 mm', '1.jpg', '2.jpg' )
 	);
-	$src  = array( 'id' => 'feed', 'role' => 'catalog', 'format' => 'xml', 'fields' => array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'avail' ) );
-	$view = Field_Map::view( $src, array( 'fields' => $scan ), true, 'suggestion' );
-	$by   = array_flip( array_column( $view['keys'], 'label' ) );
-	$post = array(
-		'feed' => array(
-			'vat'  => 1,
-			'join' => '',
-			'keys' => array(
-				$by['code']  => array( 'key' => 'code', 'as' => 'sku', 'fallback' => 'alt', 'template' => 'K83-{value}' ),
-				$by['name']  => array( 'key' => 'name', 'as' => 'name', 'template' => '{value} {brand}' ),
-				$by['brand'] => array( 'key' => 'brand', 'as' => 'brand', 'map' => "acme = ACME\n* = Ostalo" ),
-				$by['price'] => array( 'key' => 'price', 'as' => 'cost', 'vat' => '1', 'rate' => 'pdv' ),
-				$by['avail'] => array( 'key' => 'avail', 'as' => 'stock', 'stock' => '', 'out' => 'Ne, Po narudžbi*', 'levels' => "Da = 5\nMalo = 1", 'unknown' => '?, n/a' ),
-				$by['mass']  => array( 'key' => 'mass', 'as' => 'weight', 'unit' => 'g' ),
-				$by['len']   => array( 'key' => 'len', 'as' => 'length', 'unit' => 'value' ),
-				$by['img']   => array( 'key' => 'img', 'as' => 'gallery', 'fallback' => 'img2', 'prefix' => 'https://cdn.example.invalid/' ),
-			),
-		),
-	);
-	$found  = array( 'feed' => $scan );
-	$fields = Field_Map::apply( array( $src ), $found, $post )[0]['fields'];
-	$expect = array(
-		'sku'      => array( 'paths' => array( 'code', 'alt' ), 'template' => 'K83-{value}' ),
-		'name'     => array( 'path' => 'name', 'template' => '{value} {brand}' ),
-		'brand'    => array( 'path' => 'brand', 'map' => array( 'acme' => 'ACME', '*' => 'Ostalo' ) ),
-		'cost'     => array( 'path' => 'price', 'vat_included' => true, 'vat_rate' => 'pdv' ),
-		'stock'    => array( 'path' => 'avail', 'map' => array( 'Da' => 5, 'Malo' => 1 ), 'unknown' => array( '?', 'n/a' ) ),
-		'in_stock' => array( 'path' => 'avail', 'map' => array( 'Ne' => false, 'Po narudžbi*' => false, '*' => true ) ),
-		'weight'   => array( 'path' => 'mass', 'source_unit' => 'g' ),
-		'length'   => array( 'path' => 'len', 'source_unit' => 'value' ),
-		'gallery'  => array( 'paths' => array( 'img', 'img2' ), 'first' => true, 'prefix' => 'https://cdn.example.invalid/' ),
-	);
-	$diff = array_keys( array_filter( $expect, static fn( $spec, $f ) => wp_json_encode( $spec ) !== wp_json_encode( $fields[ $f ] ?? null ), ARRAY_FILTER_USE_BOTH ) );
-	$check( 'pravila iz obrasca u JSON profila (zamjenski ključ, oblik, pretvorba, PDV, razine, jedinice, prefiks)', 'sve', $diff ? implode( ',', $diff ) . ' ' . wp_json_encode( array_intersect_key( $fields, array_flip( $diff ) ) ) : 'sve' );
+	$src   = array( 'id' => 'feed', 'role' => 'catalog', 'format' => 'xml', 'fields' => array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price' ) );
+	$found = array( 'feed' => $scan );
+	$view  = Field_Map::view( $src, array( 'fields' => $scan ), true );
+	$html  = cbc_test_field_map( Field_Map::html( array( $view ) ) );
+	$pick  = array( 'avail' => 'stock', 'brand' => 'brand', 'mass' => 'weight', 'len' => 'length', 'img' => 'gallery', 'img2' => 'gallery' );
+	$avail  = array( 'path' => 'avail', 'mode' => 'status', 'rules' => array( array( 'op' => '=', 'value' => 'Da', 'status' => 'instock' ) ) );
+	$fields = Field_Map::apply( array( $src ), $found, json_decode( cbc_test_field_map_post( $html, array( 'feed' => $pick + array( 'stock' => array_diff_key( $avail, array( 'path' => 1 ) ) ) ) ), true ) )[0]['fields'];
+	$expect = array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => $avail, 'brand' => 'brand', 'weight' => 'mass', 'length' => 'len', 'gallery' => array( 'img', 'img2' ) );
+	ksort( $fields );
+	ksort( $expect );
+	$check( 'izbor u tablici daje samo ključeve u JSON-u profila (dostupnost iz teksta: status s pravilom zalihe, galerija s dva ključa)', wp_json_encode( $expect ), wp_json_encode( $fields ) );
 	$saved = array_merge( $src, array( 'fields' => $fields ) );
-	$again = Field_Map::view( $saved, array( 'fields' => $scan ), true, 'saved' );
-	$opts  = array_column( array_map( static fn( $k ) => array( $k['label'], wp_json_encode( $k['opts'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ), array_filter( $again['keys'], static fn( $k ) => '' !== $k['as'] ) ), 1, 0 );
-	$check( 'ponovno učitano: postavke u obrascu (ne "prema predlošku")', '{"fallback":"alt","template":"K83-{value}"}/{"rate":"pdv","vat":"1"}/{"levels":"Da = 5\nMalo = 1","out":"Ne, Po narudžbi*","unknown":"?, n/a"}/{"unit":"g"}', ( $opts['code'] ?? '-' ) . '/' . ( $opts['price'] ?? '-' ) . '/' . ( $opts['avail'] ?? '-' ) . '/' . ( $opts['mass'] ?? '-' ) );
+	$again = Field_Map::view( $saved, array( 'fields' => $scan ), true );
 	$html  = cbc_test_field_map( Field_Map::html( array( $again ) ) );
+	$check( 'ponovno učitano: isti izbori', 'sku/name/cost/stock/brand/weight/length/gallery+gallery', implode( '/', array_map( static fn( $l ) => $html['feed']['keys'][ $html['feed']['by'][ $l ] ]['as'], array( 'code', 'name', 'price', 'avail', 'brand', 'mass', 'len' ) ) ) . '/' . $html['feed']['keys'][ $html['feed']['by']['img'] ]['as'] . '+' . ( $again['more'][0]['as'] ?? $html['feed']['keys'][ $html['feed']['by']['img2'] ]['as'] ) );
 	$check( 'spremanje bez izmjena (kroz HTML obrasca) daje isti JSON', 'isto', wp_json_encode( $fields ) === wp_json_encode( Field_Map::apply( array( $saved ), $found, json_decode( cbc_test_field_map_post( $html ), true ) )[0]['fields'] ) ? 'isto' : 'različito' );
-	$html = Field_Map::html( array( $again ) );
-	$check( 'postavke u retku ispod ključa, zatvorene; zamjenski ključ odabran s popisa ključeva', 'da/alt', ( preg_match( '#data-fieldmap-path="code".*?data-fieldmap-gear hidden></button>.*?<tr class="fieldmap__extra" id="[^"]+" data-fieldmap-extra hidden>#s', $html ) ? 'da' : 'ne' ) . '/' . ( preg_match( '#data-fieldmap-path="code".*?<select data-fieldmap-opt="fallback">.*?<option value="([^"]*)" selected#s', $html, $m ) ? $m[1] : '-' ) );
-	$bad = static function ( array $change ) use ( $src, $found, $post, $by ): string {
-		$p = $post;
-		foreach ( $change as $label => $opts ) {
-			$p['feed']['keys'][ $by[ $label ] ] = array_merge( $p['feed']['keys'][ $by[ $label ] ], $opts );
-		}
+	$raw = Field_Map::html( array( $again ) );
+	$check( 'nema naprednih postavki: bez zupčanika, zamjenskih ključeva, pretvorbi, napomena; tri stupca', 'ne/ne/ne/ne/3', implode( '/', array_map( static fn( $s ) => str_contains( $raw, $s ) ? 'da' : 'ne', array( 'fieldmap__advanced', 'gear', 'fallback', 'prema predlošku' ) ) ) . '/' . $html['feed']['keys'][ $html['feed']['by']['code'] ]['cells'] );
+	$bad = static function ( array $change ) use ( $saved, $found, $html ): string {
 		try {
-			Field_Map::apply( array( $src ), $found, $p );
+			Field_Map::apply( array( $saved ), $found, json_decode( cbc_test_field_map_post( $html, array( 'feed' => $change ) ), true ) );
 			return 'prihvaćeno';
 		} catch ( \InvalidArgumentException $e ) {
 			return 'odbijeno';
 		}
 	};
-	$check( 'odbijeno: nepoznata jedinica, rezervni ključ koji ne postoji, stopa koja nije broj ni ključ, pravilo bez "="', 'odbijeno/odbijeno/odbijeno/odbijeno', $bad( array( 'mass' => array( 'unit' => 'furlong' ) ) ) . '/' . $bad( array( 'code' => array( 'fallback' => 'nema' ) ) ) . '/' . $bad( array( 'price' => array( 'rate' => 'dvadeset' ) ) ) . '/' . $bad( array( 'brand' => array( 'map' => 'acme' ) ) ) );
+	$check( 'polje jedne vrijednosti na dva ključa odbijeno; isti ključ u dva polja i galerija na više ključeva prihvaćeni', 'odbijeno/prihvaćeno/prihvaćeno', $bad( array( 'alt' => 'name' ) ) . '/' . $bad( array( 'more' => array( array( 'key' => 'name', 'as' => 'description' ) ) ) ) . '/' . $bad( array( 'alt' => 'gallery' ) ) );
+	$rich  = array_merge( $src, array( 'fields' => array( 'sku' => array( 'paths' => array( 'code', 'alt' ), 'template' => 'K83-{value}' ), 'name' => 'name', 'cost' => array( 'path' => 'price', 'vat_included' => true, 'vat_rate' => 'pdv' ), 'brand' => array( 'path' => 'brand', 'map' => array( 'acme' => 'ACME' ) ) ) ) );
+	$rview = Field_Map::view( $rich, array( 'fields' => $scan ), true );
+	$rhtml = Field_Map::html( array( $rview ) );
+	$rout  = Field_Map::apply( array( $rich ), $found, json_decode( cbc_test_field_map_post( cbc_test_field_map( $rhtml ), array( 'feed' => array( 'avail' => 'stock' ) ) ), true ) )[0]['fields'];
+	// 8.7.4: saving no longer drops a rule (identity, cost VAT, a value map) while its key keeps the field; another key does not take it.
+	$check( 'spremljena pravila izvan jednostavnog mapiranja: navedena u upozorenju, u tablici polje; ostaju dok je odabran isti ključ', '3/da/{"sku":{"paths":["code","alt"],"template":"K83-{value}"},"name":"name","cost":{"path":"price","vat_included":true,"vat_rate":"pdv"},"brand":{"path":"brand","map":{"acme":"ACME"}},"stock":"avail"}', count( $rview['rules'] ) . '/' . ( str_contains( $rhtml, 'data-fieldmap-rules' ) ? 'da' : 'ne' ) . '/' . wp_json_encode( $rout ) );
+	$rout  = Field_Map::apply( array( $rich ), $found, json_decode( cbc_test_field_map_post( cbc_test_field_map( $rhtml ), array( 'feed' => array( 'price' => '', 'pdv' => 'cost', 'brand' => '', 'avail' => 'stock' ) ) ), true ) )[0]['fields'];
+	$check( 'pravilo ne prelazi na drugi ključ; Ne uvozi ga uklanja', 'pdv/nema', wp_json_encode( $rout['cost'] ?? null, JSON_UNESCAPED_SLASHES ) === '"pdv"' ? 'pdv/' . ( isset( $rout['brand'] ) ? 'ima' : 'nema' ) : wp_json_encode( $rout ) );
 
 	$id = 'test-k83-rules';
 	Profiles::save( array( 'id' => $id, 'sources' => array( array_merge( $saved, array( 'transport' => 'file', 'record' => '/r/p' ) ) ) ) );
-	$fetch( $id, '<p><code>A1</code><name>Stol</name><brand>acme</brand><price>125</price><pdv>25</pdv><avail>Da</avail><mass>9100</mass><len>450 mm</len><img>1.jpg</img></p><p><code></code><alt>B2</alt><name>Stolac</name><brand>xyz</brand><price>125</price><pdv>25</pdv><avail>Po narudžbi</avail><mass>500</mass><len>45</len><img2>https://x.example.invalid/2.jpg</img2></p><p><code>A3</code><name>Klupa</name><price>10</price><avail>n/a</avail></p>' );
-	$a = $row( $id, 'K83-A1' );
-	$b = $row( $id, 'K83-B2' );
-	$c = $row( $id, 'K83-A3' );
-	$check( 'uvoz s pravilima: šifra, naziv (oblik s izvornom vrijednošću drugog ključa), brend, nabavna, zaliha, težina, dužina, slika', 'K83-A1/Stol acme/ACME/100/5/1/9.1/45/https://cdn.example.invalid/1.jpg', implode( '/', array( $val( $a, 'sku' ), $val( $a, 'name' ), $val( $a, 'brand' ), $val( $a, 'cost' ), $val( $a, 'stock' ), $val( $a, 'in_stock' ), $val( $a, 'weight' ), $val( $a, 'length' ), $a['gallery'][0] ?? '-' ) ) );
-	$check( 'zamjenski ključ, * u pretvorbi, nema na zalihi, jedinica očekivana a nema, puna adresa slike', 'K83-B2/Ostalo//0.5/nema/https://x.example.invalid/2.jpg', implode( '/', array( $val( $b, 'sku' ), $val( $b, 'brand' ), $val( $b, 'in_stock' ), $val( $b, 'weight' ), $val( $b, 'length' ), $b['gallery'][0] ?? '-' ) ) );
-	$check( 'nepoznata vrijednost zalihe (n/a): bez podatka', 'null', $val( $c, 'stock' ) );
+	$fetch( $id, '<p><code>A1</code><name>Stol</name><brand>acme</brand><price>125</price><avail>Da</avail><mass>9,1</mass><len>450 mm</len><img>https://x.example.invalid/1.jpg</img><img2>https://x.example.invalid/2.jpg</img2></p><p><code>A3</code><name>Klupa</name><price>10</price><avail>n/a</avail></p>' );
+	$a = $row( $id, 'A1' );
+	$c = $row( $id, 'A3' );
+	$check( 'uvoz s jednostavnim mapiranjem: šifra, naziv, brend, nabavna, dostupnost, težina, dužina (jedinica u vrijednosti), galerija', 'A1/Stol/acme/125/1/9.1/45/2', implode( '/', array( $val( $a, 'sku' ), $val( $a, 'name' ), $val( $a, 'brand' ), $val( $a, 'cost' ), $val( $a, 'in_stock' ), $val( $a, 'weight' ), $val( $a, 'length' ), count( (array) ( $a['gallery'] ?? array() ) ) ) ) );
+	$check( 'vrijednost bez pravila (n/a): nepoznata, nije dostupna, ne postaje količina', '/null/unknown', $val( $c, 'in_stock' ) . '/' . $val( $c, 'stock' ) . '/' . $val( $c, 'stock_status' ) );
 
 	echo "== 13. Čarobnjak i tab Mapiranje\n";
 	$id = 'test-k83-ui';
 	Profiles::save( array( 'id' => $id, 'sources' => array( array_merge( $saved, array( 'transport' => 'file', 'url' => $work . '/x.xml', 'record' => '/r/p' ) ) ) ) );
 	wp_set_current_user( $admin );
 	$tab    = Field_Map::html( Supplier_Page::mapping( Profiles::get( $id ) )[0] );
-	$wizard = Field_Map::html( Wizard::views( array( 'probe' => array( 'status' => '' ) ), Profiles::all()[ $id ]['sources'], 'saved' ) );
+	$wizard = Field_Map::html( Wizard::views( array( 'probe' => array( 'status' => '' ) ), Profiles::all()[ $id ]['sources'] ) );
 	$check( 'isti obrazac (isti HTML) u čarobnjaku i na tabu Mapiranje', 'isto', md5( $tab ) === md5( $wizard ) ? 'isto' : 'različito' );
-	$change = cbc_test_field_map_post( cbc_test_field_map( $tab ), array( 'feed' => array( 'mass' => array( 'as' => 'weight', 'unit' => 'dag' ) ) ) );
+	$change = cbc_test_field_map_post( cbc_test_field_map( $tab ), array( 'feed' => array( 'len' => '' ) ) );
 	cbc_test_call( array( Supplier_Page::class, 'save' ), array( 'cbc_supplier' => $id, 'cbc_section' => 'mapping', 'mapping' => $change ), $admin, true );
 	$from_tab    = Profiles::all()[ $id ]['sources'][0]['fields'];
 	$from_wizard = Field_Map::apply( array( $saved ), array(), json_decode( $change, true ) )[0]['fields'];
-	$check( 'ista izmjena (jedinica dag) daje isti profil u oba', 'isto/dag', ( wp_json_encode( $from_tab ) === wp_json_encode( $from_wizard ) ? 'isto' : 'različito' ) . '/' . ( $from_tab['weight']['source_unit'] ?? '-' ) );
+	$check( 'ista izmjena (dužina: Ne uvozi) daje isti profil u oba', 'isto/nema', ( wp_json_encode( $from_tab ) === wp_json_encode( $from_wizard ) ? 'isto' : 'različito' ) . '/' . ( isset( $from_tab['length'] ) ? 'ima' : 'nema' ) );
 
-	echo "== 14. Predlošci\n";
+	echo "== 14. Predlošci (bez uzorka, kao tab Mapiranje prije dohvata)\n";
 	foreach ( Wizard::templates() as $tid => $tpl ) {
-		$views = array_map( static fn( $s ) => Field_Map::view( $s, array(), $s['id'] === Profile::main( $tpl['sources'] ), 'template' ), $tpl['sources'] );
-		$out   = Field_Map::apply( $tpl['sources'], array(), json_decode( cbc_test_field_map_post( cbc_test_field_map( Field_Map::html( $views ) ) ), true ) );
-		$check( "predložak {$tid}: spremanje bez izmjena daje isti JSON", 'isto', wp_json_encode( $out ) === wp_json_encode( $tpl['sources'] ) ? 'isto' : 'različito' );
+		$views = array_map( static fn( $s ) => Field_Map::view( $s, array(), $s['id'] === Profile::main( $tpl['sources'] ) ), $tpl['sources'] );
+		$rules = array_merge( ...array_column( $views, 'rules' ) );
+		try {
+			$out = Field_Map::apply( $tpl['sources'], array(), json_decode( cbc_test_field_map_post( cbc_test_field_map( Field_Map::html( $views ) ) ), true ) );
+		} catch ( \InvalidArgumentException $e ) {
+			$out = $e->getMessage();
+		}
+		if ( 'msan' === $tid ) {
+			// 8.7.4: MSAN's levels are a status whose rules only the user can give.
+			$check( 'predložak msan: bez pravila mapiranja; samo status zalihe bez pravila ne sprema se dok korisnik ne odredi pravila', '0/odbijeno', count( $rules ) . '/' . ( is_string( $out ) && str_contains( $out, 'Samo status zalihe' ) ? 'odbijeno' : wp_json_encode( $out ) ) );
+			continue;
+		}
+		$check( "predložak {$tid}: bez pravila, spremanje bez izmjena daje isti JSON", '0/isto', count( $rules ) . '/' . ( wp_json_encode( $out ) === wp_json_encode( $tpl['sources'] ) ? 'isto' : 'različito' ) );
 	}
 
 	echo "== 9, 15. Woo: prethodna vrijednost i bez suvišnih upisa\n";

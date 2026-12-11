@@ -1,21 +1,10 @@
-// Step 2 of the wizard (wizard.js scans()): records of each source with its format and, for a
-// limited source, the age of the kept download; then one table of the first products. Also the
-// sources (partials/sources.php), there and in the tab Povezivanje.
+// A tag in the sources' list (partials/source-list.php): the source's role, and for a limited source
+// the age of its kept download, explained in its tooltip. Also the sources (partials/sources.php), in
+// the wizard's step 2 and the tab Povezivanje.
 @use "../variables" as *;
 @use "../mixins" as *;
 
 :where(.cbc) {
-    .sample__count {
-        margin: 0 0 8px;
-        color: $text;
-        font-size: 13px;
-
-        strong {
-            color: $heading;
-            font-weight: 600;
-        }
-    }
-
     .sample__tag {
         display: inline-block;
         padding: 3px 10px;
@@ -24,12 +13,21 @@
         background: $white;
         color: $heading;
         font-size: 11px;
-    }
 
-    .sample__empty {
-        margin-top: 4px;
-        color: $text;
-        font-size: 12px;
+        &[data-tooltip] {
+            position: relative;
+            cursor: help;
+
+            &:hover,
+            &:focus-visible {
+                outline: none;
+
+                &::after {
+                    @include tooltip;
+                    left: 0;
+                }
+            }
+        }
     }
 
     // Sources (partials/sources.php): the wizard's step 2 and the tab Povezivanje. The list is a

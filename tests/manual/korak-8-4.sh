@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Ručna provjera koraka 8.4 (standardna WooCommerce polja): kratki opis, oznake proizvoda i klasa
 # dostave kroz isti registar, mapiranje, normalizaciju, staging i upis; preporučena cijena se više ne
-# nudi, a postojeća mapiranja ostaju; nemapirana polja se ne diraju; bez suvišnih upisa.
+# nudi, a postojeće mapiranje je navedeno u upozorenju (od 8.7.3); nemapirana polja se ne diraju; bez
+# suvišnih upisa.
 #
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-8-4.sh            # provjera
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-8-4.sh --reset    # ukloni ostatke prekinutog pokretanja, pa provjera
@@ -226,30 +227,29 @@ try {
 		array( 'A1', 'Stol', '10', '3', 'Kratko', 'a;b', 'c', 'small-package', '20' )
 	);
 	$src  = array( 'id' => 'feed', 'role' => 'catalog', 'format' => 'xml', 'fields' => array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'qty', 'msrp' => 'mpc' ), 'msrp_vat_included' => true );
-	$view = Field_Map::view( $src, array( 'fields' => $scan ), true, 'saved' );
+	$view = Field_Map::view( $src, array( 'fields' => $scan ), true );
 	$html = Field_Map::html( array( $view ) );
 	$form = cbc_test_field_map( $html );
 	$by   = $form['feed']['by'];
 	$k    = $form['feed']['keys'];
 	$check( 'izbornik: Kratki opis, Oznaka proizvoda, Klasa dostave; bez Preporučene cijene', 'da/da/da/ne', implode( '/', array_map( static fn( $c ) => in_array( $c, $k[ $by['code'] ]['options'], true ) ? 'da' : 'ne', array( 'short_description', 'tag', 'shipping_class', 'msrp' ) ) ) );
-	$check( 'postojeća preporučena cijena: prema spremljenom, s napomenom', 'keep:msrp/da', $k[ $by['mpc'] ]['as'] . '/' . ( str_contains( $k[ $by['mpc'] ]['text'], 'ne utječe na prodajnu cijenu' ) ? 'da' : 'ne' ) );
-	$post   = json_decode( cbc_test_field_map_post( $form, array( 'feed' => array( 'kratkiOpis' => 'short_description', 'tags' => array( 'as' => 'tag', 'split' => ';' ), 'tag2' => 'tag', 'shippingClass' => array( 'as' => 'shipping_class', 'map' => "small-package = Mala pošiljka\n* = " ) ) ) ), true );
+	$check( 'spremljena preporučena cijena: navedena u upozorenju (nije izbor u tablici)', '/Preporučena cijena (mpc)', $k[ $by['mpc'] ]['as'] . '/' . implode( ',', $view['rules'] ) );
+	$post   = json_decode( cbc_test_field_map_post( $form, array( 'feed' => array( 'kratkiOpis' => 'short_description', 'tags' => 'tag', 'tag2' => 'tag', 'shippingClass' => 'shipping_class' ) ) ), true );
 	$fields = Field_Map::apply( array( $src ), array( 'feed' => $scan ), $post )[0]['fields'];
-	$check( 'spremljeno u profil', '"kratkiOpis"/[{"path":"tags","split":";"},"tag2"]/{"path":"shippingClass","map":{"small-package":"Mala pošiljka","*":null}}/"mpc"', implode( '/', array_map( static fn( $f ) => wp_json_encode( $fields[ $f ] ?? null, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), array( 'short_description', 'tags', 'shipping_class', 'msrp' ) ) ) );
-	$again = cbc_test_field_map( Field_Map::html( array( Field_Map::view( array_merge( $src, array( 'fields' => $fields ) ), array( 'fields' => $scan ), true, 'saved' ) ) ) );
+	$check( 'spremljeno u profil (samo ključevi); preporučena cijena se spremanjem uklanja', '"kratkiOpis"/["tags","tag2"]/"shippingClass"/null', implode( '/', array_map( static fn( $f ) => wp_json_encode( $fields[ $f ] ?? null, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), array( 'short_description', 'tags', 'shipping_class', 'msrp' ) ) ) );
+	$again = cbc_test_field_map( Field_Map::html( array( Field_Map::view( array_merge( $src, array( 'fields' => $fields ) ), array( 'fields' => $scan ), true ) ) ) );
 	$ka    = $again['feed']['keys'];
-	$check( 'ponovno učitano: izbori i postavke; separator samo uz oznaku', 'short_description/tag/;/tag/shipping_class/tag/', $ka[ $by['kratkiOpis'] ]['as'] . '/' . $ka[ $by['tags'] ]['as'] . '/' . ( $ka[ $by['tags'] ]['opts']['split'] ?? '-' ) . '/' . $ka[ $by['tag2'] ]['as'] . '/' . $ka[ $by['shippingClass'] ]['as'] . '/' . implode( ',', $ka[ $by['tags'] ]['shown'] ) . '/' . implode( ',', $ka[ $by['kratkiOpis'] ]['shown'] ) );
+	$check( 'ponovno učitano: isti izbori', 'short_description/tag/tag/shipping_class', $ka[ $by['kratkiOpis'] ]['as'] . '/' . $ka[ $by['tags'] ]['as'] . '/' . $ka[ $by['tag2'] ]['as'] . '/' . $ka[ $by['shippingClass'] ]['as'] );
 	$check( 'spremanje bez izmjena daje isti JSON', 'isto', wp_json_encode( $fields ) === wp_json_encode( Field_Map::apply( array( array_merge( $src, array( 'fields' => $fields ) ) ), array( 'feed' => $scan ), json_decode( cbc_test_field_map_post( $again ), true ) )[0]['fields'] ) ? 'isto' : 'različito' );
-	$dropped = json_decode( cbc_test_field_map_post( $form, array( 'feed' => array( 'mpc' => '' ) ) ), true );
-	$check( 'preporučena cijena se uklanja samo kad je korisnik ukloni', 'ne', isset( Field_Map::apply( array( $src ), array( 'feed' => $scan ), $dropped )[0]['fields']['msrp'] ) ? 'da' : 'ne' );
 	$sug = ( new \ConnectByCode\Import\Detector() )->detect( $file( implode( '', array_map( static fn( $i ) => "<p><code>A{$i}</code><naziv>Stol {$i}</naziv><cijena>1{$i}</cijena><kolicina>{$i}</kolicina><kratkiOpis>Kratko {$i}</kratkiOpis><oznake>a{$i}</oznake><klasaDostave>x</klasaDostave><mpc>2{$i}</mpc></p>", range( 1, 3 ) ) ) ) )['suggestion'];
 	$check( 'prijedlog po nazivu: kratki opis, oznake, klasa dostave; preporučena cijena se ne predlaže', 'kratkiOpis/oznake/klasaDostave/-', implode( '/', array_map( static fn( $f ) => is_string( $sug[ $f ] ?? null ) ? $sug[ $f ] : '-', array( 'short_description', 'tags', 'shipping_class', 'msrp' ) ) ) );
 
 	echo "== Predlošci i cijene\n";
 	foreach ( Wizard::templates() as $tid => $tpl ) {
-		$views = array_map( static fn( $s ) => Field_Map::view( $s, array(), $s['id'] === Profile::main( $tpl['sources'] ), 'template' ), $tpl['sources'] );
-		$out   = Field_Map::apply( $tpl['sources'], array(), json_decode( cbc_test_field_map_post( cbc_test_field_map( Field_Map::html( $views ) ) ), true ) );
-		$check( "predložak {$tid}: spremanje bez izmjena daje isti JSON", 'isto', wp_json_encode( $out ) === wp_json_encode( $tpl['sources'] ) ? 'isto' : 'različito' );
+		$views = array_map( static fn( $s ) => Field_Map::view( $s, array(), $s['id'] === Profile::main( $tpl['sources'] ) ), $tpl['sources'] );
+		$out   = Field_Map::apply( $tpl['sources'], array(), json_decode( cbc_test_field_map_post( cbc_test_field_map( Field_Map::html( $views ) ), 'msan' === $tid ? array( 'prices' => array( 'stock' => array( 'mode' => 'status', 'rules' => array( array( 'op' => '=', 'value' => '0', 'status' => 'outofstock' ), array( 'op' => '>=', 'value' => '1', 'status' => 'instock' ) ) ) ) ) : array() ), true ) );
+		// MSAN's levels are a status whose rules the user gives (8.7.4): with them, the rest is the same JSON.
+		$check( "predložak {$tid}: spremanje bez izmjena daje isti JSON" . ( 'msan' === $tid ? ' (osim pravila zalihe korisnika)' : '' ), 'isto', wp_json_encode( 'msan' === $tid ? array_map( static fn( $s ) => array_diff_key( $s['fields'], array_flip( array( 'stock', 'in_stock' ) ) ), $out ) : $out ) === wp_json_encode( 'msan' === $tid ? array_map( static fn( $s ) => array_diff_key( $s['fields'], array_flip( array( 'stock', 'in_stock' ) ) ), $tpl['sources'] ) : $tpl['sources'] ) ? 'isto' : 'različito' );
 	}
 	$id = 'test-k84-mpc';
 	$save( $id, array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'qty', 'msrp' => 'mpc' ), array( 'msrp_vat_included' => true ) );

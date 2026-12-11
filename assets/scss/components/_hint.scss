@@ -21,6 +21,11 @@
       @include glyph($glyph-help, 16px);
     }
 
+    // An "i": facts about a value (e.g. how old a sample is), not help with a field.
+    &.hint--info::before {
+      @include glyph($glyph-info, 16px);
+    }
+
     &:hover,
     &:focus-visible {
       color: $heading;

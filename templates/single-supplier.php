@@ -9,7 +9,8 @@
  * @var array[]       $cbc_rows    Supplier_List::rows() of this supplier only.
  * @var Profile|null  $cbc_profile Null when the stored profile is not valid.
  * @var Rules|null    $cbc_rules
- * @var string        $cbc_saved   After a save: saved, rewrite (the content is written again), or ''.
+ * @var string        $cbc_saved   After a save: saved, rewrite (the content is written again), rules, preview,
+ *                                 apply, adopt, or ''.
  * @var string        $cbc_error   Why the last save was refused, or ''.
  *
  * @package ConnectByCode
@@ -34,6 +35,8 @@ $cbc_hidden          = static function ( string $section ) use ( $cbc_supplier_i
 	echo '<input type="hidden" name="action" value="cbc_supplier_save"><input type="hidden" name="cbc_section" value="' . esc_attr( $section ) . '"><input type="hidden" name="cbc_supplier" value="' . esc_attr( $cbc_supplier_id ) . '">';
 	wp_nonce_field( Admin::NONCE, 'cbc_nonce' );
 };
+// A margin (a share) as the percent the forms show.
+$cbc_pct             = static fn( $v ): string => null === $v ? '' : rtrim( rtrim( number_format( (float) $v * 100, 2, '.', '' ), '0' ), '.' );
 $cbc_open            = static fn ( string $tab ): bool => null !== $cbc_profile || in_array( $tab, array( 'summary', 'settings' ), true );
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only, after pause or resume.
 $cbc_done = sanitize_key( wp_unslash( $_GET['cbc_done'] ?? '' ) );
@@ -47,7 +50,17 @@ $cbc_alerts = array(
 	array( 'error', $cbc_error ),
 	Supplier_List::result_alert( $cbc_supplier_id ) ?? array( 'success', '' ),
 	array( 'error', $cbc_profile && in_array( 'sftp', array_column( $cbc_profile->sources, 'transport' ), true ) && ! Ftp::sftp_supported() ? Ftp::no_sftp() : '' ),
-	array( 'success', 'rewrite' === $cbc_saved ? __( 'Spremljeno. Sljedeći ciklus ponovno dohvaća cijeli feed i ponovno piše sadržaj proizvoda.', 'connect-by-code' ) : ( '' !== $cbc_saved ? __( 'Spremljeno. Cijene i kategorije se preračunavaju u sljedećem ciklusu cijena i zaliha.', 'connect-by-code' ) : '' ) ),
+	array(
+		'success',
+		array(
+			''        => '',
+			'rewrite' => __( 'Spremljeno. Promjena vrijedi za sve proizvode pri sljedećem uvozu sadržaja: po rasporedu ili odmah gumbom „Sadržaj kataloga” ili „Puni uvoz” na Pregledu.', 'connect-by-code' ),
+			'rules'   => __( 'Spremljeno. Pravila vrijede od sljedećeg ciklusa uvoza; proizvode koji su već bez ponude mijenja tek „Primijeni” ispod.', 'connect-by-code' ),
+			'preview' => __( 'Učinak je izračunan; ništa nije promijenjeno.', 'connect-by-code' ),
+			'apply'   => __( 'Pravila se primjenjuju u pozadini. Rezultat se upisuje u Logove.', 'connect-by-code' ),
+			'adopt'   => __( 'Povezivanje je potvrđeno: proizvodi trgovine povezuju se u sljedećem ciklusu uvoza.', 'connect-by-code' ),
+		)[ $cbc_saved ] ?? __( 'Spremljeno. Cijene i kategorije se preračunavaju u sljedećem ciklusu cijena i zaliha.', 'connect-by-code' ),
+	),
 	array( 'success', 'paused' === $cbc_done ? __( 'Dobavljač je pauziran: raspored je isključen.', 'connect-by-code' ) : ( 'resumed' === $cbc_done ? __( 'Dobavljač opet radi po rasporedu.', 'connect-by-code' ) : '' ) ),
 );
 ?>

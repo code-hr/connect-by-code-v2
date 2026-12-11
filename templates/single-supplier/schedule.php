@@ -12,7 +12,6 @@
  * @package ConnectByCode
  */
 
-use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Support\Format;
 
@@ -46,7 +45,7 @@ $cbc_kinds    = array(
 				<?php echo $cbc_hint( $cbc_tip ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_hint. ?>
 			</label>
 			<select id="cbc-every-<?php echo esc_attr( $cbc_kind ); ?>" name="<?php echo esc_attr( $cbc_kind ); ?>">
-				<?php foreach ( Supplier_Page::INTERVALS as $cbc_every ) : ?>
+				<?php foreach ( Scheduler::INTERVALS as $cbc_every ) : ?>
 					<?php if ( $cbc_every >= Scheduler::minimum( $cbc_profile, $cbc_kind ) ) : ?>
 				<option value="<?php echo esc_attr( (string) $cbc_every ); ?>" <?php selected( $cbc_settings[ $cbc_kind ], $cbc_every ); ?>>
 						<?php

@@ -2,7 +2,7 @@
 /**
  * Writes normalized records into cbc_feed in batches. A source only writes the fields it maps, so
  * a catalog and a price list of the same supplier merge into one row per sku. Each row keeps two
- * hashes: content and offer (cost, stock, in_stock, msrp), so step 3 can update prices and stock
+ * hashes: content and offer (cost, stock, in_stock, stock_status, stock_raw, msrp), so step 3 can update prices and stock
  * without touching content. Nothing is ever deleted or hidden here.
  *
  * @package ConnectByCode
@@ -188,6 +188,54 @@ class Staging {
 		$wpdb->update( Schema::feed(), array( 'offer_applied' => '' ), array( 'supplier' => $supplier ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
+	/**
+	 * A batch of the supplier's staged rows read again by a new stock spec (mode or rules) from the
+	 * value each row keeps (stock_raw), without a fetch; a changed offer is applied by the next run.
+	 * A row staged before it kept one (stock without stock_raw) stays until the next fetch (old).
+	 *
+	 * @param array $spec Stock::spec().
+	 * @return array{cursor: int, rows: int, changed: int, old: int} rows: 0 when the end is reached.
+	 */
+	public static function restock( string $supplier, array $spec, string $decimal, int $cursor, int $limit ): array {
+		global $wpdb;
+
+		$table = Schema::feed();
+		$out   = array( 'cursor' => $cursor, 'rows' => 0, 'changed' => 0, 'old' => 0 );
+		$data  = array();
+		$offer = array();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- table name is ours.
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, data FROM {$table} WHERE supplier = %s AND id > %d ORDER BY id LIMIT %d", $supplier, $cursor, $limit ), ARRAY_A );
+
+		foreach ( $rows as $row ) {
+			$was           = (array) json_decode( (string) $row['data'], true );
+			$out['cursor'] = (int) $row['id'];
+			++$out['rows'];
+
+			if ( ! array_key_exists( 'stock_raw', $was ) ) {
+				$out['old'] += array_key_exists( 'stock', $was ) ? 1 : 0;
+				continue;
+			}
+
+			$now = array_merge( $was, Stock::fields( $spec, null === $was['stock_raw'] ? null : (string) $was['stock_raw'], $decimal ) );
+
+			if ( $now !== $was ) {
+				$data[]  = $wpdb->prepare( 'WHEN %d THEN %s', $row['id'], self::encode( $now ) );
+				$offer[] = $wpdb->prepare( 'WHEN %d THEN %s', $row['id'], self::hashes( $now )[1] );
+				++$out['changed'];
+			}
+		}
+
+		if ( $data ) {
+			$ids = implode( ',', array_map( 'intval', array_column( $rows, 'id' ) ) );
+
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery -- parts prepared above.
+			$wpdb->query( "UPDATE {$table} SET data = CASE id " . implode( ' ', $data ) . ' ELSE data END, offer_hash = CASE id ' . implode( ' ', $offer ) . " ELSE offer_hash END WHERE id IN ({$ids})" );
+		}
+
+		return $out;
+	}
+
 	/** Every staged row of the supplier writes its content again (its mapping changed). */
 	public static function rewrite( string $supplier ): void {
 		global $wpdb;
@@ -266,7 +314,8 @@ class Staging {
 	public static function hashes( array $data ): array {
 		// Bookkeeping keys (_sources) are not data.
 		$data    = array_filter( $data, static fn( $key ) => '_' !== $key[0], ARRAY_FILTER_USE_KEY );
-		$offer   = array_intersect_key( $data, array_flip( Profile::fields( 'part', 'offer' ) ) );
+		// The stock's status and its value as the feed has it are part of the offer (Stock).
+		$offer   = array_intersect_key( $data, array_flip( array_merge( Profile::fields( 'part', 'offer' ), array( 'stock_status', 'stock_raw' ) ) ) );
 		$content = array_diff_key( $data, $offer );
 
 		ksort( $offer );

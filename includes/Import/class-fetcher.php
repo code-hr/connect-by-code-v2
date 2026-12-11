@@ -257,6 +257,25 @@ class Fetcher {
 			}
 		}
 
+		$unknown = array(
+			'missing'  => __( 'zapis nema ključ', 'connect-by-code' ),
+			'empty'    => __( 'prazna vrijednost', 'connect-by-code' ),
+			'negative' => __( 'negativna količina bez pravila', 'connect-by-code' ),
+			'number'   => __( 'broj bez pravila', 'connect-by-code' ),
+			'value'    => __( 'vrijednost bez pravila', 'connect-by-code' ),
+		);
+
+		// Unknown stock is never sold: the product is out of stock until the feed says more.
+		foreach ( $normalizer->unknown as $reason => $info ) {
+			Log::warning(
+				$profile->id,
+				'unknown_stock',
+				/* translators: 1: source id, 2: count, 3: reason, 4: examples */
+				sprintf( __( 'Izvor %1$s, zaliha: %2$d zapisa ima nepoznatu vrijednost (%3$s%4$s). Ti proizvodi nisu dostupni za kupnju dok ne stigne poznata vrijednost; vrijednost možeš dodati u pravila zalihe na tabu Mapiranje.', 'connect-by-code' ), $source['id'], $info['count'], $unknown[ $reason ], $info['examples'] ? ', ' . __( 'npr.', 'connect-by-code' ) . ' ' . implode( ', ', $info['examples'] ) : '' ),
+				array( 'reason' => $reason, 'count' => $info['count'], 'examples' => $info['examples'] )
+			);
+		}
+
 		$staged = $result['records'] - $result['skipped'];
 		$last   = (int) ( $own['good_count'] ?? 0 );
 

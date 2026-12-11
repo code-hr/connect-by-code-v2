@@ -52,6 +52,13 @@
             border-bottom: none;
           }
         }
+
+        // A row's actions: buttons of one height side by side (icon buttons with their tooltips).
+        .table__actions {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+        }
       }
     }
   }

@@ -10,11 +10,14 @@
 
 namespace ConnectByCode\Database;
 
+use ConnectByCode\Admin\Access;
+use ConnectByCode\Support\Settings;
+
 defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	public const VERSION = 4;
+	public const VERSION = 6;
 
 	/** Separate from the legacy cbc_db_version, which went up to 10. */
 	public const OPTION = 'cbc_schema_version';
@@ -235,5 +238,49 @@ class Schema {
 
 		delete_option( self::OPTION );
 		delete_option( 'cbc_db_version' );
+	}
+
+	/**
+	 * v5 (8.7.5, product rules in Settings): a profile's only_in_stock and adopt_existing become the
+	 * supplier's own product rules, the global ones otherwise; the profile keeps neither. Run again,
+	 * it changes nothing.
+	 */
+	public static function migrate_to_5(): void {
+		$profiles = get_option( 'cbc_profiles', array() );
+
+		if ( ! is_array( $profiles ) ) {
+			return;
+		}
+
+		foreach ( $profiles as $id => $data ) {
+			if ( ! array_key_exists( 'only_in_stock', (array) $data ) && ! array_key_exists( 'adopt_existing', (array) $data ) ) {
+				continue;
+			}
+
+			if ( ! empty( $data['only_in_stock'] ) || ! empty( $data['adopt_existing'] ) ) {
+				$values = array_merge( array_intersect_key( Settings::all(), Settings::PRODUCT ), Settings::custom( (string) $id )['values'] );
+
+				$values['skip_out_of_stock'] = $values['skip_out_of_stock'] || ! empty( $data['only_in_stock'] );
+				$values['adopt']             = ! empty( $data['adopt_existing'] ) && 'none' === $values['adopt'] ? 'offer' : $values['adopt'];
+
+				Settings::save_custom( (string) $id, true, array_map( static fn( $v ) => is_bool( $v ) ? ( $v ? '1' : '' ) : $v, $values ) );
+
+				// The shop had turned linking on itself: confirmed.
+				if ( ! empty( $data['adopt_existing'] ) ) {
+					Settings::adopt( (string) $id, 'offer' );
+				}
+			}
+
+			unset( $profiles[ $id ]['only_in_stock'], $profiles[ $id ]['adopt_existing'] );
+		}
+
+		update_option( 'cbc_profiles', $profiles, false );
+	}
+
+	/**
+	 * Version 6: the plugin's own capability; the roles that could use it before keep access.
+	 */
+	public static function migrate_to_6(): void {
+		Access::migrate();
 	}
 }

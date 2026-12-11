@@ -2,8 +2,8 @@
   "id": "microline",
   "name": "Microline",
   "vars": {
-    "catalog_url": { "secret": true, "label": "URL kataloga (ItemListAndData.ashx s customerKey i password)" },
-    "price_url": { "secret": true, "label": "URL cjenika (PriceList.ashx s customerKey i password)" }
+    "catalog_url": { "secret": true, "label": "URL kataloga", "hint": "Adresa ItemListAndData.ashx s parametrima customerKey i password, kako ju je dao MICROLINE." },
+    "price_url": { "secret": true, "label": "URL cjenika", "hint": "Adresa PriceList.ashx s parametrima customerKey i password, kako ju je dao MICROLINE." }
   },
   "require_sources": ["catalog"],
   "sources": [
@@ -15,13 +15,14 @@
       "format": "xml",
       "record": "/items/item",
       "decimal": "comma",
+      "url_base": "/items/@baseURLForPictures",
       "min_interval": 3600,
       "timeout": 300,
       "fields": {
         "sku": "key",
         "ean": "gtin",
         "name": "name",
-        "images": { "paths": ["pictureURLHighResolution", "pictureURL"], "first": true, "prefix": "/items/@baseURLForPictures" }
+        "image": "pictureURLHighResolution"
       }
     },
     {
@@ -35,12 +36,10 @@
       "min_interval": 1800,
       "fields": {
         "sku": { "path": "@key", "suffix": { "path": "@isKit", "map": { "true": "#kit", "*": "" } } },
-        "name": "name",
         "brand": "@tradeMark",
         "category_path": ["@group", "@subType"],
         "cost": "@sp",
-        "stock": "@quantityAvailable",
-        "in_stock": { "path": "@availability", "map": { "Dovoljno*": true, "Dov. zaliha*": true, "Nije na putu*": false, "Po narudžbi*": false, "*": false } }
+        "stock": { "path": "@quantityAvailable", "mode": "quantity", "rules": [ { "op": "<", "value": "0", "status": "outofstock" } ] }
       }
     }
   ]

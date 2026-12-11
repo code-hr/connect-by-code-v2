@@ -9,6 +9,10 @@
  * "racunala" are one category. A child takes its parent's mapping and margin unless it has its
  * own: the longest matching prefix wins, separately for the mapping and for the margin.
  *
+ * A brand (by its folded name) has a margin of its own and/or margins within the supplier's
+ * categories (by category key, so two categories of one name under other parents stay apart):
+ * brands[fold] = { name, margin: ?float, categories: { key: { path, margin } } }.
+ *
  * @package ConnectByCode
  */
 
@@ -156,20 +160,31 @@ class Rules {
 	}
 
 	/**
-	 * Article > brand > category > default; article and brand only when the plan allows them.
+	 * Article > brand in the deepest category of the path that has one > brand > category >
+	 * default; article and brand only when the plan allows them. 0 is a margin, null none.
 	 *
 	 * @param string[] $path Category levels.
-	 * @return array{margin: ?float, level: string} level: sku, brand, category, default or '' (none).
+	 * @return array{margin: ?float, level: string} level: sku, brand_category, brand, category, default or '' (none).
 	 */
 	public function margin( string $sku, string $brand, array $path ): array {
 		if ( $this->article_level && isset( $this->data['skus'][ $sku ] ) ) {
 			return array( 'margin' => (float) $this->data['skus'][ $sku ], 'level' => 'sku' );
 		}
 
-		$brand = self::fold( $brand );
+		$rule = $this->brand_level ? ( $this->data['brands'][ self::fold( $brand ) ] ?? null ) : null;
 
-		if ( $this->brand_level && '' !== $brand && isset( $this->data['brands'][ $brand ]['margin'] ) ) {
-			return array( 'margin' => (float) $this->data['brands'][ $brand ]['margin'], 'level' => 'brand' );
+		if ( $rule ) {
+			for ( $depth = count( $path ); $depth > 0 && ! empty( $rule['categories'] ); $depth-- ) {
+				$own = $rule['categories'][ self::key( array_slice( $path, 0, $depth ) ) ]['margin'] ?? null;
+
+				if ( null !== $own ) {
+					return array( 'margin' => (float) $own, 'level' => 'brand_category' );
+				}
+			}
+
+			if ( isset( $rule['margin'] ) ) {
+				return array( 'margin' => (float) $rule['margin'], 'level' => 'brand' );
+			}
 		}
 
 		$category = $this->category( $path )['margin'];
@@ -232,14 +247,35 @@ class Rules {
 		$this->data['excluded'] = $set;
 	}
 
-	public function set_brand( string $brand, ?float $margin ): void {
-		if ( null === $margin ) {
-			unset( $this->data['brands'][ self::fold( $brand ) ] );
+	/**
+	 * Sets or clears (null) a brand's margin, or its margin within a category; the other margins of
+	 * the brand stay.
+	 *
+	 * @param string[] $path Category levels; none: the whole brand.
+	 */
+	public function set_brand( string $brand, ?float $margin, array $path = array() ): void {
+		$fold = self::fold( $brand );
+		$rule = $this->data['brands'][ $fold ] ?? array( 'name' => $brand, 'margin' => null );
+
+		if ( ! $path ) {
+			$rule['margin'] = $margin;
+		} elseif ( null === $margin ) {
+			unset( $rule['categories'][ self::key( $path ) ] );
 		} else {
-			$this->data['brands'][ self::fold( $brand ) ] = array(
-				'name'   => $brand,
+			$rule['categories'][ self::key( $path ) ] = array(
+				'path'   => implode( self::SEPARATOR, $path ),
 				'margin' => $margin,
 			);
+		}
+
+		if ( empty( $rule['categories'] ) ) {
+			unset( $rule['categories'] );
+		}
+
+		if ( '' === $fold || ( null === $rule['margin'] && empty( $rule['categories'] ) ) ) {
+			unset( $this->data['brands'][ $fold ] );
+		} else {
+			$this->data['brands'][ $fold ] = $rule;
 		}
 	}
 
@@ -273,7 +309,16 @@ class Rules {
 	 */
 	public function hash(): string {
 		$categories = array_map( static fn( $r ) => array( $r['term'] ?? null, $r['margin'] ?? null ), $this->data['categories'] );
-		$brands     = array_map( static fn( $b ) => $b['margin'], $this->data['brands'] );
+		// A brand with margins in categories adds them; one without keeps the hash it had.
+		$brands = array_map(
+			static function ( $b ) {
+				$in = array_map( static fn( $c ) => $c['margin'], $b['categories'] ?? array() );
+				ksort( $in );
+
+				return $in ? array( $b['margin'], $in ) : $b['margin'];
+			},
+			$this->data['brands']
+		);
 		$skus       = $this->data['skus'];
 		$taxed      = 'yes' === get_option( 'woocommerce_prices_include_tax' );
 

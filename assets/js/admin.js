@@ -130,7 +130,10 @@
 	 * form, hidden, and keeps its value, options and change events; the menu is drawn from it each time
 	 * it opens, so disabled options and optgroups (groups) are always current. A long list gets a
 	 * search. Keyboard: arrows, Home, End, Enter, Escape, Tab. A label change made in code without a
-	 * change event is shown after a 'cbc-paint' event on the select.
+	 * change event is shown after a 'cbc-paint' event on the select. A select with multiple shows its
+	 * chosen options as chips over the trigger; a click toggles an option and the menu stays open. A
+	 * chip's X (hover, focus; always on touch) removes it without opening the menu; a disabled option
+	 * or select has none. Every change is a change event on the select (the form's unsaved changes).
 	 */
 	const fold = ( value ) => String( value ).toLowerCase().normalize( 'NFD' ).replace( /[̀-ͯ]/g, '' ).replace( /đ/g, 'd' );
 	let selects = 0;
@@ -141,11 +144,15 @@
 		}
 
 		const id = 'cbc-select-' + ++selects;
-		const label = select.getAttribute( 'aria-label' ) || ( select.closest( 'label' ) && select.closest( 'label' ).querySelector( 'span' ) ? select.closest( 'label' ).querySelector( 'span' ).textContent.trim() : '' );
+		const multiple = select.multiple;
+		const named = select.id ? document.querySelector( 'label[for="' + select.id + '"]' ) : null;
+		const label = select.getAttribute( 'aria-label' ) || ( named ? named.textContent.trim() : '' ) || ( select.closest( 'label' ) && select.closest( 'label' ).querySelector( 'span' ) ? select.closest( 'label' ).querySelector( 'span' ).textContent.trim() : '' );
 		const trigger = cfg.el( 'button', { type: 'button', class: 'dropdown__trigger', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': id }, cfg.el( 'span', {} ) );
-		const list = cfg.el( 'ul', { role: 'listbox', id: id, tabindex: '-1' } );
+		const list = cfg.el( 'ul', Object.assign( { role: 'listbox', id: id, tabindex: '-1' }, multiple ? { 'aria-multiselectable': 'true' } : {} ) );
 		const menu = cfg.el( 'div', { class: 'dropdown__menu' }, list );
-		const box = cfg.el( 'div', { class: 'dropdown dropdown--select', 'data-cbc-select': '' } );
+		const box = cfg.el( 'div', { class: 'dropdown dropdown--select' + ( multiple ? ' dropdown--multiple' : '' ), 'data-cbc-select': '' } );
+		// Chips are not in the trigger: a button cannot hold the chips' remove buttons.
+		const chips = multiple ? cfg.el( 'div', { class: 'dropdown__chips' } ) : null;
 		let search = null;
 		let active = null;
 
@@ -155,13 +162,19 @@
 		}
 
 		select.before( box );
-		box.append( select, trigger, menu );
+		box.append( ...[ select, trigger, chips, menu ].filter( Boolean ) );
 
 		const items = () => [ ...list.querySelectorAll( '[role="option"]' ) ].filter( ( li ) => ! li.hidden && 'true' !== li.getAttribute( 'aria-disabled' ) );
 		const paint = () => {
 			const option = select.selectedOptions[ 0 ];
 
-			trigger.firstChild.textContent = option ? option.textContent.trim() : '';
+			if ( multiple ) {
+				chips.replaceChildren( ...[ ...select.selectedOptions ].map( ( one ) => cfg.el( 'span', { class: 'dropdown__chip' }, [ cfg.el( 'span', {}, one.textContent.trim() ) ].concat( select.disabled || one.disabled ? [] : [
+					cfg.el( 'button', { type: 'button', class: 'dropdown__remove', 'data-value': one.value, 'aria-label': ( cfg.removeText || '%s' ).replace( '%s', one.textContent.trim() ) } ),
+				] ) ) ) );
+			} else {
+				trigger.firstChild.textContent = option ? option.textContent.trim() : '';
+			}
 			trigger.disabled = select.disabled;
 		};
 
@@ -180,14 +193,18 @@
 
 		function build() {
 			let n = 0;
-			const option = ( node ) => cfg.el( 'li', {
+			// An option's data-cbc-badge is a small tag after its label, its title the tooltip saying why.
+			const option = ( node ) => cfg.el( 'li', Object.assign( {
 				role: 'option',
 				id: id + '-' + n++,
 				'data-value': node.value,
+				'data-text': node.textContent.trim(),
 				'aria-selected': node.selected ? 'true' : 'false',
 				'aria-disabled': node.disabled ? 'true' : 'false',
 				class: node.selected ? 'is-selected' : '',
-			}, node.textContent.trim() );
+			}, node.title ? { title: node.title } : {} ), node.dataset.cbcBadge
+				? [ cfg.el( 'span', {}, node.textContent.trim() ), cfg.el( 'span', { class: 'dropdown__badge' }, node.dataset.cbcBadge ) ]
+				: node.textContent.trim() );
 
 			list.replaceChildren( ...[ ...select.children ].flatMap( ( node ) => ( 'OPTGROUP' === node.tagName
 				? [ cfg.el( 'li', { role: 'presentation', class: 'dropdown__group' }, node.label ) ].concat( [ ...node.children ].map( option ) )
@@ -220,7 +237,7 @@
 					return;
 				}
 
-				li.hidden = '' !== words && ! fold( li.textContent ).includes( words );
+				li.hidden = '' !== words && ! fold( li.dataset.text ).includes( words );
 				shown += li.hidden ? 0 : 1;
 			} );
 
@@ -260,6 +277,16 @@
 				return;
 			}
 
+			if ( multiple ) {
+				const option = [ ...select.options ].find( ( one ) => one.value === li.dataset.value );
+
+				option.selected = ! option.selected;
+				li.setAttribute( 'aria-selected', option.selected ? 'true' : 'false' );
+				li.classList.toggle( 'is-selected', option.selected );
+				select.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+				return;
+			}
+
 			close( true );
 
 			if ( select.value !== li.dataset.value ) {
@@ -268,7 +295,26 @@
 			}
 		}
 
+		// A chip's X: the option is no longer chosen; an open menu shows it at once.
+		function unpick( button ) {
+			const option = [ ...select.options ].find( ( one ) => one.value === button.dataset.value );
+
+			if ( ! option || option.disabled || select.disabled ) {
+				return;
+			}
+
+			option.selected = false;
+			list.querySelectorAll( '[role="option"]' ).forEach( ( li ) => li.dataset.value === option.value && ( li.setAttribute( 'aria-selected', 'false' ), li.classList.remove( 'is-selected' ) ) );
+			select.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+			trigger.focus();
+		}
+
 		box.cbcClose = close;
+
+		if ( chips ) {
+			// X removes; the rest of a chip is the field, as the space between chips.
+			chips.addEventListener( 'click', ( event ) => ( event.target.closest( '.dropdown__remove' ) ? unpick( event.target.closest( '.dropdown__remove' ) ) : event.target.closest( '.dropdown__chip' ) && trigger.click() ) );
+		}
 
 		trigger.addEventListener( 'click', () => ( box.classList.contains( 'is-open' ) ? close( false ) : open() ) );
 		list.addEventListener( 'click', ( event ) => pick( event.target.closest( '[role="option"]' ) ) );
@@ -310,6 +356,35 @@
 
 	document.addEventListener( 'click', function ( event ) {
 		document.querySelectorAll( '[data-cbc-select].is-open' ).forEach( ( box ) => ! box.contains( event.target ) && box.cbcClose( false ) );
+	} );
+
+	/* A select marked data-cbc-dropdown in a page (or in HTML loaded later: cfg.selects( scope )) is the plugin's dropdown. */
+	cfg.selects = ( scope ) => scope.querySelectorAll( 'select[data-cbc-dropdown]' ).forEach( cfg.select );
+	cfg.selects( document );
+
+	/* A form marked data-cbc-dirty shows its data-cbc-dirty-note once changed and asks before leaving unsaved. */
+	let dirty = null;
+
+	document.addEventListener( 'change', function ( event ) {
+		const form = event.target.closest( 'form[data-cbc-dirty]' );
+
+		if ( form ) {
+			dirty = form;
+			form.querySelectorAll( '[data-cbc-dirty-note]' ).forEach( ( note ) => ( note.hidden = false ) );
+		}
+	} );
+
+	document.addEventListener( 'submit', function ( event ) {
+		if ( event.target === dirty ) {
+			dirty = null;
+		}
+	} );
+
+	window.addEventListener( 'beforeunload', function ( event ) {
+		if ( dirty ) {
+			event.preventDefault();
+			event.returnValue = '';
+		}
 	} );
 
 	/* Clickable rows: the row opens its link unless a control inside it was clicked. */
@@ -413,14 +488,14 @@
 	/* Run now and progress: polls while a cycle runs, reloads the list when one ends. */
 	const bars = {};
 
-	/* One progress bar (templates/partials/progress.php): busy is "Pokrećem…" with a moving bar. */
+	/* One progress bar (templates/partials/progress.php): busy is a moving bar without a percent (a probe shows its sources done, count). */
 	cfg.progress = function ( el, p ) {
 		const bar = el.querySelector( '[data-cbc-progress-bar]' );
 
 		el.querySelector( '[data-cbc-progress-title]' ).textContent = p.title;
 		el.querySelector( '[data-cbc-progress-phase]' ).textContent = p.phase;
 		el.querySelector( '[data-cbc-progress-fill]' ).style.width = ( p.busy ? 30 : p.percent ) + '%';
-		el.querySelector( '[data-cbc-progress-pct]' ).textContent = p.busy ? '' : p.percent + '%';
+		el.querySelector( '[data-cbc-progress-pct]' ).textContent = p.busy ? p.count || '' : p.percent + '%';
 		bar.classList.toggle( 'is-busy', p.busy );
 		bar.setAttribute( 'aria-valuenow', p.percent );
 	};

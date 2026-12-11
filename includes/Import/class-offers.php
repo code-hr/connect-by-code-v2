@@ -6,10 +6,15 @@
  *
  * An offer takes part when its supplier may be applied now (Profiles::refuse), it has a cost and
  * its supplier has a margin for it. Order, the same inputs always giving the same winner:
- *   price     in stock first, lower cost, higher priority, supplier added earlier, sku
- *   priority  in stock first, higher priority, lower cost, supplier added earlier, sku
+ *   price     in stock first, then on backorder, lower cost, higher priority, supplier added earlier, sku
+ *   priority  in stock first, then on backorder, higher priority, lower cost, supplier added earlier, sku
+ * In stock is what the supplier says now: a quantity above 0 or the status "instock"; an unknown
+ * value never is. The product takes the winner's quantity, or its status without one (Offer_Writer).
  * The rule is the owner's (without an owner, the earliest supplier's); priority needs
  * License::allows_offers(). The price is the winner's cost with the winner's margins.
+ *
+ * Each settled product gets its situation for Lifecycle: sold, out of stock, or, with no offer left,
+ * why (failed fetch, paused, unticked category, gone from the catalog), by the rule supplier's offer.
  *
  * @package ConnectByCode
  */
@@ -19,6 +24,7 @@ namespace ConnectByCode\Import;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Support\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -42,8 +48,14 @@ class Offers {
 	/** @var array<string, ?Rules> */
 	private array $rules = array();
 
-	/** @var array<string, bool> */
+	/** @var array<string, string> Why a supplier's offers take no part now ('' when they do). */
 	private array $valid = array();
+
+	/** What happens to products no offer sells. */
+	public Lifecycle $lifecycle;
+
+	/** Counts only (Sweep's preview): winners and products are not written. */
+	public bool $dry = false;
 
 	/** @var array<string, int> Position of each supplier in the order they were added. */
 	private array $order;
@@ -52,6 +64,7 @@ class Offers {
 		$this->sharing = self::licensed( License::allows_ean() );
 		$this->choice  = self::licensed( License::allows_offers() );
 		$this->order   = array_flip( array_keys( Profiles::all() ) );
+		$this->lifecycle = new Lifecycle( $writer );
 
 		if ( $own ) {
 			$this->rules[ $own->supplier ] = $own;
@@ -87,16 +100,26 @@ class Offers {
 		$winners       = array();
 
 		foreach ( $links as $id => $offers ) {
-			$best = $this->rank( $offers )[0];
-			$was  = current( array_filter( $offers, static fn( $l ) => (int) $l['winner'] ) );
-			$last = current( array_filter( array_column( $offers, 'price' ), static fn( $p ) => null !== $p ) );
+			$ranked = $this->rank( $offers );
+			$best   = $ranked[0];
+			$by     = $this->ruler( $offers );
+			$was    = current( array_filter( $offers, static fn( $l ) => (int) $l['winner'] ) );
+			$last   = current( array_filter( array_column( $offers, 'price' ), static fn( $p ) => null !== $p ) );
 
 			if ( '' === $best['_out'] ) {
-				$this->writer->add( $id, $best['_price'], null === $best['stock'] ? null : (int) $best['stock'], null === $best['in_stock'] ? null : (bool) $best['in_stock'], false === $last ? null : (float) $last );
+				$this->writer->add( $id, $best['_price'], null === $best['stock'] ? null : (int) $best['stock'], $best['_status'], false === $last ? null : (float) $last );
+				$this->lifecycle->plan( $id, $best['_stock'] || $best['_backorder'] ? 'ok' : ( $best['_unknown'] ? 'unknown' : 'out_of_stock' ), $by );
 				$winners[ $id ] = (int) $best['id'];
 			} else {
-				// Nobody offers it any more: out of stock, price left alone.
-				$this->writer->add( $id, null, 0, false );
+				// Nobody offers it any more: a failed fetch changes nothing, otherwise the rule supplier's reason.
+				$why    = in_array( 'failed', array_column( $ranked, '_why' ), true ) ? 'failed' : (string) current( array_filter( $ranked, static fn( $o ) => $o['supplier'] === $by ) )['_why'];
+				$action = $this->lifecycle->plan( $id, in_array( $why, array( 'failed', 'paused', 'excluded', 'gone' ), true ) ? $why : 'unavailable', $by );
+
+				if ( 'keep' !== $action ) {
+					// Out of stock, price left alone.
+					$this->writer->add( $id, null, 0, null );
+				}
+
 				$winners[ $id ] = 0;
 			}
 
@@ -105,7 +128,11 @@ class Offers {
 			}
 		}
 
-		Links::winners( $winners );
+		if ( ! $this->dry ) {
+			Links::winners( $winners );
+		}
+
+		$this->lifecycle->run();
 	}
 
 	/**
@@ -138,10 +165,18 @@ class Offers {
 	 *   2. another supplier's product has its key               → share it (other_supplier without the license)
 	 *   3. its sku is another supplier's product                → sku_taken (other_supplier without the license)
 	 *   4. a product of another supplier has its EAN, not shared → its own product (other_supplier without the license)
-	 *   5. the shop's own product has its sku or EAN            → adopt_existing decides
+	 *   5. the shop's own product has its sku or EAN            → the rule adopt (Settings): skip,
+	 *                                                              price and stock, or every mapped field
+	 *
+	 * A product of this supplier a rule put in the trash is found by its sku (1) and comes back.
 	 */
 	public function place( Profile $profile, array $data, Product_Writer $writer, string $key ): array {
 		[ $id, $creator ] = $writer->find_sku( (string) $data['sku'] );
+
+		if ( ! $id ) {
+			$id      = Lifecycle::trashed( (string) $data['sku'], $profile->id );
+			$creator = $id ? $profile->id : '';
+		}
 
 		if ( $id && $profile->id === $creator ) {
 			return array( 'id' => $id, 'owner' => true, 'as' => 'linked' );
@@ -169,7 +204,9 @@ class Offers {
 			return array();
 		}
 
-		return $profile->adopt_existing ? array( 'id' => $id, 'owner' => false, 'as' => 'linked' ) : array( 'skip' => 'exists' );
+		$adopt = Settings::for( $profile->id )['adopt'];
+
+		return 'none' === $adopt ? array( 'skip' => 'exists' ) : array( 'id' => $id, 'owner' => 'full' === $adopt, 'as' => 'linked', 'adopted' => true );
 	}
 
 	/**
@@ -187,19 +224,19 @@ class Offers {
 
 	/**
 	 * A removed supplier leaves a batch of its products: those another supplier offers are decided
-	 * again among the rest; the others go out of stock (as when they leave the feed) or stay as they are.
+	 * again among the rest; the others get the removal's action (Lifecycle: keep, unavailable, draft, trash).
 	 *
 	 * @return int Links taken out; 0 when none are left.
 	 */
-	public function withdraw( string $supplier, bool $out_of_stock, int $limit ): int {
+	public function withdraw( string $supplier, string $action, int $limit ): int {
 		$ids    = Links::take( $supplier, $limit );
 		$others = Links::for_products( array_filter( $ids ) );
 
 		foreach ( array_unique( array_filter( $ids ) ) as $id ) {
 			if ( isset( $others[ $id ] ) ) {
 				$this->touch( $id );
-			} elseif ( $out_of_stock ) {
-				$this->writer->add( $id, null, 0, false );
+			} elseif ( 'keep' !== $this->lifecycle->plan( $id, 'removed', $supplier, $action ) ) {
+				$this->writer->add( $id, null, 0, null );
 			}
 		}
 
@@ -240,29 +277,37 @@ class Offers {
 		$rule  = 'price';
 
 		if ( $this->choice && $offers ) {
-			$by   = $owner ? $owner['supplier'] : $this->earliest( $offers );
-			$rule = (string) ( $this->rules( $by )?->data['winner_rule'] ?? 'price' );
+			$rule = (string) ( $this->rules( $this->ruler( $offers ) )?->data['winner_rule'] ?? 'price' );
 			$rule = in_array( $rule, Rules::WINNER_RULES, true ) ? $rule : 'price';
 		}
 
 		foreach ( $offers as &$offer ) {
-			$rules              = $this->rules( $offer['supplier'] );
-			$data               = (array) json_decode( (string) $offer['data'], true ) + array( 'sku' => $offer['sku'] );
-			$cost               = null === $offer['cost'] ? null : (float) $offer['cost'];
-			$offer['_price']    = $rules ? Pricing::price( $cost, $rules, $data ) : null;
-			$offer['_stock']    = (bool) $offer['in_stock'] || (int) $offer['stock'] > 0;
-			$offer['_priority'] = (int) ( $rules?->data['priority'] ?? 0 );
-			$offer['_rule']     = $rule;
-			$offer['_out']      = '';
+			$rules               = $this->rules( $offer['supplier'] );
+			$data                = (array) json_decode( (string) $offer['data'], true ) + array( 'sku' => $offer['sku'] );
+			$cost                = null === $offer['cost'] ? null : (float) $offer['cost'];
+			$offer['_price']     = $rules ? Pricing::price( $cost, $rules, $data ) : null;
+			$offer['_stock']     = (bool) $offer['in_stock'] || (int) $offer['stock'] > 0;
+			$offer['_status']    = Offer_Writer::status( null === $offer['in_stock'] ? null : (bool) $offer['in_stock'], $data['stock_status'] ?? null );
+			$offer['_backorder'] = null === $offer['stock'] && 'onbackorder' === $offer['_status'];
+			$offer['_unknown']   = 'unknown' === ( $data['stock_status'] ?? null );
+			$offer['_priority']  = (int) ( $rules?->data['priority'] ?? 0 );
+			$offer['_rule']      = $rule;
+			$offer['_out']       = '';
+			$offer['_why']       = $rules ? $this->valid( $offer['supplier'] ) : 'refused';
 
-			if ( ! $rules || ! $this->valid( $offer['supplier'] ) ) {
+			if ( 'paused' === $offer['_why'] ) {
+				$offer['_out'] = __( 'dobavljač je pauziran', 'connect-by-code' );
+			} elseif ( '' !== $offer['_why'] ) {
 				$offer['_out'] = __( 'dobavljač trenutačno nije valjan (blokiran, bez dohvata, licenca ili valuta)', 'connect-by-code' );
 			} elseif ( ! $this->sharing && $owner && ! (int) $offer['owner'] ) {
 				$offer['_out'] = __( 'plan licence ne dopušta dijeljenje proizvoda', 'connect-by-code' );
+				$offer['_why'] = 'refused';
 			} elseif ( null === $cost || $cost <= 0 ) {
-				$offer['_out'] = __( 'nema u feedu ili nema nabavne cijene', 'connect-by-code' );
+				$offer['_why'] = $rules->excluded( (array) ( $data['category_path'] ?? array() ) ) ? 'excluded' : 'gone';
+				$offer['_out'] = 'excluded' === $offer['_why'] ? __( 'kategorija je isključena iz uvoza', 'connect-by-code' ) : __( 'nema u feedu ili nema nabavne cijene', 'connect-by-code' );
 			} elseif ( null === $offer['_price'] ) {
 				$offer['_out'] = __( 'nema marže', 'connect-by-code' );
+				$offer['_why'] = 'refused';
 			}
 		}
 
@@ -274,7 +319,7 @@ class Offers {
 	}
 
 	private function sort_key( array $o ): array {
-		return array( '' !== $o['_out'], ! $o['_stock'], 'priority' === $o['_rule'] ? -$o['_priority'] : 0, (float) $o['cost'], -$o['_priority'], $this->order[ $o['supplier'] ] ?? PHP_INT_MAX, (string) $o['sku'] );
+		return array( '' !== $o['_out'], ! $o['_stock'], ! $o['_backorder'], 'priority' === $o['_rule'] ? -$o['_priority'] : 0, (float) $o['cost'], -$o['_priority'], $this->order[ $o['supplier'] ] ?? PHP_INT_MAX, (string) $o['sku'] );
 	}
 
 	/**
@@ -287,6 +332,7 @@ class Offers {
 
 		$steps = array(
 			array( $won['_stock'] !== $next['_stock'], __( 'jedina uz zalihu', 'connect-by-code' ) ),
+			array( $won['_backorder'] !== $next['_backorder'], __( 'jedina po narudžbi (nitko nema zalihu)', 'connect-by-code' ) ),
 			array( 'priority' === $won['_rule'] && $won['_priority'] !== $next['_priority'], __( 'viši prioritet', 'connect-by-code' ) ),
 			array( abs( (float) $won['cost'] - (float) $next['cost'] ) >= 0.00005, $won['_stock'] ? __( 'najniža cijena uz zalihu', 'connect-by-code' ) : __( 'najniža cijena (nitko nema zalihu)', 'connect-by-code' ) ),
 			array( $won['_priority'] !== $next['_priority'], __( 'neodlučeno → viši prioritet', 'connect-by-code' ) ),
@@ -300,6 +346,13 @@ class Offers {
 		}
 
 		return __( 'neodlučeno → šifra', 'connect-by-code' );
+	}
+
+	/** The supplier whose rules count for a product: the owner, else the one added first. */
+	private function ruler( array $offers ): string {
+		$owner = current( array_filter( $offers, static fn( $l ) => (int) $l['owner'] ) );
+
+		return $owner ? (string) $owner['supplier'] : $this->earliest( $offers );
 	}
 
 	private function earliest( array $offers ): string {
@@ -320,11 +373,23 @@ class Offers {
 		return $this->rules[ $supplier ];
 	}
 
-	private function valid( string $supplier ): bool {
+	/**
+	 * Why the supplier's offers take no part now: '' (they do), failed (temporary: a blocked source,
+	 * no catalog yet), paused (Lifecycle::withheld()) or refused (licence, currency, removed).
+	 */
+	private function valid( string $supplier ): string {
 		if ( ! isset( $this->valid[ $supplier ] ) ) {
 			$profile = $this->profile( $supplier );
 
-			$this->valid[ $supplier ] = $profile && '' === Profiles::refuse( $profile );
+			if ( ! $profile ) {
+				$this->valid[ $supplier ] = 'refused';
+			} elseif ( Profiles::blocked( $profile ) ) {
+				$this->valid[ $supplier ] = 'failed';
+			} elseif ( '' !== Profiles::refuse( $profile ) ) {
+				$this->valid[ $supplier ] = 'refused';
+			} else {
+				$this->valid[ $supplier ] = in_array( $supplier, Lifecycle::withheld(), true ) ? 'paused' : '';
+			}
 		}
 
 		return $this->valid[ $supplier ];

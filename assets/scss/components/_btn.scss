@@ -1,5 +1,6 @@
 // Buttons: <a> or <button> with .btn and one look (--ghost, --primary, --danger, --link), --block for full width. An icon
-// is a modifier (--plus, --edit…) that draws a Dashicons glyph in ::before (--next: after the text, in ::after).
+// is a modifier (--plus, --edit…) that draws a Dashicons glyph in ::before (--next: after the text, in ::after);
+// --icon is the glyph alone in a square, named by its aria-label and its tooltip (data-tooltip).
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -113,6 +114,22 @@
         width: 100%;
     }
 
+    // Only the glyph: the size of a dropdown's height, its name in the tooltip.
+    .btn--icon {
+        position: relative;
+        flex-shrink: 0;
+        width: 34px;
+        padding: 0;
+
+        &:hover,
+        &:focus-visible {
+            &::after {
+                @include tooltip;
+                right: 0;
+            }
+        }
+    }
+
     .btn--plus::before {
         @include glyph($glyph-plus, 16px);
     }
@@ -159,5 +176,18 @@
 
     .btn--calendar::before {
         @include glyph($glyph-calendar, 16px);
+    }
+
+    // Make this the main source.
+    .btn--main::before {
+        @include glyph($glyph-star, 16px);
+    }
+
+    .btn--search::before {
+        @include glyph($glyph-search, 16px);
+    }
+
+    .btn--yes::before {
+        @include glyph($glyph-yes, 16px);
     }
 }

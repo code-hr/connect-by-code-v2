@@ -45,6 +45,26 @@ class Array_Node implements Node_Interface {
 		return self::clean( $values );
 	}
 
+	public function has( string $path ): bool {
+		if ( array_key_exists( $path, $this->data ) ) {
+			return true;
+		}
+
+		$parsed = Path::parse( $path );
+		$steps  = $parsed['steps'];
+
+		if ( '' !== $parsed['attr'] ) {
+			$steps[] = array(
+				'name'   => $parsed['attr'],
+				'prefix' => false,
+				'attr'   => '',
+				'eq'     => '',
+			);
+		}
+
+		return (bool) self::select( array( $this->data ), $steps );
+	}
+
 	public function pairs( string $path, string $name, string $value = '.' ): array {
 		$pairs = array();
 

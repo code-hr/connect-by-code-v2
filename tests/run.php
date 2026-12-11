@@ -282,9 +282,10 @@ try {
 	$stock_profile = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a', 'stock' => 'q' ) ) ) ) );
 	$stock_norm    = new Normalizer( $stock_profile->sources[0], $stock_profile );
 
-	foreach ( array( '12' => 12, '>100' => 100, '&gt;50' => 50, '20+' => 20, '-1' => null, '-7' => 0, '<5' => null, 'Na upit' => null, '3,0' => 3 ) as $in => $out ) {
+	// 8.7.4: a negative without a rule is unknown (never sold), no longer 0.
+	foreach ( array( '12' => 12, '>100' => 100, '&gt;50' => 50, '20+' => 20, '-1' => null, '-7' => null, '<5' => null, 'Na upit' => null, '3,0' => 3 ) as $in => $out ) {
 		$res = $stock_norm->normalize( new ConnectByCode\Reader\Array_Node( array( 'a' => 'x', 'q' => (string) $in ) ) );
-		$check( $out === $res['stock'], "stock \"{$in}\" → " . var_export( $out, true ), $res['stock'] ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export
+		$check( $out === $res['stock'] && ( null === $out ? 'unknown' === $res['stock_status'] && false === $res['in_stock'] : null === $res['stock_status'] ), "stock \"{$in}\" → " . var_export( $out, true ) . ( null === $out ? ' (nepoznato, nije na zalihi)' : '' ), $res ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export
 	}
 
 	$msrp_profile = Profile::from_array( array( 'id' => 'test-x', 'sources' => array( array( 'id' => 's', 'transport' => 'file', 'fields' => array( 'sku' => 'a', 'msrp' => 'm' ) ) ) ) );
@@ -341,9 +342,9 @@ try {
 		$check( 644 === $again['unchanged'] && 0 === $again['new'] + $again['content'] + $again['offer'], 'drugi dohvat: 644 nepromijenjenih', $again );
 
 		$item = $row( 'test-muk', 'BK650G2I/HR' );
-		$check( 125.0 === (float) $item['cost'] && 0 === $item['stock'] && false === $item['in_stock'] && 2 === count( $item['images'] ) && '731304792062' === $item['ean'], 'normalizirani redak: cijena, zaliha, slike, EAN', $item );
+		$check( 125.0 === (float) $item['cost'] && 0 === $item['stock'] && false === $item['in_stock'] && str_starts_with( (string) ( $item['image'] ?? '' ), 'https://' ) && 1 === count( $item['gallery'] ?? array() ) && '731304792062' === $item['ean'], 'normalizirani redak: cijena, zaliha, slika i galerija, EAN', $item );
 		$check( array( 'Desktops' ) === ( $row( 'test-muk', '90PF0631-M009C0' )['category_path'] ?? null ) && array() === ( $item['category_path'] ?? array() ), 'MUK: kategorija u jednoj razini, artikl bez nje bez putanje', $row( 'test-muk', '90PF0631-M009C0' )['category_path'] ?? null );
-		$check( 339.0 === (float) $item['msrp'], 'MUK msrp_vat_included false: PPC kako jest', $item['msrp'] );
+		$check( ! isset( $item['msrp'] ) && '' !== ( $item['description'] ?? '' ) && isset( $item['short_description'] ), 'MUK: bez preporučene cijene; dugi i kratki opis svaki u svom polju', $item );
 		$check( ! isset( $item['_sources'] ) || array( 'feed' ) === $item['_sources'], 'redak pamti izvor (_sources)' );
 
 		// Guard: the first 30 records only.
@@ -395,7 +396,7 @@ try {
 		$check( 5755 === $results[0]['new'] && 19 === $results[1]['new'], 'katalog 5755 + 19 kitova samo u cjeniku', $results );
 
 		$item = $row( 'test-microline', 'acr-dq.brdex.008' );
-		$check( 'Acer' === ( $item['brand'] ?? '' ) && array( 'Računala', 'Serija All in One' ) === ( $item['category_path'] ?? null ) && 1108.31 === ( $item['cost'] ?? null ) && str_starts_with( $item['images'][0] ?? '', 'http://www.microline.hr/' ), 'brend, grupa i podtip iz cjenika (dvije razine), relativna slika + bazni URL', $item );
+		$check( 'Acer' === ( $item['brand'] ?? '' ) && array( 'Računala', 'Serija All in One' ) === ( $item['category_path'] ?? null ) && 1108.31 === ( $item['cost'] ?? null ) && str_starts_with( (string) ( $item['image'] ?? '' ), 'http://www.microline.hr/' ), 'brend, grupa i podtip iz cjenika (dvije razine), relativna slika + bazni URL izvora (url_base)', $item );
 		$kit = $row( 'test-microline', 'cen-innova-3k-2ebm#kit' );
 		$check( array() !== $kit, 'kit ima vlastiti ključ (#kit)' );
 		$check( $profile->creatable( $item ) && ! $profile->creatable( $kit ), 'require_sources: redak samo iz cjenika ostaje, ali se ne kreira', $kit['_sources'] ?? null );
@@ -403,8 +404,10 @@ try {
 		$late = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = 'test-microline' AND data LIKE '%\"in_stock\":true%' AND data LIKE '%\"stock\":0%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		$check( 0 === $late, 'Microline: "Nije na putu" / "Po narudžbi" nikad in_stock', $late );
 
+		// 8.7.4: the template's rule "< 0 → Nema na zalihi" makes every negative (-1 too) a quantity of 0.
 		$unknown = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = 'test-microline' AND data LIKE '%\"stock\":null%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		$check( 118 === $unknown, 'quantityAvailable -1 → stock null (118)', $unknown );
+		$minus   = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::feed() . " WHERE supplier = 'test-microline' AND data LIKE '%\"stock\":0,%' AND data LIKE '%\"stock_raw\":\"-1\"%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$check( 0 === $unknown && 118 === $minus, 'quantityAvailable -1 → 0 po pravilu predloška (118), nijedna nepoznata', array( $unknown, $minus ) );
 	}
 
 	$as_prices = $fixture( 'asbis-PriceAvail.xml' );
@@ -425,8 +428,8 @@ try {
 
 		$item = $row( 'test-asbis', 'ZS-330RR (SUEDE)' );
 		$check( 'Rim' === ( $item['name'] ?? '' ) && 79.0 === (float) ( $item['cost'] ?? 0 ) && '6975472779676' === ( $item['ean'] ?? '' ) && array( 'Igre', 'Gaming', 'Wheels' ) === ( $item['category_path'] ?? null ) && array( 'Boja' => 'Crna' ) === ( $item['attributes'] ?? null ), 'ProductCode ↔ WIC spojeni u jedan redak', $item );
-		$check( array( 'https://e.com/x' ) === ( $row( 'test-asbis', 'X' )['images'] ?? null ), 'prazan Images → zamjenska slika Image' );
-		$check( 87.92 === (float) ( $item['msrp'] ?? 0 ), 'ASBIS msrp_vat_included true: 109,90 / 1,25', $item['msrp'] ?? null );
+		$check( 'https://e.com/x' === ( $row( 'test-asbis', 'X' )['image'] ?? null ) && ! isset( $row( 'test-asbis', 'X' )['gallery'] ) && array( 'https://e.com/1.jpg' ) === ( $item['gallery'] ?? null ), 'Image je slika proizvoda, Images galerija (svaki ključ jedno polje)' );
+		$check( ! isset( $item['msrp'] ), 'ASBIS: bez preporučene cijene (nije polje mapiranja)', $item['msrp'] ?? null );
 	}
 
 	$staged_only = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::links() . " WHERE supplier IN ( 'test-muk', 'test-microline', 'test-asbis' )" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
@@ -602,7 +605,7 @@ try {
 		$blocked = $solo( $profile );
 		$check( '' !== $blocked['error'] && count( $linked( 'test-apply' ) ) === $links_before && wc_get_product( $item->get_id() )->get_price() === $price_before, 'blokiran izvor (pad 30 → 5): apply odbijen, ništa se ne mijenja', $blocked['error'] );
 
-		// adopt_existing on SKUs only the test uses, so no real product can be touched.
+		// Linking the shop's own products (Settings adopt) on SKUs only the test uses, so no real product can be touched.
 		$own = new WC_Product_Simple();
 		$own->set_name( 'CBC test vlastiti proizvod' );
 		$own->set_sku( 'CBC-TEST-ADOPT-1' );
@@ -616,13 +619,16 @@ try {
 		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $pair ) );
 
 		$off = $solo( $profile );
-		$check( 1 === ( $off['skipped']['exists'] ?? 0 ) && 1 === $off['created'] && '1' === wc_get_product( $own_id )->get_regular_price(), 'adopt_existing isključen: postojeći se preskače i ne dira', $off );
+		$check( 1 === ( $off['skipped']['exists'] ?? 0 ) && 1 === $off['created'] && '1' === wc_get_product( $own_id )->get_regular_price(), 'povezivanje isključeno (Ne mijenjaj): postojeći se preskače i ne dira', $off );
 
-		$adopt['adopt_existing'] = true;
-		$profile                 = Profiles::save( $adopt );
+		// The rule alone is not enough after the first import: linking waits for the shop's confirmation.
+		ConnectByCode\Support\Settings::save_custom( 'test-adopt', true, array_merge( array_map( static fn( $v ) => is_bool( $v ) ? ( $v ? '1' : '' ) : $v, ConnectByCode\Support\Settings::PRODUCT ), array( 'adopt' => 'offer' ) ) );
+		$wait = $solo( $profile );
+		$check( 1 === ( $wait['skipped']['adopt_pending'] ?? 0 ) && '1' === wc_get_product( $own_id )->get_regular_price(), 'povezivanje uključeno bez potvrde: čeka (adopt_pending), proizvod netaknut', $wait );
+		ConnectByCode\Support\Settings::adopt( 'test-adopt', 'offer' );
 		$on                      = $solo( $profile );
 		$own                     = wc_get_product( $own_id );
-		$check( 1 === $on['linked'] && '12' === $own->get_regular_price() && 3 === $own->get_stock_quantity() && 'CBC test vlastiti proizvod' === $own->get_name(), 'adopt_existing uključen: povezan, cijena 10 × 1,2, zaliha, naziv ostaje', array( $on, $own->get_regular_price() ) );
+		$check( 1 === $on['linked'] && '12' === $own->get_regular_price() && 3 === $own->get_stock_quantity() && 'CBC test vlastiti proizvod' === $own->get_name(), 'povezivanje potvrđeno (cijena i zaliha): povezan, cijena 10 × 1,2, zaliha, naziv ostaje', array( $on, $own->get_regular_price() ) );
 		$check( $zero( $solo( $profile ) ), 'preuzeti: drugi apply 0 promjena' );
 
 		// Mirror on: our product gets the category, the adopted one keeps its own.
@@ -854,7 +860,7 @@ try {
 	$p4      = (int) $cat_link( 'CBC-CAT-4' )['product_id'];
 	$p1      = (int) $cat_link( 'CBC-CAT-1' )['product_id'];
 
-	Withdrawal::start( 'test-cat', false );
+	Withdrawal::start( 'test-cat', 'keep' );
 	for ( $i = 0; $i < 20 && isset( Withdrawal::pending()['test-cat'] ); $i++ ) {
 		Withdrawal::handle( 'test-cat' );
 	}
@@ -973,15 +979,15 @@ try {
 	);
 	// What the component sends back when nothing was changed.
 	$fm_post = static fn( array $view ) => array(
-		'vat'  => $view['vat'] ? 1 : 0,
 		'join' => null === $view['join'] ? '' : $view['join'],
-		'keys' => array_filter( array_map( static fn( $k ) => '' === $k['as'] ? null : array( 'key' => $k['label'], 'as' => $k['as'] ) + $k['opts'], $view['keys'] ) ),
+		'keys' => array_filter( array_map( static fn( $k ) => '' === $k['as'] ? null : array( 'key' => $k['label'], 'as' => $k['as'] ), $view['keys'] ) ),
+		'more' => array_map( static fn( $m ) => array( 'i' => $m['i'], 'key' => $m['label'], 'as' => $m['as'] ), $view['more'] ),
 	);
 	$fm_kept  = array();
 	$fm_views = static function ( array $sources, array $found ) use ( $fm ): array {
 		$main = Profile::main( $sources );
 
-		return array_combine( array_column( $sources, 'id' ), array_map( static fn( $s ) => $fm::view( $s, array( 'fields' => $found[ $s['id'] ] ?? array() ), $s['id'] === $main, 'template' ), $sources ) );
+		return array_combine( array_column( $sources, 'id' ), array_map( static fn( $s ) => $fm::view( $s, array( 'fields' => $found[ $s['id'] ] ?? array() ), $s['id'] === $main ), $sources ) );
 	};
 	$fm_error = static function ( callable $call ): string {
 		try {
@@ -998,8 +1004,8 @@ try {
 	$fm_fields  = Profile::targets();
 	$check( array( 'sku', 'ean', 'name', 'description', 'short_description', 'brand', 'category_path', 'tags', 'cost', 'msrp', 'stock', 'in_stock', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery', 'images', 'attributes' ) === Profile::fields(), 'registar polja: postojeći identifikatori, redoslijed prijedloga', Profile::fields() );
 	$check(
-		array( 'cost', 'msrp', 'stock', 'in_stock' ) === Profile::fields( 'part', 'offer' ) && array( 'tags', 'gallery', 'images', 'attributes' ) === Profile::fields( 'gather' ) && array( 'name', 'cost', 'stock' ) === $fm::required() && array( 'msrp', 'in_stock', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => ! $t['choices'] ) ) && array( 'msrp', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => '' !== $t['note'] ) ) && array( '' ) === array_values( array_unique( array_column( $fm_fields, 'license' ) ) ),
-		'registar polja: ponuda, skupljanje ponovljenih redaka, obavezna polja, dostupnost i preporučena cijena bez vlastitog izbora, bez ograničenja licence'
+		array( 'cost', 'msrp', 'stock', 'in_stock' ) === Profile::fields( 'part', 'offer' ) && array( 'tags', 'gallery', 'images', 'attributes' ) === Profile::fields( 'gather' ) && array( 'name', 'cost', 'stock' ) === $fm::required() && array( 'category_path', 'msrp', 'in_stock', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => ! $t['choices'] ) ) && array( 'msrp', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => '' !== $t['note'] ) ) && array( '' ) === array_values( array_unique( array_column( $fm_fields, 'license' ) ) ),
+		'registar polja: ponuda, skupljanje ponovljenih redaka, obavezna polja; kategorije (korak Kategorije i marže), dostupnost i preporučena cijena bez vlastitog izbora, bez ograničenja licence'
 	);
 	$check( ! array_diff( array_column( $fm_fields, 'type' ), array( 'id', 'gtin', 'text', 'html', 'price', 'quantity', 'availability', 'levels', 'tags', 'shipping', 'weight', 'dimension', 'url', 'urls', 'pairs' ) ), 'registar polja: svaki tip čita Normalizer', array_column( $fm_fields, 'type', 'label' ) );
 	// Static targets apart from those the shop defines (Targets: attributes, taxonomies, ACF, meta),
@@ -1029,8 +1035,10 @@ try {
 			$fm_found[ $fm_src['id'] ] = ( new \ConnectByCode\Import\Detector() )->detect( $fm_file, $fm_src['format'], $fm_src['record'] )['fields'];
 		}
 
-		$fm_view = $fm_views( $fm_tpl['sources'], $fm_found );
-		$fm_out  = $fm::apply( $fm_tpl['sources'], $fm_found, array_map( $fm_post, $fm_view ) );
+		$fm_view  = $fm_views( $fm_tpl['sources'], $fm_found );
+		$fm_out   = $fm::apply( $fm_tpl['sources'], $fm_found, array_map( $fm_post, $fm_view ) );
+		$fm_rules = array_merge( ...array_values( array_column( $fm_view, 'rules' ) ) );
+		$check( '' === $fm::dupes( array_values( $fm_view ) ) && ! $fm_rules, "predložak {$fm_id}: svako polje predloženo jednom, samo obično mapiranje (zaliha u svom bloku)", $fm_rules );
 		$check( $fm_out === $fm_tpl['sources'], "predložak {$fm_id}: bez izmjena u mapiranju profil ostaje isti", array_map( static fn( $s ) => $s['fields'], $fm_out ) );
 
 		$fm_kept[ $fm_id ] = array( $fm_view, $fm_found );
@@ -1040,53 +1048,74 @@ try {
 		[ $fm_view, $fm_found ] = $fm_kept['asbis'];
 		$fm_post_all            = array_map( $fm_post, $fm_view );
 		$fm_type                = $fm_index( $fm_view['catalog'], 'ProductType' );
-		$check( 'cat2/ - ' === $fm_view['catalog']['keys'][ $fm_type ]['as'] . '/' . $fm_view['catalog']['keys'][ $fm_type ]['split'], 'ASBIS: druga razina kategorije sa svojim razdvajačem, na svom ključu', $fm_view['catalog']['keys'][ $fm_type ] );
-		$fm_post_all['catalog']['keys'][ $fm_type ]['split'] = ' / ';
+		$fm_cat                 = $fm::category( $fm_tpls['asbis']['sources'][0], array( 'fields' => $fm_found['catalog'] ) );
+		$check( '' === $fm_view['catalog']['keys'][ $fm_type ]['as'] && null === $fm_cat['levels'] && '' !== $fm_cat['rule'], 'ASBIS: kategorije nisu izbor mapiranja (Ne uvozi); razine s različitim razdvajačem ostaju prema predlošku', array( $fm_view['catalog']['keys'][ $fm_type ], $fm_cat ) );
+		$check( $fm_tpls['asbis']['sources'][0]['fields']['category_path'] === $fm::apply( $fm_tpls['asbis']['sources'], $fm_found, $fm_post_all )[0]['fields']['category_path'], 'kategorije bez ispravka ostaju kakve jesu', null );
+		$fm_post_all['catalog']['category'] = array( 'levels' => array( 'ProductCategory', 'ProductType' ), 'split' => ' / ' );
 		$fm_out = $fm::apply( $fm_tpls['asbis']['sources'], $fm_found, $fm_post_all )[0]['fields']['category_path'];
-		$check( array( 'ProductCategory', array( 'path' => 'ProductType', 'split' => ' / ' ) ) === $fm_out, 'novi razdvajač (s razmacima) samo za tu razinu', $fm_out );
-		$fm_img = $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'Images/Image' ) ] ?? array();
-		$check( 'keep:images' === ( $fm_img['as'] ?? '' ) && str_contains( $fm_img['keep'] ?? '', 'prvi oblik' ), 'prvi oblik slika (images) sa zamjenskom putanjom: sačuvan prema predlošku, s napomenom', $fm_img );
+		$check( array( array( 'path' => 'ProductCategory', 'split' => ' / ' ), array( 'path' => 'ProductType', 'split' => ' / ' ) ) === $fm_out, 'ispravak izvora kategorija: razine po redu i razdvajač s razmacima', $fm_out );
+		$fm_i = $fm_index( $fm_view['catalog'], 'Image' );
+		$fm_g = $fm_index( $fm_view['catalog'], 'Images/Image' );
+		$check( 'image/gallery' === $fm_view['catalog']['keys'][ $fm_i ]['as'] . '/' . $fm_view['catalog']['keys'][ $fm_g ]['as'], 'ASBIS: Image je Slika proizvoda, Images/Image Galerija proizvoda', null );
 
-		// The first photos and the new ones never go together: refused, shown, replaced only on purpose.
-		$fm_try = static function ( array $post, array $sources ) use ( $fm, $fm_found ) {
-			try {
-				return $fm::apply( $sources, $fm_found, $post );
-			} catch ( \InvalidArgumentException $e ) {
-				return $e->getMessage();
-			}
-		};
-		$fm_i   = $fm_index( $fm_view['catalog'], 'Image' );
-		$fm_g   = $fm_index( $fm_view['catalog'], 'Images/Image' );
-		$fm_mix = array_map( $fm_post, $fm_view );
-		$fm_mix['catalog']['keys'][ $fm_i ] = array( 'key' => 'Image', 'as' => 'image' );
-		$fm_out = $fm_try( $fm_mix, $fm_tpls['asbis']['sources'] );
-		$check( is_string( $fm_out ) && str_contains( $fm_out, '„Slike” i „Slika proizvoda” ne mogu se uvoziti zajedno' ), 'stare Slike uz novu Sliku proizvoda: spremanje odbijeno s porukom', $fm_out );
-		$fm_mix['catalog']['keys'][ $fm_i ] = array( 'key' => 'Image', 'as' => 'image' );
-		$fm_mix['catalog']['keys'][ $fm_g ] = array( 'key' => 'Images/Image', 'as' => 'gallery' );
-		$fm_out = $fm_try( $fm_mix, $fm_tpls['asbis']['sources'] );
-		$check( is_array( $fm_out ) && array( 'Image', 'Images/Image', '-' ) === array( $fm_out[0]['fields']['image'] ?? '', $fm_out[0]['fields']['gallery'] ?? '', isset( $fm_out[0]['fields']['images'] ) ? 'images' : '-' ), 'namjerna zamjena: Slike na Ne uvozi, Image kao slika, Images/Image kao galerija', is_array( $fm_out ) ? $fm_out[0]['fields'] : $fm_out );
-		$fm_mixed                               = $fm_tpls['asbis']['sources'];
-		$fm_mixed[0]['fields']['image']         = 'Image';
-		$fm_mixed_view                          = $fm_views( $fm_mixed, $fm_found );
-		$check( str_contains( $fm_mixed_view['catalog']['clash'], 'ne mogu se uvoziti zajedno' ) && 'image' === $fm_mixed_view['catalog']['keys'][ $fm_i ]['as'] && 'keep:images' === $fm_mixed_view['catalog']['keys'][ $fm_g ]['as'], 'već miješano mapiranje: poruka, oba izbora ostaju kakva jesu', $fm_mixed_view['catalog']['clash'] );
-		$check( is_string( $fm_try( array_map( $fm_post, $fm_mixed_view ), $fm_mixed ) ), 'već miješano mapiranje se ne sprema dok ga korisnik ne ispravi', null );
+		// A mapping saved with the first photos (one list with a fallback key): named, not a choice; saving keeps the table.
+		$fm_old                       = $fm_tpls['asbis']['sources'];
+		$fm_old[0]['fields']          = array_diff_key( $fm_old[0]['fields'], array_flip( array( 'image', 'gallery' ) ) ) + array( 'images' => array( 'paths' => array( 'Images/Image', 'Image' ), 'first' => true ) );
+		$fm_old_view                  = $fm_views( $fm_old, $fm_found );
+		$fm_old_html                  = $fm::html( array_values( $fm_old_view ) );
+		$check( array( __( 'Images', 'woocommerce' ) . ' (Images/Image, Image)' ) === $fm_old_view['catalog']['rules'] && '' === $fm_old_view['catalog']['keys'][ $fm_g ]['as'] && str_contains( $fm_old_html, 'data-fieldmap-rules' ) && ! str_contains( $fm_old_html, 'keep:' ), 'stari oblik slika: naveden u upozorenju, bez posebnog izbora u izborniku', $fm_old_view['catalog']['rules'] );
+		$fm_out = $fm::apply( $fm_old, $fm_found, array_map( $fm_post, $fm_old_view ) )[0]['fields'];
+		$check( ! isset( $fm_out['images'] ), 'stari oblik slika: spremanjem ostaje samo ono što je odabrano u tablici', $fm_out );
 		$check( 'attribute' === ( $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'AttrList/element' ) ]['as'] ?? '' ), 'parovi naziv–vrijednost su Svojstvo', $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'AttrList/element' ) ] ?? null );
 	}
 
 	if ( isset( $fm_kept['microline'] ) ) {
 		[ $fm_view, $fm_found ] = $fm_kept['microline'];
 		$fm_post_all            = array_map( $fm_post, $fm_view );
-		$check( 'keep' === $fm_view['prices']['join'] && 'key (kad je isKit = true, dodaje se #kit)' === $fm_view['prices']['keep'], 'Microline: cjenik se spaja prema predlošku (šifra sa sufiksom kompleta, razumljiv opis)', array( $fm_view['prices']['join'], $fm_view['prices']['keep'] ) );
+		$fm_key                 = $fm_index( $fm_view['prices'], '@key' );
+		$check( $fm_key === $fm_view['prices']['join'] && ! isset( $fm_view['prices']['keep'] ), 'Microline: identifikator cjenika je ključ key (pravilo #kit nije izbor)', $fm_view['prices']['join'] );
 		$fm_line = cbc_test_field_map( $fm::html( array_values( $fm_view ) ) )['prices'] ?? array();
-		$check( 'key (kad je isKit = true, dodaje se #kit) · prema predlošku' === ( $fm_line['name'] ?? '' ) && $fm_line['joined'] && ! $fm_line['pick'], 'Microline: linija spajanja "key (kad je isKit = true, dodaje se #kit) · prema predlošku", bez izbornika', $fm_line['name'] ?? '' );
-		$check( ! array_filter( $fm_view['prices']['keys'], static fn( $k ) => 'sku' === $k['as'] ), 'sporedni izvor nema opciju Šifra' );
+		$check( 'key' === ( $fm_line['name'] ?? '' ) && 'Identifikator proizvoda' === ( $fm_line['label'] ?? '' ) && '' === ( $fm_line['rule'] ?? '' ), 'Microline: jedan izbornik "Identifikator proizvoda" s odabranim ključem key, bez objašnjenja pravila', $fm_line );
+		$check( ! array_filter( $fm_view['prices']['keys'], static fn( $k ) => 'sku' === $k['as'] ) && '' === $fm_view['prices']['keys'][ $fm_key ]['as'], 'identifikator nije mapiranje u Šifru: ključ key u cjeniku je Ne uvozi, sporedni izvor nema opciju Šifra' );
+		$fm_out = $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_post_all );
+		$check( $fm_tpls['microline']['sources'][1]['fields']['sku'] === $fm_out[1]['fields']['sku'], 'isti identifikator: pravilo #kit ostaje (komplet se ne spaja s artiklom istog ključa)', $fm_out[1]['fields']['sku'] );
+		$fm_change                   = $fm_post_all;
+		$fm_change['prices']['join'] = $fm_index( $fm_view['prices'], '@tradeMarkKey' );
+		$fm_out                      = $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_change );
+		$check( '@tradeMarkKey' === $fm_out[1]['fields']['sku'], 'drugi identifikator: običan ključ, bez pravila', $fm_out[1]['fields']['sku'] );
+
+		// The name is the catalog's; the price list's name is free, and taken it is refused.
+		$fm_name = $fm_index( $fm_view['prices'], 'name' );
+		$check( 'name' === $fm_tpls['microline']['sources'][0]['fields']['name'] && ! isset( $fm_tpls['microline']['sources'][1]['fields']['name'] ) && '' === $fm_view['prices']['keys'][ $fm_name ]['as'], 'Microline: Naziv proizvoda samo iz kataloga, naziv u cjeniku Ne uvozi', null );
+		$fm_change                                = $fm_post_all;
+		$fm_change['prices']['keys'][ $fm_name ] = array( 'key' => 'name', 'as' => 'name' );
+		$fm_err                                   = $fm_error( static fn() => $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_change ) );
+		$check( '„' . __( 'Product name', 'woocommerce' ) . '” se već uvozi iz izvora katalog. Svako polje proizvoda puni se iz jednog ključa.' === $fm_err, 'Naziv proizvoda i u cjeniku: odbijeno, bez iznimke za predložak', $fm_err );
+		unset( $fm_change['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'name' ) ] );
+		$fm_out = $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_change );
+		$check( ! isset( $fm_out[0]['fields']['name'] ) && 'name' === ( $fm_out[1]['fields']['name'] ?? '' ), 'Naziv u katalogu na Ne uvozi, pa u cjeniku: spremljeno', array( $fm_out[0]['fields']['name'] ?? '-', $fm_out[1]['fields']['name'] ?? '-' ) );
+
+		// A saved mapping from before the rule (the name in both sources): named over the tables, refused until one goes.
+		$fm_old                       = $fm_tpls['microline']['sources'];
+		$fm_old[1]['fields']['name']  = 'name';
+		$fm_old_view                  = $fm_views( $fm_old, $fm_found );
+		$fm_dupe                      = $fm::dupes( array_values( $fm_old_view ) );
+		$check( '„' . __( 'Product name', 'woocommerce' ) . '” je odabrano u više izvora (katalog, cjenik). Svako polje proizvoda puni se iz jednog izvora: u ostalima odaberi „Ne uvozi”.' === $fm_dupe && str_contains( $fm::html( array_values( $fm_old_view ) ), 'data-fieldmap-dupes>' ), 'spremljeni sukob (naziv u oba izvora): upozorenje iznad tablica', $fm_dupe );
+		$check( '' !== $fm_error( static fn() => $fm::apply( $fm_old, $fm_found, array_map( $fm_post, $fm_old_view ) ) ), 'spremljeni sukob se ne sprema dok ga korisnik ne ispravi', null );
+
+		// One key into more fields: a further row of the same key.
+		$fm_change                    = $fm_post_all;
+		$fm_change['catalog']['more'] = array( array( 'i' => $fm_index( $fm_view['catalog'], 'name' ), 'key' => 'name', 'as' => 'short_description' ) );
+		$fm_out                       = $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_change )[0]['fields'];
+		$check( 'name/name' === ( $fm_out['name'] ?? '' ) . '/' . ( $fm_out['short_description'] ?? '' ), 'isti ključ u dva različita polja (Naziv i Kratki opis)', $fm_out );
+
 		unset( $fm_post_all['prices']['keys'][ $fm_index( $fm_view['prices'], '@sp' ) ] );
 		$fm_err = $fm_error( static fn() => $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_post_all ) );
 		$check( 'Za nastavak odaberi još: nabavnu cijenu.' === $fm_err, 'bez nabavne cijene ni u jednom izvoru: jedna rečenica što fali', $fm_err );
-		$fm_post_all             = array_map( $fm_post, $fm_view );
+		$fm_post_all                   = array_map( $fm_post, $fm_view );
 		$fm_post_all['prices']['join'] = '';
-		$fm_err                  = $fm_error( static fn() => $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_post_all ) );
-		$check( 'Za nastavak odaberi još: ključ spajanja izvora prices.' === $fm_err, 'sporedni izvor bez ključa spajanja: odbijeno', $fm_err );
+		$fm_err                        = $fm_error( static fn() => $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_post_all ) );
+		$check( 'Za nastavak odaberi još: identifikator proizvoda izvora cjenik.' === $fm_err, 'sporedni izvor bez identifikatora: odbijeno', $fm_err );
 		$fm_post_all = array_map( $fm_post, $fm_view );
 		$fm_post_all['catalog']['keys'] = array_filter( $fm_post_all['catalog']['keys'], static fn( $k ) => 'sku' !== $k['as'] );
 		$fm_post_all['prices']['keys'][0] = array( 'key' => $fm_view['prices']['keys'][0]['label'], 'as' => 'sku' );
@@ -1098,34 +1127,42 @@ try {
 		[ $fm_view, $fm_found ] = $fm_kept['msan'];
 		$fm_avail               = $fm_index( $fm_view['prices'], 'ProductAvailability' );
 		$fm_row                 = $fm_view['prices']['keys'][ $fm_avail ];
-		$check( 'keep:stock' === $fm_row['as'] && str_contains( $fm_row['levels'], '4 → 50' ) && str_starts_with( $fm_row['keep'], 'Zaliha: ProductAvailability' ), 'MSAN: zaliha s razinama u količine je jedan izbor Prema predlošku', $fm_row );
-		$check( 'description/description2' === $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'MarketingDescription' ) ]['as'] . '/' . $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'TechnicalDescription' ) ]['as'], 'opis i rezervni opis na dva ključa' );
+		$fm_html                = cbc_test_field_map( $fm::html( array_values( $fm_view ) ) )['prices']['keys'] ?? array();
+		$fm_shown               = current( array_filter( $fm_html, static fn( $k ) => 'ProductAvailability' === $k['label'] ) );
+		$check( 'stock' === $fm_row['as'] && __( 'Quantity', 'woocommerce' ) === ( $fm_shown['text'] ?? '' ) && 'status' === $fm_view['prices']['stock']['mode'], 'MSAN: zaliha je Količina (naziv polja WooCommercea), samo status zalihe', $fm_shown );
+		$fm_out = $fm::apply( $fm_tpls['msan']['sources'], $fm_found, array_map( $fm_post, $fm_view ) )[1]['fields'];
+		$check( array( 'path' => 'ProductAvailability', 'mode' => 'status', 'rules' => array() ) === ( $fm_out['stock'] ?? '' ) && ! isset( $fm_out['in_stock'] ), 'MSAN: razine nisu pretvorene u količine; status bez pravila dok ih korisnik ne odredi', $fm_out );
+		$check( 'description/' === $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'MarketingDescription' ) ]['as'] . '/' . $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'TechnicalDescription' ) ]['as'], 'opis iz jednog ključa, bez rezervnog ključa', null );
 		$check( 'attribute' === $fm_view['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'PartNo' ) ]['as'], 'PartNo kao Svojstvo' );
 		$check( array_search( 'ProductCode', array_column( $fm_view['catalog']['keys'], 'label' ), true ) === array_key_first( array_filter( $fm_view['catalog']['keys'], static fn( $k ) => 'sku' === $k['as'] ) ), 'šifra glavnog izvora na ključu ProductCode' );
 
-		// "Zaliha" on another key: numbers are the quantity, text the availability with the values for "in stock".
-		$fm_try = static function ( string $label, string $stock ) use ( $fm, $fm_view, $fm_found, $fm_post, $fm_index, $fm_tpls ) {
+		// "Količina" on another key: a quantity until the stock block says otherwise (8.7.4: no availability by the key's kind).
+		$fm_try = static function ( string $label ) use ( $fm, $fm_view, $fm_found, $fm_post, $fm_index, $fm_tpls ) {
 			$change = array_map( $fm_post, $fm_view );
 			unset( $change['prices']['keys'][ $fm_index( $fm_view['prices'], 'ProductAvailability' ) ] );
-			$change['prices']['keys'][ $fm_index( $fm_view['prices'], $label ) ] = array( 'key' => $label, 'as' => 'stock', 'stock' => $stock );
+			$change['prices']['keys'][ $fm_index( $fm_view['prices'], $label ) ] = array( 'key' => $label, 'as' => 'stock' );
 
 			return $fm::apply( $fm_tpls['msan']['sources'], $fm_found, $change )[1]['fields'];
 		};
-		$fm_out = $fm_try( 'ProductListPrice', '' );
-		$check( 'ProductListPrice' === ( $fm_out['stock'] ?? '' ) && ! isset( $fm_out['in_stock'] ), 'Zaliha: brojčani ključ puni količinu', $fm_out );
-		$fm_out = $fm_try( 'ProductCode', 'da, Ima*' );
-		$check( ! isset( $fm_out['stock'] ) && array( 'da' => true, 'Ima*' => true, '*' => false ) === ( $fm_out['in_stock']['map'] ?? null ), 'Zaliha: tekstualni ključ puni dostupnost s vrijednostima za na zalihi', $fm_out );
+		$fm_out = $fm_try( 'ProductListPrice' );
+		$check( 'ProductListPrice' === ( $fm_out['stock'] ?? '' ) && ! isset( $fm_out['in_stock'] ), 'Količina: brojčani ključ puni količinu', $fm_out );
+		$fm_out = $fm_try( 'ProductCode' );
+		$check( 'ProductCode' === ( $fm_out['stock'] ?? null ) && ! isset( $fm_out['in_stock'] ), 'Količina: tekstualni ključ je količina dok se ne odabere status (vrijednosti uzorka bez pravila odbijaju se)', $fm_out );
 
-		// One key per choice: a second key for the same choice is not taken; images and attributes take several.
+		// One key per choice: a second key for the same choice is refused; images and attributes take several.
 		$change = array_map( $fm_post, $fm_view );
 		$change['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'ProductType' ) ] = array( 'key' => 'ProductType', 'as' => 'weight' );
 		$change['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'Brand' ) ]       = array( 'key' => 'Brand', 'as' => 'length' );
 		$fm_out = $fm::apply( $fm_tpls['msan']['sources'], $fm_found, $change )[0]['fields'];
-		$check( 'ProductName' === $fm_out['name'] && ! isset( $fm_out['brand'] ) && ! isset( $fm_out['category_path'] ) && 'ProductType' === ( $fm_out['weight'] ?? '' ) && 'Brand' === ( $fm_out['length'] ?? '' ) && array( 'path' => 'PartNo', 'label' => 'PartNo' ) === $fm_out['attributes'], 'Težina i dužina su prava polja, ne svojstva; PartNo je svojstvo', $fm_out );
+		$check( 'ProductName' === $fm_out['name'] && ! isset( $fm_out['brand'] ) && $fm_tpls['msan']['sources'][0]['fields']['category_path'] === ( $fm_out['category_path'] ?? null ) && 'ProductType' === ( $fm_out['weight'] ?? '' ) && 'Brand' === ( $fm_out['length'] ?? '' ) && array( 'path' => 'PartNo', 'label' => 'PartNo' ) === $fm_out['attributes'], 'Težina i dužina su prava polja, ne svojstva; PartNo je svojstvo; kategorije s istog ključa ostaju (postavljaju se u koraku Kategorije i marže)', $fm_out );
 		$change['catalog']['keys'][ $fm_index( $fm_view['catalog'], 'ProductImageUrl' ) ] = array( 'key' => 'ProductImageUrl', 'as' => 'name' );
-		$fm_out   = $fm::apply( $fm_tpls['msan']['sources'], $fm_found, $change )[0]['fields'];
-		$fm_first = $fm_index( $fm_view['catalog'], 'ProductName' ) < $fm_index( $fm_view['catalog'], 'ProductImageUrl' ) ? 'ProductName' : 'ProductImageUrl';
-		$check( $fm_first === $fm_out['name'] && ! isset( $fm_out['images'] ), 'Naziv na dva ključa: prima se samo jedan', $fm_out['name'] );
+		try {
+			$fm_out = $fm::apply( $fm_tpls['msan']['sources'], $fm_found, $change )[0]['fields'];
+			$fm_msg = 'spremljeno: ' . $fm_out['name'];
+		} catch ( \InvalidArgumentException $e ) {
+			$fm_msg = $e->getMessage();
+		}
+		$check( str_contains( $fm_msg, 'odabrano na dva ključa' ) && str_contains( $fm_msg, 'ProductName' ) && str_contains( $fm_msg, 'ProductImageUrl' ), 'Naziv na dva ključa istog izvora: odbijeno s porukom (ništa se ne sprema tiho)', $fm_msg );
 	}
 
 	WP_CLI::line( 'Spajanje sporednog izvora s glavnim (korak 8)' );

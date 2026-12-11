@@ -12,6 +12,12 @@
  * Taxonomies, ACF fields and meta keys are extended mapping (License::allows_extended_targets());
  * attributes are on every plan.
  *
+ * Labels and groups are the shop's own: an attribute's label, a taxonomy's registered labels, an
+ * ACF field's label, a meta key's description. A taxonomy is grouped under the plugin that
+ * registered it, when that is known for sure: registered() notes the plugin whose file called
+ * register_taxonomy() for products (WordPress keeps no owner of a taxonomy); any other one is in
+ * "Dodatne taksonomije".
+ *
  * The id is what the shop never renames: an attribute's id, a taxonomy's name, an ACF field key, a
  * meta key; the label is only shown. A mapped target the shop no longer has stays in the mapping
  * and is not written (Product_Writer), until it is back.
@@ -56,6 +62,9 @@ class Targets {
 	/** @var array<string, bool>|null What the licence allows, read once per request; reset() forgets it. */
 	private static ?array $licence = null;
 
+	/** @var array<string, string> Product taxonomy => the folder of the plugin that registered it. */
+	private static array $owners = array();
+
 	public static function is( string $id ): bool {
 		return (bool) preg_match( self::ID, $id );
 	}
@@ -74,6 +83,61 @@ class Targets {
 		return self::$licence[ $target['license'] ] ?? true;
 	}
 
+	/**
+	 * registered_taxonomy: the plugin whose file called register_taxonomy() for products, from the
+	 * call stack (Plugin::boot() listens from plugins_loaded, before the plugins register theirs on
+	 * init). A taxonomy of a theme or a must-use plugin has none.
+	 *
+	 * @param string       $taxonomy    Taxonomy name.
+	 * @param array|string $object_type Its object types.
+	 */
+	public static function registered( string $taxonomy, $object_type ): void {
+		if ( ! in_array( 'product', (array) $object_type, true ) ) {
+			return;
+		}
+
+		$plugins = wp_normalize_path( WP_PLUGIN_DIR ) . '/';
+
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- the only way to know a taxonomy's plugin.
+		foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS ) as $frame ) {
+			$file = wp_normalize_path( (string) ( $frame['file'] ?? '' ) );
+
+			if ( str_starts_with( $file, $plugins ) ) {
+				self::$owners[ $taxonomy ] = strtok( substr( $file, strlen( $plugins ) ), '/' );
+
+				return;
+			}
+		}
+	}
+
+	/** The menu group of a taxonomy: its plugin's name, or "Dodatne taksonomije". */
+	private static function group( string $taxonomy ): string {
+		$folder = self::$owners[ $taxonomy ] ?? '';
+
+		if ( '' !== $folder ) {
+			if ( ! function_exists( 'get_plugins' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/plugin.php';
+			}
+
+			foreach ( get_plugins() as $file => $plugin ) {
+				if ( str_starts_with( $file, $folder . '/' ) && '' !== (string) ( $plugin['Name'] ?? '' ) ) {
+					return (string) $plugin['Name'];
+				}
+			}
+		}
+
+		return __( 'Dodatne taksonomije', 'connect-by-code' );
+	}
+
+	/** The label of a taxonomy for the brand's switches, with its plugin when known: "Brand (YITH …)". */
+	public static function taxonomy_label( string $taxonomy ): string {
+		$object = get_taxonomy( $taxonomy );
+		$label  = $object ? (string) ( $object->labels->singular_name ?? $object->label ) : $taxonomy;
+		$group  = self::group( $taxonomy );
+
+		return __( 'Dodatne taksonomije', 'connect-by-code' ) === $group ? $label : $label . ' (' . $group . ')';
+	}
+
 	/** Found and licensed again on the next call (an attribute or a field was just added, another plan). */
 	public static function reset(): void {
 		self::$found   = null;
@@ -81,8 +145,8 @@ class Targets {
 	}
 
 	/**
-	 * The shop's targets by id, in the shape of Profile::targets(), with: opts (the settings it
-	 * takes besides Field_Map::OPTS), values (select and radio: value => label) and write (where it goes).
+	 * The shop's targets by id, in the shape of Profile::targets(), with: values (select and radio:
+	 * value => label) and write (where it goes).
 	 *
 	 * @param callable $field Profile's target maker: label, group, type, choices, names, kinds, extra.
 	 * @return array<string, array>
@@ -93,7 +157,7 @@ class Targets {
 		}
 
 		$out   = array();
-		$lists = array( 'gather' => true, 'opts' => array( 'split', 'map' ) );
+		$lists = array( 'gather' => true );
 		$pa    = array();
 
 		foreach ( function_exists( 'wc_get_attribute_taxonomies' ) ? wc_get_attribute_taxonomies() : array() as $attribute ) {
@@ -102,7 +166,7 @@ class Targets {
 
 			if ( taxonomy_exists( $taxonomy ) ) {
 				$id         = 'attr:' . (int) $attribute->attribute_id;
-				$out[ $id ] = $field( $attribute->attribute_label, __( 'Atributi', 'connect-by-code' ), 'tags', array( $id => array( $attribute->attribute_label, true ) ), array(), array(), $lists + array( 'write' => array( 'taxonomy' => $taxonomy, 'attribute' => (int) $attribute->attribute_id ) ) );
+				$out[ $id ] = $field( $attribute->attribute_label, __( 'Attributes', 'woocommerce' ), 'tags', array( $id => array( $attribute->attribute_label, true ) ), array(), array(), $lists + array( 'write' => array( 'taxonomy' => $taxonomy, 'attribute' => (int) $attribute->attribute_id ) ) );
 			}
 		}
 
@@ -114,14 +178,14 @@ class Targets {
 
 			$id         = 'tax:' . $taxonomy->name;
 			$label      = (string) ( $taxonomy->labels->singular_name ?? $taxonomy->label );
-			$out[ $id ] = $field( $label, __( 'Dodatne taksonomije', 'connect-by-code' ), 'tags', array( $id => array( $label, true ) ), array(), array(), $lists + array( 'license' => 'taxonomies', 'write' => array( 'taxonomy' => $taxonomy->name ) ) );
+			$out[ $id ] = $field( $label, self::group( $taxonomy->name ), 'tags', array( $id => array( $label, true ) ), array(), array(), $lists + array( 'license' => 'taxonomies', 'write' => array( 'taxonomy' => $taxonomy->name ) ) );
 		}
 
 		$out += self::acf( $field );
 
 		foreach ( self::meta() as $key => [ $label, $type ] ) {
 			$id         = 'meta:' . $key;
-			$out[ $id ] = $field( $label, __( 'Prilagođena polja', 'connect-by-code' ), $type, array( $id => array( $label, false ) ), array(), array(), array( 'license' => 'meta', 'opts' => array( 'fallback', 'map', 'template' ), 'write' => array( 'meta' => $key ) ) );
+			$out[ $id ] = $field( $label, __( 'Prilagođena polja', 'connect-by-code' ), $type, array( $id => array( $label, false ) ), array(), array(), array( 'license' => 'meta', 'write' => array( 'meta' => $key ) ) );
 		}
 
 		self::$found = $out;
@@ -159,7 +223,6 @@ class Targets {
 		foreach ( $fields as [ $acf, $group, $title ] ) {
 			$id         = 'acf:' . $acf['key'];
 			$label      = (string) $acf['label'] . ( $labels[ (string) $acf['label'] ] > 1 ? ' (' . $title . ')' : '' );
-			$text       = in_array( $acf['type'], array( 'text', 'textarea', 'wysiwyg' ), true );
 			$out[ $id ] = $field(
 				$label,
 				'ACF',
@@ -169,7 +232,6 @@ class Targets {
 				array(),
 				array(
 					'license' => 'acf',
-					'opts'    => array_merge( array( 'fallback', 'map' ), $text ? array( 'template' ) : array(), 'url' === $acf['type'] ? array( 'prefix', 'template' ) : array() ),
 					'values'  => in_array( $acf['type'], array( 'select', 'radio' ), true ) ? array_map( 'strval', (array) ( $acf['choices'] ?? array() ) ) : array(),
 					'write'   => array( 'acf' => $acf['key'], 'group' => $group, 'type' => $acf['type'] ),
 				)

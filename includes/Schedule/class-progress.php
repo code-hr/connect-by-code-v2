@@ -1,9 +1,12 @@
 <?php
 /**
  * Live progress of a cycle or a wizard probe for the admin's bars: the phase and how far it is, in
- * one option per job, written at every phase change and at most once a second in between. The bar
- * is split by how long each phase usually takes; a phase without a known total fills towards its
- * end without reaching it. Outside a job (WP-CLI fetch or apply) every call does nothing.
+ * one option per job, written at every phase change and at most once a second in between. A
+ * cycle's bar is split by how long each phase usually takes; a phase without a known total fills
+ * towards its end without reaching it. A probe says only what it does and how many sources are
+ * done (its moving bar, no percent): a supplier may take long before the first byte, and a sample
+ * is cut, so a size or a share would mislead. Bytes show only once some arrived. Outside a job
+ * (WP-CLI fetch or apply) every call does nothing.
  *
  * @package ConnectByCode
  */
@@ -20,10 +23,9 @@ class Progress {
 	private const WEIGHTS = array(
 		'offer'   => array( 'download' => 20, 'read' => 30, 'apply' => 45, 'reprice' => 5 ),
 		'content' => array( 'download' => 10, 'read' => 15, 'apply' => 70, 'reprice' => 5 ),
-		'probe'   => array( 'download' => 50, 'read' => 50, 'apply' => 0, 'reprice' => 0 ),
 	);
 
-	/** @var array{key: string, kind: string, sources: int, source: int, label: string, phase: string, done: int, total: int, create?: bool}|null */
+	/** @var array{key: string, kind: string, sources: int, source: int, label: string, role: string, phase: string, done: int, total: int, create?: bool}|null */
 	private static ?array $job = null;
 
 	private static float $saved = 0.0;
@@ -37,16 +39,17 @@ class Progress {
 	 */
 	public static function start( string $key, string $kind, int $sources ): void {
 		$old       = self::get( $key );
-		self::$job = ( $old && $old['kind'] === $kind ? $old : array( 'source' => 0, 'label' => '', 'phase' => '', 'done' => 0, 'total' => 0 ) )
+		self::$job = ( $old && $old['kind'] === $kind ? $old : array( 'source' => 0, 'label' => '', 'role' => '', 'phase' => '', 'done' => 0, 'total' => 0 ) )
 			+ array( 'key' => $key, 'kind' => $kind, 'sources' => max( 1, $sources ) );
 	}
 
 	/**
-	 * A new phase: download (source index and its label), read, apply or reprice.
+	 * A new phase: download (source index, its label and role), read, join (a probe's sources
+	 * joined), apply or reprice.
 	 */
-	public static function phase( string $phase, int $total = 0, ?int $source = null, string $label = '' ): void {
+	public static function phase( string $phase, int $total = 0, ?int $source = null, string $label = '', string $role = '' ): void {
 		if ( self::$job ) {
-			self::$job = array_merge( self::$job, array( 'phase' => $phase, 'done' => 0, 'total' => max( 0, $total ) ), null === $source ? array() : array( 'source' => $source, 'label' => $label ) );
+			self::$job = array_merge( self::$job, array( 'phase' => $phase, 'done' => 0, 'total' => max( 0, $total ) ), null === $source ? array() : array( 'source' => $source, 'label' => $label, 'role' => $role ) );
 			self::save();
 		}
 	}
@@ -122,15 +125,22 @@ class Progress {
 	}
 
 	/**
-	 * What the bar shows: the job's progress, or "Pokrećem…" while it has not started.
+	 * What the bar shows: the job's progress, or "Pokrećem…" while it has not started. A probe is
+	 * always busy, with the sources done of all (count).
 	 *
-	 * @return array{busy: bool, percent: int, phase: string}
+	 * @return array{busy: bool, percent: int, phase: string, count?: string}
 	 */
 	public static function view( string $key ): array {
 		$job = self::get( $key );
 
 		if ( ! $job || '' === $job['phase'] ) {
-			return array( 'busy' => true, 'percent' => 0, 'phase' => __( 'Pokrećem…', 'connect-by-code' ) );
+			return array( 'busy' => true, 'percent' => 0, 'phase' => str_starts_with( $key, 'probe_' ) ? __( 'Uspostavljanje veze…', 'connect-by-code' ) : __( 'Pokrećem…', 'connect-by-code' ) );
+		}
+
+		if ( 'probe' === $job['kind'] ) {
+			$done = in_array( $job['phase'], array( 'download', 'read' ), true ) ? $job['source'] : $job['sources'];
+
+			return array( 'busy' => true, 'percent' => 0, 'phase' => self::probe( $job ), 'count' => $done . '/' . $job['sources'] );
 		}
 
 		$weights = self::WEIGHTS[ $job['kind'] ] ?? self::WEIGHTS['offer'];
@@ -147,15 +157,48 @@ class Progress {
 		);
 	}
 
+	/** Bytes received (of all, when the server says), or '' before the first byte. */
+	private static function bytes_text( array $job ): string {
+		$size = static fn( int $bytes ) => size_format( $bytes, $bytes < MB_IN_BYTES ? 0 : 1 );
+
+		if ( $job['done'] <= 0 ) {
+			return '';
+		}
+
+		return $job['total'] > 0 ? $size( $job['done'] ) . ' / ' . $size( $job['total'] ) : $size( $job['done'] );
+	}
+
+	/** What a probe does: the connection, a source's download (by its name, or katalog / cjenik), the analysis, the join. */
+	private static function probe( array $job ): string {
+		switch ( $job['phase'] ) {
+			case 'download':
+				/* translators: %s: source name */
+				$what  = '' !== $job['label'] ? sprintf( __( 'Dohvaćanje podataka: %s…', 'connect-by-code' ), $job['label'] ) : ( 'price_stock' === $job['role'] ? __( 'Dohvaćanje cjenika…', 'connect-by-code' ) : __( 'Dohvaćanje kataloga…', 'connect-by-code' ) );
+				$bytes = self::bytes_text( $job );
+
+				return '' === $bytes ? $what : $what . ' ' . $bytes;
+			case 'read':
+				return __( 'Analiza podataka…', 'connect-by-code' );
+			default:
+				return __( 'Povezivanje izvora…', 'connect-by-code' );
+		}
+	}
+
 	private static function text( array $job ): string {
-		$size  = static fn( int $bytes ) => size_format( $bytes, $bytes < MB_IN_BYTES ? 0 : 1 );
 		$count = static fn( int $n ) => number_format_i18n( $n );
 		$of    = static fn( string $done, int $total, string $all ) => $total > 0 ? $done . ' / ' . $all : $done;
 
 		switch ( $job['phase'] ) {
 			case 'download':
+				$bytes = self::bytes_text( $job );
+
+				if ( '' === $bytes ) {
+					/* translators: %s: what is downloaded (katalog, cjenik) */
+					return sprintf( __( 'Preuzimam %s…', 'connect-by-code' ), $job['label'] );
+				}
+
 				/* translators: 1: what is downloaded (katalog, cjenik), 2: how much */
-				return sprintf( __( 'Preuzimam %1$s: %2$s', 'connect-by-code' ), $job['label'], $of( $size( $job['done'] ), $job['total'], $size( $job['total'] ) ) );
+				return sprintf( __( 'Preuzimam %1$s: %2$s', 'connect-by-code' ), $job['label'], $bytes );
 			case 'read':
 				/* translators: %s: records read (of all) */
 				return sprintf( __( 'Čitam zapise: %s', 'connect-by-code' ), $of( $count( $job['done'] ), $job['total'], $count( $job['total'] ) ) );

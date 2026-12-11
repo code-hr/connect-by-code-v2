@@ -1,7 +1,8 @@
 <?php
 /**
  * Admin menu, assets, the license page and the guard every admin action passes: nonce and
- * capability. Screens: Dobavljači (Supplier_List), Novi dobavljač, Dobavljač, Logovi, Licenca.
+ * capability (Access). Screens: Dobavljači (Supplier_List), Novi dobavljač, Dobavljač, Postavke (Settings_Page),
+ * Logovi, Licenca.
  *
  * @package ConnectByCode
  */
@@ -14,7 +15,11 @@ defined( 'ABSPATH' ) || exit;
 
 class Admin {
 
-	public const CAPABILITY = 'manage_woocommerce';
+	/** The plugin's own capability: the roles picked in Postavke → Općenito (Access). */
+	public const CAPABILITY = 'manage_connect_by_code';
+
+	/** Administrators only: the license, who has access, what uninstall erases. */
+	public const ADMIN = 'manage_options';
 
 	public const NONCE = 'cbc_admin';
 
@@ -23,6 +28,8 @@ class Admin {
 	public const NEW_PAGE = 'connect-by-code-new';
 
 	public const SUPPLIER_PAGE = 'connect-by-code-supplier';
+
+	public const SETTINGS_PAGE = 'connect-by-code-settings';
 
 	public const LOGS_PAGE = 'connect-by-code-logs';
 
@@ -41,6 +48,8 @@ class Admin {
 		Wizard::register();
 		Source_Edit::register();
 		Supplier_Page::register();
+		Settings_Page::register();
+		Access::register();
 	}
 
 	public static function url( string $page = self::PAGE, array $args = array() ): string {
@@ -52,8 +61,9 @@ class Admin {
 
 		add_menu_page( 'Connect by CODE.', 'Connect by CODE.', self::CAPABILITY, self::PAGE, $list, 'dashicons-update', 57 );
 		add_submenu_page( self::PAGE, __( 'Dobavljači', 'connect-by-code' ), __( 'Dobavljači', 'connect-by-code' ), self::CAPABILITY, self::PAGE, $list );
+		add_submenu_page( self::PAGE, __( 'Postavke', 'connect-by-code' ), __( 'Postavke', 'connect-by-code' ), self::CAPABILITY, self::SETTINGS_PAGE, array( Settings_Page::class, 'render' ) );
 		add_submenu_page( self::PAGE, __( 'Logovi', 'connect-by-code' ), __( 'Logovi', 'connect-by-code' ), self::CAPABILITY, self::LOGS_PAGE, array( $this, 'render_logs' ) );
-		add_submenu_page( self::PAGE, __( 'Licenca', 'connect-by-code' ), __( 'Licenca', 'connect-by-code' ), self::CAPABILITY, self::LICENSE_PAGE, array( $this, 'render_license' ) );
+		add_submenu_page( self::PAGE, __( 'Licenca', 'connect-by-code' ), __( 'Licenca', 'connect-by-code' ), self::ADMIN, self::LICENSE_PAGE, array( $this, 'render_license' ) );
 
 		// Reached from the supplier list only.
 		add_submenu_page( '', __( 'Novi dobavljač', 'connect-by-code' ), '', self::CAPABILITY, self::NEW_PAGE, array( Wizard::class, 'render' ) );
@@ -105,6 +115,8 @@ class Admin {
 				'nonce'      => wp_create_nonce( self::NONCE ),
 				'error'      => __( 'Zahtjev nije uspio. Osvježi stranicu i pokušaj ponovo.', 'connect-by-code' ),
 				'searchText' => __( 'Pretraži…', 'connect-by-code' ),
+				/* translators: %s: a chosen value of a dropdown */
+				'removeText' => __( 'Ukloni: %s', 'connect-by-code' ),
 			)
 		);
 	}
@@ -118,7 +130,7 @@ class Admin {
 	}
 
 	public function render_license(): void {
-		if ( ! current_user_can( self::CAPABILITY ) ) {
+		if ( ! current_user_can( self::ADMIN ) ) {
 			wp_die( esc_html__( 'Nemaš ovlasti za ovu stranicu.', 'connect-by-code' ) );
 		}
 
@@ -140,7 +152,7 @@ class Admin {
 	}
 
 	public function activate_license(): void {
-		self::guard();
+		self::guard( self::ADMIN );
 
 		$key    = isset( $_POST['cbc_license_key'] ) ? sanitize_text_field( wp_unslash( $_POST['cbc_license_key'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
 		$result = License::connect( $key );
@@ -156,7 +168,7 @@ class Admin {
 	}
 
 	public function deactivate_license(): void {
-		self::guard();
+		self::guard( self::ADMIN );
 
 		License::disconnect();
 
@@ -165,10 +177,10 @@ class Admin {
 	}
 
 	/**
-	 * admin-post actions: capability, then the nonce of the form.
+	 * admin-post actions: capability (the plugin's, or ADMIN for privileged ones), then the nonce of the form.
 	 */
-	public static function guard(): void {
-		if ( ! current_user_can( self::CAPABILITY ) ) {
+	public static function guard( string $capability = self::CAPABILITY ): void {
+		if ( ! current_user_can( $capability ) ) {
 			wp_die( esc_html__( 'Nemaš ovlasti za ovu radnju.', 'connect-by-code' ), 403 );
 		}
 

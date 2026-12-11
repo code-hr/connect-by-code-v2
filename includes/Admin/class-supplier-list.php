@@ -9,15 +9,18 @@
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Import\Lifecycle;
 use ConnectByCode\Import\Links;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Schedule\Sweep;
 use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Format;
+use ConnectByCode\Support\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -235,6 +238,14 @@ class Supplier_List {
 			} else {
 				Scheduler::resume( $profile );
 			}
+
+			// Paused with a rule other than keep: its offers leave its products; resumed, they come back.
+			$withhold = $pause && 'keep' !== Settings::for( $id )['paused'];
+
+			if ( $withhold !== in_array( $id, Lifecycle::withheld(), true ) ) {
+				Lifecycle::withhold( $id, $withhold );
+				Sweep::start( $id );
+			}
 		}
 
 		self::back( $pause ? 'paused' : 'resumed', count( $ids ) );
@@ -246,11 +257,12 @@ class Supplier_List {
 	public static function delete(): void {
 		Admin::guard();
 
-		$keep = 'keep' === sanitize_key( wp_unslash( $_POST['cbc_products'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
-		$ids  = self::posted();
+		// One of the removal's actions, or '' for each supplier's own rule.
+		$action = sanitize_key( wp_unslash( $_POST['cbc_products'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
+		$ids    = self::posted();
 
 		foreach ( $ids as $id ) {
-			Withdrawal::start( $id, ! $keep );
+			Withdrawal::start( $id, $action );
 		}
 
 		self::back( 'deleted', count( $ids ) );

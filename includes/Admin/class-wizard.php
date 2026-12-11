@@ -1,18 +1,21 @@
 <?php
 /**
- * Screen Novi dobavljač: five steps that only write a profile and its rules. (1) a template from
- * profiles/ or a custom source (Source_Edit's form); (2) the test fetch (Probe) and the sources:
- * more can be added, changed, made the main one or removed (Source_Edit); (3) field mapping (Field_Map), filled in
- * from the template or the suggestion; (4) category mapping and margins; (5) summary, save and the
- * first import (Cycle::run_now). Nothing of a template is fixed: every step shows what it sets.
- * Every AJAX action passes Admin::ajax_guard() and works only on the current user's draft.
+ * Screen Novi dobavljač: steps (steps()) that only write a profile and its rules. A template from
+ * profiles/ or a custom source (Source_Edit's form); the test fetch (Probe) and the sources: more
+ * can be added, changed, made the main one or removed (Source_Edit); field mapping (Field_Map),
+ * filled in from the template or the suggestion; the categories (and, optionally, which keys they
+ * come from) with their margins; margins per brand when the licence includes them; summary, save
+ * and the first import (Cycle::run_now). Nothing of a template is fixed: every step shows what it
+ * sets. Every AJAX action passes Admin::ajax_guard() and works only on the current user's draft.
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Rules;
+use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Cycle;
@@ -21,6 +24,7 @@ use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Support\Crypto;
 use ConnectByCode\Support\Log;
+use ConnectByCode\Support\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -41,6 +45,25 @@ class Wizard {
 		$cbc_templates = self::templates();
 
 		include CBC_PATH . 'templates/wizard.php';
+	}
+
+	/**
+	 * The steps in order, name => title: the stepper, the panels (templates/wizard/step-<name>.php)
+	 * and wizard.js follow it. Margins per brand only when the licence includes them.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function steps(): array {
+		$steps = array(
+			'source'     => __( 'Izvor', 'connect-by-code' ),
+			'connect'    => __( 'Povezivanje', 'connect-by-code' ),
+			'mapping'    => __( 'Mapiranje polja', 'connect-by-code' ),
+			'categories' => __( 'Kategorije i marže', 'connect-by-code' ),
+			'brands'     => __( 'Marže po brendu', 'connect-by-code' ),
+			'summary'    => __( 'Sažetak i uvoz', 'connect-by-code' ),
+		);
+
+		return Offers::licensed( License::allows_brand_margin() ) ? $steps : array_diff_key( $steps, array( 'brands' => 1 ) );
 	}
 
 	/** @return array<string, array> Templates from profiles/*.json by id. */
@@ -118,28 +141,40 @@ class Wizard {
 	public static function poll(): void {
 		[ $token, $draft ] = self::draft();
 
-		$map = 'done' === $draft['probe']['status'] ? Field_Map::html( self::views( $draft, self::sources( $draft ), isset( $draft['supplier'] ) ? 'saved' : ( $draft['custom'] ? 'suggestion' : 'template' ) ) ) : '';
+		$done = 'done' === $draft['probe']['status'];
+		$map  = $done ? Field_Map::html( self::views( $draft, self::sources( $draft ) ) ) : '';
+		// Per source the keys its categories may come from (the step Kategorije i marže corrects them).
+		$cats = $done ? array_map( static fn( $s ) => array( 'id' => $s['id'], 'name' => Progress::label( $s ) ) + Field_Map::category( $s, $draft['probe']['sources'][ $s['id'] ] ?? array() ), self::sources( $draft ) ) : array();
 
-		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ), 'map' => $map, 'list' => Source_Edit::list_html( $draft ) ) + $draft['probe'] );
+		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ), 'map' => $map, 'category' => $cats, 'list' => Source_Edit::list_html( $draft ) ) + $draft['probe'] );
 	}
 
 	/**
 	 * Field_Map::view() of each source.
 	 *
 	 * @param array[] $sources The sources with the fields to show.
-	 * @param string  $from    Where the fields come from: template, suggestion or saved.
 	 * @return array[]
 	 */
-	public static function views( array $draft, array $sources, string $from ): array {
-		$found = 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : array();
-		$main  = Profile::main( $sources );
+	public static function views( array $draft, array $sources ): array {
+		$found = array();
 
-		return array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), $s['id'] === $main, $from ), $sources );
+		if ( 'done' === $draft['probe']['status'] ) {
+			try {
+				$found = Probe::scans( $draft );
+			} catch ( \RuntimeException $e ) {
+				// Shown without the stock values; saving says a new fetch is needed.
+				$found = $draft['probe']['sources'];
+			}
+		}
+
+		$main = Profile::main( $sources );
+
+		return array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), $s['id'] === $main ), $sources );
 	}
 
-	/** Step 3 → 4: records and categories of the kept samples with the chosen mapping. */
+	/** Mapping → categories (and a corrected category source): records, categories and brands of the kept samples with the chosen mapping. */
 	public static function preview(): void {
-		[ , $draft ] = self::draft();
+		[ $token, $draft ] = self::draft();
 
 		try {
 			$out = Probe::sample( $draft, array_merge( $draft['profile'], array( 'sources' => self::mapped( $draft ) ) ) );
@@ -147,10 +182,17 @@ class Wizard {
 			Admin::fail( $e->getMessage(), $e->getCode() ? $e->getCode() : 400 );
 		}
 
+		// The categories and brands of the mapping read last are the ones save() knows the margins by.
+		foreach ( $out as $id => $scan ) {
+			$draft['probe']['sources'][ $id ] = array_merge( $draft['probe']['sources'][ $id ] ?? array(), $scan );
+		}
+
+		Probe::store( $token, $draft );
+
 		wp_send_json_success( array( 'sources' => $out ) );
 	}
 
-	/** Step 3: the main source's sku changed, so every other source looks for its join key again. */
+	/** Mapping: the main source's sku changed, so every other source looks for its join key again. */
 	public static function join(): void {
 		[ , $draft ] = self::draft();
 
@@ -180,7 +222,7 @@ class Wizard {
 		);
 	}
 
-	/** Step 5: profile, rules, schedule on, first import; the draft goes. */
+	/** Summary: profile, rules (margins per brand when the licence includes them), schedule on, first import; the draft goes. */
 	public static function save(): void {
 		[ $token, $draft ] = self::draft();
 
@@ -190,6 +232,7 @@ class Wizard {
 		$off    = json_decode( (string) wp_unslash( $_POST['excluded'] ?? '[]' ), true );
 		$run    = ! empty( $_POST['run'] );
 		$mode   = sanitize_key( wp_unslash( $_POST['unmapped'] ?? 'skip' ) );
+		$brands = json_decode( (string) wp_unslash( $_POST['brands'] ?? '[]' ), true );
 		// phpcs:enable
 
 		if ( '' !== Profiles::can_add() || isset( Profiles::all()[ $draft['profile']['id'] ] ) ) {
@@ -222,6 +265,19 @@ class Wizard {
 				}
 			}
 
+			// Margins per brand: a row of the brands' tree (a brand, or a brand in a category) and its margin.
+			$by_brand = array();
+			$tree     = array_merge( array(), ...array_values( array_column( $draft['probe']['sources'], 'brands' ) ) );
+
+			foreach ( is_array( $brands ) ? $brands : array() as $row ) {
+				$path = $tree[ (string) ( $row['key'] ?? '' ) ]['path'] ?? null;
+				$own  = trim( (string) ( $row['margin'] ?? '' ) );
+
+				if ( $path && '' !== $own ) {
+					$by_brand[] = array( $path, $share( $own ) );
+				}
+			}
+
 			$profile = Profiles::save( $data, array_map( array( Crypto::class, 'decrypt' ), $draft['values'] ) );
 		} catch ( \InvalidArgumentException $e ) {
 			Admin::fail( $e->getMessage(), 400 );
@@ -234,10 +290,25 @@ class Wizard {
 			$rules->set_category( $path, $change );
 		}
 
+		foreach ( $rules->brand_level ? $by_brand : array() as [ $path, $margin ] ) {
+			$rules->set_brand( $path[0], $margin, array_slice( $path, 1 ) );
+		}
+
 		$rules->set_unmapped( $mode );
 		$rules->set_excluded( array_values( array_filter( array_map( static fn( $key ) => $known[ (string) $key ]['path'] ?? null, is_array( $off ) ? $off : array() ) ) ) );
+
+		// The values a new supplier starts with (Postavke); the sources' own minimum still wins.
+		$start                      = Settings::all();
+		$rules->data['winner_rule'] = Offers::licensed( License::allows_offers() ) ? $start['winner_rule'] : 'price';
 		$rules->save();
-		Scheduler::save_settings( $profile, array( 'enabled' => true ) );
+		Scheduler::save_settings(
+			$profile,
+			array(
+				'enabled'          => true,
+				'offer_interval'   => (int) $start['offer_interval'],
+				'content_interval' => (int) $start['content_interval'],
+			)
+		);
 		Log::info( $profile->id, 'created', __( 'Dobavljač je dodan kroz čarobnjak.', 'connect-by-code' ) );
 		Probe::forget( $token, $draft );
 
@@ -280,9 +351,13 @@ class Wizard {
 		$posted = json_decode( (string) wp_unslash( $_POST['mapping'] ?? '{}' ), true ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
 
 		try {
-			return Field_Map::apply( self::sources( $draft ), array_map( static fn( $s ) => $s['fields'] ?? array(), $draft['probe']['sources'] ), is_array( $posted ) ? $posted : array() );
+			$found = Probe::scans( $draft );
+
+			return Field_Map::apply( self::sources( $draft ), array_map( static fn( $s ) => $s['fields'] ?? array(), $found ), is_array( $posted ) ? $posted : array(), array_map( static fn( $s ) => $s['values'] ?? array(), $found ) );
 		} catch ( \InvalidArgumentException $e ) {
 			Admin::fail( $e->getMessage(), 400 );
+		} catch ( \RuntimeException $e ) {
+			Admin::fail( $e->getMessage(), 410 );
 		}
 	}
 

@@ -3,6 +3,7 @@
  * Supplier categories and shop categories (product_cat).
  *
  *   tree()     the supplier's real category tree from cbc_feed, with products per node
+ *   brands()   the same per brand (Marže po brendu): a brand on top, its categories under it
  *   resolve()  the shop category for a supplier path: mapped (or inherited), else mirror or skip
  *   assign()   writes a batch of category changes straight to term_relationships
  *
@@ -40,7 +41,7 @@ class Categories {
 	 * @return array<string, array{path: string[], count: int, available: int}> Nodes by key, parents
 	 *         before children; count and available (in stock) include the products of descendants.
 	 */
-	public static function tree( string $supplier ): array {
+	public static function tree( string $supplier, bool $by_brand = false ): array {
 		global $wpdb;
 
 		$table  = Schema::feed();
@@ -55,13 +56,69 @@ class Categories {
 				$cursor = (int) $row['id'];
 				$data   = (array) json_decode( (string) $row['data'], true );
 
-				self::count( $nodes, (array) ( $data['category_path'] ?? array() ), self::available( $data ) );
+				$path = (array) ( $data['category_path'] ?? array() );
+
+				if ( $by_brand ) {
+					$path = self::branded( $nodes, (string) ( $data['brand'] ?? '' ), $path );
+				}
+
+				self::count( $nodes, $path, self::available( $data ) );
 			}
 		} while ( $rows );
 
 		ksort( $nodes );
 
 		return $nodes;
+	}
+
+	/**
+	 * A product's path in a brands' tree: the brand as its first product wrote it, then the
+	 * category's levels; none without a brand.
+	 *
+	 * @param array    $nodes The tree so far, by key.
+	 * @param string[] $path  Category levels.
+	 * @return string[]
+	 */
+	public static function branded( array $nodes, string $brand, array $path ): array {
+		$fold = Rules::fold( $brand );
+
+		return '' === $fold ? array() : array_merge( array( $nodes[ $fold ]['path'][0] ?? trim( $brand ) ), $path );
+	}
+
+	/**
+	 * The brands' tree of the staged products and of the saved brand margins (a brand or category the
+	 * feed no longer has keeps its margin and its row): per node the path (brand, then the category's
+	 * levels), the products and, under a brand, the category's key (Rules::key(), as the margins).
+	 *
+	 * @return array<string, array{path: string[], count: int, category: string}> By key, parents first.
+	 */
+	public static function brands( string $supplier, Rules $rules ): array {
+		$nodes = self::tree( $supplier, true );
+
+		foreach ( $rules->data['brands'] as $brand ) {
+			$paths = array_merge( array( array() ), array_map( static fn( $c ) => Rules::split( (string) $c['path'] ), array_values( $brand['categories'] ?? array() ) ) );
+
+			foreach ( $paths as $path ) {
+				for ( $depth = 0; $depth <= count( $path ); $depth++ ) {
+					$full                            = self::branded( $nodes, (string) $brand['name'], array_slice( $path, 0, $depth ) );
+					$nodes[ Rules::key( $full ) ] ??= array( 'path' => $full, 'count' => 0 );
+				}
+			}
+		}
+
+		ksort( $nodes );
+
+		return self::by_brand( $nodes );
+	}
+
+	/**
+	 * Nodes of a brands' tree with each one's category key; without the stock count, which another
+	 * source may decide.
+	 *
+	 * @param array $nodes By key: path (brand, then category levels) and count.
+	 */
+	public static function by_brand( array $nodes ): array {
+		return array_map( static fn( $n ) => array( 'path' => $n['path'], 'count' => $n['count'], 'category' => Rules::key( array_slice( $n['path'], 1 ) ) ), $nodes );
 	}
 
 	/**

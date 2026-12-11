@@ -72,7 +72,11 @@ use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Progress;
+use ConnectByCode\Import\Offers;
+use ConnectByCode\License\License;
+use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Support\Budget;
+use ConnectByCode\Support\Settings;
 
 global $wpdb;
 
@@ -164,8 +168,18 @@ try {
 	$p     = $poll( $token );
 	$check( 'proba: gotova, 12 zapisa, jedan izvor u popisu (glavni)', 'done/12/1/1', ( $p['status'] ?? '' ) . ( $p['message'] ?? '' ) . '/' . ( $p['sources']['feed']['records'] ?? 0 ) . '/' . substr_count( (string) ( $p['list'] ?? '' ), 'data-source-row=' ) . '/' . substr_count( (string) ( $p['list'] ?? '' ), '>Glavni<' ) );
 	$map  = cbc_test_field_map( (string) $p['map'] );
+	// Initial values of a new supplier (Postavke), only in this process: never written to the database.
+	$in_db = static fn() => (string) $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'cbc_settings'" );
+	$was   = array( $in_db(), (string) $wpdb->get_var( "SELECT GROUP_CONCAT(MD5(option_value) ORDER BY option_name) FROM {$wpdb->options} WHERE option_name LIKE 'cbc\\_rules\\_%' AND option_name NOT LIKE 'cbc\\_rules\\_test-%'" ) );
+	$quiet = cbc_test_isolate_settings();
+	update_option( Settings::OPTION, array_merge( Settings::all(), array( 'winner_rule' => 'priority', 'offer_interval' => 7200, 'content_interval' => 43200 ) ), false );
 	$save = cbc_test_call( array( Wizard::class, 'save' ), array( 'token' => $token, 'margin' => '20', 'unmapped' => 'mirror', 'categories' => '[]', 'excluded' => '[]', 'mapping' => cbc_test_field_map_post( $map ), 'run' => '' ), $admin, true );
+	$quiet();
 	$one  = Profiles::all()['test-k82-jedan'] ?? array();
+	$new  = Profiles::get( 'test-k82-jedan' );
+	$set  = $new ? Scheduler::settings( $new ) : array();
+	$check( 'spremanje čarobnjaka: početni raspored i pravilo pobjednika iz Postavki (licenca dopušta prioritet)', ( Offers::licensed( License::allows_offers() ) ? 'priority' : 'price' ) . '/1/7200/43200', ( $new ? Rules::for( $new )->data['winner_rule'] : '-' ) . '/' . (int) ( $set['enabled'] ?? 0 ) . '/' . ( $set['offer'] ?? '-' ) . '/' . ( $set['content'] ?? '-' ) );
+	$check( 'postojeći dobavljači i postavke u bazi nepromijenjeni', wp_json_encode( array_map( 'md5', $was ) ), wp_json_encode( array_map( 'md5', array( $in_db(), (string) $wpdb->get_var( "SELECT GROUP_CONCAT(MD5(option_value) ORDER BY option_name) FROM {$wpdb->options} WHERE option_name LIKE 'cbc\\_rules\\_%' AND option_name NOT LIKE 'cbc\\_rules\\_test-%'" ) ) ) ) );
 	$check( 'spremljen: izvor feed s varijablom url, bez require_sources', '200/feed/{url}/ne', $save['status'] . '/' . implode( ',', array_column( $one['sources'] ?? array(), 'id' ) ) . '/' . ( $one['sources'][0]['url'] ?? '' ) . '/' . ( isset( $one['require_sources'] ) ? 'da' : 'ne' ) );
 
 	echo "== 2.–5., 9., 10. Vlastiti dobavljač: XML + XML + JSON + CSV\n";
@@ -329,7 +343,7 @@ try {
 	$s      = $by( $sources() );
 	$check( 'ukloni dodatni: izvor, varijable i stanje nestaju; glavni i proizvodi ostaju', 'rewrite/1/ne/ne/da/12', ( str_contains( (string) $r['redirect'], 'cbc_saved=rewrite' ) ? 'rewrite' : '-' ) . '/' . count( $s ) . '/' . ( isset( Profiles::values( $id )[ $new . '_url' ] ) || isset( Profiles::all()[ $id ]['vars'][ $new . '_url' ] ) ? 'da' : 'ne' ) . '/' . ( isset( Profiles::state( $id )['sources'][ $new ] ) ? 'da' : 'ne' ) . '/' . ( $s['feed']['fields'] === $was[2] ? 'da' : 'ne' ) . '/' . $products() );
 	$check( 'nema ostataka uklonjenog u require_sources', 'feed', implode( ',', (array) ( Profiles::all()[ $id ]['require_sources'] ?? array() ) ) );
-	$check( 'potvrda uklanjanja navodi mapiranje izvora', 'da', str_contains( Source_Edit::mapped_text( array( 'fields' => array( 'sku' => 'a', 'cost' => 'b', 'stock' => 'c' ) ) ), 'Nabavna cijena, Zaliha' ) ? 'da' : 'ne' );
+	$check( 'potvrda uklanjanja navodi mapiranje izvora', 'da', str_contains( Source_Edit::mapped_text( array( 'fields' => array( 'sku' => 'a', 'cost' => 'b', 'stock' => 'c' ) ) ), 'Nabavna cijena, ' . __( 'Quantity', 'woocommerce' ) ) ? 'da' : 'ne' );
 
 	// A source that alone gives the cost may not go; another main source is allowed while there are no products.
 	Profiles::save(
@@ -374,7 +388,8 @@ try {
 	$check( 'slike (šifra + URL, dvije po proizvodu): prepoznate i spojene (12 proizvoda, 24 zapisa)', '/slike/slika ok:sifra/12/24', $rec( $ids['x-slike.xml'] ) . '/' . ( $d['probe']['sources'][ $ids['x-slike.xml'] ]['join_check']['matches'] ?? 0 ) . '/' . ( $d['probe']['sources'][ $ids['x-slike.xml'] ]['records'] ?? 0 ) );
 	$map = cbc_test_field_map( (string) $poll( $token )['map'] );
 	$as  = static fn( string $id, string $label ) => $map[ $id ]['keys'][ $map[ $id ]['by'][ $label ] ?? -1 ]['as'] ?? '-';
-	$check( 'Mapiranje: tablica za sva 4 izvora; cijena i količina predložene, URL slike se može mapirati kao Slika', '4/cost/stock/da', count( $map ) . '/' . $as( $ids['x-cijene.xml'], 'cijena' ) . '/' . $as( $ids['x-zalihe.xml'], '@kolicina' ) . '/' . ( in_array( 'image', $map[ $ids['x-slike.xml'] ]['keys'][ $map[ $ids['x-slike.xml'] ]['by']['url'] ?? -1 ]['options'] ?? array(), true ) ? 'da' : 'ne' ) );
+	$opt = static fn( string $id, string $label, string $field ) => in_array( $field, $map[ $id ]['keys'][ $map[ $id ]['by'][ $label ] ?? -1 ]['options'] ?? array(), true ) ? 'da' : 'ne';
+	$check( 'Mapiranje: tablica za sva 4 izvora; cijena i količina iz kataloga se ne predlažu ponovno (svako polje iz jednog izvora), ali se mogu odabrati; URL slike se može mapirati kao Slika', '4///da/da/da', count( $map ) . '/' . $as( $ids['x-cijene.xml'], 'cijena' ) . '/' . $as( $ids['x-zalihe.xml'], '@kolicina' ) . '/' . $opt( $ids['x-cijene.xml'], 'cijena', 'cost' ) . '/' . $opt( $ids['x-zalihe.xml'], '@kolicina', 'stock' ) . '/' . $opt( $ids['x-slike.xml'], 'url', 'image' ) );
 
 	// One field per record is not found on its own: the error says so, and the path typed by hand reads it.
 	$r  = $put_source( array( 'token' => $token ), 'x-jedno.xml', 'Šifre' );

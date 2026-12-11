@@ -1,8 +1,10 @@
 <?php
 /**
- * Step 1: the source. First "Gotov predložak" or "Vlastiti izvor", then only that choice. A custom
+ * Step source: the source. First "Gotov predložak" or "Vlastiti izvor", then only that choice. A custom
  * source is the supplier's name and the source form (partials/source-form.php); more sources are
  * added in step 2.
+ * A template's card opens its block "Pristupni podaci": the supplier, the template's vars (short label,
+ * what exactly to enter under it; a secret is never shown) and where they stay.
  * Templates already added are listed in one row below.
  *
  * @var array<string, array> $cbc_templates
@@ -51,8 +53,17 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 	</div>
 	<?php
 };
+// Where the access data stay: in each template's block, and under a custom source's form (data-wizard-note).
+$cbc_note = static function ( bool $custom = false ): void {
+	?>
+		<p class="wizard__note"<?php echo $custom ? ' data-wizard-note hidden' : ''; ?>>
+			<span><strong><?php echo esc_html__( 'Pristupni podaci', 'connect-by-code' ); ?>:</strong>
+			<?php echo esc_html__( 'Ostaju u tvojoj trgovini, spremljeni šifrirano, i služe samo za dohvat feeda dobavljača. Ne prikazuju se ponovno ni u logovima.', 'connect-by-code' ); ?></span>
+		</p>
+	<?php
+};
 ?>
-<section class="wizard__panel is-active" data-step="1" data-wizard-panel>
+<section class="wizard__panel is-active" data-step="source" data-wizard-panel>
 	<div class="wizard__box">
 		<div class="wizard__head">
 			<h2><?php echo esc_html__( 'Odaberi izvor', 'connect-by-code' ); ?></h2>
@@ -125,12 +136,18 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 		<input type="radio" name="template" value="custom" hidden>
 
 		<?php foreach ( $cbc_open as $cbc_id => $cbc_tpl ) : ?>
-		<fieldset class="wizard__fields" data-wizard-form="<?php echo esc_attr( $cbc_id ); ?>" hidden disabled>
+		<fieldset class="wizard__fields wizard__creds" data-wizard-form="<?php echo esc_attr( $cbc_id ); ?>" hidden disabled>
+			<div class="wizard__creds-head">
+				<span class="wizard__creds-supplier"><?php echo esc_html( (string) $cbc_tpl['name'] ); ?></span>
+				<h3><?php echo esc_html__( 'Pristupni podaci', 'connect-by-code' ); ?></h3>
+				<?php /* translators: %s: supplier name */ ?>
+				<p><?php echo esc_html( sprintf( __( 'Upiši podatke koje ti je dao %s. Služe samo za dohvat njegovih feedova; sve ostalo predložak već zna.', 'connect-by-code' ), (string) $cbc_tpl['name'] ) ); ?></p>
+			</div>
 			<?php
 			$cbc_vars = (array) ( $cbc_tpl['vars'] ?? array() );
 
 			foreach ( array_filter( $cbc_vars, static fn( $v ) => empty( $v['default'] ) ) as $cbc_var => $cbc_def ) {
-				$cbc_row( $cbc_id, (string) $cbc_var, (string) ( $cbc_def['label'] ?? $cbc_var ), ! empty( $cbc_def['secret'] ), empty( $cbc_def['optional'] ), '', (string) ( $cbc_def['type'] ?? '' ) );
+				$cbc_row( $cbc_id, (string) $cbc_var, (string) ( $cbc_def['label'] ?? $cbc_var ), ! empty( $cbc_def['secret'] ), empty( $cbc_def['optional'] ), (string) ( $cbc_def['hint'] ?? '' ), (string) ( $cbc_def['type'] ?? '' ) );
 			}
 
 			$cbc_preset = array_filter( $cbc_vars, static fn( $v ) => ! empty( $v['default'] ) );
@@ -146,6 +163,7 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 				?>
 			</details>
 			<?php endif; ?>
+			<?php $cbc_note(); ?>
 		</fieldset>
 		<?php endforeach; ?>
 
@@ -161,10 +179,7 @@ $cbc_row       = static function ( string $form, string $name, string $label, bo
 			?>
 		</fieldset>
 
-		<p class="wizard__note" data-wizard-note hidden>
-			<span><strong><?php echo esc_html__( 'Pristupni podaci', 'connect-by-code' ); ?>:</strong>
-			<?php echo esc_html__( 'Ostaju u tvojoj trgovini, spremljeni šifrirano, i služe samo za dohvat feeda dobavljača. Ne prikazuju se ponovno ni u logovima.', 'connect-by-code' ); ?></span>
-		</p>
+		<?php $cbc_note( true ); ?>
 
 		<?php if ( $cbc_added ) : ?>
 		<div class="wizard__others">

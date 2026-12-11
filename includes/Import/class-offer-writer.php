@@ -4,6 +4,11 @@
  * without loading or saving WC_Product. Postmeta, the product lookup table, the out-of-stock
  * visibility term and the caches WooCommerce reads are all kept in step.
  *
+ * Stock as WooCommerce keeps it (WC_Product::validate_props()): a quantity manages stock, and its
+ * status follows from it, the store's "out of stock" threshold (woocommerce_notify_no_stock_amount)
+ * and the product's own backorders setting; without a quantity stock is not managed, the product
+ * has no quantity and its status is the one given. The shop's settings are never changed.
+ *
  * WooCommerce hooks (woocommerce_product_set_stock and the like) do not fire on this path.
  *
  * @package ConnectByCode
@@ -18,24 +23,44 @@ class Offer_Writer {
 	/** Write prices that were changed in the shop since the plugin last wrote them. */
 	public bool $force = false;
 
-	/** @var array<int, array{price: ?float, stock: ?int, in_stock: ?bool, expected: ?float, keep_stock: bool}> Queued by product id. */
+	/** @var array<int, array{price: ?float, stock: ?int, status: ?string, expected: ?float, keep_stock: bool}> Queued by product id. */
 	private array $queue = array();
 
 	/**
 	 * @param int        $product_id Shop product.
 	 * @param float|null $price      Regular price; null leaves the price alone.
-	 * @param int|null   $stock      Quantity; null means not known, so stock is not managed.
-	 * @param bool|null  $in_stock   Stock status; null derives it from the quantity.
-	 * @param float|null $expected   The price the plugin wrote last; null when it never did.
+	 * @param int|null    $stock      Quantity, managed; null: none, stock is not managed.
+	 * @param string|null $status     Without a quantity: instock, outofstock or onbackorder (status());
+	 *                                null leaves the status as it is.
+	 * @param float|null  $expected   The price the plugin wrote last; null when it never did.
 	 */
-	public function add( int $product_id, ?float $price, ?int $stock, ?bool $in_stock, ?float $expected = null ): void {
+	public function add( int $product_id, ?float $price, ?int $stock, ?string $status, ?float $expected = null ): void {
 		$this->queue[ $product_id ] = array(
 			'price'      => $price,
 			'stock'      => $stock,
-			'in_stock'   => $in_stock,
+			'status'     => $status,
 			'expected'   => $expected,
 			'keep_stock' => false,
 		);
+	}
+
+	/**
+	 * The status of a staged offer without a quantity: its stock_status (Stock), an unknown one out of
+	 * stock (never sold unconfirmed); an older spec's availability (in_stock), or null.
+	 *
+	 * @param mixed       $in_stock Availability: true, false or null.
+	 * @param string|null $state    stock_status of the staged row.
+	 */
+	public static function status( $in_stock, ?string $state ): ?string {
+		if ( in_array( $state, array( 'instock', 'outofstock', 'onbackorder' ), true ) ) {
+			return $state;
+		}
+
+		if ( 'unknown' === $state ) {
+			return 'outofstock';
+		}
+
+		return null === $in_stock ? null : ( $in_stock ? 'instock' : 'outofstock' );
 	}
 
 	/**
@@ -79,10 +104,16 @@ class Offer_Writer {
 		$lookup  = array();
 		$out     = array();
 		$back    = array();
+		$notify  = abs( (float) get_option( 'woocommerce_notify_no_stock_amount', 0 ) );
 
 		foreach ( $this->queue as $id => $offer ) {
 			$was    = $current[ $id ] ?? array();
-			$status = null === $offer['in_stock'] ? ( null === $offer['stock'] ? null : ( $offer['stock'] > 0 ) ) : $offer['in_stock'];
+			$status = $offer['status'];
+
+			// A quantity decides the status as WooCommerce does, with the product's backorders.
+			if ( null !== $offer['stock'] ) {
+				$status = $offer['stock'] > $notify ? 'instock' : ( 'no' !== ( $was['_backorders'] ?? 'no' ) ? 'onbackorder' : 'outofstock' );
+			}
 
 			if ( null !== $offer['price'] ) {
 				$now = $was['_regular_price'] ?? '';
@@ -123,24 +154,27 @@ class Offer_Writer {
 
 			if ( ! $offer['keep_stock'] ) {
 				$set['_manage_stock'] = null === $offer['stock'] ? 'no' : 'yes';
+				$managed              = 'yes' === ( $was['_manage_stock'] ?? '' );
 
-				if ( null !== $offer['stock'] && ( ! isset( $was['_stock'] ) || (float) $was['_stock'] !== (float) $offer['stock'] ) ) {
+				if ( null !== $offer['stock'] && ( ! $managed || ! isset( $was['_stock'] ) || '' === $was['_stock'] || (float) $was['_stock'] !== (float) $offer['stock'] ) ) {
 					$set['_stock']                     = (string) $offer['stock'];
 					$lookup['stock_quantity'][ $id ] = (string) $offer['stock'];
 				}
 
-				if ( null !== $status ) {
-					$value = $status ? 'instock' : 'outofstock';
+				// Not managed: no quantity, none in the lookup table (as WooCommerce saves it).
+				if ( null === $offer['stock'] && ( $managed || '' !== ( $was['_stock'] ?? '' ) ) ) {
+					$set['_stock']                     = '';
+					$lookup['stock_quantity'][ $id ] = null;
+				}
 
-					if ( ( $was['_stock_status'] ?? '' ) !== $value ) {
-						$set['_stock_status']           = $value;
-						$lookup['stock_status'][ $id ] = $value;
+				if ( null !== $status && ( $was['_stock_status'] ?? '' ) !== $status ) {
+					$set['_stock_status']           = $status;
+					$lookup['stock_status'][ $id ] = $status;
 
-						if ( $status ) {
-							$back[] = $id;
-						} else {
-							$out[] = $id;
-						}
+					if ( 'outofstock' === $status ) {
+						$out[] = $id;
+					} else {
+						$back[] = $id;
 					}
 				}
 			}
@@ -193,7 +227,7 @@ class Offer_Writer {
 	private function current( string $list ): array {
 		global $wpdb;
 
-		$keys = "'_regular_price','_price','_sale_price','_sale_price_dates_from','_sale_price_dates_to','_stock','_stock_status','_manage_stock'";
+		$keys = "'_regular_price','_price','_sale_price','_sale_price_dates_from','_sale_price_dates_to','_stock','_stock_status','_manage_stock','_backorders'";
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- ids are integers.
 		$rows    = $wpdb->get_results( "SELECT post_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id IN ({$list}) AND meta_key IN ({$keys})", ARRAY_A );
@@ -254,7 +288,7 @@ class Offer_Writer {
 
 	/**
 	 * @param string             $column Lookup table column.
-	 * @param array<int, string> $values New values by product id.
+	 * @param array<int, ?string> $values New values by product id; null is NULL.
 	 */
 	private function write_lookup( string $column, array $values ): void {
 		global $wpdb;
@@ -263,7 +297,7 @@ class Offer_Writer {
 		$cases = array();
 
 		foreach ( $values as $id => $value ) {
-			$cases[] = $wpdb->prepare( 'WHEN %d THEN %s', $id, $value );
+			$cases[] = null === $value ? $wpdb->prepare( 'WHEN %d THEN NULL', $id ) : $wpdb->prepare( 'WHEN %d THEN %s', $id, $value );
 		}
 
 		$ids = implode( ',', array_map( 'intval', array_keys( $values ) ) );

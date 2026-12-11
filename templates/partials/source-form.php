@@ -44,7 +44,7 @@ if ( $cbc_source_named ) {
 ?>
 <div class="<?php echo esc_attr( $cbc_source_block . '__field' ); ?>">
 	<label for="<?php echo esc_attr( $cbc_source_form . '-transport' ); ?>"><?php echo esc_html__( 'Vrsta izvora', 'connect-by-code' ); ?></label>
-	<select id="<?php echo esc_attr( $cbc_source_form . '-transport' ); ?>" name="<?php echo esc_attr( $cbc_source_field . '[transport]' ); ?>" data-source-transport data-source-field="transport">
+	<select id="<?php echo esc_attr( $cbc_source_form . '-transport' ); ?>" name="<?php echo esc_attr( $cbc_source_field . '[transport]' ); ?>" aria-label="<?php echo esc_attr__( 'Vrsta izvora', 'connect-by-code' ); ?>" data-source-transport data-source-field="transport" data-cbc-dropdown>
 		<option value="http"><?php echo esc_html__( 'URL (http:// ili https://)', 'connect-by-code' ); ?></option>
 		<option value="ftp"><?php echo esc_html__( 'FTP (ftp://, ili ftps:// za TLS)', 'connect-by-code' ); ?></option>
 		<option value="sftp"<?php disabled( ! $cbc_sftp ); ?>><?php echo esc_html( $cbc_sftp ? __( 'SFTP (sftp://)', 'connect-by-code' ) : __( 'SFTP: nije dostupan na ovom hostingu', 'connect-by-code' ) ); ?></option>
@@ -59,7 +59,7 @@ $cbc_input( 'url', __( 'Adresa feeda', 'connect-by-code' ), 'password', '', __( 
 ?>
 <div class="<?php echo esc_attr( $cbc_source_block . '__field' ); ?>">
 	<label for="<?php echo esc_attr( $cbc_source_form . '-format' ); ?>"><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></label>
-	<select id="<?php echo esc_attr( $cbc_source_form . '-format' ); ?>" name="<?php echo esc_attr( $cbc_source_field . '[format]' ); ?>" data-source-field="format">
+	<select id="<?php echo esc_attr( $cbc_source_form . '-format' ); ?>" name="<?php echo esc_attr( $cbc_source_field . '[format]' ); ?>" aria-label="<?php echo esc_attr__( 'Format', 'connect-by-code' ); ?>" data-source-field="format" data-cbc-dropdown>
 		<option value=""><?php echo esc_html__( 'Prepoznaj automatski', 'connect-by-code' ); ?></option>
 		<option value="xml">XML</option>
 		<option value="csv">CSV</option>

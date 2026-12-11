@@ -40,6 +40,22 @@ class Xml_Node implements Node_Interface {
 		return $values;
 	}
 
+	public function has( string $path ): bool {
+		if ( 0 === strpos( $path, '/' ) ) {
+			return array_key_exists( $path, $this->above );
+		}
+
+		$parsed = Path::parse( $path );
+
+		foreach ( $this->select( array( $this->element ), $parsed['steps'] ) as $element ) {
+			if ( '' === $parsed['attr'] || $element->hasAttribute( $parsed['attr'] ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	public function pairs( string $path, string $name, string $value = '.' ): array {
 		$pairs = array();
 

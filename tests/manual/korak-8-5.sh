@@ -7,8 +7,8 @@
 # pokretanju). ACF: kad je aktivan, STVARNI ACF API s izoliranim testnim grupama group_cbck85*
 # (postojeće grupe se ne diraju), oznaka [STVARNI ACF]; kad nije instaliran, njegove funkcije su
 # SIMULIRANE u ovom pokretanju, oznaka [SIMULIRANO]. YITH Brands (yith_product_brand) se testira
-# stvarno kad je aktivan, inače se ta provjera preskače. Brend jednom: marža po brendu, WooCommerce
-# brendovi i odabrane taksonomije iz postavke polja Brend.
+# stvarno kad je aktivan, inače se ta provjera preskače. Brend jednom: marža po brendu i WooCommerce
+# brendovi; druge taksonomije Brenda samo iz spremljenog JSON-a (od 8.7.3 nema postavke u obrascu).
 #
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-8-5.sh            # provjera
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-8-5.sh --reset    # ukloni ostatke prekinutog pokretanja, pa provjera
@@ -328,18 +328,18 @@ try {
 		array( 'A1', 'Stol', '10', '3', 'Crvena, Plava', 'Postojeća', '007', '2 godine' )
 	);
 	$src   = array( 'id' => 'feed', 'role' => 'catalog', 'format' => 'xml', 'fields' => array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'qty' ) );
-	$html  = Field_Map::html( array( Field_Map::view( $src, array( 'fields' => $scan ), true, 'saved' ) ) );
+	$html  = Field_Map::html( array( Field_Map::view( $src, array( 'fields' => $scan ), true ) ) );
 	$form  = cbc_test_field_map( $html );
 	$by    = $form['feed']['by'];
 	preg_match( '#<select data-fieldmap-as.*?</select>#s', $html, $m );
 	preg_match_all( '#<optgroup label="([^"]+)"#', $m[0], $g );
 	$check( 'izbornik: nove skupine samo kad postoje', 'da/da/da/da', implode( '/', array_map( static fn( $x ) => in_array( $x, $g[1], true ) ? 'da' : 'ne', array( 'Atributi', 'Dodatne taksonomije', 'ACF', 'Prilagođena polja' ) ) ) );
-	$post   = json_decode( cbc_test_field_map_post( $form, array( 'feed' => array( 'boja' => array( 'as' => $boja, 'split' => ',' ), 'serija' => 'tax:' . $serija, 'model' => 'acf:field_cbck85_text', 'jamstvo' => 'meta:k85_jamstvo' ) ) ), true );
+	$post   = json_decode( cbc_test_field_map_post( $form, array( 'feed' => array( 'boja' => $boja, 'serija' => 'tax:' . $serija, 'model' => 'acf:field_cbck85_text', 'jamstvo' => 'meta:k85_jamstvo' ) ) ), true );
 	$fields = Field_Map::apply( array( $src ), array( 'feed' => $scan ), $post )[0]['fields'];
-	$check( 'spremljeno po stabilnom id-u', '{"path":"boja","split":","}/"serija"/"model"/"jamstvo"', implode( '/', array_map( static fn( $x ) => wp_json_encode( $fields[ $x ] ?? null ), array( $boja, 'tax:' . $serija, 'acf:field_cbck85_text', 'meta:k85_jamstvo' ) ) ) );
-	$again = cbc_test_field_map( Field_Map::html( array( Field_Map::view( array_merge( $src, array( 'fields' => $fields ) ), array( 'fields' => $scan ), true, 'saved' ) ) ) );
+	$check( 'spremljeno po stabilnom id-u', '"boja"/"serija"/"model"/"jamstvo"', implode( '/', array_map( static fn( $x ) => wp_json_encode( $fields[ $x ] ?? null ), array( $boja, 'tax:' . $serija, 'acf:field_cbck85_text', 'meta:k85_jamstvo' ) ) ) );
+	$again = cbc_test_field_map( Field_Map::html( array( Field_Map::view( array_merge( $src, array( 'fields' => $fields ) ), array( 'fields' => $scan ), true ) ) ) );
 	$ka    = $again['feed']['keys'];
-	$check( 'ponovno učitano: izbori; separator vrijednosti uz atribut (zupčanik)', "{$boja}/,/da/tax:{$serija}/acf:field_cbck85_text/meta:k85_jamstvo", $ka[ $by['boja'] ]['as'] . '/' . ( $ka[ $by['boja'] ]['opts']['split'] ?? '-' ) . '/' . ( $ka[ $by['boja'] ]['gear'] ? 'da' : 'ne' ) . '/' . $ka[ $by['serija'] ]['as'] . '/' . $ka[ $by['model'] ]['as'] . '/' . $ka[ $by['jamstvo'] ]['as'] );
+	$check( 'ponovno učitano: isti izbori', "{$boja}/tax:{$serija}/acf:field_cbck85_text/meta:k85_jamstvo", $ka[ $by['boja'] ]['as'] . '/' . $ka[ $by['serija'] ]['as'] . '/' . $ka[ $by['model'] ]['as'] . '/' . $ka[ $by['jamstvo'] ]['as'] );
 	$check( 'spremanje bez izmjena daje isti JSON', 'isto', wp_json_encode( $fields ) === wp_json_encode( Field_Map::apply( array( array_merge( $src, array( 'fields' => $fields ) ) ), array( 'feed' => $scan ), json_decode( cbc_test_field_map_post( $again ), true ) )[0]['fields'] ) ? 'isto' : 'različito' );
 
 	echo "== Upis (2, 3, 6, 9, 10, 11, 12)\n";
@@ -440,7 +440,7 @@ try {
 	$check( 'mapiranje ostaje u profilu', 'da/da/da', implode( '/', array_map( static fn( $x ) => isset( Profiles::get( $id )->sources[0]['fields'][ $x ] ) ? 'da' : 'ne', array( 'acf:field_cbck85_text', 'tax:' . $serija, $boja ) ) ) );
 	$missing = $log( $id, 'target_missing' );
 	$check( 'upozorenje u logu jednom, s poljima', '1/da/da', substr_count( $missing, 'Mapirana polja' ) . '/' . ( str_contains( $missing, 'acf:field_cbck85_text' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $missing, 'tax:' . $serija ) ? 'da' : 'ne' ) );
-	$view = cbc_test_field_map( Field_Map::html( array( Field_Map::view( Profiles::get( $id )->sources[0], array( 'fields' => $scan ), true, 'saved' ) ) ) )['feed']['keys'];
+	$view = cbc_test_field_map( Field_Map::html( array( Field_Map::view( Profiles::get( $id )->sources[0], array( 'fields' => $scan ), true ) ) ) )['feed']['keys'];
 	$vm   = array_values( array_filter( $view, static fn( $k ) => 'model' === $k['label'] ) )[0] ?? array();
 	$check( 'tab Mapiranje: polje ostaje odabrano s napomenom da nije dostupno', 'keep:acf:field_cbck85_text/da', ( $vm['as'] ?? '-' ) . '/' . ( str_contains( $vm['text'] ?? '', 'nije dostupno' ) ? 'da' : 'ne' ) );
 	$r = $apply( $id );
@@ -469,14 +469,17 @@ try {
 		echo "      preskočeno: YITH Brands nije aktivan (taksonomija yith_product_brand ne postoji)\n";
 	} else {
 		$c = Field_Map::choices();
-		$check( 'YITH: otkrivena kao dodatna taksonomija, po nazivu taksonomije', 'da/Dodatne taksonomije/tax', $has( $c, array( 'tax:' . $yith ) ) . '/' . ( $c[ 'tax:' . $yith ]['group'] ?? '-' ) . '/' . ( $c[ 'tax:' . $yith ]['kind'] ?? '-' ) );
+		// The group is the plugin that registered the taxonomy, by its name in the plugin header.
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		$yplugin = (string) ( current( array_filter( get_plugins(), static fn( $f ) => str_starts_with( $f, 'yith-woocommerce-brands-add-on/' ), ARRAY_FILTER_USE_KEY ) )['Name'] ?? '' );
+		$check( 'YITH: otkrivena kao taksonomija, u skupini po stvarnom nazivu plugina', "da/{$yplugin}/tax", $has( $c, array( 'tax:' . $yith ) ) . '/' . ( $c[ 'tax:' . $yith ]['group'] ?? '-' ) . '/' . ( $c[ 'tax:' . $yith ]['kind'] ?? '-' ) );
 		$yscan = array_map( static fn( $p, $e ) => array( 'path' => $p, 'examples' => array( $e ), 'kind' => 'text' ), array( 'code', 'name', 'price', 'qty', 'marka' ), array( 'A1', 'Stol', '10', '3', 'Acme' ) );
 		$ysrc  = array( 'id' => 'feed', 'role' => 'catalog', 'format' => 'xml', 'fields' => array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'qty' ) );
-		$yhtml = Field_Map::html( array( Field_Map::view( $ysrc, array( 'fields' => $yscan ), true, 'saved' ) ) );
-		$check( 'YITH: u izborniku (custom dropdown iz optgroup) pod Dodatne taksonomije', 'da', preg_match( '#<optgroup label="Dodatne taksonomije">(?:(?!</optgroup>).)*value="tax:' . $yith . '"#s', $yhtml ) ? 'da' : 'ne' );
+		$yhtml = Field_Map::html( array( Field_Map::view( $ysrc, array( 'fields' => $yscan ), true ) ) );
+		$check( 'YITH: u izborniku (custom dropdown iz optgroup) pod skupinom svog plugina', 'da', preg_match( '#<optgroup label="' . preg_quote( esc_attr( $yplugin ), '#' ) . '">(?:(?!</optgroup>).)*value="tax:' . $yith . '"#s', $yhtml ) ? 'da' : 'ne' );
 		$yform   = cbc_test_field_map( $yhtml );
 		$yfields = Field_Map::apply( array( $ysrc ), array( 'feed' => $yscan ), json_decode( cbc_test_field_map_post( $yform, array( 'feed' => array( 'marka' => 'tax:' . $yith ) ) ), true ) )[0]['fields'];
-		$yagain  = cbc_test_field_map( Field_Map::html( array( Field_Map::view( array_merge( $ysrc, array( 'fields' => $yfields ) ), array( 'fields' => $yscan ), true, 'saved' ) ) ) );
+		$yagain  = cbc_test_field_map( Field_Map::html( array( Field_Map::view( array_merge( $ysrc, array( 'fields' => $yfields ) ), array( 'fields' => $yscan ), true ) ) ) );
 		$check( 'YITH: mapiranje spremljeno i ponovno učitano', '"marka"/tax:' . $yith, wp_json_encode( $yfields[ 'tax:' . $yith ] ?? null ) . '/' . $yagain['feed']['keys'][ $yagain['feed']['by']['marka'] ]['as'] );
 
 		$ya  = wp_insert_term( 'CBC test K85 YBrand A', $yith );
@@ -507,54 +510,24 @@ try {
 	$bt    = array_values( array_filter( array( $yith, $serija ), 'taxonomy_exists' ) );
 	$bscan = array_map( static fn( $p, $e ) => array( 'path' => $p, 'examples' => array( $e ), 'kind' => 'text' ), array( 'code', 'name', 'price', 'qty', 'marka', 'ser2' ), array( 'A1', 'Stol', '10', '3', 'Acme', 'S1' ) );
 	$bsrc  = array( 'id' => 'feed', 'role' => 'catalog', 'format' => 'xml', 'fields' => array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'qty' ) );
-	$bmap  = static fn( array $fields ) => Field_Map::html( array( Field_Map::view( array_merge( $bsrc, array( 'fields' => $fields ) ), array( 'fields' => $bscan ), true, 'saved' ) ) );
-	$brow  = static function ( string $html, string $path ): string {
-		$from = strpos( $html, 'data-fieldmap-path="' . $path . '"' );
-		$to   = strpos( $html, 'data-fieldmap-key=', $from + 10 );
-
-		return substr( $html, $from, false === $to ? null : $to - $from );
-	};
-	$boxes = static fn( string $html ) => preg_match_all( '#<input type="checkbox" value="([^"]+)" data-fieldmap-taxonomy( checked)?#', $html, $m ) ? implode( ',', array_map( static fn( $v, $c ) => $v . ( $c ? '+' : '-' ), $m[1], $m[2] ) ) : '';
+	$bmap  = static fn( array $fields ) => Field_Map::html( array( Field_Map::view( array_merge( $bsrc, array( 'fields' => $fields ) ), array( 'fields' => $bscan ), true ) ) );
 	$bsave = static fn( array $form, array $change, array $fields = array() ) => Field_Map::apply( array( array_merge( $bsrc, $fields ? array( 'fields' => $fields ) : array() ) ), array( 'feed' => $bscan ), json_decode( cbc_test_field_map_post( $form, array( 'feed' => $change ) ), true ) )[0]['fields'];
+	$bk    = static fn( array $fields ) => cbc_test_field_map( $bmap( $fields ) )['feed']['keys'][ cbc_test_field_map( $bmap( $fields ) )['feed']['by']['marka'] ]['as'];
 
 	$bform = cbc_test_field_map( $bmap( $bsrc['fields'] ) );
 	$bf    = $bsave( $bform, array( 'marka' => 'brand' ) );
-	$html  = $bmap( $bf );
-	$bk    = cbc_test_field_map( $html )['feed']['keys'][ $bform['feed']['by']['marka'] ];
-	$check( 'zadano: WooCommerce brendovi kao uključen prekidač, ostale taksonomije isključene', ( $wc ? 'product_brand+,' : '' ) . implode( ',', array_map( static fn( $t ) => $t . '-', $bt ) ) . '/' . ( $wc ? 'product_brand' : '' ), $boxes( $brow( $html, 'marka' ) ) . '/' . ( $bk['opts']['taxonomies'] ?? '-' ) );
-	$check( 'zadano se ne sprema: profil bez postavke ostaje isti JSON', '"marka"/"marka"', wp_json_encode( $bf['brand'] ?? null ) . '/' . wp_json_encode( $bsave( cbc_test_field_map( $html ), array(), $bf )['brand'] ?? null ) );
-	$none = $bsave( cbc_test_field_map( $html ), array( 'marka' => array( 'as' => 'brand', 'taxonomies' => $wc ? ',' : '' ) ), $bf );
-	$check( 'sve isključeno: spremljeno kao prazan popis, ponovno učitano bez uključenih prekidača', ( $wc ? '{"path":"marka","taxonomies":[]}' : '"marka"' ) . '/' . ( $wc ? 'product_brand-,' : '' ) . implode( ',', array_map( static fn( $t ) => $t . '-', $bt ) ), wp_json_encode( $none['brand'] ?? null ) . '/' . $boxes( $brow( $bmap( $none ), 'marka' ) ) );
-	$bpost = json_decode( cbc_test_field_map_post( $bform, array( 'feed' => array( 'marka' => array( 'as' => 'brand', 'taxonomies' => implode( ',', $bt ) . ',' . implode( ',', $bt ) . ',Loše ime!' ) ) ) ), true );
-	$bf    = Field_Map::apply( array( $bsrc ), array( 'feed' => $bscan ), $bpost )[0]['fields'];
-	$check( 'postavka Brenda: taksonomije spremljene po nazivu, svaka jednom, neispravno ime očišćeno', wp_json_encode( array( 'path' => 'marka', 'taxonomies' => array_merge( $bt, array( 'loeime' ) ) ) ), wp_json_encode( $bf['brand'] ?? null ) );
-	$bf['brand']['taxonomies'] = array_merge( $wc ? array( 'product_brand' ) : array(), $bt );
-	$bview  = $bmap( $bf );
-	$bagain = cbc_test_field_map( $bview );
-	$bk     = $bagain['feed']['keys'][ $bagain['feed']['by']['marka'] ];
-	$check( 'ponovno učitano: Brend, prekidači uključeni za spremljene taksonomije', 'brand/' . implode( ',', $bf['brand']['taxonomies'] ) . '/' . implode( ',', array_map( static fn( $t ) => $t . '+', $bf['brand']['taxonomies'] ) ), $bk['as'] . '/' . ( $bk['opts']['taxonomies'] ?? '-' ) . '/' . $boxes( $brow( $bview, 'marka' ) ) );
-	$check( 'spremanje bez izmjena daje isti JSON', 'isto', wp_json_encode( $bf ) === wp_json_encode( Field_Map::apply( array( array_merge( $bsrc, array( 'fields' => $bf ) ) ), array( 'feed' => $bscan ), json_decode( cbc_test_field_map_post( $bagain ), true ) )[0]['fields'] ) ? 'isto' : 'različito' );
-	$gone_view = $bmap( array_merge( $bf, array( 'brand' => array( 'path' => 'marka', 'taxonomies' => array( 'cbc_k85_nema' ) ) ) ) );
-	$check( 'spremljena taksonomija koje više nema ostaje uključena, s napomenom', 'da', str_contains( $gone_view, 'value="cbc_k85_nema" data-fieldmap-taxonomy checked' ) && str_contains( $gone_view, 'cbc_k85_nema (trenutačno nije dostupno)' ) ? 'da' : 'ne' );
-
-	echo "== Konflikt: taksonomija u postavci Brenda i zasebno mapirana\n";
-	$clash_text = 'Taksonomija „CBC test serija” uključena je u postavkama Brenda i mapirana zasebno.';
-	$thrown     = '-';
-	try {
-		$bsave( $bform, array( 'marka' => array( 'as' => 'brand', 'taxonomies' => $serija ), 'ser2' => 'tax:' . $serija ) );
-	} catch ( \InvalidArgumentException $e ) {
-		$thrown = $e->getMessage();
+	$check( 'Brend: samo ključ (WooCommerce brendovi), bez postavki taksonomija u obrascu', '"marka"/brand/ne', wp_json_encode( $bf['brand'] ?? null ) . '/' . $bk( $bf ) . '/' . ( str_contains( $bmap( $bf ), 'data-fieldmap-taxonomy' ) ? 'da' : 'ne' ) );
+	$check( 'spremanje bez izmjena daje isti JSON', '"marka"', wp_json_encode( $bsave( cbc_test_field_map( $bmap( $bf ) ), array(), $bf )['brand'] ?? null ) );
+	if ( $wc ) {
+		$wcf = array_merge( $bf, array( 'brand' => array( 'path' => 'marka', 'taxonomies' => array( 'product_brand' ) ) ) );
+		$check( 'spremljeno izričito u WooCommerce brendove: obični izbor, isti JSON', 'brand/0/isto', $bk( $wcf ) . '/' . count( Field_Map::view( array_merge( $bsrc, array( 'fields' => $wcf ) ), array( 'fields' => $bscan ), true )['rules'] ) . '/' . ( wp_json_encode( $wcf ) === wp_json_encode( $bsave( cbc_test_field_map( $bmap( $wcf ) ), array(), $wcf ) ) ? 'isto' : 'različito' ) );
 	}
-	$check( 'serverska validacija: spremanje odbijeno s jasnom porukom', 'da', str_contains( $thrown, $clash_text ) ? 'da' : 'ne' );
-	$check( 'kroz sve izvore: Brend u jednom izvoru, zasebno mapiranje u drugom', 'da/', ( str_contains( Field_Map::brand_clash( array( array( 'brand' => array( 'path' => 'm', 'taxonomies' => array( $serija ) ) ), array( 'sku' => 'c', 'tax:' . $serija => 's' ) ) ), $clash_text ) ? 'da' : 'ne' ) . '/' . Field_Map::brand_clash( array( array( 'brand' => array( 'path' => 'm', 'taxonomies' => array( $serija ) ) ), array( 'sku' => 'c' ) ) ) );
-	$cview = Field_Map::html(
-		array(
-			Field_Map::view( array_merge( $bsrc, array( 'fields' => array_merge( $bsrc['fields'], array( 'brand' => array( 'path' => 'marka', 'taxonomies' => array( $serija ) ) ) ) ) ), array( 'fields' => $bscan ), true, 'saved' ),
-			Field_Map::view( array( 'id' => 'extra', 'role' => 'price', 'format' => 'xml', 'fields' => array( 'sku' => 'code', 'tax:' . $serija => 'ser2' ) ), array( 'fields' => $bscan ), false, 'saved' ),
-		)
-	);
-	$cform = cbc_test_field_map( $cview );
-	$check( 'spremljeni konflikt: poruka iznad tablica, oba mapiranja ostaju odabrana (ništa se ne briše)', 'da/brand/tax:' . $serija, ( str_contains( $cview, 'data-fieldmap-brand-clash' ) && str_contains( $cview, $clash_text ) ? 'da' : 'ne' ) . '/' . $cform['feed']['keys'][ $cform['feed']['by']['marka'] ]['as'] . '/' . $cform['extra']['keys'][ $cform['extra']['by']['ser2'] ]['as'] );
+	$old  = array_merge( $bf, array( 'brand' => array( 'path' => 'marka', 'taxonomies' => $bt ) ) );
+	$oldv = Field_Map::view( array_merge( $bsrc, array( 'fields' => $old ) ), array( 'fields' => $bscan ), true );
+	// 8.7.4: a saved rule stays while its key keeps the field (no longer dropped on save).
+	$check( 'spremljene druge taksonomije Brenda: navedene u upozorenju, u tablici Brend; ostaju dok je odabran isti ključ', \ConnectByCode\Profile\Profile::targets()['brand']['label'] . ' (marka)/brand/{"path":"marka","taxonomies":["yith_product_brand","cbc_k85_serija"]}', implode( ',', $oldv['rules'] ) . '/' . $bk( $old ) . '/' . wp_json_encode( $bsave( cbc_test_field_map( $bmap( $old ) ), array(), $old )['brand'] ?? null ) );
+
+	echo "== Taksonomija u Brendu i zasebno mapirana (spremljeni JSON)\n";
 	$cid = 'test-k85-clash';
 	$save( $cid, array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'qty', 'brand' => array( 'path' => 'marka', 'taxonomies' => array( $serija ) ), 'tax:' . $serija => 'ser2' ) );
 	$fetch( $cid, "<p><code>CBC-TEST-K85-C1</code><name>CBC test K85 C1</name><price>100</price><qty>3</qty><marka>CBC test K85 Marka K</marka><ser2>CBC test K85 Serija K</ser2></p>" );
@@ -604,9 +577,11 @@ try {
 
 	echo "== Postojeća mapiranja i predlošci (14)\n";
 	foreach ( Wizard::templates() as $tid => $tpl ) {
-		$views = array_map( static fn( $s ) => Field_Map::view( $s, array(), $s['id'] === Profile::main( $tpl['sources'] ), 'template' ), $tpl['sources'] );
-		$out   = Field_Map::apply( $tpl['sources'], array(), json_decode( cbc_test_field_map_post( cbc_test_field_map( Field_Map::html( $views ) ) ), true ) );
-		$check( "predložak {$tid}: spremanje bez izmjena daje isti JSON", 'isto', wp_json_encode( $out ) === wp_json_encode( $tpl['sources'] ) ? 'isto' : 'različito' );
+		$views = array_map( static fn( $s ) => Field_Map::view( $s, array(), $s['id'] === Profile::main( $tpl['sources'] ) ), $tpl['sources'] );
+		$out   = Field_Map::apply( $tpl['sources'], array(), json_decode( cbc_test_field_map_post( cbc_test_field_map( Field_Map::html( $views ) ), 'msan' === $tid ? array( 'prices' => array( 'stock' => array( 'mode' => 'status', 'rules' => array( array( 'op' => '=', 'value' => '0', 'status' => 'outofstock' ), array( 'op' => '>=', 'value' => '1', 'status' => 'instock' ) ) ) ) ) : array() ), true ) );
+		// MSAN's levels are a status whose rules the user gives (8.7.4): with them, the rest is the same JSON.
+		$strip = static fn( array $sources ) => 'msan' === $tid ? array_map( static fn( $s ) => array_diff_key( $s['fields'], array_flip( array( 'stock', 'in_stock' ) ) ), $sources ) : $sources;
+		$check( "predložak {$tid}: spremanje bez izmjena daje isti JSON" . ( 'msan' === $tid ? ' (osim pravila zalihe korisnika)' : '' ), 'isto', wp_json_encode( $strip( $out ) ) === wp_json_encode( $strip( $tpl['sources'] ) ) ? 'isto' : 'različito' );
 	}
 } finally {
 	$removed = $clean( true );

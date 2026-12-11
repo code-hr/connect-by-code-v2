@@ -1,6 +1,6 @@
 <?php
 /**
- * Step 5: summary, saving and the first import (catalogue, then prices and stock); its progress shows
+ * Step summary: summary, saving and the first import (catalogue, then prices and stock); its progress shows
  * on the supplier list.
  *
  * @package ConnectByCode
@@ -8,7 +8,7 @@
 
 defined( 'ABSPATH' ) || exit;
 ?>
-<section class="wizard__panel" data-step="5" data-wizard-panel>
+<section class="wizard__panel" data-step="summary" data-wizard-panel>
 	<div class="wizard__box">
 		<div class="wizard__summary">
 			<h2><?php echo esc_html__( 'Sažetak', 'connect-by-code' ); ?></h2>

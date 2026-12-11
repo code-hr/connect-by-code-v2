@@ -132,11 +132,71 @@ function cbc_test_forget_calls( string $id ): void {
 }
 
 /**
- * The field mapping tables (partials/field-map-sources.php) as the browser shows them: per source
- * every key with its example, the selected "Uvozi kao" (value and text), the offered choices and
- * the settings; the join of another source than the main one.
+ * Makes this test process see only the test suppliers (test-*), so a check does not depend on which
+ * real suppliers the shop has or how many: the supplier limit, "already added" and the order count
+ * the test suppliers only. Nothing is written: the real profiles stay in the database, every save of
+ * the profiles keeps them, other processes (scheduled syncs) see them as always, and the license
+ * code is not touched.
  *
- * @return array<string, array> By source id: main, keys (by index; label is the path, name what the row shows), by (label → index), join, joined, ask, pick, name, vat, search, count.
+ * @return callable Ends the isolation.
+ */
+function cbc_test_isolate_suppliers(): callable {
+	global $wpdb;
+
+	$test = static fn( $all ) => is_array( $all ) ? array_filter( $all, static fn( $id ) => str_starts_with( (string) $id, 'test-' ), ARRAY_FILTER_USE_KEY ) : $all;
+	$keep = static function ( $value ) use ( $wpdb ) {
+		$raw  = maybe_unserialize( (string) $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'cbc_profiles'" ) );
+		$real = is_array( $raw ) ? array_filter( $raw, static fn( $id ) => ! str_starts_with( (string) $id, 'test-' ), ARRAY_FILTER_USE_KEY ) : array();
+
+		// The real suppliers first, in their order, whatever the test saves.
+		return is_array( $value ) ? $real + array_diff_key( $value, $real ) : $value;
+	};
+
+	add_filter( 'option_cbc_profiles', $test, PHP_INT_MAX );
+	add_filter( 'pre_update_option_cbc_profiles', $keep, PHP_INT_MAX );
+
+	return static function () use ( $test, $keep ): void {
+		remove_filter( 'option_cbc_profiles', $test, PHP_INT_MAX );
+		remove_filter( 'pre_update_option_cbc_profiles', $keep, PHP_INT_MAX );
+	};
+}
+
+/**
+ * The plugin's global settings (Settings::OPTION) live only in this test process: saving them runs
+ * every check of the real code but never writes the database, so a scheduled sync of a real supplier
+ * running meanwhile reads the shop's settings as they are, and a fatal error leaves nothing behind.
+ *
+ * @return callable Ends the isolation.
+ */
+function cbc_test_isolate_settings(): callable {
+	$option = \ConnectByCode\Support\Settings::OPTION;
+	$store  = get_option( $option, array() );
+	$store  = is_array( $store ) ? $store : array();
+	$read   = static function () use ( &$store ) {
+		return $store;
+	};
+	// The new value stays here; returning the old one makes update_option() write nothing.
+	$write = static function ( $value, $old ) use ( &$store ) {
+		$store = is_array( $value ) ? $value : array();
+
+		return $old;
+	};
+
+	add_filter( "pre_option_{$option}", $read, PHP_INT_MAX );
+	add_filter( "pre_update_option_{$option}", $write, PHP_INT_MAX, 2 );
+
+	return static function () use ( $option, $read, $write ): void {
+		remove_filter( "pre_option_{$option}", $read, PHP_INT_MAX );
+		remove_filter( "pre_update_option_{$option}", $write, PHP_INT_MAX );
+	};
+}
+
+/**
+ * The field mapping tables (partials/field-map-sources.php) as the browser shows them: per source
+ * every key with its example, the selected "Uvozi kao" (value and text) and the offered choices;
+ * the product identifier of another source than the main one; the warnings.
+ *
+ * @return array<string, array> By source id: main, keys (by index; label is the path, name what the row shows), more (rows added under the table), add, by (label → index), join, label (the identifier's), name (the chosen key), ask, rules, search, count.
  */
 function cbc_test_field_map( string $html ): array {
 	$doc = new DOMDocument();
@@ -144,30 +204,17 @@ function cbc_test_field_map( string $html ): array {
 	$doc->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>' );
 	libxml_clear_errors();
 
-	$xp   = new DOMXPath( $doc );
-	$out  = array();
-	$text = static fn( $node ) => trim( preg_replace( '/\s+/u', ' ', (string) $node?->textContent ) );
+	$xp     = new DOMXPath( $doc );
+	$out    = array();
+	$text   = static fn( $node ) => trim( preg_replace( '/\s+/u', ' ', (string) $node?->textContent ) );
+	$picked = static fn( $select ) => $xp->query( './/option[@selected]', $select )->item( 0 ) ?? $xp->query( './/option', $select )->item( 0 );
 
 	foreach ( $xp->query( '//section[@data-fieldmap-source]' ) as $section ) {
 		$keys = array();
 
 		foreach ( $xp->query( './/tr[@data-fieldmap-key]', $section ) as $tr ) {
 			$select = $xp->query( './/select[@data-fieldmap-as]', $tr )->item( 0 );
-			$option = $xp->query( './/option[@selected]', $select )->item( 0 ) ?? $xp->query( './/option', $select )->item( 0 );
-			// The settings wait in the next row (data-fieldmap-extra), opened by the gear or not.
-			$extra  = $xp->query( 'following-sibling::tr[1][@data-fieldmap-extra]', $tr )->item( 0 );
-			$input  = static fn( string $hook ) => $xp->query( ".//input[@{$hook}]", $extra )->item( 0 )?->getAttribute( 'value' );
-			$opts   = static function ( $tr ) use ( $xp ) {
-				$out = array();
-
-				foreach ( $xp->query( './/*[@data-fieldmap-opt][not(ancestor::*[@data-fieldmap-setting][@hidden])]', $tr ) as $node ) {
-					$value = 'select' === $node->nodeName ? ( $xp->query( './/option[@selected]', $node )->item( 0 ) ?? $xp->query( './/option', $node )->item( 0 ) )->getAttribute( 'value' ) : ( 'textarea' === $node->nodeName ? $node->textContent : $node->getAttribute( 'value' ) );
-
-					$out[ $node->getAttribute( 'data-fieldmap-opt' ) ] = $value;
-				}
-
-				return $out;
-			};
+			$option = $picked( $select );
 
 			$keys[ (int) $tr->getAttribute( 'data-fieldmap-key' ) ] = array(
 				'label'   => $tr->getAttribute( 'data-fieldmap-path' ),
@@ -176,33 +223,72 @@ function cbc_test_field_map( string $html ): array {
 				'as'      => $option->getAttribute( 'value' ),
 				'text'    => $text( $option ),
 				'options' => array_map( static fn( $o ) => $o->getAttribute( 'value' ), iterator_to_array( $xp->query( './/option', $select ) ) ),
-				'split'   => $input( 'data-fieldmap-opt="split"' ),
-				'stock'   => $input( 'data-fieldmap-opt="stock"' ),
-				// Settings shown with the choice, as the form sends them (field-map.js read()).
-				'opts'    => $opts( $extra ),
-				'levels'  => $text( $xp->query( './/p[@data-fieldmap-setting="keep:stock"]', $extra )->item( 0 ) ),
-				// The choice's own settings, without the engine's rules (fallback, map, template, …).
-				'shown'   => array_map( static fn( $n ) => $n->getAttribute( 'data-fieldmap-setting' ), iterator_to_array( $xp->query( './/div[contains(@class,"fieldmap__settings")]/*[@data-fieldmap-setting][not(@hidden)][not(.//*[@data-fieldmap-opt="fallback" or @data-fieldmap-opt="map" or @data-fieldmap-opt="template" or @data-fieldmap-opt="prefix" or @data-fieldmap-opt="out" or @data-fieldmap-opt="levels" or @data-fieldmap-opt="unknown"])]', $extra ) ) ),
-				'gear'    => (bool) $xp->query( './/*[@data-fieldmap-gear]', $tr )->length,
+				// The row shows only the key, its example and the choice: nothing under the menu.
+				'cells'   => $xp->query( './*', $tr )->length,
+				'extra'   => $xp->query( './td[last()]/*[not(self::select)]', $tr )->length,
+			);
+		}
+
+		// Rows added under the table: a key's further choices (the template of a new one apart).
+		$more = array();
+
+		foreach ( $xp->query( './/tr[@data-fieldmap-more][not(@data-fieldmap-template)]', $section ) as $tr ) {
+			$key    = $picked( $xp->query( './/select[@data-fieldmap-more-key]', $tr )->item( 0 ) );
+			$option = $picked( $xp->query( './/select[@data-fieldmap-as]', $tr )->item( 0 ) );
+			$more[] = array(
+				'i'       => (int) $key->getAttribute( 'value' ),
+				'label'   => $key->getAttribute( 'data-fieldmap-path' ),
+				'example' => $text( $xp->query( './td', $tr )->item( 0 ) ),
+				'as'      => $option->getAttribute( 'value' ),
+				'text'    => $text( $option ),
 			);
 		}
 
 		$join = $xp->query( './/select[@data-fieldmap-join-select]/option[@selected]', $section )->item( 0 );
-		$vat  = $xp->query( './/label[@data-fieldmap-setting="msrp"][not(@hidden)]//option[@selected]', $section )->item( 0 );
+
+		// The stock block (field-map.js reads it the same way): mode, rules, the keys with values.
+		$box   = $xp->query( './/*[@data-fieldmap-stock]', $section )->item( 0 );
+		$rules = array();
+
+		foreach ( $box ? $xp->query( './/tr[@data-fieldmap-rule][not(@data-fieldmap-template)]', $box ) : array() as $tr ) {
+			$rules[] = array(
+				'op'     => $picked( $xp->query( './/select[@data-fieldmap-rule-op]', $tr )->item( 0 ) )->getAttribute( 'value' ),
+				'value'  => $xp->query( './/input[@data-fieldmap-rule-value]', $tr )->item( 0 )->getAttribute( 'value' ),
+				'status' => $picked( $xp->query( './/select[@data-fieldmap-rule-status]', $tr )->item( 0 ) )->getAttribute( 'value' ),
+			);
+		}
+
+		$suggest = array();
+
+		foreach ( $box ? $xp->query( './/*[@data-fieldmap-values]', $box ) : array() as $node ) {
+			$suggest[ $node->getAttribute( 'data-fieldmap-values' ) ] = array(
+				'suggest' => json_decode( $node->getAttribute( 'data-fieldmap-suggest' ), true ),
+				'text'    => $text( $node ),
+			);
+		}
 
 		$out[ $section->getAttribute( 'data-fieldmap-source' ) ] = array(
 			'main'   => $section->hasAttribute( 'data-fieldmap-main' ),
 			'keys'   => $keys,
+			'more'   => $more,
+			'add'    => (bool) $xp->query( './/*[@data-fieldmap-more-add]', $section )->length,
 			'order'  => array_keys( $keys ),
 			'by'     => array_combine( array_column( $keys, 'label' ), array_keys( $keys ) ),
 			'join'   => $join ? $join->getAttribute( 'value' ) : ( $xp->query( './/select[@data-fieldmap-join-select]', $section )->length ? '' : null ),
-			'joined' => (bool) $xp->query( './/*[@data-fieldmap-joined][not(@hidden)]', $section )->length,
+			'label'  => $text( $xp->query( './/*[contains(@class,"fieldmap__pick")]/span', $section )->item( 0 ) ),
+			'name'   => $join ? $text( $join ) : '',
 			'ask'    => (bool) $xp->query( './/*[@data-fieldmap-join-ask][not(@hidden)]', $section )->length,
-			'pick'   => (bool) $xp->query( './/*[@data-fieldmap-join-pick][not(@hidden)]', $section )->length,
-			'name'   => $text( $xp->query( './/*[@data-fieldmap-join-name]', $section )->item( 0 ) ),
-			'vat'    => $vat ? $vat->getAttribute( 'value' ) : '1',
+			// Anything else about the identifier: an explanation, an edit button, a template's rule.
+			'rule'   => $text( $xp->query( './/*[@data-fieldmap-join]//*[@data-tooltip or self::button or contains(@class,"fieldmap__note")]', $section )->item( 0 ) ),
+			'rules'  => $text( $xp->query( './/*[@data-fieldmap-rules]', $section )->item( 0 ) ),
 			'search' => (bool) $xp->query( './/*[@data-fieldmap-search]', $section )->length,
 			'count'  => $text( $xp->query( './/*[contains(@class,"fieldmap__count")]', $section )->item( 0 ) ),
+			'stock'  => $box ? array(
+				'mode'  => $picked( $xp->query( './/select[@data-fieldmap-stock-mode]', $box )->item( 0 ) )->getAttribute( 'value' ),
+				'rules' => $rules,
+			) : null,
+			'old'    => $text( $xp->query( './/*[@data-fieldmap-stock-old]', $section )->item( 0 ) ),
+			'values' => $suggest,
 		);
 	}
 
@@ -211,7 +297,9 @@ function cbc_test_field_map( string $html ): array {
 
 /**
  * What field-map.js read() sends for these tables, with changes by source: a key's label → its
- * choice (or as, split, stock; '' empties it), and join.
+ * choice (or as; '' empties it), join, more (rows added under the table: key (label),
+ * as and settings; they follow the ones shown), category (as posted from Kategorije i marže) and
+ * stock (mode, rules: the stock block; sent with "Količina", as the tables show it unless given).
  */
 function cbc_test_field_map_post( array $map, array $change = array() ): string {
 	$out = array();
@@ -220,19 +308,40 @@ function cbc_test_field_map_post( array $map, array $change = array() ): string 
 		$keys = array();
 
 		foreach ( $source['keys'] as $i => $key ) {
-			$keys[ $i ] = array( 'key' => $key['label'], 'as' => $key['as'] ) + $key['opts'];
+			$keys[ $i ] = array( 'key' => $key['label'], 'as' => $key['as'] );
 		}
 
 		foreach ( $change[ $id ] ?? array() as $label => $to ) {
-			if ( 'join' !== $label ) {
+			if ( ! in_array( $label, array( 'join', 'more', 'category', 'stock' ), true ) ) {
 				$keys[ $source['by'][ $label ] ] = array_merge( array( 'key' => $label ), is_array( $to ) ? $to : array( 'as' => $to ) );
 			}
 		}
 
-		$out[ $id ] = array(
-			'keys' => array_filter( $keys, static fn( $k ) => '' !== $k['as'] ),
-			'vat'  => (int) $source['vat'],
-			'join' => (string) ( $change[ $id ]['join'] ?? $source['join'] ?? '' ),
+		$more = array_map( static fn( $m ) => array( 'i' => $m['i'], 'key' => $m['label'], 'as' => $m['as'] ), $source['more'] ?? array() );
+
+		foreach ( $change[ $id ]['more'] ?? array() as $row ) {
+			$more[] = array( 'i' => $source['by'][ $row['key'] ] ) + $row;
+		}
+
+		// As field-map.js: the stock block goes with "Količina"; on another key its rules start again
+		// (a status from the key's suggestion, a quantity without rules).
+		$was   = array_search( 'stock', array_merge( array_column( $source['keys'], 'as', 'label' ), array_column( $source['more'] ?? array(), 'as', 'label' ) ), true );
+		$now   = array_search( 'stock', array_merge( array_column( $keys, 'as', 'key' ), array_column( $more, 'as', 'key' ) ), true );
+		$stock = $source['stock'] ?? null;
+
+		if ( null !== $stock && false !== $now && $now !== $was ) {
+			$stock['rules'] = 'status' === $stock['mode'] ? (array) ( $source['values'][ $now ]['suggest'] ?? array() ) : array();
+		}
+
+		$out[ $id ] = array_filter(
+			array(
+				'keys'     => array_filter( $keys, static fn( $k ) => '' !== $k['as'] ),
+				'more'     => array_values( array_filter( $more, static fn( $k ) => '' !== $k['as'] ) ),
+				'join'     => (string) ( $change[ $id ]['join'] ?? $source['join'] ?? '' ),
+				'category' => $change[ $id ]['category'] ?? null,
+				'stock'    => false === $now ? null : ( $change[ $id ]['stock'] ?? $stock ),
+			),
+			static fn( $v ) => null !== $v
 		);
 	}
 
