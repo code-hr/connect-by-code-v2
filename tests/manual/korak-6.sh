@@ -144,10 +144,10 @@ switch ( $phase ) {
 		$rules->set_default( 0.2 );
 		$rules->save();
 		Scheduler::save_settings( Profiles::get( $id ), array( 'enabled' => true ) );
-		$check( 'zakazan ciklus ponude', 'da', Scheduler::pending( $id, 'offer' ) > time() ? 'da' : 'ne' );
-		$check( 'zakazan ciklus sadržaja', 'da', Scheduler::pending( $id, 'content' ) > time() ? 'da' : 'ne' );
-		$phase_s = Scheduler::jitter( (string) wp_parse_url( home_url(), PHP_URL_HOST ), $id, 3600 );
-		$check( 'termin ponude na fazi shopa (jitter)', 'da', abs( ( Scheduler::pending( $id, 'offer' ) - $phase_s ) % 3600 ) <= 60 ? 'da' : 'ne' );
+		$check( 'zakazan ciklus ponude', 'da', Scheduler::pending( $id, 'offer' ) >= time() - 1 ? 'da' : 'ne' );
+		$check( 'zakazan ciklus sadržaja', 'da', Scheduler::pending( $id, 'content' ) >= time() - 1 ? 'da' : 'ne' );
+		// Natural schedule (2h1): from the last successful download; without one, soon with a little jitter.
+		$check( 'termin ponude od zadnjeg uspješnog dohvata', 'da', abs( Scheduler::pending( $id, 'offer' ) - Scheduler::due( Profiles::get( $id ), 'offer' ) ) <= Scheduler::RECOVERY ? 'da' : 'ne' );
 
 		// The offer cycle is due now; the content cycle stays where it is.
 		Scheduler::at( $id, 'offer', time() - 1 );
@@ -199,7 +199,8 @@ switch ( $phase ) {
 		$delay = array_map( static fn( $m ) => preg_match( '/za (\d+) s/', $m, $x ) ? $x[1] : '?', $delay );
 		echo "== Pauza\n";
 		$check( 'uzastopnih grešaka', 5, $state['failures'] );
-		$check( 'backoff (s) nakon 1.–4. greške', '300,600,1200,2400', implode( ',', $delay ) );
+		// Backoff with a little jitter (up to 60 s), so shops do not call again together (2h1).
+		$check( 'backoff (s) nakon 1.–4. greške (+ jitter do 60 s)', '300,600,1200,2400', implode( ',', array_map( static fn( $d, $base ) => is_numeric( $d ) && $d >= $base && $d <= $base + 60 ? $base : $d, $delay, array( 300, 600, 1200, 2400 ) ) ) );
 		$check( 'ciklus pauziran', 'da', $state['paused'] ? 'da' : 'ne' );
 		$check( 'nema zakazanog ciklusa ponude', 0, Scheduler::pending( $id, 'offer' ) );
 		$check( 'upozorenje paused', 'da', isset( Alerts::all()[ $id ]['paused'] ) ? 'da' : 'ne' );
@@ -278,7 +279,8 @@ case $? in
 	*) finish; exit 1 ;;
 esac
 
-wp --path="$WP_ROOT" action-scheduler run --group=connect-by-code --hooks=cbc_cycle --batch-size=10 >/dev/null 2>&1
+# Only the temporary supplier's due cycle runs here: a real supplier's cycle due at this moment is left to its own schedule.
+wp --path="$WP_ROOT" eval 'foreach ( as_get_scheduled_actions( array( "hook" => "cbc_cycle", "args" => array( $args[0], "offer" ), "status" => ActionScheduler_Store::STATUS_PENDING, "date" => gmdate( "Y-m-d H:i:s" ), "date_compare" => "<=" ), "ids" ) as $action ) { ActionScheduler::runner()->process_action( $action, "WP CLI" ); }' "$SUPPLIER" >/dev/null 2>&1
 php_phase after-as "$WORK/snapshot"
 
 for n in 1 2 3 4 5; do

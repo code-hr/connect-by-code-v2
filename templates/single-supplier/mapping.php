@@ -15,10 +15,12 @@
  */
 
 use ConnectByCode\Admin\Supplier_Page;
+use ConnectByCode\Admin\Wizard;
 
 defined( 'ABSPATH' ) || exit;
 
 [ $cbc_map, $cbc_sample, $cbc_draft ] = Supplier_Page::mapping( $cbc_profile );
+$cbc_examples                        = Wizard::example( $cbc_draft );
 
 $cbc_status = $cbc_draft ? $cbc_draft['probe']['status'] : '';
 $cbc_text   = array(

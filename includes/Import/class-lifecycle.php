@@ -27,6 +27,7 @@
 namespace ConnectByCode\Import;
 
 use ConnectByCode\Database\Schema;
+use ConnectByCode\Support\Format;
 use ConnectByCode\Support\Settings;
 
 defined( 'ABSPATH' ) || exit;
@@ -361,7 +362,21 @@ final class Lifecycle {
 		);
 	}
 
-	private static function orphan_count( string $supplier ): int {
+	/**
+	 * The warning about products waiting for the shop's confirmation: its title (the count) and text.
+	 *
+	 * @return string[] Title, text.
+	 */
+	public static function notice( int $count ): array {
+		return array(
+			/* translators: %s: number of products */
+			sprintf( Format::plural( $count, __( '%s proizvod nema aktivnu ponudu.', 'connect-by-code' ), __( '%s proizvoda nemaju aktivnu ponudu.', 'connect-by-code' ), __( '%s proizvoda nema aktivnu ponudu.', 'connect-by-code' ) ), number_format_i18n( $count ) ),
+			__( 'Proizvodi više nisu u katalogu dobavljača ili pripadaju isključenim kategorijama. Zbog velikog broja proizvoda potrebna je tvoja potvrda prije primjene pravila.', 'connect-by-code' ),
+		);
+	}
+
+	/** Products this supplier made that nothing links to and no rule has handled yet (orphans()). */
+	public static function orphan_count( string $supplier ): int {
 		global $wpdb;
 
 		return (int) $wpdb->get_var( self::orphan_sql( 'COUNT(*)', $supplier ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared in orphan_sql().

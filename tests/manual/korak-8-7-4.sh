@@ -166,12 +166,12 @@ $woo   = static function ( int $product ) use ( $wpdb ): string {
 $hidden = static fn( int $product ) => has_term( 'outofstock', 'product_visibility', $product ) ? 'skriven' : 'vidljiv';
 $logged = static fn( string $id, string $event ) => (string) $wpdb->get_var( $wpdb->prepare( "SELECT GROUP_CONCAT(message SEPARATOR ' | ') FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = %s", $id, $event ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 $tpl   = Wizard::templates();
-$scan  = static function ( string $tid, string $sid, string $name, bool $cut = false ) use ( $tpl, $fx ): array {
+$scan  = static function ( string $tid, string $sid, string $name ) use ( $tpl, $fx ): array {
 	$source  = current( array_filter( $tpl[ $tid ]['sources'], static fn( $s ) => $s['id'] === $sid ) );
 	$source  = array_merge( array_diff_key( $source, array( 'cert' => 1 ) ), array( 'transport' => 'file', 'url' => '', 'path' => $fx . $name ) );
 	$profile = Profile::from_array( array( 'id' => 'test-k874-scan', 'sources' => array( $source ) ) );
 
-	return Probe::scan( $fx . $name, $profile, $profile->sources[0], $cut );
+	return Probe::scan( $fx . $name, $profile, $profile->sources[0] );
 };
 $sum   = static fn( array $v ) => implode( '/', array( $v['records'], $v['numbers'], $v['min'] ?? '-', $v['max'] ?? '-', $v['negative'], $v['empty'] + $v['missing'] ) );
 
@@ -190,13 +190,12 @@ try {
 	$check( 'MUK zaloga: samo brojevi 0–500', '644/644/0/500/0/0/0', $sum( $mu ) . '/' . count( $mu['special'] ) );
 	$al = $scan( 'also', 'catalog', 'also-catalog.xml' )['values']['AvailableQuantity'] ?? array();
 	$check( 'ALSO AvailableQuantity: samo brojevi 0–40', '30/30/0/40/0/0/0', $sum( $al ) . '/' . count( $al['special'] ) );
-	$ms = $scan( 'msan', 'prices', 'msan-prices.xml', true )['values']['ProductAvailability'] ?? array();
+	$ms = $scan( 'msan', 'prices', 'msan-prices.xml' )['values']['ProductAvailability'] ?? array();
 	ksort( $ms['values'] );
 	$check( 'MSAN ProductAvailability: razine 0–4 s brojem zapisa; prijedlog za status bez pretpostavljenog statusa', '0,1,2,3,4/' . array_sum( $ms['values'] ) . '/0', implode( ',', array_keys( $ms['values'] ) ) . '/' . $ms['records'] . '/' . count( array_filter( array_column( Stock::suggest( $ms ), 'status' ) ) ) );
-	$view = Field_Map::view( current( array_filter( $tpl['msan']['sources'], static fn( $s ) => 'prices' === $s['id'] ) ), array( 'values' => array( 'ProductAvailability' => $ms ), 'cut' => true, 'fields' => ( new Detector() )->detect( $fx . 'msan-prices.xml' )['fields'] ), false );
-	$view['cut'] = true;
+	$view = Field_Map::view( current( array_filter( $tpl['msan']['sources'], static fn( $s ) => 'prices' === $s['id'] ) ), array( 'values' => array( 'ProductAvailability' => $ms ), 'fields' => ( new Detector() )->detect( $fx . 'msan-prices.xml' )['fields'] ), false );
 	$html = cbc_test_field_map( Field_Map::html( array( $view ) ) );
-	$check( 'blok zalihe: samo status, pravilo po razini (status bira korisnik), uzorak označen kao dio feeda', 'status/5/da', ( $html['prices']['stock']['mode'] ?? '' ) . '/' . count( $html['prices']['stock']['rules'] ?? array() ) . '/' . $yn( str_contains( $html['prices']['values']['ProductAvailability']['text'] ?? '', 'samo dio feeda' ) ) );
+	$check( 'blok zalihe: samo status, pravilo po razini (status bira korisnik), cijeli izvor (bez oznake „dio feeda”)', 'status/5/ne', ( $html['prices']['stock']['mode'] ?? '' ) . '/' . count( $html['prices']['stock']['rules'] ?? array() ) . '/' . $yn( str_contains( $html['prices']['values']['ProductAvailability']['text'] ?? '', 'samo dio feeda' ) ) );
 
 	echo "== 2. Brojčana količina (posebne vrijednosti, nepoznato)\n";
 	$qid   = 'test-k874-q';
@@ -328,14 +327,14 @@ try {
 	$save( 'test-k874-b', 'q' );
 	$both = static function ( string $a, string $b ) use ( $fetch, $apply, $item, $code ): void {
 		$fetch( 'test-k874-a', $item( 'CBC-TEST-K874-MA', $a, '100', $code ) );
-		$fetch( 'test-k874-b', $item( 'CBC-TEST-K874-MB', $b, '50', $code ) );
+		$fetch( 'test-k874-b', $item( 'CBC-TEST-K874-MA', $b, '50', '' ) );
 		$apply( 'test-k874-a' );
 		$apply( 'test-k874-b' );
 	};
 	$winner = static fn( int $product ) => (string) $wpdb->get_var( $wpdb->prepare( "SELECT supplier FROM {$links} WHERE product_id = %d AND winner = 1", $product ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	$both( 'Da', '0' );
 	$mp = $pid( 'test-k874-a', 'CBC-TEST-K874-MA' );
-	$check( 'jedan proizvod (isti EAN); skuplji „na zalihi” (status) pobjeđuje jeftiniji bez zalihe; bez izmišljene količine', 'da/test-k874-a/no//instock/NULL/instock', $yn( $mp && $mp === $pid( 'test-k874-b', 'CBC-TEST-K874-MB' ) ) . '/' . $winner( $mp ) . '/' . $woo( $mp ) );
+	$check( 'jedan proizvod (isti SKU, drugi bez EAN-a); skuplji „na zalihi” (status) pobjeđuje jeftiniji bez zalihe; bez izmišljene količine', 'da/test-k874-a/no//instock/NULL/instock', $yn( $mp && $mp === $pid( 'test-k874-b', 'CBC-TEST-K874-MA' ) ) . '/' . $winner( $mp ) . '/' . $woo( $mp ) );
 	$both( 'Da', '4' );
 	$check( 'jeftiniji s količinom pobjeđuje: proizvod prelazi na količinu (prati zalihu)', 'test-k874-b/yes/4/instock/4/instock', $winner( $mp ) . '/' . $woo( $mp ) );
 	$both( 'Po narudžbi', '0' );
@@ -343,7 +342,7 @@ try {
 	$check( 'razlog pobjede u ponudama', 'da', $yn( in_array( 'jedina po narudžbi (nitko nema zalihu)', array_column( ( new \ConnectByCode\Import\Offers( new \ConnectByCode\Import\Offer_Writer() ) )->explain( $mp ), '_reason' ), true ) ) );
 
 	echo "== 9. „Dostupno” (kategorije i brendovi)\n";
-	$check( 'na zalihi (status) dostupno; po narudžbi i nepoznato nisu; količina > 0 jest', 'da/ne/ne/da', implode( '/', array_map( static fn( $d ) => $yn( Categories::available( $d ) ), array( $row( $sid, 'CBC-TEST-K874-S1' ), $row( $sid, 'CBC-TEST-K874-S3' ), $row( $qid, 'CBC-TEST-K874-Q8' ), array_merge( $row( 'test-k874-b', 'CBC-TEST-K874-MB' ), array( 'stock' => 4, 'in_stock' => true ) ) ) ) ) );
+	$check( 'na zalihi (status) dostupno; po narudžbi i nepoznato nisu; količina > 0 jest', 'da/ne/ne/da', implode( '/', array_map( static fn( $d ) => $yn( Categories::available( $d ) ), array( $row( $sid, 'CBC-TEST-K874-S1' ), $row( $sid, 'CBC-TEST-K874-S3' ), $row( $qid, 'CBC-TEST-K874-Q8' ), array_merge( $row( 'test-k874-b', 'CBC-TEST-K874-MA' ), array( 'stock' => 4, 'in_stock' => true ) ) ) ) ) );
 
 	echo "== 10. Predlošci iz lokalnih uzoraka (staging, bez uvoza)\n";
 	$files = array( 'catalog' => $fx . 'microline-catalog.xml', 'prices' => $fx . 'microline-price-full.xml' );
@@ -359,51 +358,55 @@ try {
 	$check( 'ASBIS, MUK, ALSO: obična količina bez otvorenih vrijednosti u uzorku', '0/0/0', count( Stock::open( Stock::spec( 'AVAIL' ), $as ) ) . '/' . count( Stock::open( Stock::spec( 'zaloga' ), $mu ) ) . '/' . count( Stock::open( Stock::spec( 'AvailableQuantity' ), $al ) ) );
 	$check( 'MICROLINE predložak bez otvorenih vrijednosti; obična količina bi ostavila 64', '0/64', count( Stock::open( Stock::spec( $tpl['microline']['sources'][1]['fields']['stock'] ), $q ) ) . '/' . count( Stock::open( Stock::spec( '@quantityAvailable' ), $q ) ) );
 
-	echo "== 11. Uzorak nastao prije 8.7.4 (analiza iz lokalnih datoteka, bez dohvata)\n";
+	echo "== 11. Uzorak nastao prije 8.7.7.1 (pročitan djelomično): ponovna analiza iz lokalnih datoteka, bez dohvata\n";
 	$ml_src = array_map( static fn( $s ) => array_merge( $s, array( 'transport' => 'file', 'url' => '', 'path' => $files[ $s['id'] ] ) ), $tpl['microline']['sources'] );
 	$kept   = array();
 	$found  = array();
 	foreach ( $files as $sid2 => $from ) {
 		$kept[ $sid2 ] = $work . '/old-' . $sid2 . '.xml';
 		copy( $from, $kept[ $sid2 ] );
-		$found[ $sid2 ] = array_intersect_key( ( new Detector() )->detect( $kept[ $sid2 ] ), array_flip( array( 'format', 'record', 'fields' ) ) ) + array( 'records' => 1, 'cut' => false, 'categories' => array(), 'brands' => array() );
+		$found[ $sid2 ] = array_intersect_key( ( new Detector() )->detect( $kept[ $sid2 ], '', '', 200 ), array_flip( array( 'format', 'record', 'fields' ) ) ) + array( 'records' => 200, 'cut' => false, 'categories' => array(), 'brands' => array() );
 	}
-	$ml_src[1]['fields']['stock'] = '@quantityAvailable';
-	$old   = array( 'user' => $admin, 'custom' => false, 'built' => array(), 'values' => array(), 'files' => $kept, 'profile' => array( 'id' => 'test-k874-old', 'name' => 'CBC test K874 star', 'sources' => $ml_src ), 'probe' => array( 'status' => 'done', 'sources' => $found ) );
+	$old   = array( 'user' => $admin, 'custom' => false, 'built' => array(), 'values' => array(), 'files' => $kept, 'profile' => array( 'id' => 'test-k874-old', 'name' => 'CBC test K874 star', 'sources' => $ml_src ), 'probe' => array( 'status' => 'done', 'message' => '', 'sources' => $found ) );
 	$token = 'test-k874-old';
+	// The records of a file counted on their own (XMLReader, elements on the records' path), not by the probe.
+	$count_rows = static function ( string $file ): int {
+		$path   = explode( '/', trim( Detector::layout( $file )[1], '/' ) );
+		$reader = \XMLReader::open( $file );
+		$stack  = array();
+		$n      = 0;
+		while ( $reader->read() ) {
+			if ( \XMLReader::ELEMENT === $reader->nodeType ) {
+				$stack = array_slice( $stack, 0, $reader->depth );
+				$stack[] = $reader->localName;
+				$n      += $stack === $path ? 1 : 0;
+			}
+		}
+		return $n;
+	};
 	set_transient( 'cbc_wizard_' . $token, $old, HOUR_IN_SECONDS );
-	$until = get_option( '_transient_timeout_cbc_wizard_' . $token );
-	$saved = get_option( '_transient_cbc_wizard_' . $token );
-	$http  = 0;
+	$http       = 0;
 	$count_http = static function ( $pre ) use ( &$http ) {
 		++$http;
 		return $pre;
 	};
 	add_filter( 'pre_http_request', $count_http, 1 );
-	$views = Wizard::views( $old, $ml_src );
-	$scans = Probe::scans( $old );
-	$qa    = $scans['prices']['values']['@quantityAvailable'] ?? array( 'special' => array() );
-	$check( 'stari uzorak bez analize: vrijednosti zalihe izrađene iz lokalne datoteke i prikazane (MICROLINE: 64 posebne, -1 118)', 'da/64/118', $yn( (bool) ( $views[1]['values'] ?? array() ) ) . '/' . count( $qa['special'] ) . '/' . ( $qa['special']['-1'] ?? 0 ) );
-	$form  = cbc_test_field_map( Field_Map::html( $views ) );
-	$apply_old = static function ( array $stock ) use ( $old, $scans, $form, $ml_src ) {
-		try {
-			return Field_Map::apply( $ml_src, array_map( static fn( $s ) => $s['fields'] ?? array(), $scans ), json_decode( cbc_test_field_map_post( $form, array( 'prices' => array( 'stock' => $stock ) ) ), true ), array_map( static fn( $s ) => $s['values'] ?? array(), $scans ) )[1]['fields']['stock'];
-		} catch ( \InvalidArgumentException $e ) {
-			return 'odbijeno: ' . $e->getMessage();
-		}
-	};
-	$check( 'provjera nepokrivenih vrijednosti radi i za stari uzorak: bez pravila odbijeno, s „< 0” spremljivo', 'da/quantity', $yn( str_contains( (string) $apply_old( array( 'mode' => 'quantity', 'rules' => array() ) ), 'nemaju pravilo' ) ) . '/' . ( $apply_old( array( 'mode' => 'quantity', 'rules' => array( $r( '<', '0', 'outofstock' ) ) ) )['mode'] ?? 'odbijeno' ) );
-	remove_filter( 'pre_http_request', $count_http, 1 );
-	$check( 'bez poziva dobavljaču; nacrt, njegovo mapiranje i trajanje nepromijenjeni', '0/isto/isto', $http . '/' . ( get_option( '_transient_cbc_wizard_' . $token ) === $saved ? 'isto' : 'različito' ) . '/' . ( get_option( '_transient_timeout_cbc_wizard_' . $token ) === $until ? 'isto' : 'različito' ) );
-	unlink( $kept['prices'] );
 	try {
 		Probe::scans( $old );
-		$gone = 'nije javljeno';
+		$part = 'prihvaćen';
 	} catch ( \RuntimeException $e ) {
-		$gone = 410 === $e->getCode() && str_contains( $e->getMessage(), 'potreban je novi dohvat' ) ? 'novi dohvat' : $e->getMessage();
+		$part = 410 === $e->getCode() && str_contains( $e->getMessage(), 'samo djelomično' ) ? 'odbijen' : $e->getMessage();
 	}
-	$check( 'lokalna datoteka nestala: javlja da je potreban novi dohvat (ne zaobilazi provjeru); prikaz i dalje radi', 'novi dohvat/2', $gone . '/' . count( Wizard::views( $old, $ml_src ) ) );
-	delete_transient( 'cbc_wizard_' . $token );
+	$check( 'djelomično pročitan uzorak nikad se ne uzima kao cijeli izvor', 'odbijen', $part );
+	$poll = cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true )['json']['data'] ?? array();
+	$check( 'otvaranje nacrta pokreće ponovnu analizu (bez mapiranja dok ne završi)', 'queued/', ( $poll['status'] ?? '' ) . '/' . ( $poll['map'] ?? '' ) );
+	cbc_test_probe( $token );
+	$new = (array) get_transient( 'cbc_wizard_' . $token );
+	$qa  = $new['probe']['sources']['prices']['values']['@quantityAvailable'] ?? array( 'special' => array() );
+	$check( 'ponovna analiza iz lokalnih datoteka: točan broj zapisa, cijela analiza zalihe (64 posebne, -1 118)', 'done/' . $count_rows( $files['catalog'] ) . '/5774/64/118', $new['probe']['status'] . '/' . ( $new['probe']['sources']['catalog']['records'] ?? 0 ) . '/' . ( $new['probe']['sources']['prices']['records'] ?? 0 ) . '/' . count( $qa['special'] ) . '/' . ( $qa['special']['-1'] ?? 0 ) );
+	remove_filter( 'pre_http_request', $count_http, 1 );
+	$check( 'bez poziva dobavljaču, oba izvora potpuna', '0/da/da', $http . '/' . $yn( ! empty( $new['probe']['sources']['catalog']['complete'] ) ) . '/' . $yn( ! empty( $new['probe']['sources']['prices']['complete'] ) ) );
+	Probe::forget( $token, $new );
 
 	echo "== 12. Licence: oba načina na svim paketima\n";
 	$check( 'Količina nije zaključana nijednim paketom (nema novog ograničenja)', 'ne', $yn( isset( Field_Map::locked()['stock'] ) ) );

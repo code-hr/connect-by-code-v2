@@ -4,7 +4,8 @@
 // have a remove button; a button adds one. Each source has a header (name; role · format; records).
 // Another source than the main one has its product identifier, one dropdown, above the table; a
 // long table gets a search. Under the table of the source with "Količina", its stock: the mode, what
-// the sample holds of the key, and a table of rules (operator, value, status, remove).
+// the sample holds of the key, and a table of rules (operator, value, status, remove). Every table's
+// examples are of one product (field-map.js).
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -47,6 +48,17 @@
                     flex-shrink: 0;
                     color: $text;
                     font-size: 12px;
+                }
+            }
+
+            // The example product has no record in this source, or its identifier is not chosen.
+            .fieldmap__missing {
+                margin: 0;
+                color: $text;
+                font-size: 12px;
+
+                &[hidden] {
+                    display: none;
                 }
             }
 

@@ -16,8 +16,12 @@
  * (Brojčana količina / Samo status zalihe), what the sample holds of the chosen key
  * (data-fieldmap-values, one block per key, with the rules a status starts with) and the rules
  * table Operator | Vrijednost dobavljača | WooCommerce status | Radnja ("Dodaj vrijednost").
+ * With the sample's example product (data-fieldmap-examples) every table shows the same product;
+ * field-map.js fills the examples from it (a key the product lacks "—"; another source by its chosen
+ * identifier, or why it has none).
  *
- * @var array[] $cbc_map Field_Map::view() of each source.
+ * @var array[] $cbc_map      Field_Map::view() of each source.
+ * @var array[] $cbc_examples Probe::examples() product, or none.
  *
  * @package ConnectByCode
  */
@@ -40,8 +44,25 @@ foreach ( $cbc_locked as $cbc_choice => $cbc_target ) {
 	$cbc_map_groups[ $cbc_target['group'] ][ $cbc_choice ] = $cbc_target['label'] . ' · ' . __( 'viši paket licence', 'connect-by-code' );
 }
 
-$cbc_dupes = Field_Map::dupes( $cbc_map );
+$cbc_dupes    = Field_Map::dupes( $cbc_map );
+$cbc_examples = $cbc_map ? (array) ( $cbc_examples ?? array() ) : array();
 ?>
+<?php if ( $cbc_examples ) : ?>
+<script type="application/json" data-fieldmap-examples>
+<?php
+echo wp_json_encode(
+	array(
+		'pool' => $cbc_examples,
+		'text' => array(
+			'none' => __( 'Ovaj proizvod nema zapis u ovom izvoru.', 'connect-by-code' ),
+			'pick' => __( 'Odaberi identifikator proizvoda da se prikaže zapis istog proizvoda.', 'connect-by-code' ),
+		),
+	),
+	JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE
+);
+?>
+</script>
+<?php endif; ?>
 <div class="alert alert--warning" role="alert" data-fieldmap-dupes<?php echo '' === $cbc_dupes ? ' hidden' : ''; ?>>
 	<span class="alert__icon" aria-hidden="true"></span>
 	<p><?php echo esc_html( $cbc_dupes ); ?></p>
@@ -84,9 +105,9 @@ $cbc_example = static function ( string $example ): void {
 	}
 };
 
-// What the sample holds of one key: counts, the numbers' range, the values (by mode: a quantity's
+// What the source holds of one key: counts, the numbers' range, the values (by mode: a quantity's
 // special values, a status's every value) with their records.
-$cbc_values = static function ( array $v, bool $cut ): void {
+$cbc_values = static function ( array $v ): void {
 	$cbc_n    = static fn( $x ) => number_format_i18n( (float) $x, floor( (float) $x ) === (float) $x ? 0 : 2 );
 	$cbc_list = static function ( array $values, int $max ): string {
 		$items = array();
@@ -103,7 +124,7 @@ $cbc_values = static function ( array $v, bool $cut ): void {
 	<p class="fieldmap__meta">
 		<?php
 		/* translators: %s: number of records */
-		echo esc_html( sprintf( _n( 'Uzorak: %s zapis', 'Uzorak: %s zapisa', $v['records'], 'connect-by-code' ), number_format_i18n( $v['records'] ) ) . ( $cut ? ' ' . __( '(samo dio feeda: ostatak može imati i druge vrijednosti)', 'connect-by-code' ) : '' ) );
+		echo esc_html( sprintf( _n( 'U izvoru: %s zapis', 'U izvoru: %s zapisa', $v['records'], 'connect-by-code' ), number_format_i18n( $v['records'] ) ) );
 		if ( $v['numbers'] ) {
 			/* translators: 1: records with a number, 2: lowest, 3: highest */
 			echo ' · ' . esc_html( sprintf( __( 'brojeva %1$s, od %2$s do %3$s', 'connect-by-code' ), number_format_i18n( $v['numbers'] ), $cbc_n( $v['min'] ), $cbc_n( $v['max'] ) ) );
@@ -177,13 +198,12 @@ foreach ( $cbc_map as $cbc_src ) :
 		<span class="fieldmap__count">
 			<?php
 			/* translators: %s: number of records */
-			$cbc_count = sprintf( _n( '%s zapis', '%s zapisa', $cbc_src['records'], 'connect-by-code' ), number_format_i18n( $cbc_src['records'] ) );
-			/* translators: %s: number of records */
-			echo esc_html( $cbc_src['cut'] ? sprintf( __( 'najmanje %s', 'connect-by-code' ), $cbc_count ) : $cbc_count );
+			echo esc_html( sprintf( _n( '%s zapis', '%s zapisa', $cbc_src['records'], 'connect-by-code' ), number_format_i18n( $cbc_src['records'] ) ) );
 			?>
 		</span>
 		<?php endif; ?>
 	</header>
+	<p class="fieldmap__meta fieldmap__missing" data-fieldmap-example-state hidden></p>
 
 	<?php if ( ! $cbc_src['main'] ) : ?>
 	<div class="fieldmap__join" data-fieldmap-join>
@@ -193,7 +213,7 @@ foreach ( $cbc_map as $cbc_src ) :
 				<option value=""><?php echo esc_html__( '— odaberi —', 'connect-by-code' ); ?></option>
 				<?php foreach ( $cbc_plain as $cbc_i => $cbc_key ) : ?>
 					<?php if ( ! $cbc_key['pairs'] ) : ?>
-				<option value="<?php echo (int) $cbc_i; ?>"<?php selected( $cbc_src['join'], $cbc_i ); ?>><?php echo esc_html( $cbc_key['name'] ); ?></option>
+				<option value="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>"<?php selected( $cbc_src['join'], $cbc_i ); ?>><?php echo esc_html( $cbc_key['name'] ); ?></option>
 					<?php endif; ?>
 				<?php endforeach; ?>
 			</select>
@@ -231,7 +251,7 @@ foreach ( $cbc_map as $cbc_src ) :
 			foreach ( $cbc_order as $cbc_i ) :
 				$cbc_key = $cbc_src['keys'][ $cbc_i ];
 				?>
-			<tr data-fieldmap-key="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>">
+			<tr data-fieldmap-key="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>"<?php echo '' !== $cbc_key['with'] ? ' data-fieldmap-unit="' . esc_attr( $cbc_key['with'] ) . '"' : ''; ?>>
 				<th><?php echo esc_html( $cbc_key['name'] ); ?></th>
 				<td class="fieldmap__example"><?php $cbc_example( $cbc_key['example'] ); ?></td>
 				<?php /* translators: %s: feed key */ ?>
@@ -248,7 +268,7 @@ foreach ( $cbc_map as $cbc_src ) :
 				<th>
 					<select data-fieldmap-more-key aria-label="<?php echo esc_attr__( 'Ključ u feedu', 'connect-by-code' ); ?>"<?php echo $cbc_new ? ' disabled' : ''; ?>>
 						<?php foreach ( $cbc_plain as $cbc_i => $cbc_k ) : ?>
-						<option value="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_k['label'] ); ?>" data-fieldmap-example="<?php echo esc_attr( $cbc_k['example'] ); ?>"<?php selected( (string) $cbc_key['i'], (string) $cbc_i ); ?>><?php echo esc_html( $cbc_k['name'] ); ?></option>
+						<option value="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_k['label'] ); ?>" data-fieldmap-unit="<?php echo esc_attr( $cbc_k['with'] ); ?>" data-fieldmap-example="<?php echo esc_attr( $cbc_k['example'] ); ?>"<?php selected( (string) $cbc_key['i'], (string) $cbc_i ); ?>><?php echo esc_html( $cbc_k['name'] ); ?></option>
 						<?php endforeach; ?>
 					</select>
 				</th>
@@ -287,7 +307,7 @@ foreach ( $cbc_map as $cbc_src ) :
 		<?php endif; ?>
 		<?php foreach ( $cbc_src['values'] as $cbc_label => $cbc_v ) : ?>
 		<div data-fieldmap-values="<?php echo esc_attr( $cbc_label ); ?>" data-fieldmap-suggest="<?php echo esc_attr( (string) wp_json_encode( $cbc_v['suggest'] ) ); ?>" hidden>
-			<?php $cbc_values( $cbc_v['summary'], $cbc_src['cut'] ); ?>
+			<?php $cbc_values( $cbc_v['summary'] ); ?>
 		</div>
 		<?php endforeach; ?>
 		<p class="fieldmap__meta" data-fieldmap-values-none hidden><?php echo esc_html__( 'Uzorak nema vrijednosti ovog ključa.', 'connect-by-code' ); ?></p>

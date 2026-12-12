@@ -33,6 +33,8 @@ use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
+use ConnectByCode\Source\Fetched;
+use ConnectByCode\Source\Recent;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
@@ -248,7 +250,7 @@ try {
 		}
 		$check( false, 'XML: neispravan XML baca grešku' );
 	} catch ( \RuntimeException $e ) {
-		$check( str_contains( $e->getMessage(), 'Neispravan XML' ), 'XML: neispravan XML baca grešku s retkom', $e->getMessage() );
+		$check( str_contains( $e->getMessage(), 'Neispravan' ) && str_contains( $e->getMessage(), 'XML' ), 'XML: neispravan XML baca grešku', $e->getMessage() );
 	}
 
 	$cp1250 = $temp( iconv( 'UTF-8', 'Windows-1250', "šifra;naziv;cijena\n1;Čaj od kamilice;1,50\n2;Šalica;\"3,20\"\n" ) );
@@ -277,18 +279,42 @@ try {
 		$check( '' === ( new Json() )->guess_record( $fakestore ), 'JSON: popis na vrhu' );
 	}
 
-	$big       = wp_tempnam( 'cbc-test' );
-	$cbc_tmp[] = $big;
-	$handle    = fopen( $big, 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
-	ftruncate( $handle, Json::MAX_BYTES + 1 );
-	fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+	// JSON is read as a stream: records one by one, from a cursor on, a cut file is an error.
+	$items = array();
+
+	for ( $i = 1; $i <= 3000; $i++ ) {
+		$items[] = array( 'sku' => sprintf( '%05d', $i ), 'ean' => 'BIG', 'name' => "Č\"a\\j / \u{0161} {$i}" );
+	}
+
+	$items[2999]['samo_zadnji'] = 'da';
+	$raw                        = str_replace( '"BIG"', '12345678901234567890', (string) wp_json_encode( array( 'meta' => array( 'x' => array( array( 'a' => 1 ) ) ), 'data' => array( 'items' => $items ), 'after' => array( 'q' => ']' ) ), JSON_UNESCAPED_UNICODE ) );
+	$stream                    = $temp( $raw );
+	$json                       = new Json();
+	$seen                       = array();
+	$cursors                    = array();
+
+	foreach ( $json->records( $stream, array( 'record' => 'data/items' ) ) as $cursor => $node ) {
+		$seen[]    = $node->values( 'sku' )[0] . '|' . $node->values( 'ean' )[0] . '|' . $node->values( 'name' )[0] . '|' . ( $node->values( 'samo_zadnji' )[0] ?? '' );
+		$cursors[] = $cursor;
+	}
+
+	$check( 'data/items' === $json->guess_record( $stream ), 'JSON: pronalazi ugniježđeni popis bez učitavanja datoteke' );
+	$check( 3000 === count( $seen ) && '00001|12345678901234567890|Č"a\\j / š 1|' === $seen[0] && str_ends_with( $seen[2999], '|da' ), 'JSON: svi zapisi, vodeće nule, veliki broj kao tekst, escape, ključ samo u zadnjem', array( count( $seen ), $seen[0], end( $seen ) ) );
+
+	$rest = array();
+	foreach ( $json->records( $stream, array( 'record' => 'data/items' ), $cursors[1499] ) as $node ) {
+		$rest[] = $node->values( 'sku' )[0];
+	}
+	$check( 1500 === count( $rest ) && '01501' === $rest[0], 'JSON: nastavak od kursora bez ponovnog čitanja početka', array( count( $rest ), $rest[0] ?? '' ) );
+
+	$cut = $temp( substr( $raw, 0, -3 ) );
 
 	try {
-		foreach ( ( new Json() )->records( $big, array() ) as $node ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
+		foreach ( $json->records( $cut, array( 'record' => 'data/items' ) ) as $node ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
 		}
-		$check( false, 'JSON: preko 50 MB odbijen' );
+		$check( false, 'JSON: prekinuta datoteka baca grešku' );
 	} catch ( \RuntimeException $e ) {
-		$check( str_contains( $e->getMessage(), '50 MB' ), 'JSON: preko 50 MB odbijen s jasnom porukom', $e->getMessage() );
+		$check( str_contains( $e->getMessage(), 'nepotpun JSON' ), 'JSON: prekinuta datoteka baca grešku', $e->getMessage() );
 	}
 
 	WP_CLI::line( 'Zaliha kao tekst' );
@@ -378,7 +404,7 @@ try {
 
 		// A local file is not a call to the supplier; a real call within min_interval is.
 		$muk_profile = Profiles::get( 'test-muk' );
-		\ConnectByCode\Source\Recent::mark( \ConnectByCode\Source\Recent::key( $muk_profile->sources[0], $muk_profile ), new \ConnectByCode\Source\Fetched( 'ok' ) );
+		\ConnectByCode\Source\Recent::mark( \ConnectByCode\Source\Recent::key( $muk_profile->sources[0], $muk_profile ), new \ConnectByCode\Source\Fetched( 'ok' ), time() );
 		$skip = ( new Fetcher() )->run( $muk_profile, '', false )[0];
 		$check( 'skipped' === $skip['status'], 'min_interval poštovan bez --force', $skip );
 	}
@@ -954,7 +980,7 @@ try {
 	add_filter( 'pre_http_request', $lim_guard, 1, 3 );
 	$lim_temp = wp_tempnam( 'cbc-limit' );
 	file_put_contents( $lim_temp, '<items><item><id>1</id></item></items>' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
-	\ConnectByCode\Source\Recent::mark( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', $lim_temp ) );
+	\ConnectByCode\Source\Recent::mark( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', $lim_temp ), time() );
 	\ConnectByCode\Source\Recent::keep( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', $lim_temp ) );
 	wp_delete_file( $lim_temp );
 	$lim_fetch = static function ( string $use ) use ( $lim_source, $lim_profile ): string {
@@ -974,7 +1000,10 @@ try {
 	$lim_recent                    = get_option( 'cbc_recent' );
 	$lim_recent[ $lim_key ]['at'] = time() - 700;
 	update_option( 'cbc_recent', $lim_recent, false );
-	\ConnectByCode\Source\Recent::keep( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', ( static function () { $t = wp_tempnam( 'cbc-limit' ); file_put_contents( $t, 'x' ); return $t; } )() ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+	$lim_temp = wp_tempnam( 'cbc-limit' );
+	file_put_contents( $lim_temp, 'x' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+	\ConnectByCode\Source\Recent::keep( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', $lim_temp ) );
+	wp_delete_file( $lim_temp );
 	$check( 'ok+uzorak/failed/1' === $lim_fetch( \ConnectByCode\Source\Sources::FIRST ) . '/' . $lim_fetch( \ConnectByCode\Source\Sources::PROBE ) . '/' . $lim_calls, 'limit istekao: prvi uvoz čita svježi uzorak, proba dohvaća novo (jedan poziv)' );
 	remove_filter( 'pre_http_request', $lim_guard, 1 );
 	wp_delete_file( $lim_file );
@@ -1179,6 +1208,16 @@ try {
 			$fm_msg = $e->getMessage();
 		}
 		$check( str_contains( $fm_msg, 'odabrano na dva ključa' ) && str_contains( $fm_msg, 'ProductName' ) && str_contains( $fm_msg, 'ProductImageUrl' ), 'Naziv na dva ključa istog izvora: odbijeno s porukom (ništa se ne sprema tiho)', $fm_msg );
+
+		// The sku is a field of one value too: a second and third key for it is refused, whatever the form sent.
+		$change = array_map( $fm_post, $fm_view );
+		foreach ( array( 'ProductType', 'Brand' ) as $fm_k ) {
+			$change['catalog']['keys'][ $fm_index( $fm_view['catalog'], $fm_k ) ] = array( 'key' => $fm_k, 'as' => 'sku' );
+		}
+		$fm_msg = $fm_error( static fn() => $fm::apply( $fm_tpls['msan']['sources'], $fm_found, $change ) );
+		$check( str_contains( $fm_msg, 'odabrano na dva ključa' ) && str_contains( $fm_msg, '„' . __( 'SKU', 'woocommerce' ) . '”' ), 'Šifra na tri ključa glavnog izvora: odbijeno s porukom', $fm_msg );
+		$fm_msg = $fm_error( static fn() => $fm::apply( $fm_tpls['msan']['sources'], $fm_found, array_map( $fm_post, $fm_view ) ) );
+		$check( '' === $fm_msg, 'Šifra na Ne uvozi u drugim ključevima: isto mapiranje opet se sprema', $fm_msg );
 	}
 
 	WP_CLI::line( 'Spajanje sporednog izvora s glavnim (korak 8)' );
@@ -1353,6 +1392,8 @@ try {
 	$e6  = $gtin( '299000000006' );
 	$check( '' !== Normalizer::gtin( $e1 ) && '' !== Normalizer::gtin( $upc ) && Normalizer::gtin( $upc ) === Normalizer::gtin( '0' . $upc ), 'testni EAN-ovi imaju ispravnu kontrolnu znamenku', array( $e1, $upc ) );
 
+	// The mapped sku is the only identity: the same sku at several suppliers is one product, different
+	// skus are always different products, whatever their EANs (content only).
 	$s5_items = array(
 		'test-s1' => array(
 			'A1' => array( $e1, 100, 5 ),
@@ -1362,15 +1403,16 @@ try {
 			'A5' => array( '0' . $upc, 70, 2 ),
 		),
 		'test-s2' => array(
-			'B1' => array( $e1, 90, 3 ),
-			'B2' => array( $e2, 120, 4 ),
-			'B5' => array( $upc, 60, 1 ),
+			'A1' => array( $e1, 90, 3 ),   // Same sku, same EAN.
+			'A2' => array( $e2, 120, 4 ),
+			'A5' => array( $e6, 60, 1 ),   // Same sku, another EAN.
 			'B6' => array( $e6, 10, 1 ),
+			'B7' => array( $e3, 30, 1 ),   // Another sku, the EAN of A3.
 		),
 		'test-s3' => array(
-			'C1' => array( $e3, 40, 2 ),
-			'C2' => array( $e3, 45, 2 ),
-			'C3' => array( $e2, 130, 1 ),
+			'A3' => array( '', 40, 2 ),    // Same sku, no EAN.
+			'C2' => array( $e3, 45, 2 ),   // Another sku, the EAN of A3.
+			'A2' => array( $e2, 130, 1 ),
 		),
 	);
 	$s5_base  = array(
@@ -1430,6 +1472,7 @@ try {
 		$rules->data['priority']    = $priority;
 		$rules->save();
 	};
+	$s5_ean    = static fn( int $id ): string => wc_get_product( $id )->get_global_unique_id() . '|' . get_post_meta( $id, '_cbc_ean', true );
 
 	$s5_fetch( 'test-s1' );
 	$r = $s5_apply( 'test-s1' );
@@ -1442,42 +1485,45 @@ try {
 
 	$s5_fetch( 'test-s2' );
 	$r = $s5_apply( 'test-s2' );
-	$check( 3 === $r['shared'] && 1 === $r['created'] && 2 === $r['winner'], 'drugi dobavljač: 3 povezana s postojećim, 1 kreiran, 2 promijenjena pobjednika', $r );
-	$check( $p1 === $s5_pid( 'test-s2', 'B1' ) && 'test-s2' === $s5_winner( $p1 ) && '108' === $s5_price( $p1 ) && 3 === wc_get_product( $p1 )->get_stock_quantity(), 'pobjednik po cijeni uz zalihu: niža nabavna (90 × 1,2), njegova zaliha', array( $s5_winner( $p1 ), $s5_price( $p1 ) ) );
-	$check( $p5 === $s5_pid( 'test-s2', 'B5' ) && '72' === $s5_price( $p5 ), 'UPC-12 i EAN-13 s vodećom nulom: isti proizvod', $s5_price( $p5 ) );
+	$check( 3 === $r['shared'] && 2 === $r['created'] && 2 === $r['winner'], 'drugi dobavljač: 3 isti SKU povezana s postojećim, 2 nova SKU kreirana, 2 promijenjena pobjednika', $r );
+	$check( $p1 === $s5_pid( 'test-s2', 'A1' ) && 'test-s2' === $s5_winner( $p1 ) && '108' === $s5_price( $p1 ) && 3 === wc_get_product( $p1 )->get_stock_quantity(), 'isti SKU i isti EAN: jedan proizvod; pobjednik po cijeni uz zalihu (90 × 1,2), njegova zaliha', array( $s5_winner( $p1 ), $s5_price( $p1 ) ) );
+	$check( $p5 === $s5_pid( 'test-s2', 'A5' ) && '72' === $s5_price( $p5 ) && Normalizer::gtin( '0' . $upc ) === explode( '|', $s5_ean( $p5 ) )[0], 'isti SKU, različiti EAN: isti proizvod, EAN ostaje od owner-a', array( $s5_price( $p5 ), $s5_ean( $p5 ) ) );
+	$b7 = $s5_pid( 'test-s2', 'B7' );
+	$check( $b7 && $b7 !== $p3 && 'test-s2' === $s5_winner( $b7 ) && 'test-s1' === $s5_winner( $p3 ) && '60' === $s5_price( $p3 ), 'različiti SKU, isti EAN: zasebni proizvodi, svaki sa svojom ponudom', array( $b7, $p3, $s5_price( $p3 ) ) );
+	$check( $e3 . '|' === $s5_ean( $p3 ) && '|' . $e3 === $s5_ean( $b7 ), 'isti EAN na drugom SKU-u: WooCommerce GTIN ostaje jedinstven (prvi proizvod), drugi ga čuva u _cbc_ean, bez zaobilaženja provjere', array( $s5_ean( $p3 ), $s5_ean( $b7 ) ) );
 	$check( 'test-s1' === $s5_winner( $p2 ) && '120' === $s5_price( $p2 ), 'skuplji drugi dobavljač ne mijenja proizvod', $s5_price( $p2 ) );
 	$check( 'CBC test S5 test-s1 A1' === wc_get_product( $p1 )->get_name(), 'sadržaj ostaje od owner-a' );
-	$check( $s5_zero( $s5_apply( 'test-s2' ) ) && $s5_zero( $s5_apply( 'test-s1' ) ), 'drugi apply oba dobavljača: 0 promjena' );
+	$check( $s5_zero( $s5_apply( 'test-s2' ) ) && $s5_zero( $s5_apply( 'test-s1' ) ), 'drugi apply oba dobavljača: 0 promjena, bez duplikata' );
 
 	$modified = get_post_field( 'post_modified', $p2 );
-	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 125, 4 ) ) );
+	$s5_fetch( 'test-s2', array( 'A2' => array( $e2, 125, 4 ) ) );
 	$r = $s5_apply( 'test-s2' );
 	$check( 1 === $r['offer'] && 0 === $r['written'] + $r['winner'] && '120' === $s5_price( $p2 ) && get_post_field( 'post_modified', $p2 ) === $modified, 'izmjena cijene gubitnika: 0 zapisa u Woo', $r );
 
 	$modified = get_post_field( 'post_modified', $p1 );
-	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 80, 3 ) ) );
+	$s5_fetch( 'test-s2', array( 'A1' => array( $e1, 80, 3 ) ) );
 	$r = $s5_apply( 'test-s2' );
 	$check( 1 === $r['written'] && '96' === $s5_price( $p1 ) && get_post_field( 'post_modified', $p1 ) === $modified, 'izmjena cijene pobjednika: točno 1 zapis, post_modified isti', $r );
 
-	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 130, 4 ) ) );
+	$s5_fetch( 'test-s2', array( 'A2' => array( $e2, 130, 4 ) ) );
 	$s5_apply( 'test-s2' );
-	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 125, 4 ) ) );
+	$s5_fetch( 'test-s2', array( 'A2' => array( $e2, 125, 4 ) ) );
 	$s5_apply( 'test-s2' );
-	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 130, 4 ) ) );
+	$s5_fetch( 'test-s2', array( 'A2' => array( $e2, 130, 4 ) ) );
 	$s5_apply( 'test-s2' );
 	$check( 'test-s1' === $s5_winner( $p2 ), 'bez njihanja: promjene gubitnika ne mijenjaju pobjednika' );
 
 	$s5_fetch( 'test-s1', array( 'A2' => array( $e2, 100, 0 ) ) );
 	$r = $s5_apply( 'test-s1' );
-	$check( 'test-s2' === $s5_winner( $p2 ) && '156' === $s5_price( $p2 ) && 4 === wc_get_product( $p2 )->get_stock_quantity(), 'jeftiniji bez zalihe gubi od skupljeg sa zalihom', array( $r, $s5_price( $p2 ) ) );
+	$check( 'test-s2' === $s5_winner( $p2 ) && '156' === $s5_price( $p2 ) && 4 === wc_get_product( $p2 )->get_stock_quantity(), 'promjena pobjednika: jeftiniji bez zalihe gubi od skupljeg sa zalihom', array( $r, $s5_price( $p2 ) ) );
 
-	$s5_fetch( 'test-s2', array( 'B2' => array( $e2, 130, 0 ) ) );
+	$s5_fetch( 'test-s2', array( 'A2' => array( $e2, 130, 0 ) ) );
 	$s5_apply( 'test-s2' );
 	$check( 'test-s1' === $s5_winner( $p2 ) && '120' === $s5_price( $p2 ) && 'outofstock' === wc_get_product( $p2 )->get_stock_status(), 'nitko nema zalihu: najniža cijena, proizvod nema na zalihi', $s5_price( $p2 ) );
 
 	$s5_fetch( 'test-s1', array( 'A2' => array( $e2, 100, 5 ) ) );
 	$s5_apply( 'test-s1' );
-	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 100, 3 ), 'B2' => array( $e2, 130, 4 ) ) );
+	$s5_fetch( 'test-s2', array( 'A1' => array( $e1, 100, 3 ), 'A2' => array( $e2, 130, 4 ) ) );
 	$r       = $s5_apply( 'test-s2' );
 	$explain = ( new ConnectByCode\Import\Offers( new ConnectByCode\Import\Offer_Writer() ) )->explain( $p1 );
 	$check( 'test-s1' === $s5_winner( $p1 ) && '120' === $s5_price( $p1 ) && 'test-s1' === $explain[0]['supplier'] && str_contains( $explain[0]['_reason'], 'ranije dodan' ), 'neodlučeno (ista cijena i zaliha): ranije dodan dobavljač', array( $s5_winner( $p1 ), $explain[0]['_reason'] ?? '' ) );
@@ -1487,7 +1533,7 @@ try {
 	$explain = ( new ConnectByCode\Import\Offers( new ConnectByCode\Import\Offer_Writer() ) )->explain( $p1 );
 	$check( 'test-s2' === $s5_winner( $p1 ) && str_contains( $explain[0]['_reason'], 'viši prioritet' ), 'neodlučeno: viši priority pobjeđuje (promjena pravila ponovno bira)', array( $r, $explain[0]['_reason'] ?? '' ) );
 
-	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 110, 3 ) ) );
+	$s5_fetch( 'test-s2', array( 'A1' => array( $e1, 110, 3 ) ) );
 	$s5_apply( 'test-s2' );
 	$check( 'test-s1' === $s5_winner( $p1 ), 'pravilo price: niža cijena prije prioriteta' );
 	$s5_rules( 'test-s1', 'priority', 0 );
@@ -1496,16 +1542,16 @@ try {
 	$s5_rules( 'test-s1', 'price', 0 );
 	$s5_rules( 'test-s2', 'price', 0 );
 	$s5_apply( 'test-s1' );
-	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 80, 3 ) ) );
+	$s5_fetch( 'test-s2', array( 'A1' => array( $e1, 80, 3 ) ) );
 	$s5_apply( 'test-s2' );
 	$check( 'test-s2' === $s5_winner( $p1 ) && '96' === $s5_price( $p1 ), 'zadana pravila vraćena: niža cijena pobjeđuje', $s5_price( $p1 ) );
 
-	$s5_fetch( 'test-s2', array( 'B1' => null ) );
+	$s5_fetch( 'test-s2', array( 'A1' => null ) );
 	$r = $s5_apply( 'test-s2' );
-	$check( 1 === $r['gone'] && 1 === $r['winner'] && 'test-s1' === $s5_winner( $p1 ) && '120' === $s5_price( $p1 ) && 5 === wc_get_product( $p1 )->get_stock_quantity(), 'nestanak pobjednika: prelazi na sljedećeg', $r );
+	$check( 1 === $r['gone'] && 1 === $r['winner'] && 'test-s1' === $s5_winner( $p1 ) && '120' === $s5_price( $p1 ) && 5 === wc_get_product( $p1 )->get_stock_quantity(), 'nestanak jedne ponude: drugi dobavljač s istim SKU-om preuzima', $r );
 	$check( $s5_zero( $s5_apply( 'test-s2' ) ), 'nestali: drugi apply 0 promjena' );
 
-	$s5_fetch( 'test-s2', array( 'B1' => array( $e1, 80, 3 ) ) );
+	$s5_fetch( 'test-s2', array( 'A1' => array( $e1, 80, 3 ) ) );
 	$r = $s5_apply( 'test-s2' );
 	$check( 'test-s2' === $s5_winner( $p1 ) && '96' === $s5_price( $p1 ), 'povratak: ponovno pobjeđuje', $r );
 
@@ -1536,59 +1582,169 @@ try {
 	$manual = wc_get_product( $p1 );
 	$manual->set_regular_price( '999' );
 	$manual->save();
-	$s5_fetch( 'test-s2', array( 'B1' => null ) );
+	$s5_fetch( 'test-s2', array( 'A1' => null ) );
 	$r = $s5_apply( 'test-s2' );
 	$check( '999' === $s5_price( $p1 ) && 1 === ( $r['skipped']['manual'] ?? 0 ) && 'test-s1' === $s5_winner( $p1 ), 'ručna cijena ostaje i kad se pobjednik promijeni', $r );
 
 	$s5_fetch( 'test-s3' );
-	$r = $s5_apply( 'test-s3', false );
-	$check( 3 === ( $r['skipped']['other_supplier'] ?? 0 ) && 0 === $r['created'] + $r['shared'] && 'test-s1' === $s5_winner( $p3 ), 'bez dozvole za dijeljenje: preskočeno kao other_supplier (kao danas)', $r );
+	$r  = $s5_apply( 'test-s3', false );
+	$c2 = $s5_pid( 'test-s3', 'C2' );
+	$check( 2 === ( $r['skipped']['other_supplier'] ?? 0 ) && 1 === $r['created'] && 0 === $r['shared'] && 'test-s1' === $s5_winner( $p3 ) && $c2 && $c2 !== $p3, 'bez dozvole za dijeljenje: isti SKU preskočen kao other_supplier; drugi SKU s istim EAN-om je vlastiti proizvod', $r );
 
 	$r = $s5_apply( 'test-s3' );
-	$check( 2 === $r['shared'] && 1 === $r['created'] && 1 === count( $r['duplicate_ean'] ), 'ranije preskočeni sami se povežu; dvostruki EAN: prvi dijeli, drugi zaseban proizvod', $r );
-	$check( $p3 === $s5_pid( 'test-s3', 'C1' ) && $p3 !== $s5_pid( 'test-s3', 'C2' ) && 'test-s3' === $s5_winner( $p3 ) && '48' === $s5_price( $p3 ) && 'CBC test S5 test-s1 A3' === wc_get_product( $p3 )->get_name(), 'vezan na postojeći proizvod: pobjeđuje niža cijena, sadržaj ostaje od owner-a', $s5_price( $p3 ) );
-	$logged = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::log() . " WHERE supplier = 'test-s3' AND event = 'duplicate_ean'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	$check( 1 === $logged && $s5_zero( $s5_apply( 'test-s3' ) ), 'duplicate_ean u logu; drugi apply 0 promjena', $logged );
+	$check( 2 === $r['shared'] && 0 === $r['created'], 'ranije preskočeni s istim SKU-om sami se povežu; bez novih proizvoda', $r );
+	$check( $p3 === $s5_pid( 'test-s3', 'A3' ) && 'test-s3' === $s5_winner( $p3 ) && '48' === $s5_price( $p3 ) && 'CBC test S5 test-s1 A3' === wc_get_product( $p3 )->get_name(), 'SKU bez EAN-a: povezan na postojeći proizvod, pobjeđuje niža cijena, sadržaj ostaje od owner-a', $s5_price( $p3 ) );
+	$logged = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::log() . " WHERE supplier LIKE 'test-s%' AND event = 'duplicate_ean'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$check( 0 === $logged && $s5_zero( $s5_apply( 'test-s3' ) ), 'isti EAN na više SKU-ova nije upozorenje (duplicate_ean ne postoji); drugi apply 0 promjena', $logged );
 
-	$wpdb->query( $wpdb->prepare( 'UPDATE ' . Schema::feed() . " SET data = REPLACE(data, 'S5 test-s3 C1', 'S5 test-s3 C1 novo'), content_hash = %s WHERE supplier = 'test-s3' AND sku = 'CBC-TEST-C1'", md5( 'x' ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$wpdb->query( $wpdb->prepare( 'UPDATE ' . Schema::feed() . " SET data = REPLACE(data, 'S5 test-s3 A3', 'S5 test-s3 A3 novo'), content_hash = %s WHERE supplier = 'test-s3' AND sku = 'CBC-TEST-A3'", md5( 'x' ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	$r = $s5_apply( 'test-s3' );
 	$check( 0 === $r['content'] && 'CBC test S5 test-s1 A3' === wc_get_product( $p3 )->get_name(), 'promjena sadržaja ne-owner-a ne dira proizvod', $r );
 
-	$sku_base = array_merge( $s5_base, array( 'match_key' => 'sku' ) );
-	foreach ( array( 'test-k1' => 'CBC-TEST-MPN-1', 'test-k2' => 'cbc-test-mpn-1 ' ) as $k => $mpn ) {
-		$profile = Profiles::save( array_merge( $sku_base, array( 'id' => $k ) ) );
-		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $temp( "<r><p><sku>{$mpn}</sku><name>CBC test S5 {$k}</name><cost>10</cost><stock>1</stock></p></r>" ) ) );
-	}
-	$k1 = $s5_apply( 'test-k1' );
-	$k2 = $s5_apply( 'test-k2' );
-	$check( 1 === $k1['created'] && 1 === $k2['shared'] && $s5_pid( 'test-k1', 'MPN-1' ) === (int) $wpdb->get_var( "SELECT product_id FROM " . Schema::links() . " WHERE supplier = 'test-k2'" ), 'match_key: sku spaja dobavljače po šifri', array( $k1, $k2 ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	// The same sku at four suppliers, as WooCommerce compares a SKU (no case, no trailing spaces): one product.
+	$s5_one = static function ( string $id, string $sku, int $cost, string $extra = '' ) use ( $s5_base, $temp ): void {
+		$profile = Profiles::save( array_merge( $s5_base, array( 'id' => $id ) ) );
+		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $temp( "<r><p><sku>{$sku}</sku><name>CBC test S5 {$id}</name><cost>{$cost}</cost><stock>1</stock>{$extra}</p></r>" ) ) );
+	};
+	$s5_one( 'test-k1', 'CBC-TEST-MPN-1', 10 );
+	$s5_one( 'test-k2', 'cbc-test-mpn-1 ', 12 );
+	$s5_one( 'test-k3', 'CBC-TEST-MPN-1', 11 );
+	$s5_one( 'test-k4', 'Cbc-Test-Mpn-1', 8 );
+	$k = array_map( $s5_apply, array( 'test-k1', 'test-k2', 'test-k3', 'test-k4' ) );
+	$mpn = $s5_pid( 'test-k1', 'MPN-1' );
+	$check( 1 === $k[0]['created'] && 3 === $k[1]['shared'] + $k[2]['shared'] + $k[3]['shared'] && 1 === count( array_unique( $wpdb->get_col( "SELECT product_id FROM " . Schema::links() . " WHERE supplier IN ('test-k1','test-k2','test-k3','test-k4')" ) ) ) && 'test-k4' === $s5_winner( $mpn ) && 'CBC-TEST-MPN-1' === wc_get_product( $mpn )->get_sku(), 'isti SKU kod četiri dobavljača (bez EAN-a): jedan proizvod, najniža ponuda pobjeđuje, SKU owner-a', $k ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$check( 0 === array_sum( array_map( static fn( $id ) => $s5_apply( $id )['created'], array( 'test-k1', 'test-k2', 'test-k3', 'test-k4' ) ) ), 'ponovljeni uvoz četiri dobavljača: bez duplikata' );
 
-	$profile = Profiles::save( array_merge( $s5_base, array( 'id' => 'test-k3' ) ) );
-	( new Fetcher() )->run( $profile, '', true, array( 'feed' => $temp( '<r><p><sku>cbc-test-mpn-1 </sku><name>CBC test S5 k3</name><cost>10</cost><stock>1</stock></p></r>' ) ) );
-	$k3 = $s5_apply( 'test-k3' );
-	$check( 1 === ( $k3['skipped']['sku_taken'] ?? 0 ) && 0 === $k3['created'] + $k3['shared'], 'ista šifra kod dobavljača s match_key ean: sku_taken', $k3 );
+	// Leading zeros are part of a sku: kept as written, never the same as the sku without them.
+	$s5_one( 'test-k5', 'CBC-TEST-007', 10 );
+	$s5_one( 'test-k6', 'CBC-TEST-07', 10 );
+	$s5_apply( 'test-k5' );
+	$k6 = $s5_apply( 'test-k6' );
+	$check( 1 === $k6['created'] && 'CBC-TEST-007' === wc_get_product( $s5_pid( 'test-k5', '007' ) )->get_sku() && $s5_pid( 'test-k5', '007' ) !== $s5_pid( 'test-k6', '07' ), 'SKU s vodećim nulama: sačuvan, različit od istog bez nula', $k6 );
+	$s5_one( 'test-k10', '00123', 10 );
+	$check( '00123' === (string) $wpdb->get_var( "SELECT sku FROM " . Schema::feed() . " WHERE supplier = 'test-k10'" ), 'brojčani SKU s vodećim nulama u stagingu ostaje tekst (00123)' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+	// A record without a sku is never staged: no other identifier stands in for it.
+	$s5_one( 'test-k7', '', 10, "<ean>{$e4}</ean>" );
+	$check( 0 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM " . Schema::feed() . " WHERE supplier = 'test-k7'" ) && 0 === $s5_apply( 'test-k7' )['created'] + $s5_apply( 'test-k7' )['shared'], 'zapis bez SKU-a: ne ulazi u staging, ne traži se preko EAN-a', null ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+	// The shop's own products: only the same sku links them (the rule adopt), never the EAN.
+	$shop = new WC_Product_Simple();
+	$shop->set_name( 'CBC test S5 proizvod trgovine' );
+	$shop->set_sku( 'CBC-TEST-SHOP-1' );
+	$shop->set_global_unique_id( $gtin( '299000000007' ) );
+	$shop_id = $shop->save();
+	$s5_one( 'test-k8', 'CBC-TEST-SHOP-2', 10, '<ean>' . $gtin( '299000000007' ) . '</ean>' );
+	$k8 = $s5_apply( 'test-k8' );
+	$check( 1 === $k8['created'] && $shop_id !== $s5_pid( 'test-k8', 'SHOP-2' ) && 'CBC test S5 proizvod trgovine' === wc_get_product( $shop_id )->get_name(), 'proizvod trgovine s istim EAN-om, drugi SKU: dobavljač stvara svoj proizvod, trgovina netaknuta', $k8 );
+	$s5_one( 'test-k9', 'CBC-TEST-SHOP-1', 10 );
+	ConnectByCode\Support\Settings::save_custom( 'test-k9', true, array_merge( array_map( static fn( $v ) => is_bool( $v ) ? ( $v ? '1' : '' ) : $v, ConnectByCode\Support\Settings::PRODUCT ), array( 'adopt' => 'offer' ) ) );
+	$k9 = $s5_apply( 'test-k9' );
+	$check( 1 === $k9['linked'] && 0 === $k9['created'] && $shop_id === $s5_pid( 'test-k9', 'SHOP-1' ) && '12' === $s5_price( $shop_id ) && 'CBC test S5 proizvod trgovine' === wc_get_product( $shop_id )->get_name(), 'povezivanje postojećeg proizvoda trgovine po istom SKU-u (Poveži cijenu i zalihu): cijena 10 × 1,2, naziv ostaje', $k9 );
+
+	// Links an EAN joined under the old rule (Identity), on test suppliers only: the real ones stay.
+	$s5_real = $real_state();
+	$s5_fetch( 'test-s2', array( 'E9' => array( $e1, 50, 2 ) ) );
+	$s5_apply( 'test-s2' );
+	$e9 = $s5_pid( 'test-s2', 'E9' );
+	$wpdb->update( Schema::links(), array( 'product_id' => $p1, 'owner' => 0 ), array( 'supplier' => 'test-s2', 'sku' => 'CBC-TEST-E9' ) );
+	wp_delete_post( $e9, true );
+	$s5_ofs = new ConnectByCode\Import\Offers( new ConnectByCode\Import\Offer_Writer() );
+	$s5_ofs->touch( $p1 );
+	$s5_ofs->settle();
+	$plan = ConnectByCode\Import\Identity::plan( array( 'test-s1', 'test-s2', 'test-s3' ) );
+	$check( 1 === count( $plan['detach'] ) && 'CBC-TEST-E9' === $plan['detach'][0]['sku'] && 'CBC-TEST-A1' === $plan['detach'][0]['product_sku'] && 1 === $plan['winners'] && 1 === $plan['create'] && 0 === $plan['orders'] && 'test-s2' === $s5_winner( $p1 ), 'migracija: pregled nalazi staru EAN vezu (E9 na proizvodu A1, pobjednik), ništa ne mijenja', $plan );
+	$done = ConnectByCode\Import\Identity::apply( array( 'test-s1', 'test-s2', 'test-s3' ) );
+	$check( array( 'detached' => 1, 'products' => 1 ) === $done && 0 === $s5_pid( 'test-s2', 'E9' ) && 'test-s1' === $s5_winner( $p1 ) && '999' === $s5_price( $p1 ) && 'CBC test S5 test-s1 A1' === wc_get_product( $p1 )->get_name(), 'migracija: veza uklonjena, proizvod A1 ponovno odlučen (pobjednik test-s1), ručna cijena i sadržaj netaknuti', array( $done, $s5_winner( $p1 ), $s5_price( $p1 ) ) );
+	$r = $s5_apply( 'test-s2' );
+	$check( 1 === $r['created'] && 'CBC-TEST-E9' === wc_get_product( $s5_pid( 'test-s2', 'E9' ) )->get_sku() && $p1 !== $s5_pid( 'test-s2', 'E9' ), 'nakon migracije: sljedeći ciklus stvara proizvod sa svojim SKU-om', $r );
+	$check( ! ConnectByCode\Import\Identity::plan( array( 'test-s1', 'test-s2', 'test-s3' ) )['detach'] && $s5_zero( $s5_apply( 'test-s2' ) ) && array( 'detached' => 0, 'products' => 0 ) === ConnectByCode\Import\Identity::apply( array( 'test-s2' ) ), 'migracija ponovljena: ništa za promijeniti, bez duplikata' );
+	$check( array_diff_key( $s5_real, array( 'products' => 1 ) ) === array_diff_key( $real_state(), array( 'products' => 1 ) ), 'migracija testnih dobavljača ne dira veze ni proizvode pravih dobavljača' );
 
 	Profiles::save( array_merge( $s5_base, array( 'id' => 'test-k3', 'currency' => 'XXX' ) ) );
 	$k3 = $s5_apply( 'test-k3' );
 	$check( str_contains( $k3['error'], 'XXX' ), 'druga valuta od trgovine: apply odbijen', $k3['error'] );
 
 	// Migration v4 on links of its own, inside a transaction that is rolled back: the shop's links stay as they are.
-	foreach ( array( 'CBC-TEST-M1' => '0' . $upc, 'CBC-TEST-M2' => $upc, 'CBC-TEST-M3' => 'N/A' ) as $sku => $ean ) {
-		$wpdb->insert( Schema::links(), array( 'supplier' => 'test-mig', 'sku' => $sku, 'product_id' => 1, 'ean' => $ean, 'winner' => 0 ) );
+	foreach ( array( 'CBC-TEST-M1', 'CBC-TEST-M2' ) as $sku ) {
+		$wpdb->insert( Schema::links(), array( 'supplier' => 'test-mig', 'sku' => $sku, 'product_id' => 1, 'winner' => 0 ) );
 	}
 	$wpdb->query( 'START TRANSACTION' );
 	Schema::migrate_to_4();
-	$mig = $wpdb->get_results( 'SELECT sku, match_key, winner FROM ' . Schema::links() . " WHERE supplier = 'test-mig' ORDER BY sku", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	$mig = $wpdb->get_results( 'SELECT sku, winner FROM ' . Schema::links() . " WHERE supplier = 'test-mig' ORDER BY sku", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	$wpdb->query( 'ROLLBACK' );
-	$check( array( Normalizer::gtin( $upc ), '', '' ) === array_column( $mig, 'match_key' ) && array( '1', '1', '1' ) === array_column( $mig, 'winner' ), 'migracija v4: ključ iz EAN-a, drugi isti ključ i nevaljan EAN prazni, svi winner', $mig );
+	$check( array( '1', '1' ) === array_column( $mig, 'winner' ), 'migracija v4: svaki povezani proizvod ima pobjednika', $mig );
+	$check( Schema::VERSION === (int) get_option( Schema::OPTION ) && ! $wpdb->get_var( 'SHOW COLUMNS FROM ' . Schema::links() . " LIKE 'match_key'" ), 'shema v7: veze nemaju ključ spajanja (match_key), samo SKU', null ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
 	WP_CLI::line( 'Raspored, lock, serije (korak 6)' );
 
-	$check( Scheduler::jitter( 'shop.hr', 'muk', 3600 ) === Scheduler::jitter( 'shop.hr', 'muk', 3600 ), 'jitter je stabilan za isti shop i dobavljača' );
-	$check( Scheduler::jitter( 'shop.hr', 'muk', 600 ) < 600 && Scheduler::jitter( 'shop.hr', 'muk', 86400 ) < 3600, 'jitter je unutar intervala i najviše sat' );
-	$check( count( array_unique( array_map( static fn( $h ) => Scheduler::jitter( $h, 'muk', 3600 ), array( 'a.hr', 'b.hr', 'c.hr', 'd.hr' ) ) ) ) > 1, 'različiti shopovi dobivaju različite faze' );
-	$s6_next = Scheduler::next( 'test-x', 3600, 1000000 );
-	$check( $s6_next > 1000000 && $s6_next <= 1000000 + 3600 + 60, 'sljedeći termin je unutar jednog intervala', $s6_next - 1000000 );
+	// Natural schedule: from the cycle's last successful download, never on shared fixed times (Scheduler::due()). No network.
+	$s6_net = array_merge( $s5_base['sources'][0], array( 'transport' => 'http', 'url' => 'https://cbc-test.invalid/feed.xml', 'min_interval' => 0 ) );
+	$s6_due = Profiles::save( array_merge( $s5_base, array( 'id' => 'test-due', 'sources' => array( $s6_net ) ) ) );
+	$s6_key = Recent::key( $s6_due->sources[0], $s6_due );
+	Scheduler::save_settings( $s6_due, array( 'enabled' => false, 'offer_interval' => 600, 'content_interval' => 86400 ) );
+	$s6_set = static function ( int $fetched ) use ( $s6_net ): void {
+		$state                    = Profiles::state( 'test-due' );
+		$state['sources']['feed'] = array( 'fetched' => $fetched, 'mapping' => Fetcher::mapping( $s6_net ) );
+		Profiles::save_state( 'test-due', $state );
+		Scheduler::save_state( 'test-due', array() );
+	};
+	$s6_t = time() - 120;
+	$s6_set( $s6_t );
+	$check( $s6_t + 600 === Scheduler::due( $s6_due, 'offer' ), 'raspored: sljedeći dohvat cijena = zadnji uspješan dohvat + 10 min', Scheduler::due( $s6_due, 'offer' ) - $s6_t );
+	$check( $s6_t + 86400 === Scheduler::due( $s6_due, 'content' ), 'raspored: sljedeći dohvat kataloga = isto vrijeme sutra (ne ponoć ni početak sata)', Scheduler::due( $s6_due, 'content' ) - $s6_t );
+	$s6_set( time() - 5000 );
+	$s6_d = Scheduler::due( $s6_due, 'offer' );
+	$check( $s6_d >= time() && $s6_d <= time() + Scheduler::RECOVERY, 'raspored: nakon zastoja jedan dohvat uz jitter do 5 min, bez nadoknade propuštenih ciklusa', $s6_d - time() );
+	$s6_set( 0 );
+	$s6_d = Scheduler::due( $s6_due, 'offer' );
+	$check( $s6_d >= time() && $s6_d <= time() + Scheduler::RECOVERY, 'raspored: izvor bez dohvata dohvaća se uz jitter do 5 min', $s6_d - time() );
+
+	// The supplier's limits come first: min_interval after a call (a failed one too), a Retry-After.
+	$s6_set( time() - 5000 );
+	Recent::claim( $s6_key, 900 );
+	Recent::mark( $s6_key, Fetched::failed( 'test' ), time() );
+	$check( Scheduler::due( $s6_due, 'offer' ) >= time() + 899, 'raspored: neuspješan poziv troši min_interval dobavljača', Scheduler::due( $s6_due, 'offer' ) - time() );
+	$s6_429        = Fetched::failed( 'HTTP 429' );
+	$s6_429->after = 1800;
+	Recent::mark( $s6_key, $s6_429, time() );
+	$check( Recent::wait( $s6_key, 0 ) >= 1799 && Scheduler::due( $s6_due, 'offer' ) >= time() + 1799, 'Retry-After: nijedan poziv izvora prije isteka (i čarobnjak)', Recent::wait( $s6_key, 0 ) );
+	$s6_429->after = 3 * DAY_IN_SECONDS;
+	Recent::mark( $s6_key, $s6_429, time() - 2 * DAY_IN_SECONDS );
+	Recent::claim( 'cbc-test-other', 0 ); // Rewrites the records: one older than a day whose wait runs stays.
+	$s6_w = Recent::wait( $s6_key, 0 );
+	$check( $s6_w >= 3 * DAY_IN_SECONDS - 2 && Scheduler::due( $s6_due, 'offer' ) >= time() + 3 * DAY_IN_SECONDS - 2, 'Retry-After dulji od 24 h poštuje se cijeli', $s6_w );
+	$s6_calls = (array) get_option( 'cbc_recent', array() );
+	unset( $s6_calls['cbc-test-other'] );
+	update_option( 'cbc_recent', $s6_calls, false );
+	cbc_test_forget_calls( 'test-due' );
+
+	// After a WP-Cron or host gap a late regular cycle moves once by a little jitter, without a call; on time it runs exactly.
+	$s6_set( time() - 120 );
+	Scheduler::save_settings( $s6_due, array( 'enabled' => true ) );
+	Scheduler::at( 'test-due', 'offer', time() - 3600 );
+	Cycle::handle( 'test-due', 'offer' );
+	$s6_in    = Scheduler::pending( 'test-due', 'offer' ) - time();
+	$s6_calls = (array) get_option( 'cbc_recent', array() );
+	$check( $s6_in >= 1 && $s6_in <= Scheduler::RECOVERY && ! isset( $s6_calls[ $s6_key ] ), 'oporavak od zastoja: zakašnjeli posao bez poziva, pomaknut za jitter 1–300 s', array( $s6_in, $s6_calls[ $s6_key ] ?? null ) );
+	$check( ! Scheduler::recover( 'test-due', 'offer' ), 'oporavak od zastoja: pomaknuti posao kreće bez novog pomaka' );
+	Scheduler::at( 'test-due', 'offer', time() - 30 );
+	$check( ! Scheduler::recover( 'test-due', 'offer' ), 'redovni posao na vrijeme: bez jittera' );
+	Scheduler::save_settings( $s6_due, array( 'enabled' => false ) );
+	cbc_test_forget_calls( 'test-due' );
+
+	// One source of both cycles: a regular content cycle uses what the offer cycle staged (here an operator's file, no download), no call.
+	$s6_file = $temp( '<r><p><sku>CBC-TEST-SR1</sku><name>CBC test SR</name><cost>10</cost><stock>5</stock></p></r>' );
+	( new Fetcher() )->run( $s6_due, '', false, array( 'feed' => $s6_file ) );
+	$s6_set( time() - 60 );
+	Scheduler::save_settings( $s6_due, array( 'enabled' => true ) );
+	$s6_shared = Cycle::step( 'test-due', 'content', Budget::unlimited() );
+	$s6_calls  = (array) get_option( 'cbc_recent', array() );
+	$check( 'done' === $s6_shared['status'] && ! isset( $s6_calls[ $s6_key ] ), 'zajednički izvor: ciklus sadržaja bez novog mrežnog poziva', array( $s6_shared, $s6_calls[ $s6_key ] ?? null ) );
+	$check( time() - 60 === (int) Scheduler::state( 'test-due' )['content']['fetched'] && abs( Scheduler::pending( 'test-due', 'content' ) - ( time() - 60 + 86400 ) ) < 3, 'zajednički izvor: sadržaj se računa od stvarnog dohvata, sljedeći za 24 h od njega', Scheduler::state( 'test-due' )['content'] );
+	Scheduler::save_settings( $s6_due, array( 'enabled' => false ) );
+	cbc_test_forget_calls( 'test-due' );
+	Profiles::delete( 'test-due' );
 
 	// Lock.
 	$s6_a = new Lock( 'test-lock' );
@@ -1701,10 +1857,13 @@ try {
 	// Failures until the pause, then recovery.
 	$s6_bad = Profiles::save( array_merge( $s5_base, array( 'id' => 'test-cycle', 'sources' => array( array_merge( $s6_src, array( 'path' => '/nonexistent/cbc-test.xml' ) ) ) ) ) );
 	$s6_fail = array();
+	$s6_got  = (int) Profiles::state( 'test-cycle' )['sources']['feed']['fetched'];
 	for ( $i = 1; $i <= Scheduler::MAX_FAILURES; $i++ ) {
 		$s6_fail[] = Cycle::step( 'test-cycle', 'offer', Budget::unlimited(), true )['status'];
 		if ( 1 === $i ) {
-			$check( abs( $s6_pend( 'offer' ) - time() - Scheduler::RETRY ) < 5, 'prva greška: novi pokušaj za 300 s', $s6_pend( 'offer' ) - time() );
+			$s6_in = $s6_pend( 'offer' ) - time();
+			$check( $s6_in >= Scheduler::RETRY - 2 && $s6_in <= Scheduler::RETRY + 60, 'prva greška: novi pokušaj za 300 s uz mali jitter (najviše 60 s)', $s6_in );
+			$check( $s6_got > 0 && $s6_got === (int) Profiles::state( 'test-cycle' )['sources']['feed']['fetched'], 'neuspješan dohvat ne mijenja vrijeme zadnjeg uspješnog dohvata', array( $s6_got, Profiles::state( 'test-cycle' )['sources']['feed'] ) );
 		}
 	}
 	$s6_cs = Scheduler::state( 'test-cycle' )['offer'];

@@ -175,7 +175,7 @@ $probe_of = static function ( array $data, array $values ) use ( $admin ): array
 	as_unschedule_all_actions( Probe::HOOK, array( $token ) );
 	Probe::handle( $token );
 	$draft = (array) get_transient( Probe::DRAFT . $token );
-	delete_transient( Probe::DRAFT . $token );
+	Probe::forget( $token, $draft );
 
 	return (array) ( $draft['probe'] ?? array() );
 };

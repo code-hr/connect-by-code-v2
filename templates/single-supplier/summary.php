@@ -9,6 +9,9 @@
  */
 
 use ConnectByCode\Admin\Admin;
+use ConnectByCode\Admin\Supplier_Page;
+use ConnectByCode\Import\Lifecycle;
+use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Log;
 
 defined( 'ABSPATH' ) || exit;
@@ -30,6 +33,18 @@ $cbc_levels = array(
 );
 ?>
 <div class="supplier__summary">
+	<?php
+	// Warnings first, under the shell's alerts; products without an offer with the current count and the way to Postavke.
+	foreach ( Alerts::all()[ $cbc_supplier_id ] ?? array() as $cbc_code => $cbc_alert ) {
+		$cbc_alert_type = 'warning';
+		[ $cbc_alert_title, $cbc_alert_message ] = 'lifecycle' === $cbc_code ? Lifecycle::notice( Lifecycle::orphan_count( $cbc_supplier_id ) ) : array( '', $cbc_alert['message'] );
+		$cbc_alert_url   = 'lifecycle' === $cbc_code ? Supplier_Page::url( $cbc_supplier_id, 'settings' ) . '#cbc-supplier-effect' : '';
+		$cbc_alert_label = __( 'Pregledaj učinak u postavkama', 'connect-by-code' );
+		include CBC_PATH . 'templates/partials/alert.php';
+	}
+	unset( $cbc_alert_title, $cbc_alert_url, $cbc_alert_label );
+	?>
+
 	<div class="stats">
 		<section class="stats__card">
 			<div class="stats__top">
@@ -77,13 +92,6 @@ $cbc_levels = array(
 			</div>
 		</div>
 	</div>
-
-	<?php
-	foreach ( $cbc_row['warnings'] as $cbc_alert_message ) {
-		$cbc_alert_type = 'warning';
-		include CBC_PATH . 'templates/partials/alert.php';
-	}
-	?>
 
 	<h3 class="supplier__subtitle"><?php echo esc_html__( 'Zadnji događaji', 'connect-by-code' ); ?>
 		<a class="btn btn--link" href="<?php echo esc_url( Admin::url( Admin::LOGS_PAGE, array( 'supplier' => $cbc_supplier_id ) ) ); ?>"><?php echo esc_html__( 'Svi zapisi', 'connect-by-code' ); ?></a>

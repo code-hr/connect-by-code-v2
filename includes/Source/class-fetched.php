@@ -26,6 +26,15 @@ class Fetched {
 	public bool $called = true;
 
 	/**
+	 * A transfer that broke off after data arrived (or met a changed file): worth another try,
+	 * from the part kept when it could be kept (Http::part()).
+	 */
+	public bool $retry = false;
+
+	/** Seconds the supplier asked to wait before the next call (Retry-After), as long as it says. */
+	public int $after = 0;
+
+	/**
 	 * @param string $status    One of the constants.
 	 * @param string $file      Local file, when OK.
 	 * @param bool   $temporary Whether the file is ours to delete.

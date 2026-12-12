@@ -17,7 +17,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	public const VERSION = 6;
+	public const VERSION = 7;
 
 	/** Separate from the legacy cbc_db_version, which went up to 10. */
 	public const OPTION = 'cbc_schema_version';
@@ -117,7 +117,6 @@ class Schema {
 				cost decimal(19,4) DEFAULT NULL,
 				stock int(11) DEFAULT NULL,
 				in_stock tinyint(1) DEFAULT NULL,
-				match_key varchar(191) NOT NULL DEFAULT '',
 				price decimal(19,4) DEFAULT NULL,
 				term_id bigint(20) unsigned NOT NULL DEFAULT 0,
 				winner tinyint(1) NOT NULL DEFAULT 0,
@@ -127,8 +126,7 @@ class Schema {
 				PRIMARY KEY  (id),
 				UNIQUE KEY supplier_sku (supplier,sku),
 				KEY product_id (product_id),
-				KEY ean (ean),
-				KEY match_key (match_key)
+				KEY ean (ean)
 			) {$charset};",
 			"CREATE TABLE {$log} (
 				id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -178,46 +176,32 @@ class Schema {
 	}
 
 	/**
-	 * v4 (step 5, several suppliers per product): links get the key they match other suppliers on
-	 * and the stock status the supplier last applied, so the winner is picked from applied offers.
-	 * Every linked product had one supplier until now, so every link is its product's winner. Of
-	 * two skus of one supplier with the same key only the first keeps it.
+	 * v4 (step 5, several suppliers per product): links get the stock status the supplier last
+	 * applied, so the winner is picked from applied offers. Every linked product had one supplier
+	 * until now, so every link is its product's winner.
 	 */
 	public static function migrate_to_4(): void {
 		global $wpdb;
 
-		$links    = self::links();
-		$feed     = self::feed();
-		$profiles = get_option( 'cbc_profiles', array() );
-		$cursor   = 0;
-		$seen     = array();
+		$links  = self::links();
+		$feed   = self::feed();
+		$cursor = 0;
 
 		do {
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names are ours.
-			$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT l.id, l.supplier, l.sku, l.ean, f.data FROM {$links} l LEFT JOIN {$feed} f ON f.supplier = l.supplier AND f.sku = l.sku WHERE l.id > %d ORDER BY l.id LIMIT 1000", $cursor ), ARRAY_A );
-			$keys = array();
+			$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT l.id, f.data FROM {$links} l LEFT JOIN {$feed} f ON f.supplier = l.supplier AND f.sku = l.sku WHERE l.id > %d ORDER BY l.id LIMIT 1000", $cursor ), ARRAY_A );
 			$in   = array();
 
 			foreach ( $rows as $row ) {
 				$cursor = (int) $row['id'];
 				$data   = (array) json_decode( (string) $row['data'], true );
-				$mode   = (string) ( $profiles[ $row['supplier'] ]['match_key'] ?? 'ean' );
-				$key    = \ConnectByCode\Import\Links::key( $mode, $row['sku'], $row['ean'] );
-
-				if ( '' !== $key && isset( $seen[ $row['supplier'] ][ $key ] ) ) {
-					$key = '';
-				}
-
-				$seen[ $row['supplier'] ][ $key ] = true;
-
-				$keys[] = $wpdb->prepare( 'WHEN %d THEN %s', $cursor, $key );
 				$in[]   = isset( $data['in_stock'] ) ? $wpdb->prepare( 'WHEN %d THEN %d', $cursor, (int) (bool) $data['in_stock'] ) : $wpdb->prepare( 'WHEN %d THEN NULL', $cursor );
 			}
 
 			if ( $rows ) {
 				$ids = implode( ',', array_map( 'intval', array_column( $rows, 'id' ) ) );
 				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- parts prepared above.
-				$wpdb->query( "UPDATE {$links} SET match_key = CASE id " . implode( ' ', $keys ) . ' END, in_stock = CASE id ' . implode( ' ', $in ) . " END WHERE id IN ({$ids})" );
+				$wpdb->query( "UPDATE {$links} SET in_stock = CASE id " . implode( ' ', $in ) . " END WHERE id IN ({$ids})" );
 			}
 		} while ( $rows );
 
@@ -282,5 +266,26 @@ class Schema {
 	 */
 	public static function migrate_to_6(): void {
 		Access::migrate();
+	}
+
+	/**
+	 * v7: the mapped sku is the only identity of a product, so links no longer keep a match key (the
+	 * EAN or the sku). Links an EAN joined across different skus stay until the shop applies
+	 * Identity (wp cbc identity --apply), after it has seen what changes.
+	 */
+	public static function migrate_to_7(): void {
+		global $wpdb;
+
+		$links = self::links();
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- fixed names.
+		if ( $wpdb->get_var( "SHOW INDEX FROM `{$links}` WHERE Key_name = 'match_key'" ) ) {
+			$wpdb->query( "ALTER TABLE `{$links}` DROP INDEX `match_key`" );
+		}
+
+		if ( $wpdb->get_var( "SHOW COLUMNS FROM `{$links}` LIKE 'match_key'" ) ) {
+			$wpdb->query( "ALTER TABLE `{$links}` DROP COLUMN `match_key`" );
+		}
+		// phpcs:enable
 	}
 }

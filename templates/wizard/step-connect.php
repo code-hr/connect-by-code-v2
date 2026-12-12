@@ -1,8 +1,9 @@
 <?php
 /**
- * Step connect: the connection to the supplier, a background fetch of a sample (at most 50 MB, 60 s) with
- * its progress (what it does, sources done), then the sources (partials/sources.php: records, join,
- * add, change, main, remove). The sample is not shown: the mapping, categories and brands use it.
+ * Step connect: the connection to the supplier, a background download and analysis of every source
+ * in full with its progress (partials/connecting.php, in partials/sources.php), then the sources
+ * (records, join, add, change, main, remove). The data is not shown: the mapping, categories and
+ * brands use it.
  *
  * @package ConnectByCode
  */
@@ -14,22 +15,6 @@ defined( 'ABSPATH' ) || exit;
 		<div class="wizard__head">
 			<h2><?php echo esc_html__( 'Povezivanje s dobavljačem', 'connect-by-code' ); ?></h2>
 			<p><?php echo esc_html__( 'Provjeravamo vezu i analiziramo podatke. Proizvodi se još ne uvoze.', 'connect-by-code' ); ?></p>
-		</div>
-
-		<div class="wizard__busy" data-wizard-busy hidden>
-			<div class="wizard__busy-card">
-				<?php
-				$cbc_rows = array(
-					array(
-						'id'       => '',
-						'label'    => '',
-						'progress' => array( 'running' => true, 'busy' => true, 'percent' => 0, 'title' => __( 'Povezivanje s dobavljačem', 'connect-by-code' ), 'phase' => __( 'Uspostavljanje veze…', 'connect-by-code' ), 'at' => 0 ),
-					),
-				);
-				include CBC_PATH . 'templates/partials/progress.php';
-				?>
-				<p aria-live="polite" data-wizard-status></p>
-			</div>
 		</div>
 
 		<?php
@@ -47,7 +32,7 @@ defined( 'ABSPATH' ) || exit;
 	<aside class="wizard__aside">
 		<div class="tip tip--search">
 			<h3><?php echo esc_html__( 'Što se provjerava', 'connect-by-code' ); ?></h3>
-			<p><?php echo esc_html__( 'Veza s dobavljačem, zapisi i polja svakog izvora te kako se izvori spajaju. Veliki feed čita se do 50 MB, pa je broj zapisa tada najmanje toliki.', 'connect-by-code' ); ?></p>
+			<p><?php echo esc_html__( 'Veza s dobavljačem, zapisi i polja svakog izvora te kako se izvori spajaju. Svaki izvor preuzima se i analizira u cijelosti, pa veliki feed može potrajati nekoliko minuta.', 'connect-by-code' ); ?></p>
 		</div>
 		<div class="tip tip--shield">
 			<h3><?php echo esc_html__( 'Ništa se ne uvozi', 'connect-by-code' ); ?></h3>

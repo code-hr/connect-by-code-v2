@@ -682,7 +682,7 @@ class Source_Edit {
 	}
 
 	/**
-	 * @return array[] Per source: id, name, label, main, transport, format, records, cut, tested,
+	 * @return array[] Per source: id, name, label, main, transport, format, records, tested,
 	 *                 error, join (Probe::join() check, or null: the main one or a template's own key),
 	 *                 note, keys (index => name, for picking a join key), form (form()).
 	 */
@@ -712,7 +712,6 @@ class Source_Edit {
 				'transport' => (string) $source['transport'],
 				'format'    => strtoupper( (string) ( $scan['format'] ?? $source['format'] ?? '' ) ),
 				'records'   => (int) ( $scan['records'] ?? 0 ),
-				'cut'       => ! empty( $scan['cut'] ),
 				// A limited source answered from its last download (seconds since, seconds until a new call).
 				'age'       => (int) ( $scan['age'] ?? 0 ),
 				'wait'      => (int) ( $scan['wait'] ?? 0 ),

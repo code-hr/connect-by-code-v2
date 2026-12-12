@@ -1,8 +1,8 @@
 <?php
 /**
- * Dobavljač: the shell (header, alerts, tabs, progress) around one tab from single-supplier/.
+ * Dobavljač: the shell (header, tabs, alerts, progress) around one tab from single-supplier/.
  * Every tab is drawn on the server; its forms post to cbc_supplier_save (Supplier_Page::save).
- * Without a valid profile only Pregled and Postavke open.
+ * Without a valid profile only Pregled, Raspored (pause and resume) and Postavke open.
  *
  * @var string        $cbc_supplier_id
  * @var string        $cbc_supplier_tab
@@ -32,12 +32,12 @@ $cbc_head_brand_logo = $cbc_row['logo'];
 $cbc_post_url        = admin_url( 'admin-post.php' );
 $cbc_hint            = static fn ( string $text ): string => '<button type="button" class="hint" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
 $cbc_hidden          = static function ( string $section ) use ( $cbc_supplier_id ): void {
-	echo '<input type="hidden" name="action" value="cbc_supplier_save"><input type="hidden" name="cbc_section" value="' . esc_attr( $section ) . '"><input type="hidden" name="cbc_supplier" value="' . esc_attr( $cbc_supplier_id ) . '">';
+	echo '<input type="hidden" name="action" value="cbc_supplier_save" data-cbc-keep><input type="hidden" name="cbc_section" value="' . esc_attr( $section ) . '"><input type="hidden" name="cbc_supplier" value="' . esc_attr( $cbc_supplier_id ) . '">';
 	wp_nonce_field( Admin::NONCE, 'cbc_nonce' );
 };
 // A margin (a share) as the percent the forms show.
 $cbc_pct             = static fn( $v ): string => null === $v ? '' : rtrim( rtrim( number_format( (float) $v * 100, 2, '.', '' ), '0' ), '.' );
-$cbc_open            = static fn ( string $tab ): bool => null !== $cbc_profile || in_array( $tab, array( 'summary', 'settings' ), true );
+$cbc_open            = static fn ( string $tab ): bool => null !== $cbc_profile || in_array( $tab, array( 'summary', 'schedule', 'settings' ), true );
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only, after pause or resume.
 $cbc_done = sanitize_key( wp_unslash( $_GET['cbc_done'] ?? '' ) );
 
@@ -46,7 +46,7 @@ if ( ! $cbc_open( $cbc_supplier_tab ) ) {
 }
 
 $cbc_alerts = array(
-	array( 'error', null === $cbc_profile ? $cbc_row['status']['title'] : '' ),
+	array( 'error', $cbc_row['error'] ),
 	array( 'error', $cbc_error ),
 	Supplier_List::result_alert( $cbc_supplier_id ) ?? array( 'success', '' ),
 	array( 'error', $cbc_profile && in_array( 'sftp', array_column( $cbc_profile->sources, 'transport' ), true ) && ! Ftp::sftp_supported() ? Ftp::no_sftp() : '' ),
@@ -70,12 +70,6 @@ $cbc_alerts = array(
 			<div class="supplier__inner">
 				<?php include CBC_PATH . 'templates/partials/header.php'; ?>
 
-				<?php
-				foreach ( $cbc_alerts as [ $cbc_alert_type, $cbc_alert_message ] ) {
-					include CBC_PATH . 'templates/partials/alert.php';
-				}
-				?>
-
 				<hr class="wp-header-end">
 
 				<ul class="supplier__tabs">
@@ -89,6 +83,13 @@ $cbc_alerts = array(
 					</li>
 					<?php endforeach; ?>
 				</ul>
+
+				<?php
+				foreach ( $cbc_alerts as [ $cbc_alert_type, $cbc_alert_message ] ) {
+					include CBC_PATH . 'templates/partials/alert.php';
+				}
+				?>
+				<div data-cbc-save-error hidden></div>
 
 				<?php include CBC_PATH . 'templates/partials/progress.php'; ?>
 				<?php include CBC_PATH . "templates/single-supplier/{$cbc_supplier_tab}.php"; ?>

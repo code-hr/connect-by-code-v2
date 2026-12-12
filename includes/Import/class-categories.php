@@ -127,15 +127,10 @@ class Categories {
 	 * @param array    $nodes     Nodes by key (tree()).
 	 * @param string[] $path      Supplier path.
 	 * @param bool     $available In stock.
-	 * @param int      $limit     Most nodes kept; a new one past it is left out.
 	 */
-	public static function count( array &$nodes, array $path, bool $available, int $limit = PHP_INT_MAX ): void {
+	public static function count( array &$nodes, array $path, bool $available ): void {
 		for ( $depth = 1; $depth <= count( $path ); $depth++ ) {
 			$key = Rules::key( array_slice( $path, 0, $depth ) );
-
-			if ( ! isset( $nodes[ $key ] ) && count( $nodes ) >= $limit ) {
-				return;
-			}
 
 			$nodes[ $key ] ??= array(
 				'path'      => array_slice( $path, 0, $depth ),

@@ -6,19 +6,24 @@
  * the whole supplier; only the lists take more (data.multi in a source, data.gather across sources).
  * A taken field stays in the other rows' menus, disabled, with the tag "Zauzeto" and the key (and
  * source) in its tooltip; a target the licence does not include stays disabled with its own text
- * (data-fieldmap-locked). A field a saved mapping has in more than one source is named over the
- * tables (data-fieldmap-dupes) until one is let go, and read() refuses it. Every select is the
+ * (data-fieldmap-locked). A field a saved mapping has on two keys of a source or in more than one
+ * source is named over the tables (data-fieldmap-dupes) until one is let go, and read() refuses it. Every select is the
  * plugin's dropdown (cbcAdmin.select).
  * Every source but the main one has its product identifier (data-fieldmap-join-select); a new sku
  * in the main source looks for the identifiers again (options.join).
+ * With the sample's example products (data-fieldmap-examples) every table shows the same product:
+ * the main source its own record, another source the record of that product by the identifier
+ * chosen (none: why); a key the product lacks shows "—", never a value of another record. A new
+ * main sku brings the product's records again.
  * The source whose key is "Količina" shows its stock under the table (data-fieldmap-stock): the
  * mode, what the sample holds of that key (data-fieldmap-values) and the rules. Another key or mode
  * starts the rules again: a status from what the key's values suggest (data-fieldmap-suggest), a
- * quantity without rules. The server checks them (Stock::check(), Field_Map::apply()).
+ * quantity without rules. A rule without a status is said before sending (read() throws, its row
+ * focused); the server checks them all (Stock::check(), Field_Map::apply()).
  *
  *     const map = window.cbcFieldMap( root, { join: ( key ) => post( 'cbc_wizard_join', … ) } );
  *     map.load( html ); // the tables from cbc_wizard_poll
- *     map.read();       // { id: { keys: { index: { key, as } }, more: [ { i, key, as } ], join, stock: { mode, rules } } }; throws one sentence of what is missing
+ *     map.read();       // { id: { keys: { index: { key, as } }, more: [ { i, key, as } ], join, stock: { mode, rules } } }; throws one sentence of what is missing (or a stock rule without a status)
  *
  * Vanilla JS.
  */
@@ -40,16 +45,81 @@
 		// A template stays a plain select: its clone is enhanced when added.
 		const enhance = ( box ) => window.cbcAdmin && window.cbcAdmin.select && [ ...box.querySelectorAll( 'select' ) ].filter( ( select ) => ! select.closest( '[data-fieldmap-template]' ) ).forEach( window.cbcAdmin.select );
 
+		let examples = null;
+
+		/* The example product from the tables' HTML. */
+		const readExamples = () => {
+			const node = root.querySelector( '[data-fieldmap-examples]' );
+
+			examples = node ? JSON.parse( node.textContent ) : null;
+		};
+
+		/* The shown product's record in a source: values by key, and why there is none ('' when there is one). */
+		function record( section ) {
+			const item = examples.pool[ 0 ];
+
+			if ( section.hasAttribute( 'data-fieldmap-main' ) ) {
+				return { values: item.main, state: '' };
+			}
+
+			const option = section.querySelector( '[data-fieldmap-join-select]' ).selectedOptions[ 0 ];
+			const path = option && '' !== option.value ? option.dataset.fieldmapPath : '';
+			const values = path ? ( item.found[ section.dataset.fieldmapSource ] || {} )[ path ] : null;
+
+			return { values: values || null, state: path ? ( values ? '' : 'none' ) : 'pick' };
+		}
+
+		/* A key's value in a record, with its unit (9,1 kg); '' when the record has none. */
+		const valueOf = ( values, path, unit ) => {
+			const value = values && values[ path ] ? values[ path ].join( ', ' ) : '';
+
+			return value && unit && values[ unit ] ? value + ' ' + values[ unit ][ 0 ] : value;
+		};
+
+		/* An example cell: a long value cut, whole in its tooltip; none "—". */
+		function cell( td, value ) {
+			const inner = document.createElement( 'span' );
+			const span = document.createElement( 'span' );
+
+			span.className = 'fieldmap__value';
+			inner.textContent = '' !== value ? value : '—';
+			span.append( inner );
+
+			if ( value.length > 30 ) {
+				span.tabIndex = 0;
+				span.dataset.tooltip = value;
+			}
+
+			td.replaceChildren( span );
+		}
+
+		/* The example product in every table. */
+		function paint() {
+			if ( ! examples || ! examples.pool.length ) {
+				return;
+			}
+
+			root.querySelectorAll( '[data-fieldmap-source]' ).forEach( ( section ) => {
+				const found = record( section );
+				const note = section.querySelector( '[data-fieldmap-example-state]' );
+
+				note.textContent = found.state ? examples.text[ found.state ] : '';
+				note.hidden = ! found.state;
+				section.querySelectorAll( '[data-fieldmap-key]' ).forEach( ( tr ) => cell( tr.querySelector( '.fieldmap__example' ), valueOf( found.values, tr.dataset.fieldmapPath, tr.dataset.fieldmapUnit ) ) );
+				section.querySelectorAll( '[data-fieldmap-more]:not([data-fieldmap-template])' ).forEach( example );
+			} );
+		}
+
 		/* Every row's choice once: its field and source. */
 		const picks = () => every().map( ( tr ) => ( { tr: tr, value: choice( tr ), field: choice( tr ) ? target( choice( tr ) ) : '', source: source( tr ) } ) );
 
-		/* Who took a choice: another row of a field of one value (a list: another key of its source, when it takes one key only). */
+		/* Who took a choice: another row of a field of one value, the main source's sku too (a list: another key of its source, when it takes one key only). */
 		function taker( tr, value, all ) {
 			const field = target( value );
 			const mine = source( tr );
 
 			return all.find( ( pick ) => {
-				if ( pick.tr === tr || ! pick.value || pick.field !== field || 'sku' === field ) {
+				if ( pick.tr === tr || ! pick.value || pick.field !== field ) {
 					return false;
 				}
 
@@ -57,9 +127,16 @@
 			} );
 		}
 
-		/* The sentence for a field of one value chosen in more than one source, or ''. */
+		/* The sentence for a field of one value chosen on two keys of a source or in more than one source, or ''. */
 		function dupe( all ) {
 			const by = {};
+			const twice = all.find( ( pick ) => pick.value && ! data.multi.includes( pick.value ) && all.some( ( other ) => other !== pick && other.source === pick.source && other.value === pick.value ) );
+
+			if ( twice ) {
+				const pair = all.filter( ( pick ) => pick.source === twice.source && pick.value === twice.value );
+
+				return data.parts.twice.replace( '%1$s', data.labels[ twice.field ] || twice.field ).replace( '%2$s', name( pair[ 0 ].tr ) ).replace( '%3$s', name( pair[ 1 ].tr ) );
+			}
 
 			all.filter( ( pick ) => pick.value && 'sku' !== pick.field && ! data.gather.includes( pick.field ) ).forEach( ( pick ) => {
 				( by[ pick.field ] = by[ pick.field ] || new Set() ).add( label( pick.source ) );
@@ -207,6 +284,10 @@
 			}
 
 			options.join( Number( sku.dataset.fieldmapKey ?? key( sku ).value ) ).then( ( result ) => {
+				if ( examples && result.example ) {
+					examples.pool = result.example;
+				}
+
 				Object.keys( result.joins || {} ).forEach( ( id ) => {
 					const section = root.querySelector( '[data-fieldmap-source="' + id + '"]' );
 					const check = ( result.checks || {} )[ id ];
@@ -216,6 +297,7 @@
 						join( section, result.joins[ id ], check && 'ok' !== check.status ? check.note : '' );
 					}
 				} );
+				paint();
 			} ).catch( () => {} );
 		}
 
@@ -234,30 +316,21 @@
 			tr.querySelector( '[data-fieldmap-more-key]' ).focus();
 		}
 
-		/* An added row's key changed: its example follows. */
+		/* An added row's key changed: its example follows (the shown product's, when there is one). */
 		function example( tr ) {
-			const cell = tr.querySelector( '[data-fieldmap-more-example]' );
-			const value = key( tr ).dataset.fieldmapExample || '';
-			const inner = document.createElement( 'span' );
-			const span = document.createElement( 'span' );
+			const option = key( tr );
+			const shown = examples && examples.pool.length ? record( source( tr ) ).values : undefined;
 
-			span.className = 'fieldmap__value';
-			inner.textContent = '' !== value ? value : '—';
-			span.append( inner );
-
-			if ( value.length > 30 ) {
-				span.tabIndex = 0;
-				span.dataset.tooltip = value;
-			}
-
-			cell.replaceChildren( span );
+			cell( tr.querySelector( '[data-fieldmap-more-example]' ), undefined === shown ? option.dataset.fieldmapExample || '' : valueOf( shown, option.dataset.fieldmapPath, option.dataset.fieldmapUnit ) );
 		}
 
 		function load( html ) {
-			root.querySelectorAll( '[data-fieldmap-source], [data-fieldmap-dupes]' ).forEach( ( node ) => node.remove() );
+			root.querySelectorAll( '[data-fieldmap-source], [data-fieldmap-dupes], [data-fieldmap-examples]' ).forEach( ( node ) => node.remove() );
 			root.insertAdjacentHTML( 'beforeend', html );
+			readExamples();
 			sync();
 			enhance( root );
+			paint();
 		}
 
 		function read() {
@@ -311,6 +384,18 @@
 				throw new Error( dupe( picks() ) );
 			}
 
+			// A stock rule without a status is said on its row before the form goes (Stock::check() refuses it).
+			const bare = [ ...root.querySelectorAll( '[data-fieldmap-stock]:not([hidden]) [data-fieldmap-rule]:not([data-fieldmap-template])' ) ].find( ( tr ) => ! tr.querySelector( '[data-fieldmap-rule-status]' ).value );
+
+			if ( bare ) {
+				const status = bare.querySelector( '[data-fieldmap-rule-status]' );
+				const value = bare.querySelector( '[data-fieldmap-rule-value]' );
+				const shown = status.closest( '[data-cbc-select]' );
+
+				( shown ? shown.querySelector( '.dropdown__trigger' ) : status ).focus( { preventScroll: true } );
+				throw new Error( data.parts.status.replace( '%s', ( bare.querySelector( '[data-fieldmap-rule-op]' ).value + ' ' + ( value.value.trim() || value.placeholder ) ).trim() + ' → ' ) );
+			}
+
 			return out;
 		}
 
@@ -343,6 +428,11 @@
 
 			if ( pick ) {
 				join( pick.closest( '[data-fieldmap-source]' ), pick.value || null );
+			}
+
+			// Another identifier finds the product's record by it.
+			if ( pick ) {
+				paint();
 			}
 		} );
 
@@ -391,8 +481,10 @@
 			}
 		} );
 
+		readExamples();
 		sync();
 		enhance( root );
+		paint();
 
 		return { load: load, read: read };
 	};

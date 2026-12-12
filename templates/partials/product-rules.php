@@ -34,7 +34,7 @@ $cbc_situations = array(
 	'removed'      => array( __( 'Kada se ukloni dobavljač', 'connect-by-code' ), array( 'keep' => __( 'Zadrži kakav jest', 'connect-by-code' ) ), __( 'Uz „Zadrži kakav jest” proizvodi ostaju u prodaji s posljednjom cijenom i zalihom koje više nitko ne osvježava.', 'connect-by-code' ) ),
 );
 $cbc_adopt = array(
-	'none'  => array( __( 'Ne mijenjaj', 'connect-by-code' ), __( 'Proizvod trgovine s istom šifrom ili EAN-om ostaje kakav jest; dobavljač ga preskače.', 'connect-by-code' ) ),
+	'none'  => array( __( 'Ne mijenjaj', 'connect-by-code' ), __( 'Proizvod trgovine s istim SKU-om (šifrom proizvoda) ostaje kakav jest; dobavljač ga preskače.', 'connect-by-code' ) ),
 	'offer' => array( __( 'Poveži cijenu i zalihu', 'connect-by-code' ), __( 'Dobavljač mu piše samo cijenu i zalihu; naziv, opis, slike i kategorije ostaju.', 'connect-by-code' ) ),
 	'full'  => array( __( 'Potpuno poveži', 'connect-by-code' ), __( 'Dobavljač mu piše cijenu, zalihu i mapirana polja. Šifra (SKU) se nikad ne mijenja.', 'connect-by-code' ) ),
 );
@@ -109,7 +109,7 @@ $cbc_adopt = array(
 	<div class="panel__head">
 		<div>
 			<strong><?php echo esc_html__( 'Postojeći proizvodi u trgovini', 'connect-by-code' ); ?></strong>
-			<p><?php echo esc_html__( 'Proizvodi koje plugin nije stvorio, a imaju istu šifru (SKU) ili EAN kao proizvod dobavljača. Promjena ne povezuje ništa odmah: povezivanje postojećih proizvoda potvrđuješ na kartici Postavke dobavljača.', 'connect-by-code' ); ?></p>
+			<p><?php echo esc_html__( 'Proizvodi koje plugin nije stvorio, a imaju isti SKU (šifru proizvoda) kao proizvod dobavljača; EAN se ne koristi za povezivanje. Promjena ne povezuje ništa odmah: povezivanje postojećih proizvoda potvrđuješ na kartici Postavke dobavljača.', 'connect-by-code' ); ?></p>
 		</div>
 	</div>
 	<fieldset class="pick">

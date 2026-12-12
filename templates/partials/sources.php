@@ -1,7 +1,7 @@
 <?php
 /**
- * Sources of a supplier for sources.js: the list (partials/source-list.php), "Dodaj izvor" and the
- * source form, which also edits a source of the list. The wizard's step 2 (its draft, by token)
+ * Sources of a supplier for sources.js: the connecting screen while a probe runs
+ * (partials/connecting.php), then the list (partials/source-list.php), "Dodaj izvor" and the source form, which also edits a source of the list. The wizard's step 2 (its draft, by token)
  * and the supplier's tab Povezivanje (its sample, by supplier; the list shows what is not saved yet).
  *
  * @var string $cbc_source_form  Prefix of the form fields' ids.
@@ -24,7 +24,6 @@ $cbc_sources_text  = array(
 	'keep'     => __( 'Upiši samo ako mijenjaš', 'connect-by-code' ),
 	'needUrl'  => __( 'Upiši valjanu adresu izvora za odabranu vrstu.', 'connect-by-code' ),
 	'needKey'  => __( 'Odaberi ključ po kojem se ovaj izvor spaja s glavnim.', 'connect-by-code' ),
-	'testing'  => __( 'Testiram izvor…', 'connect-by-code' ),
 	/* translators: %s: sources, comma-separated */
 	'shared'   => __( 'Pristupne podatke dijeli s izvorima: %s. Prazna polja ih zadržavaju zajedničkima; novi upis vrijedi samo za ovaj izvor.', 'connect-by-code' ),
 	'certRead' => __( 'Datoteka certifikata se ne može pročitati.', 'connect-by-code' ),
@@ -34,8 +33,8 @@ $cbc_sources_text  = array(
 ?>
 <div class="sources" data-sources data-supplier="<?php echo esc_attr( $cbc_sources_for ); ?>" data-token="<?php echo esc_attr( $cbc_sources_token ); ?>">
 	<script type="application/json" data-sources-text><?php echo wp_json_encode( $cbc_sources_text, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE ); ?></script>
+	<?php include CBC_PATH . 'templates/partials/connecting.php'; ?>
 	<div data-sources-list><?php echo $cbc_sources_list; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in partials/source-list.php. ?></div>
-	<p class="sources__status" aria-live="polite" data-sources-status></p>
 	<div class="alert alert--error" role="alert" data-sources-error hidden>
 		<span class="alert__icon" aria-hidden="true"></span>
 		<p></p>

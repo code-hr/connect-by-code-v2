@@ -165,15 +165,16 @@ try {
 	Progress::start( $key, 'probe', 2 );
 	Progress::phase( 'download', 0, 0, 'Katalog K871', 'catalog' );
 	$v = Progress::view( $key );
-	$check( 'preuzimanje prvog izvora: naziv iz konfiguracije, broj izvora, bez „0 B” i postotka', 'Dohvaćanje podataka: Katalog K871…/0/2/0', $v['phase'] . '/' . $v['count'] . '/' . $v['percent'] );
+	// The probe's view says which source (index; Probe::view() lists them all) and what of it (step).
+	$check( 'preuzimanje prvog izvora: naziv iz konfiguracije, redni broj izvora, bez „0 B” i postotka', 'Preuzimanje izvora Katalog K871…/0/download//0', $v['phase'] . '/' . $v['source'] . '/' . $v['step'] . '/' . $v['detail'] . '/' . $v['percent'] );
 	Progress::bytes( null, 0, 0 );
 	$check( 'preuzimanje bez ijednog bajta (server još priprema): bez „0 B”', 'ne', $yn( str_contains( Progress::view( $key )['phase'], ' B' ) ) );
 	Progress::phase( 'read' );
-	$check( 'analiza', 'Analiza podataka…/0/2', Progress::view( $key )['phase'] . '/' . Progress::view( $key )['count'] );
+	$check( 'analiza istog izvora', 'Analiza izvora Katalog K871…/0/read', Progress::view( $key )['phase'] . '/' . Progress::view( $key )['source'] . '/' . Progress::view( $key )['step'] );
 	Progress::phase( 'download', 0, 1, '', 'price_stock' );
-	$check( 'drugi izvor bez naziva, uloga cjenik', 'Dohvaćanje cjenika…/1/2', Progress::view( $key )['phase'] . '/' . Progress::view( $key )['count'] );
+	$check( 'drugi izvor bez naziva, uloga cjenik', 'Preuzimanje cjenika…/1/download', Progress::view( $key )['phase'] . '/' . Progress::view( $key )['source'] . '/' . Progress::view( $key )['step'] );
 	Progress::phase( 'join' );
-	$check( 'spajanje izvora', 'Povezivanje izvora…/2/2', Progress::view( $key )['phase'] . '/' . Progress::view( $key )['count'] );
+	$check( 'spajanje izvora', 'Spajanje izvora…/join/da', Progress::view( $key )['phase'] . '/' . Progress::view( $key )['step'] . '/' . $yn( Progress::view( $key )['busy'] ) );
 	Progress::finish( $key );
 	$check( 'napredak obrisan po završetku', 'ne', $yn( false !== get_option( 'cbc_progress_' . $key ) ) );
 

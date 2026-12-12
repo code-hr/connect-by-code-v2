@@ -1,6 +1,8 @@
 <?php
 /**
- * Step 5: one shop product, several suppliers. Every cbc_links row of a product is an offer; the
+ * Step 5: one shop product, several suppliers. The mapped sku is the product's only identity: the
+ * same sku at several suppliers is one product with their offers, different skus are always
+ * different products (the EAN never matches; Links). Every cbc_links row of a product is an offer; the
  * winner's price and stock go to the shop through the fast path (Offer_Writer), content stays with
  * the owner. Only products whose offers changed are decided again (touch, then settle).
  *
@@ -30,7 +32,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Offers {
 
-	/** Suppliers may share products (License::allows_ean()). */
+	/** Suppliers may share a product, i.e. offer the same sku (License::allows_ean(), named after the old EAN match). */
 	public bool $sharing;
 
 	/** The shop may pick the winner rule (License::allows_offers()); otherwise always price. */
@@ -38,9 +40,6 @@ class Offers {
 
 	/** Products whose winner changed to another supplier. */
 	public int $changed = 0;
-
-	/** @var array<string, string[]> Keys two skus of one supplier share: the holder and the other. */
-	public array $duplicates = array();
 
 	/** @var array<int, true> */
 	private array $touched = array();
@@ -136,45 +135,23 @@ class Offers {
 	}
 
 	/**
-	 * The row's match key; '' when another sku of this supplier holds it already (the first keeps it).
+	 * Where a new row goes, by its sku only: an existing product to link (id, owner, as: linked or
+	 * shared), a skip reason (skip), or nothing found (empty: create it). A record without a sku
+	 * never gets here (Normalizer drops it): nothing else may stand in for it.
+	 *
+	 *   1. its sku is a product this supplier made (also one a rule put in the trash) → link as owner
+	 *   2. another supplier offers the same sku, or made the product with it      → share it
+	 *                                                       (other_supplier without the license)
+	 *   3. the shop's own product has its sku                                     → the rule adopt (Settings):
+	 *                                                       skip, price and stock, or every mapped field
 	 */
-	public function key( Profile $profile, array $data ): string {
+	public function place( Profile $profile, array $data, Product_Writer $writer ): array {
 		$sku = (string) $data['sku'];
-		$key = Links::key( $profile->match_key, $sku, (string) ( $data['ean'] ?? '' ) );
 
-		if ( '' === $key ) {
-			return '';
-		}
-
-		$holder = Links::holder( $profile->id, $key, $sku );
-
-		if ( '' === $holder ) {
-			return $key;
-		}
-
-		$this->duplicates[ $key ] = array( $holder, $sku );
-
-		return '';
-	}
-
-	/**
-	 * Where a new row goes: an existing product to link (id, owner, as: linked or shared), a skip
-	 * reason (skip), or nothing found (empty: create it).
-	 *
-	 *   1. its own sku is ours from an interrupted run          → link as owner
-	 *   2. another supplier's product has its key               → share it (other_supplier without the license)
-	 *   3. its sku is another supplier's product                → sku_taken (other_supplier without the license)
-	 *   4. a product of another supplier has its EAN, not shared → its own product (other_supplier without the license)
-	 *   5. the shop's own product has its sku or EAN            → the rule adopt (Settings): skip,
-	 *                                                              price and stock, or every mapped field
-	 *
-	 * A product of this supplier a rule put in the trash is found by its sku (1) and comes back.
-	 */
-	public function place( Profile $profile, array $data, Product_Writer $writer, string $key ): array {
-		[ $id, $creator ] = $writer->find_sku( (string) $data['sku'] );
+		[ $id, $creator ] = $writer->find_sku( $sku );
 
 		if ( ! $id ) {
-			$id      = Lifecycle::trashed( (string) $data['sku'], $profile->id );
+			$id      = Lifecycle::trashed( $sku, $profile->id );
 			$creator = $id ? $profile->id : '';
 		}
 
@@ -182,22 +159,11 @@ class Offers {
 			return array( 'id' => $id, 'owner' => true, 'as' => 'linked' );
 		}
 
-		$shared = '' === $key ? 0 : Links::by_key( $key, $profile->id );
+		$shared = Links::by_sku( $sku, $profile->id );
+		$shared = $shared ? $shared : ( '' !== $creator ? $id : 0 );
 
 		if ( $shared ) {
 			return $this->sharing ? array( 'id' => $shared, 'owner' => false, 'as' => 'shared' ) : array( 'skip' => 'other_supplier' );
-		}
-
-		if ( $id && '' !== $creator ) {
-			return array( 'skip' => $this->sharing ? 'sku_taken' : 'other_supplier' );
-		}
-
-		if ( ! $id ) {
-			[ $id, $creator ] = $writer->find_ean( (string) ( $data['ean'] ?? '' ) );
-
-			if ( $id && '' !== $creator ) {
-				return $this->sharing ? array() : array( 'skip' => 'other_supplier' );
-			}
 		}
 
 		if ( ! $id ) {

@@ -54,7 +54,7 @@ class Fetcher {
 	/**
 	 * @param Profile               $profile The supplier.
 	 * @param string                $only    One source id, or every source.
-	 * @param bool                  $force   Ignore min_interval and the cached ETag.
+	 * @param bool                  $force   Ignore the cached ETag and the kept download (min_interval holds).
 	 * @param array<string, string> $files   Local files instead of a source's transport (WP-CLI).
 	 * @param Budget|null           $budget  Time and memory of this task; unlimited when null.
 	 * @param bool                  $local   Never call the supplier: only a stale source is read again from its kept download.
@@ -129,7 +129,8 @@ class Fetcher {
 
 		unset( $state['resume'][ $source['id'] ] );
 
-		if ( $resume && ! is_readable( (string) $resume['file'] ) ) {
+		// The cursor goes on only in the very file it was taken from.
+		if ( $resume && ( ! is_readable( (string) $resume['file'] ) || Readers::fingerprint( (string) $resume['file'], (int) ( $resume['from']['offset'] ?? 0 ) ) !== ( $resume['print'] ?? '' ) ) ) {
 			$lost   = (int) $resume['lost'] + 1;
 			$resume = null;
 
@@ -143,6 +144,8 @@ class Fetcher {
 		}
 
 		$stale = ( $own['mapping'] ?? '' ) !== self::mapping( $source );
+		// When the data was downloaded from the supplier (a kept download keeps its time; an operator's file is none).
+		$at = (int) ( $resume['at'] ?? 0 );
 
 		if ( $resume ) {
 			$fetched = new Fetched( Fetched::OK, (string) $resume['file'], (bool) $resume['temporary'] );
@@ -168,11 +171,7 @@ class Fetcher {
 				return array_merge( $result, array( 'status' => 'skipped', 'message' => $fetched->error ) );
 			}
 
-			// The time of the last download from the supplier: a kept download keeps the time it was
-			// fetched (old prices are never shown as fresh) and an operator's file is no download.
-			if ( '' === $file ) {
-				$own['fetched'] = max( (int) ( $own['fetched'] ?? 0 ), time() - $fetched->age );
-			}
+			$at = '' === $file ? time() - $fetched->age : 0;
 		}
 
 		try {
@@ -184,6 +183,10 @@ class Fetcher {
 				$own['etag']     = $resume ? $own['etag'] ?? '' : $fetched->etag;
 				$own['modified'] = $resume ? $own['modified'] ?? '' : $fetched->modified;
 				$result          = $this->stage( $profile, $source, $state, $own, $fetched, $result, (array) $resume, $lost );
+
+				if ( 'partial' === $result['status'] ) {
+					$state['resume'][ $source['id'] ]['at'] = $at;
+				}
 
 				if ( 'ok' === $result['status'] ) {
 					$own['mapping'] = self::mapping( $source );
@@ -208,6 +211,12 @@ class Fetcher {
 			}
 		}
 
+		// The last successful download from the supplier (staged without error, or unchanged): the
+		// schedule counts from it (Scheduler::due()); a failed call counts only as a call (Recent).
+		if ( $at && in_array( $result['status'], array( 'ok', 'not_modified' ), true ) ) {
+			$own['fetched'] = max( (int) ( $own['fetched'] ?? 0 ), $at );
+		}
+
 		$state['sources'][ $source['id'] ] = $own;
 
 		$result['seconds'] = round( microtime( true ) - $started, 2 );
@@ -217,7 +226,7 @@ class Fetcher {
 	}
 
 	/**
-	 * @param array $resume Where an earlier task stopped: file, offset, run, records, skipped, counts.
+	 * @param array $resume Where an earlier task stopped: file, its reader's cursor (from) bound to it (print), run, records, skipped, counts.
 	 * @param int   $lost   Downloads of this source lost between tasks so far.
 	 */
 	private function stage( Profile $profile, array $source, array &$state, array &$own, Fetched $fetched, array $result, array $resume, int $lost ): array {
@@ -228,8 +237,6 @@ class Fetcher {
 		$all        = array_merge( ...array_map( static fn( $s ) => ( new Normalizer( $s, $profile ) )->mapped(), $profile->sources ) );
 		$staging    = new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped(), $main !== $source['id'] && ! empty( $state['sources'][ $main ]['good_count'] ) ? $main : '', $all );
 		$file       = $fetched->file;
-		$offset     = (int) ( $resume['offset'] ?? 0 );
-		$index      = 0;
 
 		if ( $catalog && ! $resume ) {
 			// Taken before reading, so two runs never share a number even when this one fails.
@@ -249,11 +256,7 @@ class Fetcher {
 			$format = '' !== $source['format'] ? $source['format'] : Readers::sniff( $file );
 			$reader = Readers::make( $format );
 
-			foreach ( $reader->records( $file, $source ) as $node ) {
-				if ( $index++ < $offset ) {
-					continue;
-				}
-
+			foreach ( $reader->records( $file, $source, (array) ( $resume['from'] ?? array() ) ) as $cursor => $node ) {
 				Progress::step( ++$result['records'] );
 
 				$record = $normalizer->normalize( $node );
@@ -264,11 +267,12 @@ class Fetcher {
 					$staging->add( $record );
 				}
 
-				if ( 0 === $index % self::CHECK && $this->budget->over() ) {
+				if ( 0 === $result['records'] % self::CHECK && $this->budget->over() ) {
 					$state['resume'][ $source['id'] ] = array(
 						'file'      => $file,
 						'temporary' => $fetched->temporary,
-						'offset'    => $index,
+						'from'      => $cursor,
+						'print'     => Readers::fingerprint( $file, (int) $cursor['offset'] ),
 						'run'       => $run,
 						'records'   => $result['records'],
 						'skipped'   => $result['skipped'],

@@ -16,7 +16,6 @@ use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Restock;
 use ConnectByCode\Schedule\Sweep;
 use ConnectByCode\Schedule\Withdrawal;
-use ConnectByCode\Support\Alerts;
 use ConnectByCode\Update\Updater;
 
 defined( 'ABSPATH' ) || exit;
@@ -38,8 +37,6 @@ class Plugin {
 		if ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
 			add_action( 'registered_taxonomy', array( Targets::class, 'registered' ), 10, 2 );
 		}
-
-		add_action( 'admin_notices', array( Alerts::class, 'notice' ) );
 
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			Cli\Command::register();

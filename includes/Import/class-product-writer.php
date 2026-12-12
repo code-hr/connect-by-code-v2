@@ -148,36 +148,6 @@ class Product_Writer {
 		return array( $id, $id ? self::creator( $id ) : '' );
 	}
 
-	/**
-	 * A shop product with this EAN that is not one of ours (two skus of one supplier sharing an EAN
-	 * stay two products).
-	 *
-	 * @return array{0: int, 1: string} Product id (0: none) and creator.
-	 */
-	public function find_ean( string $ean ): array {
-		if ( '' === $ean ) {
-			return array( 0, '' );
-		}
-
-		$id = function_exists( 'wc_get_product_id_by_global_unique_id' ) ? (int) wc_get_product_id_by_global_unique_id( $ean ) : 0;
-
-		if ( ! $id ) {
-			$ids = get_posts(
-				array(
-					'post_type'   => 'product',
-					'post_status' => 'any',
-					'meta_key'    => self::EAN_META, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-					'meta_value'  => $ean, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
-					'fields'      => 'ids',
-					'numberposts' => 1,
-				)
-			);
-			$id  = (int) ( $ids[0] ?? 0 );
-		}
-
-		return ( $id && ! $this->owned( $id ) ) ? array( $id, self::creator( $id ) ) : array( 0, '' );
-	}
-
 	public static function creator( int $id ): string {
 		return (string) get_post_meta( $id, self::OWNER_META, true );
 	}
@@ -336,7 +306,9 @@ class Product_Writer {
 	}
 
 	/**
-	 * GTIN field when it exists and the EAN is free; otherwise the plugin's own meta.
+	 * GTIN field when it exists and the EAN is free; otherwise the plugin's own meta. WooCommerce keeps
+	 * a GTIN unique, and different skus may share an EAN (different products): the second keeps it in
+	 * _cbc_ean, never written past WooCommerce's check. The EAN is content only, never a match.
 	 */
 	private function ean( \WC_Product $product, string $ean ): void {
 		if ( method_exists( $product, 'set_global_unique_id' ) ) {

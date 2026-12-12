@@ -3,19 +3,26 @@
  * Background schedule on Action Scheduler: per supplier an offer cycle (price, stock, new products;
  * often) and a content cycle (catalog content; rarely). Settings live in the supplier's rules.
  *
- * Every shop gets its own phase per supplier (crc32 of host and supplier), so shops of one supplier
- * do not all download at the same minute. A failed cycle retries with backoff; after MAX_FAILURES
- * in a row the supplier is paused until a cycle succeeds again (a manual wp cbc run).
+ * The next regular cycle counts from the cycle's last successful download from the supplier
+ * (due()): each shop follows the time it connected and fetched, never shared fixed times. Local
+ * work (a first import from kept files, a changed mapping, margins, categories, stock rules, a
+ * manual run that did not call) moves nothing. The supplier's limits come first (Recent: its
+ * min_interval after every call, failed ones too, its Retry-After, a running transfer); after a
+ * stopped WP-Cron the cycle runs once, never to catch up. A failed cycle retries with backoff and
+ * a little jitter; after MAX_FAILURES in a row the supplier is paused until a cycle succeeds again
+ * (a manual wp cbc run).
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Schedule;
 
+use ConnectByCode\Admin\Probe;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Source\Certs;
+use ConnectByCode\Source\Recent;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Log;
 
@@ -37,10 +44,16 @@ class Scheduler {
 	/** First retry after a failure, and the wait when the supplier is busy. */
 	public const RETRY = 300;
 
+	/** A regular cycle starting this long after its planned time ran after a gap (WP-Cron or the host stopped). */
+	public const LATE = 300;
+
+	/** At most this jitter for a late or overdue cycle, so shops on one host do not all call at once after it recovers. */
+	public const RECOVERY = 300;
+
 	/** Set on activation; the schedule is rebuilt once Action Scheduler is ready. */
 	private const RESYNC = 'cbc_resync';
 
-	/** Cycle state per supplier: kind → {failures, paused, last, phase, sources, counts}. */
+	/** Cycle state per supplier: kind → {failures, paused, last (done), fetched (its download), planned (at()), phase, sources, counts}. */
 	private const STATE = 'cbc_cycle_';
 
 	public static function register(): void {
@@ -127,20 +140,33 @@ class Scheduler {
 	}
 
 	/**
-	 * The shop's stable phase for a supplier, in seconds within the interval (at most an hour).
+	 * The latest successful download from the supplier among the cycle's sources (Fetcher), or 0.
 	 */
-	public static function jitter( string $host, string $supplier, int $interval ): int {
-		return (int) ( crc32( $host . '|' . $supplier ) % max( 1, min( $interval, HOUR_IN_SECONDS ) ) );
+	public static function fetched( Profile $profile, string $kind ): int {
+		$own = (array) ( Profiles::state( $profile->id )['sources'] ?? array() );
+
+		return (int) max( array_merge( array( 0 ), array_map( static fn( $s ) => (int) ( $own[ $s['id'] ]['fetched'] ?? 0 ), self::sources( $profile, $kind ) ) ) );
 	}
 
 	/**
-	 * The next slot after $now on the supplier's phase, plus up to a minute of noise.
+	 * Seconds until every source of the cycle may be called again (Recent: min_interval after the
+	 * last call, failed ones too, a Retry-After, a running transfer).
 	 */
-	public static function next( string $supplier, int $interval, int $now ): int {
-		$phase = self::jitter( (string) wp_parse_url( home_url(), PHP_URL_HOST ), $supplier, $interval );
-		$slot  = $now - ( ( $now - $phase ) % $interval ) + $interval;
+	public static function wait( Profile $profile, string $kind ): int {
+		return (int) max( array_merge( array( 0 ), array_map( static fn( $s ) => Recent::wait( Recent::key( $s, $profile ), (int) $s['min_interval'] ), self::sources( $profile, $kind ) ) ) );
+	}
 
-		return $slot + wp_rand( 0, 60 );
+	/**
+	 * When the next regular cycle runs: exactly its interval after the download its last success was
+	 * based on (else the sources' latest), never before the supplier allows a call; overdue (no
+	 * download yet, or WP-Cron stopped) it runs once soon, with a little jitter, without catching up.
+	 */
+	public static function due( Profile $profile, string $kind ): int {
+		$now  = time();
+		$last = (int) ( self::state( $profile->id )[ $kind ]['fetched'] ?? 0 ) ?: self::fetched( $profile, $kind );
+		$next = $last + self::settings( $profile )[ $kind ];
+
+		return max( $next > $now ? $next : $now + wp_rand( 0, self::RECOVERY ), $now + self::wait( $profile, $kind ) );
 	}
 
 	public static function state( string $supplier ): array {
@@ -153,6 +179,8 @@ class Scheduler {
 					'failures' => 0,
 					'paused'   => false,
 					'last'     => 0,
+					'fetched'  => 0,
+					'planned'  => 0,
 					'phase'    => '',
 				),
 				(array) ( $state[ $kind ] ?? array() )
@@ -175,7 +203,7 @@ class Scheduler {
 		}
 
 		if ( '' === $only && ! as_has_scheduled_action( self::PRUNE, array(), self::GROUP ) ) {
-			as_schedule_recurring_action( self::next( 'prune', DAY_IN_SECONDS, time() ), DAY_IN_SECONDS, self::PRUNE, array(), self::GROUP );
+			as_schedule_recurring_action( time() + wp_rand( HOUR_IN_SECONDS, DAY_IN_SECONDS ), DAY_IN_SECONDS, self::PRUNE, array(), self::GROUP );
 		}
 
 		foreach ( Profiles::all() as $id => $data ) {
@@ -196,18 +224,45 @@ class Scheduler {
 				if ( ! $settings['enabled'] || $state[ $kind ]['paused'] ) {
 					as_unschedule_all_actions( self::HOOK, array( $id, $kind ), self::GROUP );
 				} elseif ( ! as_has_scheduled_action( self::HOOK, array( $id, $kind ), self::GROUP ) ) {
-					self::at( $id, $kind, self::next( $id, $settings[ $kind ], time() ) );
+					self::at( $id, $kind, self::due( $profile, $kind ) );
 				}
 			}
 		}
 	}
 
 	/**
-	 * Puts the supplier's next cycle of this kind at $time, replacing a pending one.
+	 * Puts the supplier's next cycle of this kind at $time, replacing a pending one; the planned time
+	 * is kept (recover()).
 	 */
 	public static function at( string $supplier, string $kind, int $time ): void {
 		as_unschedule_all_actions( self::HOOK, array( $supplier, $kind ), self::GROUP );
 		as_schedule_single_action( $time, self::HOOK, array( $supplier, $kind ), self::GROUP );
+
+		$state                     = self::state( $supplier );
+		$state[ $kind ]['planned'] = $time;
+		self::save_state( $supplier, $state );
+	}
+
+	/**
+	 * A regular cycle starting long after its planned time (WP-Cron or the host stopped) does not call
+	 * at once with every other shop of the host: it starts again a little later, once.
+	 *
+	 * @return bool Whether it was moved.
+	 */
+	public static function recover( string $supplier, string $kind ): bool {
+		$cycle = self::state( $supplier )[ $kind ];
+
+		if ( '' !== $cycle['phase'] || ! $cycle['planned'] || time() - (int) $cycle['planned'] <= self::LATE ) {
+			return false;
+		}
+
+		$delay = wp_rand( 1, self::RECOVERY );
+
+		/* translators: 1: cycle kind, 2: minutes late, 3: seconds */
+		Log::info( $supplier, 'cycle_late', sprintf( __( 'Ciklus %1$s pokrenut je %2$d min nakon planiranog vremena (zastoj WP-Crona ili hostinga); kreće za %3$d s.', 'connect-by-code' ), $kind, ( time() - (int) $cycle['planned'] ) / 60, $delay ) );
+		self::at( $supplier, $kind, time() + $delay );
+
+		return true;
 	}
 
 	/**
@@ -262,14 +317,12 @@ class Scheduler {
 			Log::error( $profile->id, 'paused', $text );
 			self::forget( $profile->id, false );
 		} else {
+			// A little jitter, so shops do not all call again together after the supplier's outage.
 			$delay = self::retry_delay( self::minimum( $profile, $kind ), $failures, $settings[ $kind ] );
+			$delay = max( $delay + wp_rand( 0, (int) min( MINUTE_IN_SECONDS, $delay / 5 ) ), self::wait( $profile, $kind ) );
 
 			/* translators: 1: cycle kind, 2: failure number, 3: seconds, 4: reason */
 			Log::warning( $profile->id, 'cycle_failed', sprintf( __( 'Ciklus %1$s nije uspio (%2$d. put zaredom), novi pokušaj za %3$d s: %4$s', 'connect-by-code' ), $kind, $failures, $delay, $message ) );
-
-			if ( $settings['enabled'] && function_exists( 'as_schedule_single_action' ) ) {
-				self::at( $profile->id, $kind, time() + $delay );
-			}
 		}
 
 		if ( $last > 0 && time() - $last > 3 * $settings[ $kind ] ) {
@@ -278,6 +331,10 @@ class Scheduler {
 		}
 
 		self::save_state( $profile->id, $state );
+
+		if ( isset( $delay ) && $settings['enabled'] && function_exists( 'as_schedule_single_action' ) ) {
+			self::at( $profile->id, $kind, time() + $delay );
+		}
 	}
 
 	/**
@@ -288,7 +345,8 @@ class Scheduler {
 	}
 
 	/**
-	 * A cycle that succeeded, also a manual one: failures reset, pause lifted, next cycle scheduled.
+	 * A cycle that succeeded, also a manual one: failures reset, pause lifted, next cycle scheduled
+	 * from the download it is based on (a run that did not call keeps the schedule it had).
 	 */
 	public static function succeeded( Profile $profile, string $kind ): void {
 		$state  = self::state( $profile->id );
@@ -300,6 +358,7 @@ class Scheduler {
 				'failures' => 0,
 				'paused'   => false,
 				'last'     => time(),
+				'fetched'  => self::fetched( $profile, $kind ),
 				'phase'    => '',
 			)
 		);
@@ -320,7 +379,7 @@ class Scheduler {
 		$settings = self::settings( $profile );
 
 		if ( $settings['enabled'] && function_exists( 'as_schedule_single_action' ) ) {
-			self::at( $profile->id, $kind, self::next( $profile->id, $settings[ $kind ], time() ) );
+			self::at( $profile->id, $kind, self::due( $profile, $kind ) );
 		}
 	}
 
@@ -335,15 +394,24 @@ class Scheduler {
 	}
 
 	/**
-	 * Deletes the plugin's temp files older than a day.
+	 * Deletes the plugin's temp files older than a day that no job needs: a probe's files (its
+	 * downloads, the part of one to go on from, its work) and a supplier's file read across tasks
+	 * stay while their draft or cycle lives.
 	 *
 	 * @return int Files deleted.
 	 */
 	public static function sweep(): int {
 		$deleted = 0;
+		$used    = Probe::files();
 
-		foreach ( array_merge( (array) glob( get_temp_dir() . 'cbc-feed*' ), (array) glob( get_temp_dir() . 'cbc-utf8*' ), (array) glob( get_temp_dir() . 'cbc-cert*' ) ) as $file ) {
-			if ( is_file( $file ) && filemtime( $file ) < time() - DAY_IN_SECONDS ) {
+		foreach ( array_keys( Profiles::all() ) as $id ) {
+			$used = array_merge( $used, array_column( (array) ( Profiles::state( (string) $id )['resume'] ?? array() ), 'file' ) );
+		}
+
+		$used = array_flip( $used );
+
+		foreach ( array_merge( (array) glob( get_temp_dir() . 'cbc-feed*' ), (array) glob( get_temp_dir() . 'cbc-cert*' ) ) as $file ) {
+			if ( is_file( $file ) && ! isset( $used[ $file ] ) && filemtime( $file ) < time() - DAY_IN_SECONDS ) {
 				wp_delete_file( $file );
 				++$deleted;
 			}

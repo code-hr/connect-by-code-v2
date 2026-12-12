@@ -126,7 +126,7 @@ try {
 
 	echo "== 1. Prijelaz: dosadašnji pristup ostaje\n";
 	$check( 'ovlast plugina na ulogama s manage_woocommerce (Administrator, Voditelj trgovine)', 'da/da', $yn( get_role( 'administrator' )->has_cap( Admin::CAPABILITY ) ) . '/' . $yn( ! get_role( 'shop_manager' ) || get_role( 'shop_manager' )->has_cap( Admin::CAPABILITY ) ) );
-	$check( 'shema plugina je migrirana', 6, (int) get_option( 'cbc_schema_version' ) );
+	$check( 'shema plugina je migrirana', \ConnectByCode\Database\Schema::VERSION, (int) get_option( 'cbc_schema_version' ) );
 
 	echo "== 2. Popis uloga i spremanje\n";
 	$roles = Access::roles();

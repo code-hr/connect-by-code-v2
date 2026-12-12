@@ -30,6 +30,11 @@ class Cycle {
 	 * that follows it ($then): a first import fetches the catalog (content) before prices (offer).
 	 */
 	public static function handle( string $supplier, string $kind, bool $manual = false, string $then = '' ): void {
+		// A regular cycle late after a gap starts a little later (Scheduler::recover()).
+		if ( ! $manual && Scheduler::recover( $supplier, $kind ) ) {
+			return;
+		}
+
 		$result = self::step( $supplier, $kind, new Budget(), $manual );
 		$args   = $manual ? array( $supplier, $kind, true, $then ) : array( $supplier, $kind );
 
@@ -44,9 +49,8 @@ class Cycle {
 				self::run_now( $supplier, $then );
 			}
 		} elseif ( 'skipped' === $result['status'] && $result['retry'] ) {
-			// Configuration, license or currency: checked again at the next regular slot.
-			$profile = Profiles::get( $supplier );
-			Scheduler::at( $supplier, $kind, Scheduler::next( $supplier, Scheduler::settings( $profile )[ $kind ], time() ) );
+			// Configuration, license or currency: checked again an interval later (no call was made).
+			Scheduler::at( $supplier, $kind, time() + Scheduler::settings( Profiles::get( $supplier ) )[ $kind ] );
 		}
 	}
 
@@ -194,7 +198,7 @@ class Cycle {
 		$budget->lock = $lock;
 
 		try {
-			return array_merge( $out, self::work( $profile, $kind, $budget ) );
+			return array_merge( $out, self::work( $profile, $kind, $budget, $manual ) );
 		} finally {
 			$lock->release();
 		}
@@ -234,9 +238,11 @@ class Cycle {
 	}
 
 	/**
-	 * The cycle from where it stopped: fetch phase source by source, then apply.
+	 * The cycle from where it stopped: fetch phase source by source, then apply. A regular cycle does
+	 * not call a supplier's source downloaded successfully within its interval (one the other cycle
+	 * shares, or a manual run just fetched): its staged rows are used, so one source is one call.
 	 */
-	private static function work( Profile $profile, string $kind, Budget $budget ): array {
+	private static function work( Profile $profile, string $kind, Budget $budget, bool $manual ): array {
 		$id      = $profile->id;
 		$state   = Scheduler::state( $id );
 		$cycle   = &$state[ $kind ];
@@ -247,6 +253,10 @@ class Cycle {
 			Progress::finish( $id );
 			// A source of the other cycle whose mapping changed is read again too, locally (Fetcher).
 			$local = array_values( array_diff( Fetcher::stale( $profile ), $own ) );
+			$done  = (array) ( Profiles::state( $id )['sources'] ?? array() );
+			$fresh = $manual ? array() : array_filter( $own, static fn( $s ) => 'file' !== $sources[ $s ]['transport'] && (int) ( $done[ $s ]['fetched'] ?? 0 ) > time() - 0.9 * Scheduler::settings( $profile )[ $kind ] );
+			$own   = array_values( array_diff( $own, $fresh ) );
+			$local = array_merge( $local, array_values( $fresh ) );
 			$cycle = array_merge(
 				$cycle,
 				array(
@@ -258,7 +268,7 @@ class Cycle {
 			);
 		}
 
-		Progress::start( $id, $kind, count( $cycle['sources'] ) );
+		Progress::start( $id, $kind, count( $cycle['sources'] ), $budget->lock );
 
 		while ( 'fetch' === $cycle['phase'] ) {
 			$source = reset( $cycle['sources'] );

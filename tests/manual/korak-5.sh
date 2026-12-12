@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ručna provjera koraka 5 (više dobavljača, pobjednik po EAN-u/SKU-u) na izoliranim podacima.
+# Ručna provjera koraka 5 (više dobavljača, pobjednik među ponudama istog SKU-a) na izoliranim podacima.
 #
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-5.sh            # provjera
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-5.sh --reset    # ukloni ostatke prekinutog pokretanja, pa provjera
@@ -7,8 +7,10 @@
 # Pokreće se iz Local "Site shell"-a (wp mora biti u PATH-u). Bez interakcije; svaka provjera ispisuje
 # OK ili FAIL s očekivanim i dobivenim brojem; izlazni kod je 0 samo ako su sve OK.
 #
-# Tri testna dobavljača (test-k5-a, -b, -c) dobivaju generirane feedove (600 EAN-ova iz GS1 raspona
-# 200–299, šifre CBC-TEST-K5-*), koji se preklapaju u parovima i u trojkama. Očekivani brojevi
+# Tri testna dobavljača (test-k5-a, -b, -c) dobivaju generirane feedove (600 šifri CBC-TEST-K5-*),
+# koji se preklapaju u parovima i u trojkama. Mapirani SKU je jedini identitet proizvoda: isti SKU kod
+# više dobavljača je jedan proizvod, a EAN se namjerno razlikuje (A svoj, B drugi iz GS1 raspona
+# 200–299, C bez EAN-a), pa spajanje ne smije ovisiti o njemu. Očekivani brojevi
 # (kreirano, povezano, promjene pobjednika, pobjednik po skupini, cijena i zaliha svakog proizvoda)
 # računaju se neovisno iz tih podataka po pravilu: na zalihi prije, zatim niža nabavna, zatim ranije
 # dodan dobavljač. Ne ovisi o pravim dobavljačima, njihovim vezama ni odabranim kategorijama; na kraju
@@ -110,7 +112,8 @@ $count    = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->p
 $before   = $real();
 $products = $count();
 
-// The data: EAN index ranges per supplier (pairs and triples overlap), costs and stock from a fixed seed.
+// The data: sku index ranges per supplier (pairs and triples overlap), costs and stock from a fixed seed;
+// each supplier its own EAN for the same sku (or none), which must not matter.
 $gtin = static function ( int $i ): string {
 	$base = '2985' . str_pad( (string) $i, 8, '0', STR_PAD_LEFT );
 	for ( $k = 0, $sum = 0; $k < 12; $k++ ) {
@@ -137,7 +140,8 @@ foreach ( $ranges as $id => $list ) {
 $feed = static function ( string $id ) use ( &$items, &$tmp, $gtin ): string {
 	$xml = '';
 	foreach ( $items[ $id ] as $i => $item ) {
-		$xml .= sprintf( '<p><sku>CBC-TEST-K5-%s-%d</sku><ean>%s</ean><name>CBC test K5 %s %d</name><cost>%.2f</cost><stock>%d</stock><cat>cbc-test K5</cat></p>', substr( $id, -1 ), $i, $gtin( $i ), $id, $i, $item['cost'], $item['stock'] );
+		$ean  = array( 'test-k5-a' => $gtin( $i ), 'test-k5-b' => $gtin( 1000 + $i ), 'test-k5-c' => '' )[ $id ];
+		$xml .= sprintf( '<p><sku>CBC-TEST-K5-%d</sku><ean>%s</ean><name>CBC test K5 %s %d</name><cost>%.2f</cost><stock>%d</stock><cat>cbc-test K5</cat></p>', $i, $ean, $id, $i, $item['cost'], $item['stock'] );
 	}
 	$file  = wp_tempnam( 'cbc-k5' );
 	$tmp[] = $file;
@@ -175,7 +179,7 @@ $best = static function ( int $i, array $present ) use ( &$items ): ?string {
 
 	return $won;
 };
-$product = static fn( int $i ): int => (int) $wpdb->get_var( $wpdb->prepare( "SELECT product_id FROM {$links} WHERE ean = %s LIMIT 1", $gtin( $i ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+$product = static fn( int $i ): int => (int) $wpdb->get_var( $wpdb->prepare( "SELECT product_id FROM {$links} WHERE supplier LIKE 'test-k5-%%' AND sku = %s LIMIT 1", 'CBC-TEST-K5-' . $i ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 $winner  = static fn( int $pid ): string => (string) $wpdb->get_var( $wpdb->prepare( "SELECT GROUP_CONCAT( supplier ) FROM {$links} WHERE product_id = %d AND winner = 1", $pid ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 $state   = static function ( int $pid ): array {
 	clean_post_cache( $pid );
@@ -227,7 +231,7 @@ try {
 
 		$r = $apply( $id );
 		$check( 'kreirano', count( $mine ) - count( $shared ), $r['created'] );
-		$check( 'povezano s postojećim proizvodom (isti EAN)', count( $shared ), $r['shared'] );
+		$check( 'povezano s postojećim proizvodom (isti SKU, drugi ili bez EAN-a)', count( $shared ), $r['shared'] );
 		$check( 'promijenjen pobjednik', $changed, $r['winner'] );
 		$info( sprintf( 'apply: %d zapisa, %.2f s, vršna memorija %s', count( $mine ), $r['seconds'], size_format( $r['memory'], 1 ) ) );
 		$check( 'drugi apply: promjena', 0, $zero( $apply( $id ) ) );
@@ -237,7 +241,7 @@ try {
 	}
 
 	echo "== Ukupno\n";
-	$check( 'proizvoda (jedan po EAN-u)', count( $all ), count( $ours() ) );
+	$check( 'proizvoda (jedan po SKU-u)', count( $all ), count( $ours() ) );
 	$multi = array_filter( $all, static fn( $i ) => count( array_filter( $ids, static fn( $id ) => isset( $items[ $id ][ $i ] ) ) ) > 1 );
 	$check( 'proizvoda s više dobavljača', count( $multi ), (int) $wpdb->get_var( "SELECT COUNT(*) FROM ( SELECT product_id FROM {$links} WHERE supplier LIKE 'test-k5-%' GROUP BY product_id HAVING COUNT(*) > 1 ) x" ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
@@ -281,7 +285,7 @@ try {
 	$loser  = $best( $i, array_values( array_diff( $ids, array( $w ) ) ) );
 	$keep   = $items;
 	$before_mod = get_post_field( 'post_modified', $pid );
-	$info( "EAN {$gtin( $i )}: pobjednik {$w}, sljedeći {$loser}" );
+	$info( "SKU CBC-TEST-K5-{$i}: pobjednik {$w}, sljedeći {$loser}" );
 
 	$items[ $w ][ $i ]['cost'] = round( $items[ $w ][ $i ]['cost'] - 1, 2 );
 	$fetch( $w );

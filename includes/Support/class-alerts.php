@@ -1,7 +1,9 @@
 <?php
 /**
  * Open warnings per supplier, as state: set while the cause lasts, cleared by the code that sees it
- * gone. Option cbc_alerts: supplier → code → {since, message}. One admin notice sums them up.
+ * gone. Option cbc_alerts: supplier → code → {since, message}. Only the plugin's own screens show
+ * them, with its alert (the supplier list counts them, the supplier page has each one once); no
+ * WordPress admin notice. Closing an alert hides it; the warning stays until its cause is gone.
  *
  * Codes: blocked, fetch_failed, paused, no_margin, config, license, currency, lock_expired, stale.
  *
@@ -9,8 +11,6 @@
  */
 
 namespace ConnectByCode\Support;
-
-use ConnectByCode\Admin\Admin;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -62,26 +62,5 @@ class Alerts {
 			unset( $all[ $supplier ] );
 			update_option( self::OPTION, $all, true );
 		}
-	}
-
-	/**
-	 * The one admin notice: how many warnings, for which suppliers.
-	 */
-	public static function notice(): void {
-		$all = self::all();
-
-		if ( ! $all || ! current_user_can( Admin::CAPABILITY ) ) {
-			return;
-		}
-
-		// The supplier list shows the warnings itself.
-		if ( 'toplevel_page_connect-by-code' === ( get_current_screen()->id ?? '' ) ) {
-			return;
-		}
-
-		/* translators: 1: number of warnings, 2: supplier ids */
-		$text = sprintf( __( 'Connect by CODE.: %1$d upozorenja (dobavljači: %2$s).', 'connect-by-code' ), array_sum( array_map( 'count', $all ) ), implode( ', ', array_keys( $all ) ) );
-
-		printf( '<div class="notice notice-warning"><p>%s <a href="%s">%s</a></p></div>', esc_html( $text ), esc_url( admin_url( 'admin.php?page=connect-by-code' ) ), esc_html__( 'Dobavljači', 'connect-by-code' ) );
 	}
 }

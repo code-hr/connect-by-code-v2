@@ -58,6 +58,8 @@ use ConnectByCode\Admin\Probe;
 use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Admin\Wizard;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Lock;
+use ConnectByCode\Schedule\Progress;
 
 global $wpdb;
 
@@ -171,8 +173,73 @@ switch ( $phase ) {
 		$poll    = cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true )['json']['data'] ?? array();
 		$map     = cbc_test_field_map( (string) ( $poll['map'] ?? '' ) );
 		$preview = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => cbc_test_field_map_post( $map ) ), $admin, true )['json']['data'] ?? array();
-		$join    = static fn( string $label ) => cbc_test_call( array( Wizard::class, 'join' ), array( 'token' => $token, 'key' => $map['catalog']['by'][ $label ] ?? -1 ), $admin, true )['json']['data'] ?? array();
+		// A join is checked in the probe's task (pending until it ran, as the wizard follows it), then answered.
+		$join = static function ( string $label ) use ( $token, $map, $admin ): array {
+			$call = static fn() => cbc_test_call( array( Wizard::class, 'join' ), array( 'token' => $token, 'key' => $map['catalog']['by'][ $label ] ?? -1 ), $admin, true )['json']['data'] ?? array();
+			$out  = $call();
+			if ( ! empty( $out['pending'] ) ) {
+				as_unschedule_all_actions( Probe::HOOK, array( $token ) );
+				Probe::handle( $token );
+				$out = $call();
+			}
+			return $out;
+		};
 		$wizard  = $render( 'admin_page_connect-by-code-new', array( Wizard::class, 'render' ) );
+
+		// The connecting screen as a running probe shows it (Probe::view() of the same draft, its
+		// state set in place): the catalog downloading with a known size, the price list waiting;
+		// then the price list read with no count yet. The draft goes back as it was.
+		$real    = Probe::load( $token );
+		$key     = Probe::progress_key( $token );
+		$running = array();
+		// The probe's lock is held as by its running task, so the poll does not revive the queued draft (Probe::watch()).
+		$held = new Lock( $key, 600 );
+		$held->acquire();
+		$stage   = static function ( array $draft, string $phase, int $source, string $role, int $done, int $total ) use ( $token, $key, $admin ): array {
+			$draft['probe']['status'] = 'queued';
+			Probe::store( $token, $draft );
+			Progress::finish( $key );
+			Progress::start( $key, 'probe', 2 );
+			Progress::phase( $phase, 0, $source, '', $role );
+			usleep( 1100000 ); // Progress saves a step at most once a second.
+			Progress::step( $done, $total );
+
+			return cbc_test_call( array( Wizard::class, 'poll' ), array( 'token' => $token ), $admin, true )['json']['data'] ?? array();
+		};
+		$waiting = $real;
+		unset( $waiting['files']['prices'], $waiting['probe']['sources']['prices'] );
+		$running[] = $stage( $waiting, 'download', 0, 'catalog', 136 * MB_IN_BYTES, 200 * MB_IN_BYTES );
+		$running[] = $stage( $real, 'read', 1, 'price_stock', 1234, 0 );
+		// The next task of the same analysis keeps how far it is; the same download started again
+		// after some bytes says so and starts from nothing.
+		$queued                    = $real;
+		$queued['probe']['status'] = 'queued';
+		Progress::finish( $key );
+		Progress::start( $key, 'probe', 2 );
+		Progress::phase( 'read', 500, 0, '', 'catalog' );
+		usleep( 1100000 );
+		Progress::step( 300, 500 );
+		Progress::start( $key, 'probe', 2 );
+		Progress::phase( 'read', 500, 0, '', 'catalog' );
+		$on = Probe::view( $token, $queued );
+		Progress::phase( 'download', 0, 1, '', 'price_stock' );
+		usleep( 1100000 );
+		Progress::step( 4 * MB_IN_BYTES, 0 );
+		Progress::start( $key, 'probe', 2 );
+		Progress::phase( 'download', 0, 1, '', 'price_stock' );
+		// The new transfer's first callback (no Range answer): only then is it shown, as a new download.
+		Progress::bytes( null, 0, 0 );
+		$redo = Probe::view( $token, $queued );
+		Progress::finish( $key );
+		$held->release();
+		Probe::store( $token, $real );
+		$check( 'sljedeći zadatak iste analize nastavlja napredak (bez povratka na 0)', 'Analiza kataloga…/60/300 / 500 zapisa · 60 %', $on['phase'] . '/' . $on['percent'] . '/' . $on['detail'] );
+		$check( 'ponovno preuzimanje cijele datoteke: jasno rečeno, od nule, bez izmišljenog napretka', 'Ponovno preuzimanje cjenika…/da//Cjenik:Ponovno preuzimanje…', $redo['phase'] . '/' . ( $redo['busy'] ? 'da' : 'ne' ) . '/' . $redo['detail'] . '/' . $redo['sources'][1]['label'] . ':' . $redo['sources'][1]['text'] );
+		$check( 'bez tehničkih podataka u prikazu (zadatak, serija, Action Scheduler, Budget)', 0, preg_match( '/zadat|serij|batch|chunk|scheduler|budget|worker/i', wp_json_encode( array( $on, $redo, array_column( $running, 'progress' ) ) ) ) );
+		$v = $running[0]['progress'] ?? array();
+		$check( 'prikaz preuzimanja: faza, preuzeto / ukupno i postotak, izvori (preuzima se, čeka)', 'Preuzimanje kataloga…/' . size_format( 136 * MB_IN_BYTES, 1 ) . ' / ' . size_format( 200 * MB_IN_BYTES, 1 ) . ' · 68 %/ne/68/Katalog:download,Cjenik:wait', ( $v['phase'] ?? '' ) . '/' . ( $v['detail'] ?? '' ) . '/' . ( ! empty( $v['busy'] ) ? 'da' : 'ne' ) . '/' . ( $v['percent'] ?? '' ) . '/' . implode( ',', array_map( static fn( $s ) => $s['label'] . ':' . $s['state'], $v['sources'] ?? array() ) ) );
+		$v = $running[1]['progress'] ?? array();
+		$check( 'prikaz analize bez poznatog ukupnog broja: neodređena traka, broj zapisa, katalog završen', 'Analiza cjenika…/' . number_format_i18n( 1234 ) . ' zapisa/da/Katalog:done,Cjenik:read', ( $v['phase'] ?? '' ) . '/' . ( $v['detail'] ?? '' ) . '/' . ( ! empty( $v['busy'] ) ? 'da' : 'ne' ) . '/' . implode( ',', array_map( static fn( $s ) => $s['label'] . ':' . $s['state'], $v['sources'] ?? array() ) ) );
 
 		// The supplier page: the tab before a sample, then the sample's poll.
 		Profiles::save( $one );
@@ -192,6 +259,7 @@ switch ( $phase ) {
 					'preview' => $preview,
 					'joins'   => array( (string) ( $map['catalog']['by']['sifra'] ?? '' ) => $join( 'sifra' ), (string) ( $map['catalog']['by']['opis'] ?? '' ) => $join( 'opis' ) ),
 					'token'   => $token,
+					'running' => $running,
 					'page'    => $page,
 					'sample'  => $sample,
 					'spoll'   => $spoll,
@@ -289,14 +357,14 @@ function check( label, expected, actual ) {
 }
 
 /* A page of the plugin with its scripts run; AJAX answers come from respond( action, body ). */
-function page( html, scripts, respond ) {
+function page( html, scripts, respond, url ) {
 	const console = new VirtualConsole();
 	const errors = [];
 
 	console.on( 'jsdomError', ( e ) => errors.push( e.message ) );
 	console.on( 'error', ( e ) => errors.push( String( e ) ) );
 
-	const dom = new JSDOM( '<!DOCTYPE html><html><body>' + html + '</body></html>', { runScripts: 'outside-only', url: 'http://shop.local/wp-admin/admin.php', virtualConsole: console, pretendToBeVisual: true } );
+	const dom = new JSDOM( '<!DOCTYPE html><html><body>' + html + '</body></html>', { runScripts: 'outside-only', url: url || 'http://shop.local/wp-admin/admin.php', virtualConsole: console, pretendToBeVisual: true } );
 	const w = dom.window;
 	const calls = [];
 
@@ -451,6 +519,13 @@ const settle = async () => {
 	check( 'oslobođen Naziv opet se može odabrati drugdje', 'ne', off( 'catalog', 'opis', 'name' ) ? 'da' : 'ne' );
 	pick( 'catalog', 'naziv', 'name' );
 	pick( 'catalog', 'boja', '' );
+	// The sku is one key of the main source too (it was left out of the check before).
+	check( 'Šifra jednom ključu glavnog izvora: onemogućena u drugim retcima s razlogom, slobodna u svom', 'da/da/Već mapirano: sifra/ne', [ off( 'catalog', 'naziv', 'sku' ), off( 'catalog', 'grupa', 'sku' ) ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) + '/' + q( 'option[value="sku"]', as( 'catalog', 'naziv' ) ).title + '/' + ( off( 'catalog', 'sifra', 'sku' ) ? 'da' : 'ne' ) );
+	// A choice on two keys (a saved mapping, or a form sent around the menu) is named over the tables and refused.
+	pick( 'catalog', 'opis', 'name' );
+	const twiceText = q( '[data-fieldmap-dupes] p', map ).textContent;
+	pick( 'catalog', 'opis', '' );
+	check( 'isti izbor na dva ključa: upozorenje nad tablicama, nestaje kad se jedan oslobodi', 'da/skriveno', ( twiceText.includes( 'odabrano na dva ključa' ) && twiceText.includes( 'naziv' ) && twiceText.includes( 'opis' ) ? 'da' : 'ne' ) + '/' + ( q( '[data-fieldmap-dupes]', map ).hidden ? 'skriveno' : 'vidljivo' ) );
 
 	check( 'kategorije: ključevi bez izbora (postavljaju se u koraku Kategorije i marže)', '/', as( 'catalog', 'grupa' ).value + '/' + as( 'catalog', 'podgrupa' ).value );
 	check( 'dostupnost (tekst) kao Zaliha; zauzeta Zaliha onemogućena na @kolicina', 'stock/da', as( 'prices', '@stanje' ).value + '/' + ( off( 'prices', '@kolicina', 'stock' ) ? 'da' : 'ne' ) );
@@ -676,6 +751,51 @@ const settle = async () => {
 	sent.saved = save.mapping;
 	sent.brands = save.brands;
 	check( 'spremanje: marža, prvi uvoz, mapiranje', 'save/20/1/da', save.action.replace( 'cbc_wizard_', '' ) + '/' + save.margin + '/' + save.run + '/' + ( save.mapping ? 'da' : 'ne' ) );
+
+	/* ---------- Povezivanje: prikaz napretka, nastavak nakon osvježavanja ---------- */
+	console.log( '== Povezivanje: napredak i nastavak (jsdom)' );
+	{
+		// Polls answer in turn: downloading, reading, done; the preview first asks to wait (pending).
+		const polls = [ ...fx.running, fx.poll ];
+		const previews = [ { pending: true }, fx.preview ];
+		const next = ( list ) => ( list.length > 1 ? list.shift() : list[ 0 ] );
+		const again = page( fx.wizard, [ 'admin.js', 'category-tree.js', 'field-map.js', 'sources.js', 'wizard.js' ], ( action ) => ( {
+			cbc_wizard_poll: () => next( polls ),
+			cbc_wizard_preview: () => next( previews ),
+		} )[ action ]?.(), 'http://shop.local/wp-admin/admin.php?page=connect-by-code-new&cbc_draft=' + fx.token );
+		const ad = again.d;
+		const card = ad.querySelector( '[data-cbc-connecting]' );
+		const shown = () => [ card.hidden ? 'skriven' : 'vidljiv', ad.querySelector( '[data-sources-list]' ).hidden ? 'popis skriven' : 'popis vidljiv' ].join( '/' );
+		const rows = () => [ ...card.querySelectorAll( '.connecting__source' ) ].map( ( li ) => li.querySelector( 'strong' ).textContent + ':' + li.className.replace( 'connecting__source is-', '' ) + ':' + li.querySelector( 'span' ).textContent ).join( ',' );
+		const bar = () => card.querySelector( '[data-cbc-connecting-bar]' );
+		const nextOff = () => ( ad.querySelector( '[data-step="connect"] [data-wizard="next"]' ).disabled ? 'Nastavi onemogućen' : 'Nastavi omogućen' );
+		const dl = fx.running[ 0 ].progress;
+		const rd = fx.running[ 1 ].progress;
+
+		await settle();
+		check( 'osvježena stranica s tokenom nacrta: korak Povezivanje i poll istog nacrta', 'connect/cbc_wizard_poll/' + fx.token, ad.querySelector( '[data-wizard-panel].is-active' )?.dataset.step + '/' + again.calls[ 0 ]?.action + '/' + again.calls[ 0 ]?.token );
+		check( 'preuzimanje: kartica umjesto popisa izvora, faza, MB i postotak, traka 68 %', 'vidljiv/popis skriven/' + dl.phase + '/' + dl.detail + '/ne/68%/Nastavi onemogućen', shown() + '/' + card.querySelector( '[data-cbc-connecting-phase]' ).textContent + '/' + card.querySelector( '[data-cbc-connecting-detail]' ).textContent + '/' + ( bar().classList.contains( 'is-busy' ) ? 'da' : 'ne' ) + '/' + bar().firstElementChild.style.width + '/' + nextOff() );
+		check( 'izvori: ikona i naziv lijevo, stanje desno', rd.sources.length ? 'Katalog:download:Preuzimanje…,Cjenik:wait:Čeka preuzimanje' : '-', rows() );
+		const row = card.querySelector( '.connecting__source' );
+		await new Promise( ( resolve ) => setTimeout( resolve, 1600 ) );
+		await settle();
+		check( 'osvježavanje mijenja retke izvora na mjestu (isti elementi, bez ponovnog iscrtavanja)', 'isti/2', ( card.querySelector( '.connecting__source' ) === row ? 'isti' : 'novi' ) + '/' + card.querySelectorAll( '.connecting__source' ).length );
+		check( 'analiza bez poznatog broja: neodređena traka, broj zapisa, katalog završen', rd.detail + '/da/Katalog:done:Završeno,Cjenik:read:Analiza…', card.querySelector( '[data-cbc-connecting-detail]' ).textContent + '/' + ( bar().classList.contains( 'is-busy' ) ? 'da' : 'ne' ) + '/' + rows() );
+		await new Promise( ( resolve ) => setTimeout( resolve, 1600 ) );
+		await settle();
+		check( 'završeno: kartica skrivena, tablica izvora vidljiva, Nastavi omogućen', 'skriven/popis vidljiv/Nastavi omogućen/2', shown() + '/' + nextOff() + '/' + ad.querySelectorAll( '[data-source-row]' ).length );
+		check( 'adresa i dalje nosi token nacrta (ponovno osvježavanje nastavlja)', fx.token, new again.w.URL( again.w.location.href ).searchParams.get( 'cbc_draft' ) );
+
+		// Mapping → categories: the server asks to wait (pending), the draft is followed, then asked again.
+		ad.querySelector( '[data-step="connect"] [data-wizard="next"]' ).click();
+		await settle();
+		ad.querySelector( '[data-step="mapping"] [data-wizard="next"]' ).click();
+		await settle();
+		await new Promise( ( resolve ) => setTimeout( resolve, 1200 ) );
+		await settle();
+		check( 'pregled koji čeka probu: poll pa isti zahtjev ponovno, zatim Kategorije i marže', 'preview,poll,preview/categories', again.calls.slice( -3 ).map( ( c ) => c.action.replace( 'cbc_wizard_', '' ) ).join( ',' ) + '/' + ad.querySelector( '[data-wizard-panel].is-active' )?.dataset.step );
+		check( 'bez JS grešaka', 0, again.errors.length + ( again.errors.length ? ' ' + again.errors[ 0 ] : '' ) );
+	}
 
 	/* ---------- Tab Mapiranje ---------- */
 	console.log( '== Tab Mapiranje (jsdom)' );

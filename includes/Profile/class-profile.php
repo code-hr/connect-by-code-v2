@@ -45,9 +45,6 @@ class Profile {
 	/** Template margin as a share (0.2 = 20 %), only a fallback: Rules holds the shop's own. Null: none. */
 	public ?float $default_margin;
 
-	/** What matches this supplier's rows to other suppliers' products: ean (default) or sku. */
-	public string $match_key;
-
 	/** ISO code of the supplier's prices; '' means the shop's currency. Apply refuses another one. */
 	public string $currency;
 
@@ -126,12 +123,7 @@ class Profile {
 		}
 
 		$profile->default_margin = null === $margin ? null : (float) $margin;
-		$profile->match_key      = (string) ( $data['match_key'] ?? 'ean' );
 		$profile->currency       = strtoupper( (string) ( $data['currency'] ?? '' ) );
-
-		if ( ! in_array( $profile->match_key, array( 'ean', 'sku' ), true ) ) {
-			self::fail( __( 'match_key mora biti ean ili sku.', 'connect-by-code' ) );
-		}
 
 		if ( '' !== $profile->currency && ! preg_match( '/^[A-Z]{3}$/', $profile->currency ) ) {
 			self::fail( __( 'currency mora biti troslovna oznaka valute (npr. EUR).', 'connect-by-code' ) );
@@ -170,6 +162,7 @@ class Profile {
 			'path'         => (string) ( $s['path'] ?? '' ),
 			'auth'         => is_array( $s['auth'] ?? null ) ? $s['auth'] : array(),
 			'cert'         => is_array( $s['cert'] ?? null ) ? $s['cert'] : array(),
+			// Seconds without any data before a transfer fails (Http::MAX_SECONDS caps a whole one).
 			'timeout'      => max( 5, min( 600, (int) ( $s['timeout'] ?? 120 ) ) ),
 			'min_interval' => max( 0, (int) ( $s['min_interval'] ?? 0 ) ),
 			'format'       => (string) ( $s['format'] ?? '' ),
@@ -381,7 +374,7 @@ class Profile {
 			'name'          => $field( $label['name'], $product, 'text', array( 'name' => array( $label['name'], false ) ), array( 'name', 'naziv', 'izdelekime', 'ime', 'title', 'productname', 'nazivproizvoda', 'productdescription', 'description' ), array( 'text' ), array( 'required' => __( 'naziv proizvoda', 'connect-by-code' ) ) ),
 			'description'   => $field( $label['description'], $product, 'html', array( 'description' => array( $label['description'], false ) ), array( 'longdescription', 'opis', 'description', 'marketinginfo', 'dugiopis', 'fulldescription', 'body', 'details' ), array( 'text', 'html' ) ),
 			'short_description' => $field( $label['short_description'], $product, 'html', array( 'short_description' => array( $label['short_description'], false ) ), array( 'shortdescription', 'kratkiopis', 'shortdesc', 'excerpt', 'summary', 'sazetak', 'intro' ), array( 'text', 'html' ) ),
-			'brand'         => $field( $brand, $product, 'text', array( 'brand' => array( $brand, false ) ), array( 'brand', 'blagovnaznamka', 'znamka', 'vendor', 'vendorname', 'trademark', 'manufacturer', 'manufacturername', 'proizvodjac', 'proizvodac', 'marka' ), array( 'text' ) ),
+			'brand'         => $field( $brand, $product, 'text', array( 'brand' => array( $brand, false ) ), array( 'brand', 'brend', 'blagovnaznamka', 'znamka', 'vendor', 'vendorname', 'trademark', 'manufacturer', 'manufacturername', 'proizvodjac', 'proizvodac', 'marka' ), array( 'text' ) ),
 			'category_path' => $field(
 				$tax( 'product_cat', 'name', __( 'Categories', 'woocommerce' ) ),
 				$product,

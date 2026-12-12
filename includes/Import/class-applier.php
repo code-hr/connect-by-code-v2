@@ -5,8 +5,8 @@
  *   offer_hash changed   → the link's offer is updated and Offers decides the product again: the
  *                          winner's price and stock go through the fast path (Offer_Writer, no save())
  *   content_hash changed → content through WC_Product, only for products this supplier created
- *   new row              → linked to another supplier's product with the same key (EAN, or sku when
- *                          the profile says so), linked to the shop's own (rule adopt), or created as
+ *   new row              → linked to another supplier's product with the same sku (the only identity;
+ *                          the EAN never matches), linked to the shop's own (rule adopt), or created as
  *                          the product rules say (Settings: create, skip out of stock, backorder, status)
  *   left the catalog     → the offer leaves; with no offer left, the rule for it (Lifecycle). Nothing
  *                          is ever deleted
@@ -204,7 +204,7 @@ class Applier {
 
 		wp_defer_term_counting( false );
 
-		$this->counts                       = array_merge( $this->counts, $this->repricer->counts, array( 'terms_created' => $this->categories->created, 'winner' => $this->offers->changed, 'duplicate_ean' => $this->offers->duplicates ) );
+		$this->counts                       = array_merge( $this->counts, $this->repricer->counts, array( 'terms_created' => $this->categories->created, 'winner' => $this->offers->changed ) );
 		$this->counts['skipped']['manual'] = $this->counts['manual'];
 		$this->counts['skipped']           = array_filter( $this->counts['skipped'] );
 		unset( $this->counts['manual'] );
@@ -230,8 +230,7 @@ class Applier {
 		$this->counts['gone'] += $found['excluded'] + $found['gone'];
 
 		if ( $found['pending'] ) {
-			/* translators: %d: number of products */
-			Alerts::set( $profile->id, 'lifecycle', sprintf( __( 'Proizvoda ovog dobavljača bez aktivne ponude (nisu u feedu ili su u isključenim kategorijama): %d. Pravila proizvoda nisu primijenjena automatski jer bi promijenila mnogo proizvoda odjednom; pregledaj učinak i potvrdi na tabu Postavke.', 'connect-by-code' ), $found['found'] ) );
+			Alerts::set( $profile->id, 'lifecycle', implode( ' ', Lifecycle::notice( $found['found'] ) ) );
 		} else {
 			Alerts::clear( $profile->id, 'lifecycle' );
 		}
@@ -307,7 +306,7 @@ class Applier {
 			}
 
 			// The offer leaves; with nobody else offering the product, it goes out of stock.
-			Links::save( $profile->id, $sku, (int) $link['product_id'], array_merge( $data, array( 'stock' => 0, 'in_stock' => false ) ), null, false, (string) $link['match_key'] );
+			Links::save( $profile->id, $sku, (int) $link['product_id'], array_merge( $data, array( 'stock' => 0, 'in_stock' => false ) ), null, false );
 			$this->offers->touch( (int) $link['product_id'] );
 			++$this->counts['gone'];
 
@@ -347,7 +346,7 @@ class Applier {
 
 			if ( $offer ) {
 				// A content run leaves the applied offer alone: the next offer run brings it in.
-				Links::save( $profile->id, $sku, $id, $data, $cost, false, $this->offers->key( $profile, $data ) );
+				Links::save( $profile->id, $sku, $id, $data, $cost );
 			}
 
 			return $done;
@@ -366,8 +365,7 @@ class Applier {
 			return null;
 		}
 
-		$key   = $this->offers->key( $profile, $data );
-		$place = $this->offers->place( $profile, $data, $writer, $key );
+		$place = $this->offers->place( $profile, $data, $writer );
 
 		if ( isset( $place['skip'] ) ) {
 			$this->skip( $place['skip'] );
@@ -385,7 +383,7 @@ class Applier {
 		if ( isset( $place['id'] ) ) {
 			$cost = isset( $data['cost'] ) ? (float) $data['cost'] : null;
 
-			Links::save( $profile->id, $sku, $place['id'], $data, $cost, $place['owner'], $key );
+			Links::save( $profile->id, $sku, $place['id'], $data, $cost, $place['owner'] );
 			$this->repricer->category( $place['id'], array( 'owner' => $place['owner'], 'term_id' => 0 ), $data );
 			$this->offers->touch( $place['id'] );
 			++$this->counts[ $place['as'] ];
@@ -413,7 +411,7 @@ class Applier {
 			return null;
 		}
 
-		Links::save( $profile->id, $sku, $id, $data, $cost, true, $key );
+		Links::save( $profile->id, $sku, $id, $data, $cost, true );
 		Links::applied( $profile->id, null === $price ? array() : array( $id => $price ), array( $id => $term ) );
 		++$this->counts['created'];
 		Progress::creating();
@@ -472,15 +470,9 @@ class Applier {
 			Log::warning( $profile->id, 'vat_fallback', sprintf( __( 'Trgovina nema standardnu poreznu stopu; za cijene s PDV-om korišteno je %s %%.', 'connect-by-code' ), Pricing::FALLBACK_VAT ) );
 		}
 
-		if ( $c['duplicate_ean'] ) {
-			$examples = array_map( static fn( $k, $s ) => $k . ': ' . implode( ', ', $s ), array_keys( $c['duplicate_ean'] ), $c['duplicate_ean'] );
-			/* translators: 1: number of keys, 2: examples */
-			Log::warning( $profile->id, 'duplicate_ean', sprintf( __( 'Isti EAN kod više šifri ovog dobavljača: %1$d. Prva šifra dijeli proizvod s drugim dobavljačima, ostale su zasebni proizvodi. Npr. %2$s', 'connect-by-code' ), count( $c['duplicate_ean'] ), implode( '; ', array_slice( $examples, 0, 5 ) ) ) );
-		}
-
 		if ( ! empty( $c['skipped']['adopt_pending'] ) ) {
 			/* translators: %d: number of products */
-			Alerts::set( $profile->id, 'adopt', sprintf( __( 'Postojećih proizvoda trgovine s istom šifrom ili EAN-om koji čekaju povezivanje: %d. Povezuju se tek kad potvrdiš na tabu Postavke.', 'connect-by-code' ), $c['skipped']['adopt_pending'] ) );
+			Alerts::set( $profile->id, 'adopt', sprintf( __( 'Postojećih proizvoda trgovine s istim SKU-om (šifrom proizvoda) koji čekaju povezivanje: %d. Povezuju se tek kad potvrdiš na tabu Postavke.', 'connect-by-code' ), $c['skipped']['adopt_pending'] ) );
 		}
 
 		if ( ! empty( $c['skipped']['no_margin'] ) ) {

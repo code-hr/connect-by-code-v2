@@ -143,10 +143,10 @@ class Field_Map {
 	 * One source for the component.
 	 *
 	 * @param array $source Source as in the profile JSON.
-	 * @param array $scan   Its probe: detected fields, records, cut, join_check.
+	 * @param array $scan   Its probe: detected fields, records, join_check.
 	 * @param bool  $main   The main source: it picks the sku; another one is joined by its identifier.
-	 * @return array{id: string, label: string, note: string, format: string, records: int, cut: bool, main: bool, keys: array[], more: array[], join: ?int, rules: string[], mapped: string[], stock: array, values: array}
-	 *         keys: label (the path, which the form sends back), name (shown), example, pairs, unit (a unit's row), as, keep (the label of a kept choice).
+	 * @return array{id: string, label: string, note: string, format: string, records: int, main: bool, keys: array[], more: array[], join: ?int, rules: string[], mapped: string[], stock: array, values: array}
+	 *         keys: label (the path, which the form sends back), name (shown), example, pairs, unit (a unit's row), with (its unit's label), as, keep (the label of a kept choice).
 	 *         more: a key's further choices, each with i (the key) and what a key's row has.
 	 *         rules: what the mapping has that is more than a key (field and its keys).
 	 *         mapped: the fields of one value it fills.
@@ -164,6 +164,7 @@ class Field_Map {
 				'example' => trim( $example( $k ) . ( null === $k['unit'] || '' === $example( $k ) ? '' : ' ' . $example( $keys[ $k['unit'] ] ) ) ),
 				'pairs'   => is_array( $k['path'] ),
 				'unit'    => null !== $k['of'],
+				'with'    => null === $k['unit'] ? '' : $keys[ $k['unit'] ]['label'],
 				'as'      => '',
 				'keep'    => '',
 			),
@@ -234,7 +235,6 @@ class Field_Map {
 			'note'    => $check && 'ok' !== $check['status'] ? Probe::join_text( $check ) : '',
 			'format'  => (string) ( $source['format'] ?? '' ),
 			'records' => (int) ( $scan['records'] ?? 0 ),
-			'cut'     => ! empty( $scan['cut'] ),
 			'main'    => $main,
 			'keys'    => $rows,
 			'more'    => array_values( array_filter( $more, static fn( $m ) => isset( $rows[ $m['i'] ] ) ) ),
@@ -419,16 +419,19 @@ class Field_Map {
 			'dupe'     => __( '„%1$s” je odabrano u više izvora (%2$s). Svako polje proizvoda puni se iz jednog izvora: u ostalima odaberi „Ne uvozi”.', 'connect-by-code' ),
 			/* translators: %s: fields and their keys, comma-separated */
 			'rules'    => __( 'Spremljeno mapiranje ima pravila koja tablica ne prikazuje: %s. Pravilo ostaje dok je polju odabran isti ključ; drugi ključ ili „Ne uvozi” ga uklanjaju.', 'connect-by-code' ),
+			'status'   => Stock::no_status(),
 		) + array_map( static fn( $t ) => $t['required'], array_intersect_key( Profile::targets(), array_flip( self::required() ) ) );
 	}
 
 	/**
 	 * The component's tables for these sources (partials/field-map-sources.php).
 	 *
-	 * @param array[] $views Field_Map::view() of each source.
+	 * @param array[] $views    Field_Map::view() of each source.
+	 * @param array[] $examples The example products (Probe::examples()): one shown in every table.
 	 */
-	public static function html( array $views ): string {
-		$cbc_map = $views;
+	public static function html( array $views, array $examples = array() ): string {
+		$cbc_map      = $views;
+		$cbc_examples = $examples;
 
 		ob_start();
 		include CBC_PATH . 'templates/partials/field-map-sources.php';

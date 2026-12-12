@@ -6,6 +6,7 @@
  *     window.cbcSourceForm.values( scope );   // Promise of { key: value }, certificates as base64
  *     const sources = window.cbcSources( root, { token: () => state.token, changed: ( token ) => poll() } );
  *     sources.load( html );                   // the list from cbc_wizard_poll (list)
+ *     sources.progress( probe );              // the connecting screen while the probe runs; true if it does
  *
  * "Dodaj izvor" and "Uredi" (any source, a template's too) open the form; "Testiraj izvor" sends it
  * (cbc_source_put): only that source is fetched again. In the wizard a name is saved when it changes (cbc_source_name), and
@@ -66,7 +67,7 @@
 		const form = root.querySelector( '[data-source-form]' );
 		const list = root.querySelector( '[data-sources-list]' );
 		const add = root.querySelector( '[data-source-add]' );
-		const status = root.querySelector( '[data-sources-status]' );
+		const card = root.querySelector( '[data-cbc-connecting]' );
 		const supplier = root.dataset.supplier;
 		let editing = '';
 
@@ -114,22 +115,39 @@
 			add.hidden = false;
 		}
 
+		/* While a probe runs: the connecting screen in place of the list (cbc_wizard_poll's probe; returns whether it runs). */
+		function progress( probe ) {
+			const running = 'queued' === probe.status || 'running' === probe.status;
+
+			card.hidden = ! running;
+			list.hidden = running;
+			add.hidden = running || ! form.hidden;
+
+			if ( running ) {
+				window.cbcAdmin.connecting( card, probe.progress );
+			} else {
+				delete card.dataset.cbcConnectingPass;
+			}
+
+			return running;
+		}
+
 		/* The supplier page follows its sample's probe until the list is final. */
 		function follow( token ) {
 			post( 'cbc_wizard_poll', { token: token } )
 				.then( ( probe ) => {
 					load( probe.list );
 
-					if ( 'queued' === probe.status || 'running' === probe.status ) {
-						status.textContent = text.testing;
-
+					if ( progress( probe ) ) {
 						return window.setTimeout( () => follow( token ), 1500 );
 					}
 
-					status.textContent = '';
 					error( 'failed' === probe.status ? probe.message : '' );
 				} )
-				.catch( ( e ) => error( e.message ) );
+				.catch( ( e ) => {
+					progress( {} );
+					error( e.message );
+				} );
 		}
 
 		function changed( result ) {
@@ -243,6 +261,6 @@
 			follow( root.dataset.token );
 		}
 
-		return { load: load, error: error };
+		return { load: load, error: error, progress: progress };
 	};
 } )();

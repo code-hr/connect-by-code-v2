@@ -8,7 +8,7 @@
 # Pokreće se iz Local "Site shell"-a (wp mora biti u PATH-u). Bez interakcije; svaka provjera ispisuje
 # OK ili FAIL s očekivanim i dobivenim; izlazni kod je 0 samo ako su sve OK. Bez mreže.
 #
-# Privremeni dobavljači test-ui-a (3 proizvoda) i test-ui-b (1 proizvod s istim EAN-om kao prvi od A)
+# Privremeni dobavljači test-ui-a (3 proizvoda) i test-ui-b (1 proizvod s istim SKU-om kao prvi od A, drugim EAN-om)
 # čitaju JSON iz privremene mape (šifre CBC-TEST-UI-*, EAN iz GS1 raspona 2xx). Izvršavaju se samo
 # njihovi zadaci Action Schedulera, nikad zadaci pravih dobavljača. Privremeni pretplatnik služi za
 # provjeru odbijanja bez ovlasti. Na kraju (i pri prekidu) sve privremeno se uklanja, a proizvodi i
@@ -220,7 +220,7 @@ switch ( $phase ) {
 				array( 'sku' => 'CBC-TEST-UI-3', 'ean' => $ean( '200700000003' ), 'name' => 'CBC test UI 3', 'cost' => 30, 'qty' => 1 ),
 			)
 		);
-		$supplier( 'test-ui-b', array( array( 'sku' => 'CBC-TEST-UIB-1', 'ean' => $ean( '200700000001' ), 'name' => 'CBC test UI B 1', 'cost' => 12, 'qty' => 7 ) ) );
+		$supplier( 'test-ui-b', array( array( 'sku' => 'CBC-TEST-UI-1', 'ean' => $ean( '200700000009' ), 'name' => 'CBC test UI B 1', 'cost' => 12, 'qty' => 7 ) ) );
 		wp_insert_user( array( 'user_login' => 'cbc-test-korak7', 'user_pass' => wp_generate_password( 32 ), 'role' => 'subscriber', 'user_email' => 'cbc-test-korak7@example.invalid' ) );
 		break;
 
@@ -296,7 +296,7 @@ switch ( $phase ) {
 		$check( 'proizvodi A u trgovini', 3, count( array_filter( array( $product( 'CBC-TEST-UI-1' ), $product( 'CBC-TEST-UI-2' ), $product( 'CBC-TEST-UI-3' ) ) ) ) );
 		$check( 'cbc_run cijene i zalihe B', 200, cbc_test_call( $run, array( 'supplier' => 'test-ui-b', 'kind' => 'offer' ), $admin, true )['status'] );
 		$run_ours();
-		$check( 'B se povezao s proizvodom A (isti EAN)', (string) wc_get_product_id_by_sku( 'CBC-TEST-UI-1' ), (string) $wpdb->get_var( "SELECT product_id FROM {$links} WHERE supplier = 'test-ui-b'" ) );
+		$check( 'B se povezao s proizvodom A (isti SKU, drugi EAN)', (string) wc_get_product_id_by_sku( 'CBC-TEST-UI-1' ), (string) $wpdb->get_var( "SELECT product_id FROM {$links} WHERE supplier = 'test-ui-b'" ) );
 		$check( 'cijena zajedničkog proizvoda (A jeftiniji: 10 × 1,2)', '12', (string) (float) $product( 'CBC-TEST-UI-1' )->get_regular_price() );
 		break;
 
@@ -715,7 +715,7 @@ switch ( $phase ) {
 		echo "== Ponuda i postavke\n";
 		$check( 'prioritet na Starteru (licenca u memoriji) ostaje cijena', 'spremljeno/price/0', $saved( $as_starter( static fn() => $form( 'offer', array( 'winner_rule' => 'priority', 'priority' => '50' ) ) ) ) . '/' . Rules::for( Profiles::get( $id ) )->data['winner_rule'] . '/' . Rules::for( Profiles::get( $id ) )->data['priority'] );
 		$r = cbc_test_call( array( Supplier_List::class, 'pause' ), array( 'cbc_suppliers' => array( $id ), 'cbc_paused' => '1', 'cbc_back' => $id ), $admin, true );
-		$check( 'pauza sa stranice vraća na tab Postavke', 'da/ne', ( str_contains( (string) $r['redirect'], 'page=connect-by-code-supplier&supplier=test-ui-wizard&tab=settings' ) && str_contains( (string) $r['redirect'], 'cbc_done=paused' ) ? 'da' : 'ne' ) . '/' . ( Scheduler::settings( Profiles::get( $id ) )['enabled'] ? 'da' : 'ne' ) );
+		$check( 'pauza sa stranice vraća na tab Raspored', 'da/ne', ( str_contains( (string) $r['redirect'], 'page=connect-by-code-supplier&supplier=test-ui-wizard&tab=schedule' ) && str_contains( (string) $r['redirect'], 'cbc_done=paused' ) ? 'da' : 'ne' ) . '/' . ( Scheduler::settings( Profiles::get( $id ) )['enabled'] ? 'da' : 'ne' ) );
 		$check( 'zapisi o promjenama u logu', 14, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = 'settings'", $id ) ) );
 
 		echo "== Logovi\n";

@@ -28,7 +28,7 @@ $cbc_head_title    = __( 'Postavke', 'connect-by-code' );
 $cbc_head_subtitle = __( 'Pravila za proizvode i početne vrijednosti novih dobavljača. Spremanje ništa ne pokreće: pravila vrijede od sljedećeg ciklusa uvoza.', 'connect-by-code' );
 $cbc_post_url      = admin_url( 'admin-post.php' );
 $cbc_hidden        = static function ( string $tab ): void {
-	echo '<input type="hidden" name="action" value="cbc_settings_save"><input type="hidden" name="cbc_tab" value="' . esc_attr( $tab ) . '">';
+	echo '<input type="hidden" name="action" value="cbc_settings_save" data-cbc-keep><input type="hidden" name="cbc_tab" value="' . esc_attr( $tab ) . '">';
 	wp_nonce_field( Admin::NONCE, 'cbc_nonce' );
 };
 $cbc_foot          = static function (): void {
@@ -56,6 +56,7 @@ $cbc_alerts        = array(
 					include CBC_PATH . 'templates/partials/alert.php';
 				}
 				?>
+				<div data-cbc-save-error hidden></div>
 
 				<hr class="wp-header-end">
 

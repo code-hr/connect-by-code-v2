@@ -149,7 +149,7 @@
 				state.token = result.token;
 				state.custom = 'custom' === pick.value;
 				show( 'connect' );
-				poll( Date.now() );
+				poll();
 			} )
 			.catch( ( e ) => error( e.message ) )
 			.finally( () => busy( button, false ) );
@@ -160,31 +160,27 @@
 		token: () => state.token,
 		changed: ( token ) => {
 			state.token = token;
-			poll( Date.now() );
+			poll();
 		},
 	} );
 
-	/* Connect: the probe runs in Action Scheduler; poll until done or failed. */
-	function poll( since ) {
+	/* Connect: the probe runs in Action Scheduler; poll until done or failed. The draft's token is in the address, so a reload goes on with it. */
+	function poll() {
 		const panel = $( '[data-step="connect"]' );
-		const status = $( '[data-wizard-status]' );
-		const bar = $( '[data-cbc-progress=""]' );
+		const url = new URL( window.location.href );
 
-		$( '[data-wizard-busy]' ).hidden = false;
+		url.searchParams.set( 'cbc_draft', state.token );
+		window.history.replaceState( null, '', url.toString() );
 		panel.querySelector( '[data-wizard="next"]' ).disabled = true;
 
 		post( 'cbc_wizard_poll', { token: state.token } )
 			.then( ( probe ) => {
 				sources.load( probe.list );
+				state.custom = probe.custom;
 
-				if ( 'queued' === probe.status || 'running' === probe.status ) {
-					window.cbcAdmin.progress( bar, Object.assign( { title: text.probe }, probe.progress ) );
-					status.textContent = Date.now() - since > 90000 ? text.slow : '';
-
-					return window.setTimeout( () => 'connect' === state.step && poll( since ), 1500 );
+				if ( sources.progress( probe ) ) {
+					return window.setTimeout( () => 'connect' === state.step && poll(), 1500 );
 				}
-
-				$( '[data-wizard-busy]' ).hidden = true;
 
 				if ( 'failed' === probe.status ) {
 					return error( probe.message );
@@ -195,13 +191,15 @@
 				panel.querySelector( '[data-wizard="next"]' ).disabled = false;
 			} )
 			.catch( ( e ) => {
-				$( '[data-wizard-busy]' ).hidden = true;
+				url.searchParams.delete( 'cbc_draft' );
+				window.history.replaceState( null, '', url.toString() );
+				sources.progress( {} );
 				error( e.message );
 			} );
 	}
 
 	/* Mapping: every source's, from the template or the suggestion; a new probe starts it again. */
-	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key ) => post( 'cbc_wizard_join', { token: state.token, key: key } ) } );
+	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: state.token, key: key } ) } );
 
 	function renderFields() {
 		// Only another sample or other sources load the tables again; back and forward keep the choices.
@@ -231,7 +229,7 @@
 
 		busy( button, true );
 
-		return post( 'cbc_wizard_preview', { token: state.token, mapping: JSON.stringify( mapping() ) } )
+		return window.cbcAdmin.settled( 'cbc_wizard_preview', { token: state.token, mapping: JSON.stringify( mapping() ) } )
 			.then( ( result ) => Object.keys( result.sources ).forEach( ( id ) => Object.assign( state.probe.sources[ id ], result.sources[ id ] ) ) )
 			.finally( () => busy( button, false ) );
 	}
@@ -424,7 +422,7 @@
 	/* Summary of what will be saved. */
 	function renderSummary() {
 		const cats = readCategories();
-		const records = Object.values( state.probe.sources ).map( ( scan ) => ( scan.cut ? text.atLeast + ' ' : '' ) + scan.records.toLocaleString( 'hr-HR' ) );
+		const records = Object.values( state.probe.sources ).map( ( scan ) => scan.records.toLocaleString( 'hr-HR' ) );
 		const lines = [
 			[ text.supplier, state.probe.name ],
 			[ text.records, records.join( ' / ' ) ],
@@ -532,4 +530,12 @@
 	form.addEventListener( 'input', ( event ) => event.target.matches( '[data-wizard-margin]' ) && tree.refresh() );
 	form.addEventListener( 'change', ( event ) => event.target.matches( '[data-wizard-unmapped]' ) && tree.refresh() );
 	form.addEventListener( 'submit', ( event ) => event.preventDefault() );
+
+	// A reload during the connection (or a return to the page) goes on with the same draft.
+	state.token = new URL( window.location.href ).searchParams.get( 'cbc_draft' ) || '';
+
+	if ( state.token ) {
+		show( 'connect' );
+		poll();
+	}
 } )();

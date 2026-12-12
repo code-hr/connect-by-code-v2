@@ -66,7 +66,7 @@ class Schedule_Command {
 					'raspored'   => $cycle['paused'] ? 'pauziran' : ( $settings['enabled'] ? 'uključen' : 'isključen' ),
 					'interval'   => self::duration( $settings[ $kind ] ),
 					'sljedeći'   => $time( Scheduler::pending( $id, $kind ) ),
-					'zadnji'     => $time( (int) $cycle['last'] ),
+					'zadnji'     => $time( (int) ( $cycle['fetched'] ?: $cycle['last'] ) ),
 					'u tijeku'   => '' !== $cycle['phase'] ? $cycle['phase'] : '',
 					'greške'     => $cycle['failures'],
 					'lock do'    => $time( Lock::until( $id ) ),

@@ -1,4 +1,6 @@
-// Data table: <table class="table block__table">; the block styles its own columns.
+// Data table: <table class="table block__table">; the block styles its own columns. A row may start
+// with its header (<th scope="row">: a label and its value). .table__scroll around a wide table
+// scrolls it sideways inside its card; the space under it opens with a dropdown, so its menu is not cut.
 @use "../variables" as *;
 
 :where(.cbc) {
@@ -38,6 +40,7 @@
           display: none !important;
         }
 
+        th,
         td {
           padding: 4px 10px;
           border-bottom: 1px solid $surface-alt;
@@ -47,7 +50,13 @@
           vertical-align: middle;
         }
 
+        th {
+          padding: 10px;
+          font-weight: 500;
+        }
+
         &:last-child {
+          th,
           td {
             border-bottom: none;
           }
@@ -60,6 +69,22 @@
           gap: 4px;
         }
       }
+    }
+  }
+
+  .table__scroll {
+    max-width: 100%;
+    margin-bottom: 20px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+
+    &:has(.dropdown.is-open) {
+      margin-bottom: -220px;
+      padding-bottom: 240px;
+    }
+
+    > .table {
+      margin-bottom: 0;
     }
   }
 }

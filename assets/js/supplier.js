@@ -43,7 +43,7 @@
 	if ( mapping ) {
 		const post = window.cbcAdmin.post;
 		let token = mapping.dataset.token;
-		const map = window.cbcFieldMap( mapping.querySelector( '[data-fieldmap]' ), { join: ( key ) => post( 'cbc_wizard_join', { token: token, key: key } ) } );
+		const map = window.cbcFieldMap( mapping.querySelector( '[data-fieldmap]' ), { join: ( key ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: token, key: key } ) } );
 		const text = JSON.parse( mapping.querySelector( '[data-supplier-mapping-text]' ).textContent );
 		const status = mapping.querySelector( '[data-supplier-sample-status]' );
 		const refresh = mapping.querySelector( '[data-supplier-sample]' );

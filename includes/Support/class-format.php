@@ -90,4 +90,18 @@ class Format {
 
 		return $minutes < 60 ? $minutes . ' min' : intdiv( $minutes, 60 ) . ' h' . ( $minutes % 60 > 0 ? ' ' . ( $minutes % 60 ) . ' min' : '' );
 	}
+
+	/**
+	 * The Croatian form for a count: one (1, 21, 31…), few (2–4, 22–24…; not 12–14), many.
+	 */
+	public static function plural( int $n, string $one, string $few, string $many ): string {
+		$last = $n % 10;
+		$tens = $n % 100;
+
+		if ( 1 === $last && 11 !== $tens ) {
+			return $one;
+		}
+
+		return $last >= 2 && $last <= 4 && ( $tens < 12 || $tens > 14 ) ? $few : $many;
+	}
 }

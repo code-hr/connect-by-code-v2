@@ -28,6 +28,7 @@ use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Sweep;
 use ConnectByCode\Source\Certs;
 use ConnectByCode\Source\Ftp;
+use ConnectByCode\Support\Invalid_Field;
 use ConnectByCode\Support\Log;
 use ConnectByCode\Support\Settings;
 
@@ -255,11 +256,10 @@ class Supplier_Page {
 				Log::info( $id, 'settings', __( 'Postavke dobavljača su promijenjene u sučelju.', 'connect-by-code' ), array( 'section' => $section ) );
 			}
 		} catch ( \InvalidArgumentException $e ) {
-			set_transient( self::ERROR . get_current_user_id(), $e->getMessage(), MINUTE_IN_SECONDS );
-			self::back( $id, $tab, '' );
+			Admin::refuse( $e, self::ERROR . get_current_user_id(), self::url( $id, $tab ) );
 		}
 
-		self::back( $id, $tab, is_string( $saved ) ? $saved : 'saved' );
+		Admin::done( self::url( $id, $tab, array( 'cbc_saved' => is_string( $saved ) ? $saved : 'saved' ) ) );
 	}
 
 	/**
@@ -311,7 +311,7 @@ class Supplier_Page {
 	}
 
 	/**
-	 * Confirms linking the shop's own products with the same SKU or EAN by the current rule; they are
+	 * Confirms linking the shop's own products with the same SKU by the current rule; they are
 	 * linked in the next cycle.
 	 *
 	 * @throws \InvalidArgumentException When the rule leaves them alone.
@@ -463,7 +463,7 @@ class Supplier_Page {
 
 			if ( ! in_array( $every, self::limits( $profile->id, $source ), true ) ) {
 				/* translators: %s: source id */
-				throw new \InvalidArgumentException( esc_html( sprintf( __( 'Izvor %s: dobavljač ne dopušta tako čest dohvat.', 'connect-by-code' ), $source['id'] ) ) );
+				throw new Invalid_Field( esc_html( sprintf( __( 'Izvor %s: dobavljač ne dopušta tako čest dohvat.', 'connect-by-code' ), $source['id'] ) ), 'sources[' . $source['id'] . '][min_interval]' );
 			}
 
 			$source = array_merge(
@@ -506,7 +506,7 @@ class Supplier_Page {
 
 			if ( '' === $values[ $name ] ) {
 				/* translators: 1: field label, 2: allowed address beginnings */
-				throw new \InvalidArgumentException( esc_html( sprintf( __( '%1$s mora počinjati s %2$s.', 'connect-by-code' ), $def['label'], implode( ' ili ', array_map( static fn( $x ) => $x . '://', $schemes ) ) ) ) );
+				throw new Invalid_Field( esc_html( sprintf( __( '%1$s mora počinjati s %2$s.', 'connect-by-code' ), $def['label'], implode( ' ili ', array_map( static fn( $x ) => $x . '://', $schemes ) ) ) ), 'values[' . $name . ']' );
 			}
 		}
 
@@ -514,7 +514,7 @@ class Supplier_Page {
 			$pin = trim( (string) ( $source['cert']['pin'] ?? '' ), '{}' );
 
 			if ( '' !== $pin && isset( $values[ $pin ] ) && empty( $raw[ trim( (string) $source['cert']['file'], '{}' ) ] ) ) {
-				throw new \InvalidArgumentException( esc_html__( 'Uz novi PIN ponovno učitaj i certifikat.', 'connect-by-code' ) );
+				throw new Invalid_Field( esc_html__( 'Uz novi PIN ponovno učitaj i certifikat.', 'connect-by-code' ), 'cbc_cert[' . trim( (string) $source['cert']['file'], '{}' ) . '][]' );
 			}
 		}
 
@@ -612,7 +612,7 @@ class Supplier_Page {
 
 			if ( ! in_array( $every, Scheduler::INTERVALS, true ) || $every < Scheduler::minimum( $profile, $kind ) ) {
 				/* translators: %d: minutes */
-				throw new \InvalidArgumentException( esc_html( sprintf( __( 'Dobavljač dopušta dohvat najviše svakih %d min.', 'connect-by-code' ), ceil( Scheduler::minimum( $profile, $kind ) / 60 ) ) ) );
+				throw new Invalid_Field( esc_html( sprintf( __( 'Dobavljač dopušta dohvat najviše svakih %d min.', 'connect-by-code' ), ceil( Scheduler::minimum( $profile, $kind ) / 60 ) ) ), $kind );
 			}
 
 			$changes[ "{$kind}_interval" ] = $every;
@@ -725,13 +725,5 @@ class Supplier_Page {
 		} catch ( \InvalidArgumentException $e ) {
 			return null;
 		}
-	}
-
-	/**
-	 * @param string $saved What the notice says (saved, rewrite), or '' after a refused save.
-	 */
-	private static function back( string $id, string $tab, string $saved ): void {
-		wp_safe_redirect( self::url( $id, $tab, '' !== $saved ? array( 'cbc_saved' => $saved ) : array() ) );
-		exit;
 	}
 }

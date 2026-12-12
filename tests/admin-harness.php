@@ -39,8 +39,9 @@ if ( ! defined( 'DOING_AJAX' ) ) {
  * @param array    $post      $_POST fields; nonce fields as given.
  * @param int      $user      User id (0: logged out).
  * @param bool     $add_nonce Adds a valid nonce for that user (nonce and cbc_nonce).
+ * @param int      $tries     Times a pending request was sent again.
  */
-function cbc_test_call( callable $handler, array $post, int $user, bool $add_nonce = false ): array {
+function cbc_test_call( callable $handler, array $post, int $user, bool $add_nonce = false, int $tries = 0 ): array {
 	$status = 200;
 
 	wp_set_current_user( $user );
@@ -104,12 +105,30 @@ function cbc_test_call( callable $handler, array $post, int $user, bool $add_non
 		$status = $exit->status;
 	}
 
+	// A request the probe answers once it has read its sources again (pending): as admin.js settled(),
+	// the probe runs to its end (here, in place of Action Scheduler) and the request is sent again.
+	if ( ! empty( $json['data']['pending'] ) && isset( $post['token'] ) && $tries < 3 ) {
+		cbc_test_probe( (string) $post['token'] );
+
+		return cbc_test_call( $handler, $post, $user, false, $tries + 1 );
+	}
+
 	return array(
 		'status'   => $status,
 		'json'     => $json,
 		'redirect' => null !== $exit ? $exit->redirect : '',
 		'body'     => $body,
 	);
+}
+
+/**
+ * Runs a draft's probe to its end in this process, task after task, as Action Scheduler would.
+ */
+function cbc_test_probe( string $token ): void {
+	for ( $i = 0; $i < 1000 && as_next_scheduled_action( \ConnectByCode\Admin\Probe::HOOK, array( $token ) ); $i++ ) {
+		as_unschedule_all_actions( \ConnectByCode\Admin\Probe::HOOK, array( $token ) );
+		\ConnectByCode\Admin\Probe::handle( $token );
+	}
 }
 
 /**

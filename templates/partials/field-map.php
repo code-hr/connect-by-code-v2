@@ -4,7 +4,8 @@
  * tables come from partials/field-map-sources.php, here or later through cbc_wizard_poll;
  * field-map.js keeps them in step and reads them.
  *
- * @var array[] $cbc_map Field_Map::view() of each source; empty while the wizard waits for its probe.
+ * @var array[] $cbc_map      Field_Map::view() of each source; empty while the wizard waits for its probe.
+ * @var array[] $cbc_examples The example products of the sample (Wizard::example()), or none.
  *
  * @package ConnectByCode
  */
@@ -14,7 +15,8 @@ use ConnectByCode\Profile\Profile;
 
 defined( 'ABSPATH' ) || exit;
 
-$cbc_map ??= array();
+$cbc_map      ??= array();
+$cbc_examples ??= array();
 // For field-map.js: the field each choice fills, the choices more than one key of a source may take, the fields' names.
 $cbc_map_choices = Field_Map::choices();
 $cbc_map_data    = array(

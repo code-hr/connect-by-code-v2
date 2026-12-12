@@ -166,8 +166,7 @@ final class Stock {
 			}
 
 			if ( ! isset( self::statuses()[ $rule['status'] ] ) ) {
-				/* translators: %s: a rule */
-				throw new \InvalidArgumentException( sprintf( __( 'Zaliha: odaberi WooCommerce status za pravilo „%s”.', 'connect-by-code' ), self::rule_text( $rule ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+				throw new \InvalidArgumentException( sprintf( self::no_status(), self::rule_text( $rule ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 			}
 
 			if ( '' === $rule['value'] && '=' !== $rule['op'] ) {
@@ -372,6 +371,12 @@ final class Stock {
 	}
 
 	/** A rule as the user reads it: "< 0 → Nema na zalihi"; an empty value is "(prazno)". */
+	/** The sentence for a rule without a status (%s: rule_text()); the form says it before sending (field-map.js). */
+	public static function no_status(): string {
+		/* translators: %s: a rule */
+		return __( 'Zaliha: odaberi WooCommerce status za pravilo „%s”.', 'connect-by-code' );
+	}
+
 	public static function rule_text( array $rule ): string {
 		return trim( $rule['op'] . ' ' . ( '' === $rule['value'] ? __( '(prazno)', 'connect-by-code' ) : $rule['value'] ) ) . ' → ' . ( self::statuses()[ $rule['status'] ] ?? $rule['status'] );
 	}

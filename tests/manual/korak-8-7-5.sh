@@ -7,7 +7,9 @@
 # zadrži; vraćanje bez duplikata, ručni status ostaje, neuspješan dohvat ništa ne mijenja), više
 # dobavljača (pravilo vrijedi tek kad nitko ne nudi, redoslijed obrade ne odlučuje), proizvodi
 # trgovine (Ne mijenjaj / cijena i zaliha / potpuno, samo uz potvrdu, šifra se ne mijenja) i
-# proizvodi dobavljača bez veze (slučaj MICROLINE: zaštita od masovne promjene, pregled, primjena).
+# proizvodi dobavljača bez veze (slučaj MICROLINE: zaštita od masovne promjene, pregled, primjena) i
+# obavijesti (upozorenje jednom, u obavijesti plugina; Status kratak; bez admin_notices) i raspored
+# taba Postavke dobavljača (četiri reda, upozorenje uz Postojeće proizvode dobavljača).
 #
 # Dobavljači su test-k875-* i čitaju lokalne datoteke prijenosom „file”: nema mreže ni poziva
 # dobavljaču. Proizvodi su izolirani (SKU CBC-TEST-K875-*, EAN iz GS1 raspona 200–299). Globalne
@@ -359,9 +361,9 @@ try {
 	$save( 'test-k875-b' );
 	$m1 = $ean( '208750000001' );
 	$run( 'test-k875-a', $item( 'M1', 'Da', 'cbc-test K875', '10', $m1 ) . $item( 'MA', 'Da' ) );
-	$run( 'test-k875-b', $item( 'M1B', 'Da', 'cbc-test K875', '12', $m1 ) . $item( 'MB', 'Da' ) );
+	$run( 'test-k875-b', $item( 'M1', 'Da', 'cbc-test K875', '12', $ean( '208750000002' ) ) . $item( 'MB', 'Da' ) );
 	$shared = $pid( 'M1' );
-	$check( 'isti EAN: jedan proizvod, dva dobavljača', '2', (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$links} WHERE product_id = %d", $shared ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	$check( 'isti SKU (drugi EAN): jedan proizvod, dva dobavljača', '2', (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$links} WHERE product_id = %d", $shared ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	$own( 'test-k875-a', array( 'gone' => 'draft' ) );
 	$own( 'test-k875-b', array( 'gone' => 'trash' ) );
 	$run( 'test-k875-a', $item( 'MA', 'Da' ) );
@@ -369,7 +371,7 @@ try {
 	$run( 'test-k875-b', $item( 'MB', 'Da' ) );
 	$order1 = get_post_status( $shared );
 	$check( 'nitko ga ne nudi: pravilo vlasnika (A: skica), ne zadnjeg obrađenog (B: smeće)', 'draft', $order1 );
-	$run( 'test-k875-b', $item( 'M1B', 'Da', 'cbc-test K875', '12', $m1 ) . $item( 'MB', 'Da' ) );
+	$run( 'test-k875-b', $item( 'M1', 'Da', 'cbc-test K875', '12', $ean( '208750000002' ) ) . $item( 'MB', 'Da' ) );
 	$check( 'B ga ponovno nudi: vraćen, objavljen', 'publish/instock', $state( 'M1' ) );
 	$run( 'test-k875-b', $item( 'MB', 'Da' ) );
 	$run( 'test-k875-a', $item( 'MA', 'Da' ) );
@@ -419,7 +421,22 @@ try {
 	$own( 'test-k875-o', array( 'adopt' => 'full' ) );
 	$xfeed = $item( 'O1' ) . implode( '', array_map( static fn( $i ) => $item( sprintf( 'X%02d', $i ), 'Da', 'cbc-test K875 Isključena' ), range( 1, 40 ) ) );
 	$r     = $run( 'test-k875-o', $xfeed );
-	$check( 'više od granice (60 > 50) bez potvrde: ništa se ne mijenja (50 na zalihi, bez oznake), upozorenje s brojem', '50/0/da', count( array_filter( $orph, static fn( $id ) => 'instock' === wc_get_product( $id )->get_stock_status() ) ) . '/' . (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = '_cbc_lifecycle' AND post_id IN (" . implode( ',', $orph ) . ')' ) . '/' . $yn( str_contains( (string) ( Alerts::all()['test-k875-o']['lifecycle']['message'] ?? '' ), ': 60' ) ) );
+	$check( 'više od granice (60 > 50) bez potvrde: ništa se ne mijenja (50 na zalihi, bez oznake), upozorenje s brojem', '50/0/da', count( array_filter( $orph, static fn( $id ) => 'instock' === wc_get_product( $id )->get_stock_status() ) ) . '/' . (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = '_cbc_lifecycle' AND post_id IN (" . implode( ',', $orph ) . ')' ) . '/' . $yn( str_contains( (string) ( Alerts::all()['test-k875-o']['lifecycle']['message'] ?? '' ), '60 proizvoda' ) ) );
+	// The warning once per screen, in the plugin's own alert (its count in bold, then why); the status only counts; no WordPress admin notice.
+	[ $head, $warn ] = isset( Alerts::all()['test-k875-o']['lifecycle'] ) ? \ConnectByCode\Import\Lifecycle::notice( 60 ) : array( '-', '-' );
+	wp_set_current_user( $admin );
+	$_GET = array( 'supplier' => 'test-k875-o', 'tab' => 'summary' );
+	ob_start();
+	Supplier_Page::render();
+	$_GET  = array();
+	$page  = (string) ob_get_clean();
+	$alert = preg_match( '#<div class="alert alert--warning"[^>]*>\s*<span class="alert__icon"[^>]*></span>\s*<p>\s*<strong>' . preg_quote( esc_html( $head ), '#' ) . '</strong>\s*' . preg_quote( esc_html( $warn ), '#' ) . '\s*(<a [^>]*>[^<]*</a>\s*)?</p>\s*<button[^>]*data-cbc-alert-close#', $page );
+	$status = preg_match( '#<span>Status</span>\s*<strong>([^<]+)</strong>\s*</div>\s*</div>\s*<p class="stats__foot is-muted">([^<]*)</p>#', $page, $m ) ? $m[1] . ': ' . $m[2] : '-';
+	$check( 'Pregled: tekst upozorenja točno jednom, u obavijesti plugina sa zatvaranjem; Status kratak', '1/1/da', substr_count( $page, esc_html( $warn ) ) . '/' . $alert . '/' . $yn( in_array( $status, array( 'Upozorenje: Upozorenja: ' . count( Alerts::all()['test-k875-o'] ), 'Pauziran: Raspored je isključen; uvoz se pokreće samo ručno.' ), true ) ) );
+	$notices = array_filter( array_merge( ...array_values( $GLOBALS['wp_filter']['admin_notices']->callbacks ?? array() ) ), static fn( $cb ) => str_contains( is_array( $cb['function'] ) ? ( is_object( $cb['function'][0] ) ? get_class( $cb['function'][0] ) : (string) $cb['function'][0] ) : ( is_string( $cb['function'] ) ? $cb['function'] : '' ), 'ConnectByCode' ) );
+	$check( 'plugin ne dodaje klasične obavijesti WordPressa (admin_notices); stranica ih nema', '0/0', count( $notices ) . '/' . preg_match_all( '#class="notice[ "]#', $page ) );
+	$check( 'zatvaranje obavijesti ne rješava problem: upozorenje ostaje dok traje uzrok', 'da', $yn( isset( Alerts::all()['test-k875-o']['lifecycle'] ) ) );
+
 	$prev = Sweep::preview( 'test-k875-o' );
 	$check( 'pregled: 60 bez veze (40 u isključenoj kategoriji, 20 nema u feedu), 50 bi postalo nedostupno, ništa zapisano', '60/40/20/50/instock', $prev['orphans'] . '/' . $prev['excluded'] . '/' . $prev['gone'] . '/' . $prev['unavailable'] . '/' . wc_get_product( $orph[1] )->get_stock_status() );
 	$r = cbc_test_call( array( Supplier_Page::class, 'save' ), array( 'cbc_supplier' => 'test-k875-o', 'cbc_section' => 'apply' ), $admin, true );
@@ -428,6 +445,14 @@ try {
 	$r = cbc_test_call( array( Supplier_Page::class, 'save' ), array( 'cbc_supplier' => 'test-k875-o', 'cbc_section' => 'preview' ), $admin, true );
 	$t = $tab( 'test-k875-o' );
 	$check( 'tab Postavke: pregled s brojevima i gumbom Primijeni (s potvrdom)', 'preview/50/da', $saved( $r ) . '/' . ( preg_match( '#data-supplier-preview-count="unavailable">([\d.]+)<#', $t, $m ) ? $m[1] : '-' ) . '/' . $yn( str_contains( $t, 'Primijeniti pravila na postojeće proizvode?' ) ) );
+	// The tab's rows: the supplier's products beside linking the shop's, rules (save inside the card), danger zone; pause is on Raspored.
+	$pos  = array_map( static fn( $c ) => (int) strpos( $t, $c ), array( 'class="supplier__pair"', 'class="panel panel--generic supplier__rules"', 'class="supplier__danger"' ) );
+	$form = substr( $t, $pos[1], (int) strpos( $t, '</form>', $pos[1] ) - $pos[1] );
+	$lc   = esc_html( $warn );
+	$at   = (int) strpos( $t, $lc );
+	$check( 'tab Postavke: redovi par kartica → Pravila → Opasna zona, bez pauze (tab Raspored); Spremi pravila u kartici', 'da/da/ne', $yn( $pos[0] > 0 && $pos[0] < $pos[1] && $pos[1] < $pos[2] ) . '/' . $yn( str_contains( $form, 'btn--saved' ) ) . '/' . $yn( str_contains( $t, 'supplier__run-state' ) ) );
+	$check( 'upozorenje o proizvodima bez ponude jednom, u kartici Postojeći proizvodi dobavljača; broj bez ponude', '1/da/60', substr_count( $t, $lc ) . '/' . $yn( '' !== $lc && $at > (int) strpos( $t, 'supplier__effect' ) && $at < (int) strpos( $t, 'supplier__adopt' ) ) . '/' . ( preg_match( '#data-supplier-preview-count="orphans">([\d.]+)<#', $t, $m ) ? $m[1] : '-' ) );
+	$check( 'povezivanje proizvoda trgovine: kartica uvijek vidljiva s dinamičkim statusom i brojem povezanih', 'da/1', $yn( (bool) preg_match( '#supplier__adopt.*?supplier__state is-(active|paused|error)#s', $t ) ) . '/' . ( preg_match( '#data-supplier-adopted>([\d.]+)<#', $t, $m ) ? $m[1] : '-' ) );
 	$own( 'test-k875-o', array( 'adopt' => 'full', 'excluded' => 'draft' ) );
 	$check( 'pravila promijenjena nakon pregleda: primjena odbijena', 'da', $yn( str_contains( $saved( cbc_test_call( array( Supplier_Page::class, 'save' ), array( 'cbc_supplier' => 'test-k875-o', 'cbc_section' => 'apply' ), $admin, true ) ), 'Ponovno pregledaj' ) ) );
 	delete_transient( 'cbc_supplier_error_' . $admin );

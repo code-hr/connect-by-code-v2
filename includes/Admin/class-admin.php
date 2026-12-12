@@ -10,6 +10,7 @@
 namespace ConnectByCode\Admin;
 
 use ConnectByCode\License\License;
+use ConnectByCode\Support\Invalid_Field;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -115,6 +116,7 @@ class Admin {
 				'nonce'      => wp_create_nonce( self::NONCE ),
 				'error'      => __( 'Zahtjev nije uspio. Osvježi stranicu i pokušaj ponovo.', 'connect-by-code' ),
 				'searchText' => __( 'Pretraži…', 'connect-by-code' ),
+				'closeText'  => __( 'Zatvori', 'connect-by-code' ),
 				/* translators: %s: a chosen value of a dropdown */
 				'removeText' => __( 'Ukloni: %s', 'connect-by-code' ),
 			)
@@ -194,6 +196,43 @@ class Admin {
 		if ( ! check_ajax_referer( self::NONCE, 'nonce', false ) || ! current_user_can( self::CAPABILITY ) ) {
 			self::fail( __( 'Nemaš ovlasti za ovu radnju ili je stranica zastarjela. Osvježi je.', 'connect-by-code' ), 403 );
 		}
+	}
+
+	/**
+	 * After an admin-post save: on to $url. A form sent by admin.js (cbc_keep) gets it as JSON and goes there itself.
+	 */
+	public static function done( string $url ): void {
+		if ( self::kept() ) {
+			wp_send_json_success( array( 'redirect' => $url ) );
+		}
+
+		wp_safe_redirect( $url );
+		exit;
+	}
+
+	/**
+	 * A refused admin-post save: nothing was stored. A form sent by admin.js stays on the page as it was
+	 * sent, with the reason and its field (Invalid_Field); without admin.js the reason is shown once
+	 * after the redirect (a transient deleted when read).
+	 */
+	public static function refuse( \InvalidArgumentException $e, string $transient, string $url ): void {
+		if ( self::kept() ) {
+			wp_send_json_error(
+				array(
+					'message' => $e->getMessage(),
+					'field'   => $e instanceof Invalid_Field ? $e->field : '',
+				),
+				400
+			);
+		}
+
+		set_transient( $transient, $e->getMessage(), MINUTE_IN_SECONDS );
+		wp_safe_redirect( $url );
+		exit;
+	}
+
+	private static function kept(): bool {
+		return ! empty( $_POST['cbc_keep'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
 	}
 
 	/**

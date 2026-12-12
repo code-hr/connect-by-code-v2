@@ -336,7 +336,7 @@ if ( wanted.includes( 'wizard' ) ) {
 	await page.fill( '#cbc-custom-url', 'https://fakestoreapi.com/products' );
 	await page.click( '[data-wizard="start"]' );
 	await page.waitForSelector( '[data-step="connect"].is-active' );
-	await page.waitForFunction( () => document.querySelector( '[data-sources-list] tr' ) && ! document.querySelector( '[data-wizard-busy]:not([hidden])' ), null, { timeout: 120000 } );
+	await page.waitForFunction( () => document.querySelector( '[data-sources-list] tr' ) && ! document.querySelector( '[data-cbc-connecting]:not([hidden])' ), null, { timeout: 120000 } );
 	// The steps after the connection, by name (Wizard::steps(): brands only with its licence).
 	const steps = await page.evaluate( () => [ ...new Set( [ ...document.querySelectorAll( 'form [data-step]' ) ].map( ( el ) => el.dataset.step ) ) ].filter( ( name ) => 'source' !== name ) );
 	const go = async ( step ) => page.evaluate( ( n ) => {

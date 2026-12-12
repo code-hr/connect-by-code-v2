@@ -47,8 +47,7 @@ class Cert implements Source_Interface {
 			$fetched = Http::get(
 				$url,
 				array(
-					'max_bytes' => (int) ( $state['max_bytes'] ?? 1024 * 1024 * 1024 ),
-					'timeout'   => (int) ( $state['timeout'] ?? $source['timeout'] ),
+					'timeout'   => (int) $source['timeout'],
 					'etag'      => (string) ( $state['etag'] ?? '' ),
 					'modified'  => (string) ( $state['modified'] ?? '' ),
 					'cert'      => array(
@@ -56,6 +55,7 @@ class Cert implements Source_Interface {
 						'pass' => $pin,
 					),
 					'ca'        => $ca,
+					'into'      => (string) ( $state['into'] ?? '' ),
 				)
 			);
 		} finally {
@@ -63,7 +63,14 @@ class Cert implements Source_Interface {
 			'' !== $ca && wp_delete_file( $ca );
 		}
 
-		return $fetched->ok() || ! preg_match( '/cURL error (\d+)/', $fetched->error, $m ) ? $fetched : Fetched::failed( self::reason( (int) $m[1] ) . ' (cURL ' . $m[1] . ')' );
+		if ( $fetched->ok() || ! preg_match( '/cURL error (\d+)/', $fetched->error, $m ) ) {
+			return $fetched;
+		}
+
+		$failed        = Fetched::failed( self::reason( (int) $m[1] ) . ' (cURL ' . $m[1] . ')' );
+		$failed->retry = $fetched->retry;
+
+		return $failed;
 	}
 
 	/** TLS failures in words; a refused handshake is most often a certificate the server does not accept. */

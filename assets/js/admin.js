@@ -7,8 +7,68 @@
 
 	const cfg = window.cbcAdmin || {};
 
+	/*
+	 * A notice that shows the result of the user's action is brought into view (every screen, one
+	 * mechanism): after a submit or a request the user started, the first alert that appears (added,
+	 * shown, or its text changed) is revealed; after a redirect, the alert of its one-time flag.
+	 * Opening a tab, a reload and background updates of lasting warnings move nothing. The page
+	 * scrolls smoothly (instantly with prefers-reduced-motion) to the alert itself, below the
+	 * WordPress admin bar, and not at all when the alert is fully visible. A field marked with the
+	 * alert takes the focus without scrolling (focus( { preventScroll: true } )).
+	 */
+	let gesture = 0;
+	let acted = 0;
+
+	cfg.reveal = function ( alert ) {
+		const bar = document.getElementById( 'wpadminbar' );
+		const top = ( bar && 'fixed' === window.getComputedStyle( bar ).position ? bar.offsetHeight : 0 ) + 16;
+		const rect = alert.getBoundingClientRect();
+
+		if ( rect.top >= top && rect.bottom <= window.innerHeight ) {
+			return;
+		}
+
+		window.scrollTo( {
+			top: window.scrollY + rect.top - top,
+			behavior: window.matchMedia && window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches ? 'auto' : 'smooth',
+		} );
+	};
+
+	// A new click or key replaces what was awaited; if it starts a request or a submit, that is awaited.
+	[ 'click', 'keydown' ].forEach( ( type ) => document.addEventListener( type, () => {
+		gesture = Date.now();
+		acted = 0;
+	}, true ) );
+	document.addEventListener( 'submit', () => ( acted = Date.now() ), true );
+
+	const shown = ( node ) => node && node.getClientRects().length > 0;
+
+	new MutationObserver( function ( records ) {
+		if ( ! acted || Date.now() - acted > 120000 ) {
+			return;
+		}
+
+		// The alert itself shown or added, or the text in a shown one changed; not alerts inside larger content loaded again.
+		const alert = records.map( ( record ) => {
+			const node = 'attributes' === record.type ? record.target : [ ...record.addedNodes ].find( ( one ) => 1 === one.nodeType && one.matches( '.alert' ) ) || record.target;
+			const element = 1 === node.nodeType ? node : node.parentElement;
+
+			return element.closest( '.alert' ) || ( 'attributes' === record.type ? element.querySelector( ':scope > .alert' ) : null );
+		} ).find( shown );
+
+		if ( alert ) {
+			acted = 0;
+			cfg.reveal( alert );
+		}
+	} ).observe( document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [ 'hidden' ] } );
+
 	function post( action, data ) {
 		const body = new URLSearchParams( { action: action, nonce: cfg.nonce || '' } );
+
+		// A request the user started (a click or key just before) is an action; polls are not.
+		if ( Date.now() - gesture < 1000 ) {
+			acted = Date.now();
+		}
 
 		Object.keys( data || {} ).forEach( function ( key ) {
 			[].concat( data[ key ] ).forEach( function ( value ) {
@@ -43,12 +103,32 @@
 		return out;
 	};
 
-	/* Flags of a redirect are shown once: a reload does not show them again. */
+	/*
+	 * A redirect's one-time flags (the result of an action: saved, done, cleaned, activated, an
+	 * activation error) are shown once: they leave the address as soon as the page has drawn their
+	 * alert, so a reload does not show it again; every other parameter, the tab and the hash stay.
+	 * A new action brings its own flag. Lasting warnings are not flags (Alerts: shown while their
+	 * cause lasts). A new one-time flag is added here.
+	 */
 	( function () {
 		const url = new URL( window.location.href );
+		const once = [ 'cbc_done', 'cbc_count', 'cbc_saved', 'cbc_cleaned', 'cbc_activated', 'cbc_error' ].filter( ( key ) => url.searchParams.has( key ) );
 
-		[ 'cbc_done', 'cbc_count' ].forEach( ( key ) => url.searchParams.delete( key ) );
-		window.history.replaceState( null, '', url.toString() );
+		if ( once.length ) {
+			once.forEach( ( key ) => url.searchParams.delete( key ) );
+			window.history.replaceState( window.history.state, '', url.toString() );
+
+			// The action's result (a success; an error flag has only an error) once the page is drawn.
+			const alerts = [ ...document.querySelectorAll( '[data-cbc-root] .alert' ) ].filter( shown );
+
+			window.addEventListener( 'load', () => {
+				const alert = alerts.find( ( one ) => one.matches( '.alert--success' ) ) || alerts[ 0 ];
+
+				if ( alert ) {
+					cfg.reveal( alert );
+				}
+			} );
+		}
 	} )();
 
 	/* Alerts: the close button sits in the alert it closes. */
@@ -387,6 +467,70 @@
 		}
 	} );
 
+	/*
+	 * A save the server refuses keeps everything the user sent (a form whose action input has
+	 * data-cbc-keep, after the screen's own submit handlers): the form goes with fetch (cbc_keep),
+	 * a refusal shows its reason in [data-cbc-save-error] and marks its field (aria-invalid), the
+	 * form stays as it was and can be sent again; nothing was stored. A save goes on to its page.
+	 */
+	document.addEventListener( 'submit', function ( event ) {
+		const form = event.target;
+		const slot = document.querySelector( '[data-cbc-save-error]' );
+
+		if ( event.defaultPrevented || ! slot || ! form.querySelector( 'input[name="action"][data-cbc-keep]' ) ) {
+			return;
+		}
+
+		event.preventDefault();
+
+		const submitter = event.submitter;
+		const body = new FormData( form );
+
+		if ( submitter && submitter.name ) {
+			body.append( submitter.name, submitter.value );
+		}
+
+		body.append( 'cbc_keep', '1' );
+		form.querySelectorAll( '[aria-invalid="true"]' ).forEach( ( field ) => field.removeAttribute( 'aria-invalid' ) );
+
+		if ( submitter ) {
+			submitter.disabled = true;
+		}
+
+		fetch( form.action, { method: 'POST', credentials: 'same-origin', body: body } )
+			.then( ( response ) => response.json() )
+			.catch( () => ( { success: false, data: { message: cfg.error } } ) )
+			.then( ( json ) => {
+				if ( json.success ) {
+					window.location.assign( json.data.redirect );
+					return;
+				}
+
+				const field = json.data && json.data.field ? [ ...form.elements ].find( ( one ) => one.name === json.data.field ) : null;
+
+				slot.replaceChildren( cfg.el( 'div', { class: 'alert alert--error', role: 'alert' }, [
+					cfg.el( 'span', { class: 'alert__icon', 'aria-hidden': 'true' } ),
+					cfg.el( 'p', {}, ( json.data && json.data.message ) || cfg.error ),
+					cfg.el( 'button', { type: 'button', 'aria-label': cfg.closeText || '', 'data-cbc-alert-close': '' } ),
+				] ) );
+				slot.hidden = false;
+				dirty = form.hasAttribute( 'data-cbc-dirty' ) ? form : dirty;
+
+				// Sent again only after its confirmation again (confirm.js).
+				if ( submitter ) {
+					submitter.disabled = false;
+					submitter.removeAttribute( 'data-cbc-confirmed' );
+				}
+
+				if ( field ) {
+					const select = field.closest( '[data-cbc-select]' );
+
+					field.setAttribute( 'aria-invalid', 'true' );
+					( select ? select.querySelector( '.dropdown__trigger' ) : field ).focus( { preventScroll: true } );
+				}
+			} );
+	} );
+
 	/* Clickable rows: the row opens its link unless a control inside it was clicked. */
 	document.addEventListener( 'click', function ( event ) {
 		const row = event.target.closest( 'tr[data-href]' );
@@ -475,7 +619,7 @@
 				fields.appendChild( input );
 			} );
 			dialog.querySelector( '[data-supplier-names]' ).textContent = picked.map( ( row ) => row.dataset.name ).join( ', ' );
-			dialog.showModal();
+			window.cbcConfirm.show( dialog );
 		} );
 
 		document.querySelectorAll( 'dialog [data-cbc-dialog-close]' ).forEach( function ( button ) {
@@ -488,16 +632,102 @@
 	/* Run now and progress: polls while a cycle runs, reloads the list when one ends. */
 	const bars = {};
 
-	/* One progress bar (templates/partials/progress.php): busy is a moving bar without a percent (a probe shows its sources done, count). */
+	/* One progress bar (templates/partials/progress.php): busy is a moving bar without a percent. */
 	cfg.progress = function ( el, p ) {
 		const bar = el.querySelector( '[data-cbc-progress-bar]' );
 
 		el.querySelector( '[data-cbc-progress-title]' ).textContent = p.title;
 		el.querySelector( '[data-cbc-progress-phase]' ).textContent = p.phase;
 		el.querySelector( '[data-cbc-progress-fill]' ).style.width = ( p.busy ? 30 : p.percent ) + '%';
-		el.querySelector( '[data-cbc-progress-pct]' ).textContent = p.busy ? p.count || '' : p.percent + '%';
+		el.querySelector( '[data-cbc-progress-pct]' ).textContent = p.busy ? '' : p.percent + '%';
 		bar.classList.toggle( 'is-busy', p.busy );
 		bar.setAttribute( 'aria-valuenow', p.percent );
+	};
+
+	/*
+	 * Connecting to a supplier (templates/partials/connecting.php, Probe::view()): phase, bar, numbers
+	 * and each source's state. Only what changed is written, in the same elements, so the card keeps
+	 * its height and its animations run on; the bar slides to each measured share (CSS) and keeps
+	 * the last one while nothing new is measured. A new pass (the first fill after a refresh, another
+	 * source or step, a download started again) starts where it is, not animated.
+	 */
+	cfg.connecting = function ( el, v ) {
+		const bar = el.querySelector( '[data-cbc-connecting-bar]' );
+		const fill = bar.firstElementChild;
+		const list = el.querySelector( '[data-cbc-connecting-sources]' );
+		const set = ( node, value ) => node.textContent !== value && ( node.textContent = value );
+		const sources = v.sources || [];
+
+		set( el.querySelector( '[data-cbc-connecting-phase]' ), v.phase || '' );
+		set( el.querySelector( '[data-cbc-connecting-detail]' ), v.detail || '' );
+
+		const pass = [ v.source, v.step, !! v.busy, !! v.again ].join( ':' );
+
+		if ( el.dataset.cbcConnectingPass !== pass ) {
+			fill.style.transition = 'none';
+			window.requestAnimationFrame( () => window.requestAnimationFrame( () => ( fill.style.transition = '' ) ) );
+			el.dataset.cbcConnectingPass = pass;
+		}
+
+		bar.classList.toggle( 'is-busy', !! v.busy );
+		fill.style.width = v.busy ? '' : v.percent + '%';
+
+		if ( v.busy ) {
+			bar.removeAttribute( 'aria-valuenow' );
+		} else {
+			bar.setAttribute( 'aria-valuenow', v.percent );
+		}
+
+		while ( list.children.length > sources.length ) {
+			list.lastElementChild.remove();
+		}
+
+		sources.forEach( ( s, i ) => {
+			const row = list.children[ i ] || list.appendChild( cfg.el( 'li', {}, [ cfg.el( 'strong' ), cfg.el( 'span' ) ] ) );
+			const name = 'connecting__source is-' + s.state;
+
+			if ( row.className !== name ) {
+				row.className = name;
+			}
+
+			set( row.firstElementChild, s.label );
+			set( row.lastElementChild, s.text );
+		} );
+	};
+
+	/*
+	 * A request about a probe's sources (cbc_wizard_preview, cbc_wizard_join) that the probe may
+	 * answer only after reading them again (pending): its draft is followed until the probe is
+	 * done, then the request is sent again; it fails with the probe.
+	 */
+	cfg.settled = function ( action, data, tries ) {
+		return post( action, data ).then( ( result ) => {
+			if ( ! result.pending ) {
+				return result;
+			}
+
+			if ( ( tries || 0 ) > 3 ) {
+				throw new Error( cfg.error );
+			}
+
+			return new Promise( ( resolve, reject ) => {
+				const poll = () => post( 'cbc_wizard_poll', { token: data.token } )
+					.then( ( probe ) => {
+						if ( 'queued' === probe.status ) {
+							return window.setTimeout( poll, 1500 );
+						}
+
+						if ( 'failed' === probe.status ) {
+							throw new Error( probe.message );
+						}
+
+						resolve( cfg.settled( action, data, ( tries || 0 ) + 1 ) );
+					} )
+					.catch( reject );
+
+				window.setTimeout( poll, 1000 );
+			} );
+		} );
 	};
 
 	document.querySelectorAll( '[data-cbc-progress]:not([data-cbc-progress=""])' ).forEach( function ( bar ) {

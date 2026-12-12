@@ -34,7 +34,7 @@ final class Settings {
 	/** Statuses a new product may get (WordPress post statuses WooCommerce shows). */
 	public const STATUSES = array( 'publish', 'draft', 'pending', 'private' );
 
-	/** The shop's own products with the same SKU or EAN: left alone, price and stock, or every mapped field. */
+	/** The shop's own products with the same SKU (the only identity; never the EAN): left alone, price and stock, or every mapped field. */
 	public const ADOPT = array( 'none', 'offer', 'full' );
 
 	/** What may happen to an existing product in each situation (Lifecycle). */
@@ -196,7 +196,7 @@ final class Settings {
 				}
 
 				if ( ! is_numeric( $text ) || (float) $text < 0 || (float) $text >= 1000 ) {
-					throw new \InvalidArgumentException( __( 'Zadana marža mora biti postotak između 0 i 999.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+					throw new Invalid_Field( __( 'Zadana marža mora biti postotak između 0 i 999.', 'connect-by-code' ), $key ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 				}
 
 				return round( (float) $text / 100, 6 );
@@ -221,7 +221,7 @@ final class Settings {
 
 		if ( false === $found ) {
 			/* translators: %s: setting */
-			throw new \InvalidArgumentException( sprintf( __( 'Vrijednost postavke „%s” nije dopuštena.', 'connect-by-code' ), $key ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+			throw new Invalid_Field( sprintf( __( 'Vrijednost postavke „%s” nije dopuštena.', 'connect-by-code' ), $key ), $key ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 		}
 
 		return $allowed[ $found ];

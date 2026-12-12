@@ -1,10 +1,12 @@
 <?php
 /**
- * Detection over a sample: where the records are, which fields they have (with examples, fill rate
+ * Detection over the records: where they are, which fields they have (with examples, fill rate
  * and kind of value), and a suggested mapping onto the normalized fields by Croatian, Slovenian and
  * English names. The names and the kinds of value each field accepts are in Profile::targets();
  * names under six letters match a whole word (unitsInStock, nabavnaCena, VENDOR_NAME), longer ones
- * also inside a name. The result is plain data for WP-CLI now and the wizard later.
+ * also inside a name. Records are added one by one (add()), so a feed of any size is read once and
+ * a key that first appears on the last record is still found; per key only a bounded number of
+ * values is kept. The object holds plain data, so a probe may carry it from one task to the next.
  *
  * @package ConnectByCode
  */
@@ -12,6 +14,7 @@
 namespace ConnectByCode\Import;
 
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Reader\Node_Interface;
 use ConnectByCode\Reader\Readers;
 
 defined( 'ABSPATH' ) || exit;
@@ -21,34 +24,59 @@ class Detector {
 	/** Same-named elements told apart by an attribute with at most this many values become separate fields. */
 	private const MAX_VARIANTS = 10;
 
+	/** @var array<string, array> Per structural path (collect()). */
+	public array $stats = array();
+
+	/** Records added. */
+	public int $read = 0;
+
 	/**
+	 * Reads the records of a file and detects (WP-CLI).
+	 *
 	 * @param string $file   Local file.
 	 * @param string $format xml, csv or json; detected when empty.
 	 * @param string $record Path to the records; detected when empty.
-	 * @param int    $sample Records to read.
+	 * @param int    $sample Records to read; 0: all.
 	 * @throws \RuntimeException When the file cannot be read.
 	 */
-	public function detect( string $file, string $format = '', string $record = '', int $sample = 200 ): array {
-		$format = '' !== $format ? $format : Readers::sniff( $file );
-		$reader = Readers::make( $format );
-		$record = '' !== $record ? $record : $reader->guess_record( $file );
-		$stats  = array();
-		$read   = 0;
+	public function detect( string $file, string $format = '', string $record = '', int $sample = 0 ): array {
+		[ $format, $record ] = self::layout( $file, $format, $record );
 
-		foreach ( $reader->records( $file, array( 'record' => $record ) ) as $node ) {
-			$this->collect( $node->leaves(), $stats );
+		foreach ( Readers::make( $format )->records( $file, array( 'record' => $record ) ) as $node ) {
+			$this->add( $node );
 
-			if ( ++$read >= $sample ) {
+			if ( $sample > 0 && $this->read >= $sample ) {
 				break;
 			}
 		}
 
-		$fields = $this->fields( $stats, $read );
+		return $this->result( $format, $record );
+	}
+
+	/**
+	 * The format and the path to the records: as given, or found in the file.
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	public static function layout( string $file, string $format = '', string $record = '' ): array {
+		$format = '' !== $format ? $format : Readers::sniff( $file );
+
+		return array( $format, '' !== $record ? $record : Readers::make( $format )->guess_record( $file ) );
+	}
+
+	public function add( Node_Interface $node ): void {
+		$this->collect( $node->leaves(), $this->stats );
+		++$this->read;
+	}
+
+	/** What was found in the records added so far. */
+	public function result( string $format, string $record ): array {
+		$fields = $this->fields( $this->stats, $this->read );
 
 		return array(
 			'format'     => $format,
 			'record'     => $record,
-			'records'    => $read,
+			'records'    => $this->read,
 			'fields'     => $fields,
 			'suggestion' => $this->suggest( $fields ),
 		);
@@ -68,6 +96,7 @@ class Detector {
 				'max'     => 0,
 				'texts'   => array(),
 				'attrs'   => array(),
+				'names'   => array(),
 			);
 
 			$in_record[ $path ] = ( $in_record[ $path ] ?? 0 ) + 1;
@@ -80,6 +109,21 @@ class Detector {
 				if ( count( $s['attrs'][ $name ] ?? array() ) < 400 ) {
 					$s['attrs'][ $name ][] = array( $value, $leaf['text'] );
 				}
+
+				// Every value of the attribute up to one past MAX_VARIANTS, with a few texts each: a
+				// variant first seen on the last record is still one.
+				$seen   = &$s['names'][ $name ];
+				$seen ??= array();
+
+				if ( isset( $seen[ $value ] ) || count( $seen ) <= self::MAX_VARIANTS ) {
+					$seen[ $value ] ??= array();
+
+					if ( '' !== $leaf['text'] && count( $seen[ $value ] ) < 20 ) {
+						$seen[ $value ][] = $leaf['text'];
+					}
+				}
+
+				unset( $seen );
 			}
 
 			unset( $s );
@@ -103,7 +147,7 @@ class Detector {
 			$variant  = false;
 
 			foreach ( $s['attrs'] as $attr => $pairs ) {
-				$names = array_unique( array_column( $pairs, 0 ) );
+				$names = array_map( 'strval', array_keys( $s['names'][ $attr ] ?? array() ) );
 
 				if ( $repeated && count( $names ) > self::MAX_VARIANTS ) {
 					// lastnost[@naziv]: the attribute holds the name of a property.
@@ -118,9 +162,7 @@ class Detector {
 				if ( $repeated && count( $names ) > 1 ) {
 					// opis[@id=longDescription]: a few fixed variants.
 					foreach ( $names as $name ) {
-						$texts = array_column( array_filter( $pairs, static fn( $p ) => $p[0] === $name ), 1 );
-
-						$fields[] = $this->field( "{$path}[@{$attr}={$name}]", $fill, $texts );
+						$fields[] = $this->field( "{$path}[@{$attr}={$name}]", $fill, $s['names'][ $attr ][ $name ] );
 					}
 
 					$variant = true;

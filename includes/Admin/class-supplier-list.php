@@ -87,6 +87,7 @@ class Supplier_List {
 				'source'   => self::source( (array) ( $data['sources'] ?? array() ) ),
 				'products' => $products[ $id ] ?? 0,
 				'warnings' => $warnings,
+				'error'    => $error,
 				'progress' => self::progress_view( $id ),
 			);
 
@@ -94,7 +95,7 @@ class Supplier_List {
 				? $row + array(
 					'cycles'  => array(),
 					'enabled' => false,
-					'status'  => self::status( 'error', __( 'Neispravan profil', 'connect-by-code' ), 'is-error', $error ),
+					'status'  => self::status( 'error', __( 'Neispravan profil', 'connect-by-code' ), 'is-error', __( 'Profil dobavljača ne može se učitati.', 'connect-by-code' ) ),
 				)
 				: $row + self::schedule( $profile, $warnings );
 		}
@@ -107,6 +108,9 @@ class Supplier_List {
 	 */
 	private static function schedule( Profile $profile, array $warnings ): array {
 		$settings = Scheduler::settings( $profile );
+		// The status is short: each warning's text is shown once, in its alert (summary.php).
+		/* translators: %s: number of open warnings */
+		$count    = sprintf( __( 'Upozorenja: %s', 'connect-by-code' ), number_format_i18n( count( $warnings ) ) );
 		$state    = Scheduler::state( $profile->id );
 		$license  = Profiles::licensed( $profile );
 		$cycles   = array();
@@ -115,7 +119,8 @@ class Supplier_List {
 			$next = Scheduler::pending( $profile->id, $kind );
 
 			$cycles[ $kind ] = array(
-				'last'  => Format::when( (int) $state[ $kind ]['last'] ),
+				// The download the last successful cycle is based on (a state from before it: the cycle's end).
+				'last'  => Format::when( (int) ( $state[ $kind ]['fetched'] ?: $state[ $kind ]['last'] ) ),
 				/* translators: %s: when the next cycle runs */
 				'next'  => $next > 0 ? sprintf( __( 'sljedeće %s', 'connect-by-code' ), Format::when( $next ) ) : '',
 				/* translators: %s: interval, e.g. 1 h */
@@ -126,11 +131,11 @@ class Supplier_List {
 		if ( '' !== $license ) {
 			$status = self::status( 'error', __( 'Izvan plana', 'connect-by-code' ), 'is-error', $license );
 		} elseif ( $state['offer']['paused'] || $state['content']['paused'] ) {
-			$status = self::status( 'error', __( 'Pauziran zbog grešaka', 'connect-by-code' ), 'is-error', implode( ' ', $warnings ) );
+			$status = self::status( 'error', __( 'Pauziran zbog grešaka', 'connect-by-code' ), 'is-error', $count );
 		} elseif ( ! $settings['enabled'] ) {
 			$status = self::status( 'inactive', __( 'Pauziran', 'connect-by-code' ), 'is-inactive', __( 'Raspored je isključen; uvoz se pokreće samo ručno.', 'connect-by-code' ) );
 		} elseif ( $warnings ) {
-			$status = self::status( 'error', __( 'Upozorenje', 'connect-by-code' ), 'is-warning', implode( ' ', $warnings ) );
+			$status = self::status( 'error', __( 'Upozorenje', 'connect-by-code' ), 'is-warning', $count );
 		} else {
 			$status = self::status( 'connected', __( 'Aktivan', 'connect-by-code' ), 'is-active', '' );
 		}
@@ -328,8 +333,8 @@ class Supplier_List {
 		$from = sanitize_key( wp_unslash( $_POST['cbc_back'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
 		$args = array( 'cbc_done' => $done, 'cbc_count' => $count );
 
-		// The supplier page sends its pause and resume back to itself; a deleted supplier has no page.
-		wp_safe_redirect( 'deleted' !== $done && isset( Profiles::all()[ $from ] ) ? Supplier_Page::url( $from, 'settings', $args ) : Admin::url( Admin::PAGE, $args ) );
+		// The supplier page sends its pause and resume back to its tab Raspored; a deleted supplier has no page.
+		wp_safe_redirect( 'deleted' !== $done && isset( Profiles::all()[ $from ] ) ? Supplier_Page::url( $from, 'schedule', $args ) : Admin::url( Admin::PAGE, $args ) );
 		exit;
 	}
 }

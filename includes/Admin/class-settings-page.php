@@ -93,13 +93,10 @@ class Settings_Page {
 
 			Log::info( '', 'settings', __( 'Globalne postavke su promijenjene u sučelju.', 'connect-by-code' ), array( 'tab' => $tab ) );
 		} catch ( \InvalidArgumentException $e ) {
-			set_transient( self::ERROR . get_current_user_id(), $e->getMessage(), MINUTE_IN_SECONDS );
-			wp_safe_redirect( self::url( $tab ) );
-			exit;
+			Admin::refuse( $e, self::ERROR . get_current_user_id(), self::url( $tab ) );
 		}
 
-		wp_safe_redirect( self::url( $tab, array( 'cbc_saved' => '1' ) ) );
-		exit;
+		Admin::done( self::url( $tab, array( 'cbc_saved' => '1' ) ) );
 	}
 
 	/**

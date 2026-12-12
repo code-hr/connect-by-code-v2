@@ -137,16 +137,28 @@ class Wizard {
 		return $id;
 	}
 
-	/** Step 2: where the probe is; once it is done, the mapping of every source for step 3. */
+	/**
+	 * Step 2: where the probe is (Probe::view()); once it is done, the mapping of every source for
+	 * step 3. A draft read only in part (a probe before 8.7.7.1) is read again in full first, one
+	 * without the example product reads only that.
+	 */
 	public static function poll(): void {
 		[ $token, $draft ] = self::draft();
 
+		// A draft read only in part, or done before the mapping's example product: read again for that.
+		if ( 'done' === $draft['probe']['status'] && ( Probe::partial( $draft ) || ! isset( $draft['probe']['example'] ) ) ) {
+			Probe::queue( $token, $draft );
+			$draft = Probe::load( $token );
+		}
+
+		Probe::watch( $token, $draft );
+
 		$done = 'done' === $draft['probe']['status'];
-		$map  = $done ? Field_Map::html( self::views( $draft, self::sources( $draft ) ) ) : '';
+		$map  = $done ? Field_Map::html( self::views( $draft, self::sources( $draft ) ), self::example( $draft ) ) : '';
 		// Per source the keys its categories may come from (the step Kategorije i marže corrects them).
 		$cats = $done ? array_map( static fn( $s ) => array( 'id' => $s['id'], 'name' => Progress::label( $s ) ) + Field_Map::category( $s, $draft['probe']['sources'][ $s['id'] ] ?? array() ), self::sources( $draft ) ) : array();
 
-		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Progress::view( Probe::progress_key( $token ) ), 'map' => $map, 'category' => $cats, 'list' => Source_Edit::list_html( $draft ) ) + $draft['probe'] );
+		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Probe::view( $token, $draft ), 'map' => $map, 'category' => $cats, 'list' => Source_Edit::list_html( $draft ) ) + array_diff_key( $draft['probe'], array_flip( array( 'ask', 'joined', 'at', 'revived' ) ) ) );
 	}
 
 	/**
@@ -156,45 +168,48 @@ class Wizard {
 	 * @return array[]
 	 */
 	public static function views( array $draft, array $sources ): array {
-		$found = array();
-
-		if ( 'done' === $draft['probe']['status'] ) {
-			try {
-				$found = Probe::scans( $draft );
-			} catch ( \RuntimeException $e ) {
-				// Shown without the stock values; saving says a new fetch is needed.
-				$found = $draft['probe']['sources'];
-			}
-		}
-
-		$main = Profile::main( $sources );
+		$found = 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : array();
+		$main  = Profile::main( $sources );
 
 		return array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), $s['id'] === $main ), $sources );
 	}
 
-	/** Mapping → categories (and a corrected category source): records, categories and brands of the kept samples with the chosen mapping. */
+	/** The mapping's example products (Probe::examples()) once the probe is done, or none. */
+	public static function example( ?array $draft ): array {
+		return 'done' === ( $draft['probe']['status'] ?? '' ) ? (array) ( $draft['probe']['example']['pool'] ?? array() ) : array();
+	}
+
+	/**
+	 * Mapping → categories (and a corrected category source): records, categories and brands of
+	 * every source with the chosen mapping. Read with it before, they come at once; otherwise the
+	 * probe reads the downloads again in the background (pending: ask again once it is done).
+	 */
 	public static function preview(): void {
 		[ $token, $draft ] = self::draft();
 
+		self::wait( $draft );
+
+		$data = array_merge( $draft['profile'], array( 'sources' => self::mapped( $draft ) ) );
+
 		try {
-			$out = Probe::sample( $draft, array_merge( $draft['profile'], array( 'sources' => self::mapped( $draft ) ) ) );
-		} catch ( \RuntimeException | \InvalidArgumentException $e ) {
-			Admin::fail( $e->getMessage(), $e->getCode() ? $e->getCode() : 400 );
+			$out = Probe::scanned_with( $draft, $data );
+		} catch ( \InvalidArgumentException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
 		}
 
-		// The categories and brands of the mapping read last are the ones save() knows the margins by.
-		foreach ( $out as $id => $scan ) {
-			$draft['probe']['sources'][ $id ] = array_merge( $draft['probe']['sources'][ $id ] ?? array(), $scan );
+		if ( null === $out ) {
+			Probe::queue( $token, $draft, array( 'scan' => $data['sources'] ) );
+			wp_send_json_success( array( 'pending' => true ) );
 		}
-
-		Probe::store( $token, $draft );
 
 		wp_send_json_success( array( 'sources' => $out ) );
 	}
 
-	/** Mapping: the main source's sku changed, so every other source looks for its join key again. */
+	/** Mapping: the main source's sku changed, so every other source looks for its join key again (pending as preview()). */
 	public static function join(): void {
-		[ , $draft ] = self::draft();
+		[ $token, $draft ] = self::draft();
+
+		self::wait( $draft );
 
 		$key     = (int) ( $_POST['key'] ?? -1 ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
 		$sources = self::sources( $draft );
@@ -212,12 +227,18 @@ class Wizard {
 		}
 		unset( $source );
 
-		$checks = Probe::join( $draft, $sources, true );
+		$checks = $draft['probe']['joined'] ?? array();
+
+		if ( ( $checks['basis'] ?? '' ) !== md5( (string) wp_json_encode( $sources ) ) ) {
+			Probe::queue( $token, $draft, array( 'join' => $sources ) );
+			wp_send_json_success( array( 'pending' => true ) );
+		}
 
 		wp_send_json_success(
 			array(
-				'joins'  => array_map( static fn( $c ) => $c['key'], $checks ),
-				'checks' => array_map( static fn( $c ) => array( 'status' => $c['status'], 'note' => Probe::join_text( $c ) ), $checks ),
+				'joins'   => array_map( static fn( $c ) => $c['key'], $checks['checks'] ),
+				'checks'  => array_map( static fn( $c ) => array( 'status' => $c['status'], 'note' => Probe::join_text( $c ) ), $checks['checks'] ),
+				'example' => self::example( $draft ),
 			)
 		);
 	}
@@ -319,6 +340,13 @@ class Wizard {
 		wp_send_json_success( array( 'redirect' => Admin::url( Admin::PAGE, array( 'cbc_done' => 'added', 'cbc_count' => 1 ) ) ) );
 	}
 
+	/** While the probe reads, a request is asked again once it is done (pending). */
+	private static function wait( array $draft ): void {
+		if ( 'queued' === $draft['probe']['status'] ) {
+			wp_send_json_success( array( 'pending' => true ) );
+		}
+	}
+
 	/** @return array{0: string, 1: array} Token and the current user's draft; ends the request without one. */
 	private static function draft(): array {
 		Admin::ajax_guard();
@@ -353,11 +381,15 @@ class Wizard {
 		try {
 			$found = Probe::scans( $draft );
 
+			if ( 'done' !== $draft['probe']['status'] ) {
+				throw new \RuntimeException( __( 'Izvori se još analiziraju. Pričekaj da završi.', 'connect-by-code' ), 409 );
+			}
+
 			return Field_Map::apply( self::sources( $draft ), array_map( static fn( $s ) => $s['fields'] ?? array(), $found ), is_array( $posted ) ? $posted : array(), array_map( static fn( $s ) => $s['values'] ?? array(), $found ) );
 		} catch ( \InvalidArgumentException $e ) {
 			Admin::fail( $e->getMessage(), 400 );
 		} catch ( \RuntimeException $e ) {
-			Admin::fail( $e->getMessage(), 410 );
+			Admin::fail( $e->getMessage(), $e->getCode() ? $e->getCode() : 410 );
 		}
 	}
 

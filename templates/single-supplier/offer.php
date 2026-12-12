@@ -1,6 +1,6 @@
 <?php
 /**
- * Tab Ponuda: whose cost and stock go on a product that several suppliers offer (same EAN or SKU).
+ * Tab Ponuda: whose cost and stock go on a product that several suppliers offer (the same SKU).
  * The priority rule needs a license plan with offers.
  *
  * @var Rules    $cbc_rules
@@ -23,7 +23,7 @@ $cbc_rule   = $cbc_offers ? $cbc_rules->data['winner_rule'] : 'price';
 	<div class="panel__head">
 		<div>
 			<strong><?php echo esc_html__( 'Zajednički proizvodi', 'connect-by-code' ); ?></strong>
-			<p><?php echo esc_html__( 'Artikl s istim EAN-om ostaje jedan proizvod. Pravilo bira čija nabavna cijena i zaliha idu na njega; ponuda bez zalihe pobjeđuje samo kad zalihe nema nitko.', 'connect-by-code' ); ?></p>
+			<p><?php echo esc_html__( 'Isti SKU (šifra proizvoda) kod više dobavljača je jedan proizvod; različiti SKU-ovi su uvijek zasebni proizvodi, i s istim EAN-om. Pravilo bira čija nabavna cijena i zaliha idu na njega; ponuda bez zalihe pobjeđuje samo kad zalihe nema nitko.', 'connect-by-code' ); ?></p>
 		</div>
 	</div>
 	<div class="panel__body">

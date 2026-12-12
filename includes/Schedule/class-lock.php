@@ -93,6 +93,22 @@ class Lock {
 		return $until > time() ? $until : 0;
 	}
 
+	/**
+	 * Whether someone holds the lock: held (renewed in time), expired (its holder stopped without
+	 * freeing it: the process ended) or free (freed, or never taken).
+	 */
+	public static function state( string $supplier ): string {
+		global $wpdb;
+
+		$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::PREFIX . $supplier ) );
+
+		if ( null === $value ) {
+			return 'free';
+		}
+
+		return (int) strtok( (string) $value, ':' ) > time() ? 'held' : 'expired';
+	}
+
 	public static function forget( string $supplier ): void {
 		global $wpdb;
 

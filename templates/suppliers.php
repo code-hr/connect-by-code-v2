@@ -240,7 +240,7 @@ $cbc_points  = array(
 								<span><?php echo esc_html__( 'Isključen', 'connect-by-code' ); ?></span>
 								<?php endif; ?>
 							</td>
-							<td class="suppliers__status <?php echo esc_attr( $cbc_row['status']['class'] ); ?>"<?php echo '' !== $cbc_row['status']['title'] ? ' title="' . esc_attr( $cbc_row['status']['title'] ) . '"' : ''; ?>>
+							<td class="suppliers__status <?php echo esc_attr( $cbc_row['status']['class'] ); ?>"<?php echo '' !== $cbc_row['status']['title'] ? ' title="' . esc_attr( '' !== $cbc_row['error'] ? $cbc_row['error'] : $cbc_row['status']['title'] ) . '"' : ''; ?>>
 								<span><?php echo esc_html( $cbc_row['status']['label'] ); ?></span>
 							</td>
 							<td class="suppliers__actions">

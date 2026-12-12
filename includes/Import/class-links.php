@@ -1,9 +1,11 @@
 <?php
 /**
  * cbc_links: which shop product a supplier's sku feeds, with the offer it last applied (cost,
- * stock, in_stock), the key it matches other suppliers on, owner (this supplier created the
- * product, so its content comes from here) and winner (its offer is the one in the shop). Several
- * suppliers' links may point at one product; price is the last price written to that product.
+ * stock, in_stock), owner (this supplier created the product, so its content comes from here) and
+ * winner (its offer is the one in the shop). The mapped sku is the product's only identity: the
+ * links of one product are the suppliers with the same sku (several offers), compared as the
+ * database compares them, which is also how WooCommerce keeps a SKU unique (no case, no trailing
+ * spaces). The EAN is only content, never a match. price is the last price written to the product.
  *
  * @package ConnectByCode
  */
@@ -35,7 +37,7 @@ class Links {
 		$holders = implode( ',', array_fill( 0, count( $skus ), '%s' ) );
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table name and placeholders are ours.
-		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT sku, product_id, cost, stock, price, term_id, owner, match_key FROM {$table} WHERE supplier = %s AND sku IN ({$holders})", $supplier, ...$skus ), ARRAY_A );
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT sku, product_id, cost, stock, price, term_id, owner FROM {$table} WHERE supplier = %s AND sku IN ({$holders})", $supplier, ...$skus ), ARRAY_A );
 		$links = array();
 
 		foreach ( (array) $rows as $row ) {
@@ -46,43 +48,15 @@ class Links {
 	}
 
 	/**
-	 * The key a row matches other suppliers on: its GTIN, or 'sku:' and the sku when the profile
-	 * says the sku is the manufacturer's code. '' matches nothing.
-	 *
-	 * @param string $mode Profile match_key: ean or sku.
+	 * A live product another supplier's link with the same sku points at (its owner's first), or 0.
 	 */
-	public static function key( string $mode, string $sku, string $ean ): string {
-		if ( 'sku' === $mode ) {
-			$sku = strtoupper( trim( $sku ) );
-
-			return '' === $sku ? '' : mb_substr( 'sku:' . $sku, 0, 191 );
-		}
-
-		return Normalizer::gtin( $ean );
-	}
-
-	/**
-	 * A live product another supplier's link with this key points at, or 0.
-	 */
-	public static function by_key( string $key, string $supplier ): int {
+	public static function by_sku( string $sku, string $supplier ): int {
 		global $wpdb;
 
 		$table = Schema::links();
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names and statuses are ours.
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT l.product_id FROM {$table} l JOIN {$wpdb->posts} p ON p.ID = l.product_id AND p.post_status IN (" . self::LIVE . ") WHERE l.match_key = %s AND l.supplier <> %s ORDER BY l.owner DESC, l.id LIMIT 1", $key, $supplier ) );
-	}
-
-	/**
-	 * Another sku of the same supplier that already holds this key, or ''.
-	 */
-	public static function holder( string $supplier, string $key, string $sku ): string {
-		global $wpdb;
-
-		$table = Schema::links();
-
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
-		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT sku FROM {$table} WHERE supplier = %s AND match_key = %s AND sku <> %s LIMIT 1", $supplier, $key, $sku ) );
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT l.product_id FROM {$table} l JOIN {$wpdb->posts} p ON p.ID = l.product_id AND p.post_status IN (" . self::LIVE . ") WHERE l.sku = %s AND l.supplier <> %s ORDER BY l.owner DESC, l.id LIMIT 1", $sku, $supplier ) );
 	}
 
 	/**
@@ -92,7 +66,7 @@ class Links {
 	 * @param array      $data Staged row: ean, stock, in_stock.
 	 * @param float|null $cost Null when the row offers nothing (left the feed).
 	 */
-	public static function save( string $supplier, string $sku, int $product_id, array $data, ?float $cost, bool $owner = false, string $key = '' ): void {
+	public static function save( string $supplier, string $sku, int $product_id, array $data, ?float $cost, bool $owner = false ): void {
 		global $wpdb;
 
 		$table = Schema::links();
@@ -103,7 +77,7 @@ class Links {
 		$in    = isset( $data['in_stock'] ) ? (string) (int) (bool) $data['in_stock'] : 'NULL';
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name ours, numbers cast above.
-		$wpdb->query( $wpdb->prepare( "INSERT INTO {$table} (supplier, sku, product_id, ean, match_key, cost, stock, in_stock, owner, winner, last) VALUES (%s, %s, %d, %s, %s, {$cost}, {$stock}, {$in}, %d, %d, %s) ON DUPLICATE KEY UPDATE product_id = VALUES(product_id), ean = VALUES(ean), match_key = VALUES(match_key), cost = VALUES(cost), stock = VALUES(stock), in_stock = VALUES(in_stock), owner = GREATEST(owner, VALUES(owner)), last = VALUES(last)", $supplier, $sku, $product_id, (string) ( $data['ean'] ?? '' ), $key, (int) $owner, (int) $owner, current_time( 'mysql', true ) ) );
+		$wpdb->query( $wpdb->prepare( "INSERT INTO {$table} (supplier, sku, product_id, ean, cost, stock, in_stock, owner, winner, last) VALUES (%s, %s, %d, %s, {$cost}, {$stock}, {$in}, %d, %d, %s) ON DUPLICATE KEY UPDATE product_id = VALUES(product_id), ean = VALUES(ean), cost = VALUES(cost), stock = VALUES(stock), in_stock = VALUES(in_stock), owner = GREATEST(owner, VALUES(owner)), last = VALUES(last)", $supplier, $sku, $product_id, (string) ( $data['ean'] ?? '' ), (int) $owner, (int) $owner, current_time( 'mysql', true ) ) );
 	}
 
 	/**
@@ -144,6 +118,16 @@ class Links {
 		$rows = (array) $wpdb->get_results( "SELECT supplier, COUNT(DISTINCT product_id) AS n FROM {$table} WHERE product_id > 0 GROUP BY supplier", ARRAY_A );
 
 		return array_map( 'intval', array_column( $rows, 'n', 'supplier' ) );
+	}
+
+	/** The shop's own products (the plugin did not make them) linked to this supplier by their SKU. */
+	public static function adopted( string $supplier ): int {
+		global $wpdb;
+
+		$table = Schema::links();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names are ours.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT l.product_id) FROM {$table} l LEFT JOIN {$wpdb->postmeta} o ON o.post_id = l.product_id AND o.meta_key = %s WHERE l.supplier = %s AND l.product_id > 0 AND COALESCE(o.meta_value, '') = ''", Product_Writer::OWNER_META, $supplier ) );
 	}
 
 	/**

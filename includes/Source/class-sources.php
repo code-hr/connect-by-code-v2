@@ -17,7 +17,7 @@ class Sources {
 	/** A probe: the kept download stands in for a call while the limit holds. */
 	public const PROBE = 'probe';
 
-	/** The first import of a source: it starts from the kept download while that is fresh. */
+	/** The first import of a source: it starts from the kept download (the probe's whole feed) while that is fresh. */
 	public const FIRST = 'first';
 
 	private const MAP = array(
@@ -43,19 +43,24 @@ class Sources {
 	}
 
 	/**
-	 * The one way to call a supplier. Within the source's min_interval it never calls: a probe and the
-	 * first import get the download kept from the last call (Recent), anything else waits. Every call
-	 * that went out is recorded, failed ones too, so an error is never repeated sooner than allowed.
+	 * The one way to call a supplier. Within the source's min_interval it never calls: a probe gets
+	 * the download kept from the last call (Recent), anything else waits. The first import starts from
+	 * the kept download while it is fresh, whatever the limit: the probe kept the whole feed after
+	 * reading all of it (Probe), and the first import must not download it again. Every request
+	 * for the data is a call: the first, the rest of a broken transfer (Range, REST), a try after an
+	 * error, a resumed task, a new draft or test. It is claimed when attempted (Recent::claim()), for
+	 * the wizard, a supplier and a task alike, and recorded, failed ones too, so an error is never
+	 * repeated sooner than allowed. While a transfer of the source runs it is not called again, even
+	 * once its interval has passed; the interval is the longer of the caller's and the last call's.
 	 *
-	 * @param array  $state Validators and, for a probe, max_bytes and timeout.
+	 * @param array  $state Validators.
 	 * @param string $use   PROBE, FIRST or '' (a later cycle): when the kept download may stand in.
-	 * @param bool   $force Ignore min_interval (wp cbc fetch --force).
+	 * @param bool   $force Not the kept download nor the validators (wp cbc fetch --force); the limit holds.
 	 */
 	public static function fetch( array $source, Profile $profile, array $state, string $use = '', bool $force = false ): Fetched {
-		$key     = Recent::key( $source, $profile );
-		$limited = $source['min_interval'] > 0 && ! $force;
-		$wait    = $limited ? Recent::wait( $key, $source['min_interval'] ) : 0;
-		$kept    = $limited && ( self::FIRST === $use || ( self::PROBE === $use && $wait > 0 ) ) ? Recent::kept( $key ) : null;
+		$key  = Recent::key( $source, $profile );
+		$wait = Recent::wait( $key, $source['min_interval'] );
+		$kept = ! $force && ( self::FIRST === $use || ( self::PROBE === $use && $wait > 0 ) ) ? Recent::kept( $key ) : null;
 
 		if ( $kept ) {
 			$kept->wait = $wait;
@@ -63,24 +68,32 @@ class Sources {
 			return $kept;
 		}
 
-		if ( $wait > 0 ) {
-			/* translators: 1: minutes allowed between calls, 2: time of day, 3: minutes left */
-			return new Fetched( Fetched::WAIT, '', false, sprintf( __( 'Dobavljač dopušta poziv najviše svakih %1$d min. Novi dohvat moguć je oko %2$s (za %3$d min).', 'connect-by-code' ), ceil( $source['min_interval'] / 60 ), wp_date( 'H:i', time() + $wait ), ceil( $wait / 60 ) ) );
+		// Claimed before the call: another caller of the same source (taken a moment ago) waits too.
+		$claim = $wait ? null : Recent::claim( $key, $source['min_interval'] );
+		$wait  = null === $claim ? max( 1, Recent::wait( $key, $source['min_interval'] ) ) : 0;
+
+		if ( $wait > 0 && Recent::busy( $key ) ) {
+			return new Fetched( Fetched::WAIT, '', false, __( 'Isti izvor upravo se preuzima; novi dohvat moguć je kad to preuzimanje završi.', 'connect-by-code' ) );
 		}
 
+		if ( $wait > 0 ) {
+			/* translators: 1: minutes allowed between calls, 2: time of day, 3: minutes left */
+			return new Fetched( Fetched::WAIT, '', false, sprintf( __( 'Dobavljač dopušta poziv najviše svakih %1$d min. Novi dohvat moguć je oko %2$s (za %3$d min).', 'connect-by-code' ), ceil( max( $source['min_interval'], $wait ) / 60 ), wp_date( 'H:i', time() + $wait ), ceil( $wait / 60 ) ) );
+		}
+
+		$at      = time();
 		$fetched = self::make( $source['transport'] )->fetch( $source, $profile, $state );
 
 		if ( ! $fetched->called ) {
+			null !== $claim && Recent::unclaim( $key, $claim );
+
 			return $fetched;
 		}
 
-		Recent::mark( $key, $fetched );
+		// A probe keeps its download only once all of it was read (Probe); a cycle once it was staged (Fetcher).
+		Recent::mark( $key, $fetched, $at );
 
-		// A probe keeps a whole download (one cut at its limit is not the whole feed), so the first
-		// import of a limited source starts from it; a cycle keeps one after staging it (Fetcher).
-		if ( self::PROBE === $use && $source['min_interval'] > 0 && $fetched->ok() && filesize( $fetched->file ) < (int) ( $state['max_bytes'] ?? PHP_INT_MAX ) ) {
-			Recent::keep( $key, $fetched );
-		} elseif ( Fetched::NOT_MODIFIED === $fetched->status ) {
+		if ( Fetched::NOT_MODIFIED === $fetched->status ) {
 			Recent::touch( $key );
 		}
 

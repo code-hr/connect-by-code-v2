@@ -52,79 +52,81 @@ $cbc_decimals   = array(
 			</div>
 		</div>
 
-		<table class="table">
-			<thead>
-				<tr>
-					<th><?php echo esc_html__( 'Izvor', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Uloga', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Prijenos', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Poslužitelj', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Putanja do zapisa', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Decimalni separator', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Najčešće', 'connect-by-code' ); ?></th>
-					<th><?php echo esc_html__( 'Radnje', 'connect-by-code' ); ?></th>
-				</tr>
-			</thead>
-			<tbody>
-				<?php
-				foreach ( $cbc_profile->sources as $cbc_source ) :
-					$cbc_name = 'sources[' . $cbc_source['id'] . ']';
-					?>
-				<tr data-supplier-source="<?php echo esc_attr( $cbc_source['id'] ); ?>">
-					<td>
-						<input type="text" name="<?php echo esc_attr( $cbc_name . '[name]' ); ?>" value="<?php echo esc_attr( $cbc_source['name'] ); ?>" placeholder="<?php echo esc_attr( Progress::label( array( 'name' => '' ) + $cbc_source ) ); ?>" aria-label="<?php echo esc_attr__( 'Naziv izvora', 'connect-by-code' ); ?>">
-						<code><?php echo esc_html( $cbc_source['id'] ); ?></code>
-					</td>
-					<td><?php echo esc_html( $cbc_source['id'] === $cbc_main ? __( 'Glavni', 'connect-by-code' ) : __( 'Dodatni', 'connect-by-code' ) ); ?></td>
-					<td><?php echo esc_html( $cbc_transports[ $cbc_source['transport'] ] ?? $cbc_source['transport'] ); ?></td>
-					<td><?php echo esc_html( (string) ( wp_parse_url( $cbc_profile->expand( (string) ( $cbc_source['url'] ?? '' ) ), PHP_URL_HOST ) ?: '—' ) ); ?></td>
-					<td>
-						<select name="<?php echo esc_attr( $cbc_name . '[format]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Format', 'connect-by-code' ); ?>">
-							<?php foreach ( $cbc_formats as $cbc_value => $cbc_label ) : ?>
-							<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['format'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
-							<?php endforeach; ?>
-						</select>
-					</td>
-					<td><input type="text" name="<?php echo esc_attr( $cbc_name . '[record]' ); ?>" value="<?php echo esc_attr( $cbc_source['record'] ); ?>" placeholder="<?php echo esc_attr__( 'prepoznaj sam', 'connect-by-code' ); ?>" spellcheck="false" aria-label="<?php echo esc_attr__( 'Putanja do zapisa', 'connect-by-code' ); ?>"></td>
-					<td>
-						<select name="<?php echo esc_attr( $cbc_name . '[decimal]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Decimalni separator', 'connect-by-code' ); ?>">
-							<?php foreach ( $cbc_decimals as $cbc_value => $cbc_label ) : ?>
-							<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['decimal'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
-							<?php endforeach; ?>
-						</select>
-					</td>
-					<td>
-						<select name="<?php echo esc_attr( $cbc_name . '[min_interval]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Najčešće', 'connect-by-code' ); ?>">
-							<?php foreach ( Supplier_Page::limits( $cbc_profile->id, $cbc_source ) as $cbc_every ) : ?>
-							<option value="<?php echo (int) $cbc_every; ?>"<?php selected( (int) $cbc_source['min_interval'], $cbc_every ); ?>>
-								<?php
-								/* translators: %s: interval, e.g. 1 h */
-								echo esc_html( $cbc_every ? sprintf( __( 'svakih %s', 'connect-by-code' ), Format::duration( $cbc_every ) ) : __( 'bez ograničenja', 'connect-by-code' ) );
-								?>
-							</option>
-							<?php endforeach; ?>
-						</select>
-					</td>
-					<td>
-						<div class="table__actions">
-						<button type="button" class="btn btn--ghost btn--icon btn--edit" aria-label="<?php echo esc_attr__( 'Uredi izvor', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Uredi izvor', 'connect-by-code' ); ?>" data-source-edit="<?php echo esc_attr( $cbc_source['id'] ); ?>" data-source-data="<?php echo esc_attr( (string) wp_json_encode( Source_Edit::form( $cbc_data, $cbc_values, $cbc_source['id'] ) ) ); ?>"></button>
-						<?php if ( $cbc_source['id'] !== $cbc_main ) : ?>
-						<button type="submit" class="btn btn--ghost btn--icon btn--main" form="cbc-source-change" name="main" value="<?php echo esc_attr( $cbc_source['id'] ); ?>" aria-label="<?php echo esc_attr__( 'Postavi kao glavni izvor', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Postavi kao glavni izvor', 'connect-by-code' ); ?>"
-							data-cbc-confirm-title="<?php echo esc_attr__( 'Postavi kao glavni izvor', 'connect-by-code' ); ?>"
-							data-cbc-confirm="<?php echo esc_attr__( 'Glavni izvor određuje proizvode; ostali se spajaju s njim po svojim ključevima. Moguće samo dok dobavljač nema uvezenih proizvoda. Sljedeći ciklus ponovno čita sve izvore.', 'connect-by-code' ); ?>"
-							data-cbc-confirm-ok="<?php echo esc_attr__( 'Postavi', 'connect-by-code' ); ?>"></button>
-						<button type="submit" class="btn btn--ghost btn--icon btn--trash" form="cbc-source-change" name="remove" value="<?php echo esc_attr( $cbc_source['id'] ); ?>" aria-label="<?php echo esc_attr__( 'Ukloni izvor', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Ukloni izvor', 'connect-by-code' ); ?>"
-							data-cbc-confirm-title="<?php echo esc_attr__( 'Ukloni izvor', 'connect-by-code' ); ?>"
-							data-cbc-confirm="<?php echo esc_attr( Source_Edit::mapped_text( $cbc_source ) ); ?>"
-							data-cbc-confirm-ok="<?php echo esc_attr__( 'Ukloni', 'connect-by-code' ); ?>" data-cbc-confirm-danger></button>
-						<?php endif; ?>
-						</div>
-					</td>
-				</tr>
-				<?php endforeach; ?>
-			</tbody>
-		</table>
+		<div class="table__scroll">
+			<table class="table">
+				<thead>
+					<tr>
+						<th><?php echo esc_html__( 'Izvor', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Uloga', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Prijenos', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Poslužitelj', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Putanja do zapisa', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Decimalni separator', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Najčešće', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Radnje', 'connect-by-code' ); ?></th>
+					</tr>
+				</thead>
+				<tbody>
+					<?php
+					foreach ( $cbc_profile->sources as $cbc_source ) :
+						$cbc_name = 'sources[' . $cbc_source['id'] . ']';
+						?>
+					<tr data-supplier-source="<?php echo esc_attr( $cbc_source['id'] ); ?>">
+						<td>
+							<input type="text" name="<?php echo esc_attr( $cbc_name . '[name]' ); ?>" value="<?php echo esc_attr( $cbc_source['name'] ); ?>" placeholder="<?php echo esc_attr( Progress::label( array( 'name' => '' ) + $cbc_source ) ); ?>" aria-label="<?php echo esc_attr__( 'Naziv izvora', 'connect-by-code' ); ?>">
+							<code><?php echo esc_html( $cbc_source['id'] ); ?></code>
+						</td>
+						<td><?php echo esc_html( $cbc_source['id'] === $cbc_main ? __( 'Glavni', 'connect-by-code' ) : __( 'Dodatni', 'connect-by-code' ) ); ?></td>
+						<td><?php echo esc_html( $cbc_transports[ $cbc_source['transport'] ] ?? $cbc_source['transport'] ); ?></td>
+						<td><?php echo esc_html( (string) ( wp_parse_url( $cbc_profile->expand( (string) ( $cbc_source['url'] ?? '' ) ), PHP_URL_HOST ) ?: '—' ) ); ?></td>
+						<td>
+							<select name="<?php echo esc_attr( $cbc_name . '[format]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Format', 'connect-by-code' ); ?>">
+								<?php foreach ( $cbc_formats as $cbc_value => $cbc_label ) : ?>
+								<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['format'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
+								<?php endforeach; ?>
+							</select>
+						</td>
+						<td><input type="text" name="<?php echo esc_attr( $cbc_name . '[record]' ); ?>" value="<?php echo esc_attr( $cbc_source['record'] ); ?>" placeholder="<?php echo esc_attr__( 'prepoznaj sam', 'connect-by-code' ); ?>" spellcheck="false" aria-label="<?php echo esc_attr__( 'Putanja do zapisa', 'connect-by-code' ); ?>"></td>
+						<td>
+							<select name="<?php echo esc_attr( $cbc_name . '[decimal]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Decimalni separator', 'connect-by-code' ); ?>">
+								<?php foreach ( $cbc_decimals as $cbc_value => $cbc_label ) : ?>
+								<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['decimal'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
+								<?php endforeach; ?>
+							</select>
+						</td>
+						<td>
+							<select name="<?php echo esc_attr( $cbc_name . '[min_interval]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Najčešće', 'connect-by-code' ); ?>">
+								<?php foreach ( Supplier_Page::limits( $cbc_profile->id, $cbc_source ) as $cbc_every ) : ?>
+								<option value="<?php echo (int) $cbc_every; ?>"<?php selected( (int) $cbc_source['min_interval'], $cbc_every ); ?>>
+									<?php
+									/* translators: %s: interval, e.g. 1 h */
+									echo esc_html( $cbc_every ? sprintf( __( 'svakih %s', 'connect-by-code' ), Format::duration( $cbc_every ) ) : __( 'bez ograničenja', 'connect-by-code' ) );
+									?>
+								</option>
+								<?php endforeach; ?>
+							</select>
+						</td>
+						<td>
+							<div class="table__actions">
+							<button type="button" class="btn btn--ghost btn--icon btn--edit" aria-label="<?php echo esc_attr__( 'Uredi izvor', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Uredi izvor', 'connect-by-code' ); ?>" data-source-edit="<?php echo esc_attr( $cbc_source['id'] ); ?>" data-source-data="<?php echo esc_attr( (string) wp_json_encode( Source_Edit::form( $cbc_data, $cbc_values, $cbc_source['id'] ) ) ); ?>"></button>
+							<?php if ( $cbc_source['id'] !== $cbc_main ) : ?>
+							<button type="submit" class="btn btn--ghost btn--icon btn--main" form="cbc-source-change" name="main" value="<?php echo esc_attr( $cbc_source['id'] ); ?>" aria-label="<?php echo esc_attr__( 'Postavi kao glavni izvor', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Postavi kao glavni izvor', 'connect-by-code' ); ?>"
+								data-cbc-confirm-title="<?php echo esc_attr__( 'Postavi kao glavni izvor', 'connect-by-code' ); ?>"
+								data-cbc-confirm="<?php echo esc_attr__( 'Glavni izvor određuje proizvode; ostali se spajaju s njim po svojim ključevima. Moguće samo dok dobavljač nema uvezenih proizvoda. Sljedeći ciklus ponovno čita sve izvore.', 'connect-by-code' ); ?>"
+								data-cbc-confirm-ok="<?php echo esc_attr__( 'Postavi', 'connect-by-code' ); ?>"></button>
+							<button type="submit" class="btn btn--ghost btn--icon btn--trash" form="cbc-source-change" name="remove" value="<?php echo esc_attr( $cbc_source['id'] ); ?>" aria-label="<?php echo esc_attr__( 'Ukloni izvor', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Ukloni izvor', 'connect-by-code' ); ?>"
+								data-cbc-confirm-title="<?php echo esc_attr__( 'Ukloni izvor', 'connect-by-code' ); ?>"
+								data-cbc-confirm="<?php echo esc_attr( Source_Edit::mapped_text( $cbc_source ) ); ?>"
+								data-cbc-confirm-ok="<?php echo esc_attr__( 'Ukloni', 'connect-by-code' ); ?>" data-cbc-confirm-danger></button>
+							<?php endif; ?>
+							</div>
+						</td>
+					</tr>
+					<?php endforeach; ?>
+				</tbody>
+			</table>
+		</div>
 
 		<?php
 		$cbc_source_form   = 'cbc-source';

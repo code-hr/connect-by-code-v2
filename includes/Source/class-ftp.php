@@ -5,6 +5,10 @@
  * are allowed). FTP data connections go to the same address, whatever PASV says. An SFTP server's key
  * is remembered on first contact and checked after that.
  *
+ * A download that broke off goes on from its last byte (REST / SFTP offset) when its size and file
+ * time were noted (Http::note()); before the first byte of the rest the server's file time and size
+ * are checked against the note, and any change stops it: the next attempt is a whole download.
+ *
  * @package ConnectByCode
  */
 
@@ -17,8 +21,6 @@ use ConnectByCode\Support\Log;
 defined( 'ABSPATH' ) || exit;
 
 class Ftp implements Source_Interface {
-
-	private const MAX_BYTES = 1024 * 1024 * 1024;
 
 	private const KEYS = 'cbc_host_keys';
 
@@ -34,8 +36,7 @@ class Ftp implements Source_Interface {
 		$url    = $profile->expand( $source['url'], true );
 		$user   = $profile->expand( (string) ( $source['auth']['user'] ?? '' ) );
 		$pass   = $profile->expand( (string) ( $source['auth']['pass'] ?? '' ) );
-		$cap    = (int) ( $state['max_bytes'] ?? self::MAX_BYTES );
-		$time   = (int) ( $state['timeout'] ?? $source['timeout'] );
+		$time   = (int) $source['timeout'];
 		$scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
 		$host   = (string) wp_parse_url( $url, PHP_URL_HOST );
 
@@ -58,7 +59,8 @@ class Ftp implements Source_Interface {
 		Log::secret( $pass );
 
 		$known = (string) ( get_option( self::KEYS, array() )[ "{$host}:{$port}" ] ?? '' );
-		$fetch = self::get( 'ftps' === $scheme ? 'ftp' . substr( $url, 4 ) : $url, $scheme, compact( 'host', 'port', 'ip', 'user', 'pass', 'cap', 'time', 'known' ) + array( 'since' => (int) ( $state['modified'] ?? 0 ) ) );
+		$into  = (string) ( $state['into'] ?? '' );
+		$fetch = self::get( 'ftps' === $scheme ? 'ftp' . substr( $url, 4 ) : $url, $scheme, compact( 'host', 'port', 'ip', 'user', 'pass', 'time', 'known', 'into' ) + array( 'since' => (int) ( $state['modified'] ?? 0 ) ) );
 
 		// First contact with an SFTP server: cURL names its key in the refusal; remember it and go on.
 		if ( 'sftp' === $scheme && '' === $known && preg_match( self::KEY_IN_ERROR, $fetch->error, $m ) ) {
@@ -66,7 +68,7 @@ class Ftp implements Source_Interface {
 			$keys[ "{$host}:{$port}" ] = $m[1];
 			update_option( self::KEYS, $keys, false );
 
-			return self::get( $url, $scheme, compact( 'host', 'port', 'ip', 'user', 'pass', 'cap', 'time' ) + array( 'known' => $m[1], 'since' => (int) ( $state['modified'] ?? 0 ) ) );
+			return self::get( $url, $scheme, compact( 'host', 'port', 'ip', 'user', 'pass', 'time', 'into' ) + array( 'known' => $m[1], 'since' => (int) ( $state['modified'] ?? 0 ) ) );
 		}
 
 		return $fetch;
@@ -85,10 +87,21 @@ class Ftp implements Source_Interface {
 
 	private static function get( string $url, string $scheme, array $o ): Fetched {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
-		$file   = wp_tempnam( 'cbc-feed' );
-		$handle = fopen( $file, 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
-		$curl   = curl_init();
-		$cut    = false;
+		$file = '' !== $o['into'] ? $o['into'] : wp_tempnam( 'cbc-feed' );
+		$part = Http::part( $file, $url );
+		$have = $part ? (int) filesize( $file ) : 0;
+
+		if ( ! $part ) {
+			Http::forget( $file );
+		}
+
+		$handle  = fopen( $file, $have ? 'ab' : 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$curl    = curl_init();
+		$cut     = false;
+		$changed = false;
+		$started = false;
+
+		Progress::from( $have, (int) ( $part['total'] ?? 0 ) );
 
 		// phpcs:disable WordPress.WP.AlternativeFunctions -- the WP HTTP API speaks HTTP only.
 		curl_setopt_array(
@@ -100,16 +113,34 @@ class Ftp implements Source_Interface {
 				CURLOPT_FOLLOWLOCATION   => false,
 				CURLOPT_USERPWD          => $o['user'] . ':' . $o['pass'],
 				CURLOPT_FILE             => $handle,
-				CURLOPT_CONNECTTIMEOUT   => 20,
-				CURLOPT_TIMEOUT          => max( 5, $o['time'] ),
+				CURLOPT_CONNECTTIMEOUT   => min( 30, max( 5, $o['time'] ) ),
+				CURLOPT_TIMEOUT          => Http::MAX_SECONDS,
+				CURLOPT_LOW_SPEED_LIMIT  => 1,
+				CURLOPT_LOW_SPEED_TIME   => max( 5, $o['time'] ),
 				CURLOPT_FTP_SKIP_PASV_IP => true,
 				CURLOPT_FILETIME         => true,
+				CURLOPT_RESUME_FROM      => $have,
 				CURLOPT_NOPROGRESS       => false,
-				CURLOPT_XFERINFOFUNCTION => static function ( $c, $total, $done ) use ( $o, &$cut ): int {
-					Progress::bytes( $c, $total, $done );
-					$cut = $done > $o['cap'];
+				CURLOPT_XFERINFOFUNCTION => static function ( $c, $total, $done ) use ( $file, $url, $have, $part, &$cut, &$changed, &$started ): int {
+					// A resumed transfer's size is the whole file's (or, by the server, only the rest's).
+					$total = $have && (int) $total === (int) $part['total'] ? $total - $have : $total;
 
-					return $cut ? 1 : 0;
+					// Before the first byte the server said the size and time: noted, or checked against the note.
+					if ( ! $started && $total > 0 ) {
+						$started = true;
+						$stamp   = (int) curl_getinfo( $c, CURLINFO_FILETIME );
+
+						if ( $have ) {
+							$changed = $stamp !== (int) $part['stamp'] || $have + (int) $total !== (int) $part['total'];
+						} else {
+							Http::note( $file, $url, (int) $total, $stamp );
+						}
+					}
+
+					Progress::bytes( $c, $total, $done );
+					$cut = $have + $done > Http::MAX_BYTES;
+
+					return $cut || $changed ? 1 : 0;
 				},
 			)
 		);
@@ -125,7 +156,7 @@ class Ftp implements Source_Interface {
 			curl_setopt( $curl, CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256, '' !== $o['known'] ? $o['known'] : str_repeat( 'A', 43 ) );
 		}
 
-		if ( $o['since'] > 0 ) {
+		if ( $o['since'] > 0 && ! $have ) {
 			curl_setopt( $curl, CURLOPT_TIMECONDITION, CURL_TIMECOND_IFMODSINCE );
 			curl_setopt( $curl, CURLOPT_TIMEVALUE, $o['since'] );
 		}
@@ -134,25 +165,47 @@ class Ftp implements Source_Interface {
 		$errno   = curl_errno( $curl );
 		$error   = curl_error( $curl );
 		$unmet   = defined( 'CURLINFO_CONDITION_UNMET' ) && curl_getinfo( $curl, CURLINFO_CONDITION_UNMET );
-		$changed = (int) curl_getinfo( $curl, CURLINFO_FILETIME );
+		$stamp   = (int) curl_getinfo( $curl, CURLINFO_FILETIME );
 		curl_close( $curl );
 		fclose( $handle );
 		// phpcs:enable
+		Progress::from( 0 );
 		clearstatcache( true, $file );
 
+		$size = (int) filesize( $file );
+		$want = (int) ( $part['total'] ?? 0 );
+		$note = Http::part( $file, $url );
+
 		if ( $unmet ) {
-			wp_delete_file( $file );
+			Http::forget( $file );
 
 			return new Fetched( Fetched::NOT_MODIFIED );
 		}
 
-		if ( ( ! $ok && ! $cut ) || ! filesize( $file ) ) {
-			wp_delete_file( $file );
+		if ( ! $ok || $cut || $changed || ! $size ) {
+			$out        = Fetched::failed( Log::mask( $cut ? Http::too_big() : ( $changed ? __( 'Datoteka na poslužitelju promijenila se tijekom preuzimanja; preuzima se ponovno u cijelosti.', 'connect-by-code' ) : ( $ok ? __( 'Datoteka na poslužitelju je prazna.', 'connect-by-code' ) : self::reason( $errno, $error, '' !== $o['known'] ) ) ) ) );
+			$out->retry = $changed || ( ! $ok && ! $cut && $size > $have );
 
-			return Fetched::failed( Log::mask( $ok || $cut ? __( 'Datoteka na poslužitelju je prazna.', 'connect-by-code' ) : self::reason( $errno, $error, '' !== $o['known'] ) ) );
+			// What arrived is kept only with its note, to go on from.
+			if ( $changed || $cut || ! $note ) {
+				Http::forget( $file );
+			}
+
+			return $out;
 		}
 
-		return new Fetched( Fetched::OK, $file, true, '', '', $changed > 0 ? (string) $changed : '' );
+		wp_delete_file( $file . '.part' );
+
+		if ( $want > 0 && $size !== $want ) {
+			Http::forget( $file );
+
+			$out        = Fetched::failed( __( 'Preuzimanje nije potpuno: veličina datoteke ne odgovara onoj koju je poslužitelj najavio.', 'connect-by-code' ) );
+			$out->retry = true;
+
+			return $out;
+		}
+
+		return new Fetched( Fetched::OK, $file, true, '', '', $stamp > 0 ? (string) $stamp : '' );
 	}
 
 	private static function reason( int $errno, string $error, bool $known ): string {
