@@ -317,8 +317,13 @@ class Supplier_Page {
 		wp_send_json_success( array( 'redirect' => self::url( $id, 'categories', array( 'cbc_saved' => 'categories_setup' ) ) ) );
 	}
 
-	/** Where a stored certificate stands: valid until when, or why it cannot be read. */
-	public static function certificate( Profile $profile, string $name ): string {
+	/**
+	 * A stored certificate as the tab shows it: whether it can be read and is valid now (expired, or
+	 * ending within 30 days: soon), and when it ends.
+	 *
+	 * @return array{0: string, 1: int} State (ok, soon, expired, unreadable), end (0 when unreadable).
+	 */
+	public static function certificate( Profile $profile, string $name ): array {
 		$values = Profiles::values( $profile->id );
 		$pin    = '';
 
@@ -330,10 +335,11 @@ class Supplier_Page {
 
 		$end = Certs::expiry( (string) ( $values[ $name ] ?? '' ), $pin );
 
-		return $end
-			/* translators: %s: date */
-			? sprintf( __( 'Spremljen šifrirano, vrijedi do %s. Odaberi datoteku samo ako ga mijenjaš.', 'connect-by-code' ), wp_date( 'j.n.Y.', $end ) )
-			: __( 'Spremljeni certifikat se ne može pročitati. Učitaj ga ponovno.', 'connect-by-code' );
+		if ( ! $end ) {
+			return array( 'unreadable', 0 );
+		}
+
+		return array( $end < time() ? 'expired' : ( $end < time() + 30 * DAY_IN_SECONDS ? 'soon' : 'ok' ), $end );
 	}
 
 	/** admin-post: saves one section of the supplier page and goes back to its tab. */

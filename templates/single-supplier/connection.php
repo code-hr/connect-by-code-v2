@@ -59,7 +59,7 @@ $cbc_edit = static function ( string $id, string $class = 'btn btn--ghost btn--i
 };
 // Access fields on the wizard's grid (partials/var-field.php): a secret never shown, a certificate's state.
 $cbc_fields = static function ( string $unit, array $vars ) use ( $cbc_profile ): void {
-	echo '<div class="connect__grid unit__grid">';
+	echo '<div class="connect"><div class="connect__grid unit__grid">';
 	foreach ( $vars as $cbc_var ) {
 		$cbc_var_form   = 'unit-' . $unit;
 		$cbc_var_name   = $cbc_var['name'];
@@ -67,11 +67,11 @@ $cbc_fields = static function ( string $unit, array $vars ) use ( $cbc_profile )
 		$cbc_var_stored = array(
 			'value' => $cbc_var['value'],
 			'set'   => $cbc_var['set'],
-			'note'  => 'certificate' === $cbc_var['type'] && $cbc_var['set'] ? Supplier_Page::certificate( $cbc_profile, $cbc_var['name'] ) : '',
+			'cert'  => 'certificate' === $cbc_var['type'] && $cbc_var['set'] ? Supplier_Page::certificate( $cbc_profile, $cbc_var['name'] ) : null,
 		);
 		include CBC_PATH . 'templates/partials/var-field.php';
 	}
-	echo '</div>';
+	echo '</div></div>';
 };
 ?>
 <div class="supplier__split">

@@ -1,6 +1,9 @@
 // A file field (.upload): the native input hidden (still in the form, focusable, required checked),
 // its label a ghost button "Odaberi datoteke" with the upload icon, the names chosen beside it
 // (admin.js). The certificate and private key of the source form, the wizard and the tab Povezivanje.
+// A stored certificate (--saved): a card (icon by state, the state, when it ends) and "Zamijeni";
+// the names of replacement files under the card once chosen. The label is our ghost button; the
+// hidden input keeps no focus colour of its own on it.
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -28,14 +31,12 @@
             padding: 0 14px;
         }
 
-        .upload__input:focus-visible + .btn {
-            border-color: $link;
-            background: $link-soft;
-            color: $link;
-        }
-
         .upload__input[aria-invalid="true"] + .btn {
             border-color: $danger;
+        }
+
+        .upload__name:empty {
+            display: none;
         }
 
         .upload__name {
@@ -45,6 +46,69 @@
             font-size: 13px;
             text-overflow: ellipsis;
             white-space: nowrap;
+        }
+
+        // A stored certificate: the card (with "Zamijeni" in it) on the whole row, replacement files under it.
+        &.upload--saved {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
+        }
+
+        .upload__card {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+            padding: 10px 12px;
+            box-sizing: border-box;
+            border: 1px solid $border;
+            border-radius: $radius;
+            background: $surface;
+
+            .upload__icon {
+                flex-shrink: 0;
+                color: $success;
+
+                &::before {
+                    @include glyph($glyph-lock, 20px);
+                }
+            }
+
+            &.is-soon .upload__icon,
+            &.is-expired .upload__icon,
+            &.is-unreadable .upload__icon {
+                color: $danger;
+
+                &::before {
+                    content: $glyph-warning;
+                }
+            }
+
+            .upload__info {
+                display: flex;
+                flex: 1 1 auto;
+                flex-direction: column;
+                gap: 2px;
+                min-width: 0;
+
+                strong {
+                    color: $heading;
+                    font-size: 13px;
+                    font-weight: 600;
+                    line-height: 1.35;
+                }
+
+                span {
+                    color: $text;
+                    font-size: 12px;
+                }
+            }
+
+            &.is-expired .upload__info strong,
+            &.is-unreadable .upload__info strong {
+                color: $danger-dark;
+            }
         }
     }
 }

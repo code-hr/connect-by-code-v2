@@ -4945,13 +4945,11 @@ body.post-type-product .tablenav .actions {
   min-height: 36px;
   padding: 0 14px;
 }
-:where(.cbc) .upload .upload__input:focus-visible + .btn {
-  border-color: #2271b1;
-  background: #eaf3f8;
-  color: #2271b1;
-}
 :where(.cbc) .upload .upload__input[aria-invalid=true] + .btn {
   border-color: #d63638;
+}
+:where(.cbc) .upload .upload__name:empty {
+  display: none;
 }
 :where(.cbc) .upload .upload__name {
   min-width: 0;
@@ -4960,6 +4958,72 @@ body.post-type-product .tablenav .actions {
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+:where(.cbc) .upload.upload--saved {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+:where(.cbc) .upload .upload__card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border: 1px solid #e2e4e7;
+  border-radius: 8px;
+  background: #f6f7f7;
+}
+:where(.cbc) .upload .upload__card .upload__icon {
+  flex-shrink: 0;
+  color: #1fa855;
+}
+:where(.cbc) .upload .upload__card .upload__icon::before {
+  content: "\f160";
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  font-family: dashicons;
+  font-size: 20px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  text-decoration: inherit;
+  text-transform: none;
+  vertical-align: top;
+  color: currentColor;
+  speak: never;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: color 0.1s ease-in;
+}
+:where(.cbc) .upload .upload__card.is-soon .upload__icon, :where(.cbc) .upload .upload__card.is-expired .upload__icon, :where(.cbc) .upload .upload__card.is-unreadable .upload__icon {
+  color: #d63638;
+}
+:where(.cbc) .upload .upload__card.is-soon .upload__icon::before, :where(.cbc) .upload .upload__card.is-expired .upload__icon::before, :where(.cbc) .upload .upload__card.is-unreadable .upload__icon::before {
+  content: "\f534";
+}
+:where(.cbc) .upload .upload__card .upload__info {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+:where(.cbc) .upload .upload__card .upload__info strong {
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+:where(.cbc) .upload .upload__card .upload__info span {
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .upload .upload__card.is-expired .upload__info strong, :where(.cbc) .upload .upload__card.is-unreadable .upload__info strong {
+  color: #b32d2e;
 }
 
 :where(.cbc) .suppliers {
@@ -6560,7 +6624,7 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .unit.confirm .unit__body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 24px;
   min-height: 0;
   padding: 16px 24px;
   overflow-y: auto;
@@ -6571,10 +6635,10 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .unit.confirm .unit__section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 24px;
 }
 :where(.cbc) .unit.confirm .unit__section + .unit__section {
-  padding-top: 14px;
+  padding-top: 24px;
   border-top: 1px solid #e2e4e7;
 }
 :where(.cbc) .unit.confirm .unit__section > h5 {
@@ -6591,6 +6655,14 @@ body.post-type-product .tablenav .actions {
   color: #333;
   font-size: 14px;
   font-weight: 600;
+}
+:where(.cbc) .unit.confirm .connect {
+  display: block;
+}
+:where(.cbc) .unit.confirm .unit__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px 16px;
 }
 @media (min-width: 768px) {
   :where(.cbc) .unit.confirm .unit__grid {
@@ -6616,6 +6688,30 @@ body.post-type-product .tablenav .actions {
   :where(.cbc) .unit.confirm .unit__grid .wizard__span-4 {
     grid-column: span 4;
   }
+}
+:where(.cbc) .unit.confirm .unit__grid .connect__field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+:where(.cbc) .unit.confirm .unit__grid .connect__field > label {
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+:where(.cbc) .unit.confirm .unit__grid .connect__field > label span {
+  color: #d63638;
+}
+:where(.cbc) .unit.confirm .unit__grid .connect__field > p {
+  color: #646970;
+  font-size: 12px;
+  line-height: 1.4;
+}
+:where(.cbc) .unit.confirm .unit__grid .connect__field--file:not(:first-child) {
+  padding-top: 24px;
+  border-top: 1px solid #e2e4e7;
 }
 :where(.cbc) .unit.confirm .unit__grid input[type=text],
 :where(.cbc) .unit.confirm .unit__grid input[type=password] {
