@@ -43,7 +43,7 @@
       "fields": {
         "sku": "ProductCode",
         "name": "ProductName",
-        "description": "MarketingDescription",
+        "description": { "path": "MarketingDescription", "fallback": [ { "path": "TechnicalDescription" } ] },
         "brand": "Brand",
         "category_path": {
           "path": "ProductType",

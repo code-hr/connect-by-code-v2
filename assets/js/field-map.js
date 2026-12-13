@@ -169,10 +169,10 @@
 		}
 
 		/* The box for a row: only its field's parts, filled from what the row keeps. */
-		function valueOpen( tr ) {
+		function valueOpen( tr, kept ) {
 			const box = valueBox();
 			const parts = shaped( tr );
-			const value = processing( tr );
+			const value = kept || processing( tr );
 			// A new row of a size: the unit's key beside its key, as saving makes it (Field_Map::build()).
 			const unitKey = undefined === value.unit_key ? ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr.dataset.fieldmapUnit : key( tr ).dataset.fieldmapUnit ) || '' : value.unit_key;
 
@@ -420,11 +420,208 @@
 		}
 
 		/* The settings of a row's mapping in the dialog: what it maps, its example, its rules' panel filled from what the row keeps. */
-		function openPanel( tr ) {
+		/* ---- Values in a field's place, in order (Profile::chains(), Postavke mapiranja) ---- */
+
+		const chained = ( tr ) => data.chained.includes( choice( tr ) );
+		const chainBox = () => root.querySelector( '[data-chain-box]' );
+		const chainOf = ( tr ) => JSON.parse( tr.dataset.fieldmapChain || '[]' );
+		const chainSet = ( chain ) => chain.some( ( c ) => ! c.self );
+		const keepChain = ( tr, chain ) => {
+			if ( chained( tr ) && chainSet( chain ) ) {
+				tr.dataset.fieldmapChain = JSON.stringify( chain );
+			} else {
+				delete tr.dataset.fieldmapChain;
+			}
+		};
+		// The analysed sources and their keys, as the table lists them.
+		const chainSources = () => [ ...root.querySelectorAll( '[data-fieldmap-source]' ) ].map( ( section ) => ( {
+			id: section.dataset.fieldmapSource,
+			label: label( section ),
+			keys: [ ...root.querySelectorAll( '[data-fieldmap-key]' + of( section ) ) ].filter( ( tr ) => ! /^[{[]/.test( tr.dataset.fieldmapPath || '' ) ).map( ( tr ) => ( { path: tr.dataset.fieldmapPath, name: tr.querySelector( '.fieldmap__key' ).textContent.trim() } ) ),
+		} ) );
+		const chainButton = ( kind, text ) => cfg( 'button', { type: 'button', class: 'btn btn--ghost btn--icon btn--' + ( 'remove' === kind ? 'trash' : kind ), 'aria-label': text, 'data-tooltip': text, [ 'data-chain-' + kind ]: '' } );
+
+		function chainKeys( li ) {
+			const found = chainSources().find( ( src ) => src.id === li.querySelector( '[data-chain-source]' ).value );
+			const select = li.querySelector( '[data-chain-key]' );
+			const was = select.value || li.cbcChain.path || '';
+
+			select.replaceChildren( cfg( 'option', { value: '' }, data.chain.pick ), ...( found ? found.keys : [] ).map( ( k ) => cfg( 'option', { value: k.path }, k.name ) ) );
+			select.value = found && found.keys.some( ( k ) => k.path === was ) ? was : '';
+			repaint( select );
+		}
+
+		/* One item of the list: the row's own key, a candidate of an analysed source, or one of a source that is off (kept as it is). */
+		function chainItem( c, tr ) {
+			const sources = chainSources();
+			const moves = [ chainButton( 'up', data.chain.up ), chainButton( 'down', data.chain.down ) ];
+			const li = cfg( 'li', { class: 'fieldmap__chain-item' + ( c.self ? ' is-self' : '' ), 'data-chain-item': '' } );
+
+			li.cbcChain = c;
+
+			if ( c.self ) {
+				li.append( cfg( 'span', { class: 'fieldmap__chain-what' }, [ cfg( 'strong', {}, data.chain.self ), ' · ' + name( tr ) ] ), ...moves );
+			} else if ( ! sources.some( ( src ) => src.id === c.source ) ) {
+				li.append( cfg( 'span', { class: 'fieldmap__chain-what' }, [ data.chain.off.replace( '%s', c.source ) + ' · ' + c.path ] ), ...moves, chainButton( 'remove', data.chain.remove ) );
+			} else {
+				const pick = cfg( 'select', { 'data-chain-source': '', 'aria-label': data.chain.source }, sources.map( ( src ) => cfg( 'option', { value: src.id }, src.label ) ) );
+
+				pick.value = c.source || source( tr ).dataset.fieldmapSource;
+
+				// Its own settings (the value's processing, the rules): the same dialog, for this key.
+				const gear = cfg( 'button', { type: 'button', class: 'btn btn--ghost btn--icon btn--settings', 'aria-label': data.chain.settings, 'data-tooltip': data.chain.settings, 'data-chain-gear': '' } );
+
+				gear.classList.toggle( 'is-active', processed( c.value || {} ) || Object.keys( c.records || {} ).length > 0 );
+				li.append( pick, cfg( 'select', { 'data-chain-key': '', 'aria-label': data.chain.key } ), gear, ...moves, chainButton( 'remove', data.chain.remove ) );
+				enhance( li );
+				chainKeys( li );
+			}
+
+			return li;
+		}
+
+		function chainOpen( tr, kept, open ) {
+			const box = chainBox();
+			const chain = kept || chainOf( tr );
+
+			// A key of the chain being edited has no chain of its own.
+			box.hidden = ! chained( tr ) || editing.candidate;
+			box.open = open || chainSet( chain );
+			box.querySelector( '[data-chain-result]' ).replaceChildren();
+			box.querySelector( '[data-chain-list]' ).replaceChildren( ...( chain.length ? chain : [ { self: true } ] ).map( ( c ) => chainItem( c, tr ) ) );
+		}
+
+		/* The list as the row keeps it: in order, each candidate's own processing kept while its source and key stay. */
+		function readChain() {
+			return [ ...chainBox().querySelectorAll( '[data-chain-item]' ) ].map( ( li ) => {
+				const c = li.cbcChain;
+				const pick = li.querySelector( '[data-chain-source]' );
+
+				if ( c.self || ! pick ) {
+					return c;
+				}
+
+				const key = li.querySelector( '[data-chain-key]' );
+
+				if ( ! key.value ) {
+					key.setAttribute( 'aria-invalid', 'true' );
+					throw new Error( data.chain.missing );
+				}
+
+				// Its own settings stay while its source and key do.
+				return pick.value === c.source && key.value === c.path ? c : { source: pick.value, path: key.value, value: {}, records: {} };
+			} );
+		}
+
+		function chainSay( type, nodes ) {
+			chainBox().querySelector( '[data-chain-result]' ).replaceChildren( cfg( 'div', { class: 'alert' + ( 'info' === type ? '' : ' alert--' + type ), role: 'info' === type ? 'status' : 'alert' }, [
+				cfg( 'span', { class: 'alert__icon', 'aria-hidden': 'true' } ),
+				cfg( 'div', { class: 'fieldmap__lines' }, nodes ),
+			] ) );
+		}
+
+		/* Which value the example product gets, read from the downloads as the import reads it (Probe::chain_preview()). */
+		function chainPreview( button ) {
+			const tr = rowOf();
+			let chain;
+
+			try {
+				chain = readChain().filter( ( c ) => c.self || chainSources().some( ( src ) => src.id === c.source ) ).map( ( c ) => ( c.self ? { self: true, path: keyPath( tr ), value: readValue(), records: ruled( tr ) ? readPanel( editing.panel ) : {} } : c ) );
+			} catch ( e ) {
+				chainSay( 'error', [ cfg( 'p', {}, e.message ) ] );
+				return;
+			}
+
+			if ( ! options || ! options.chain ) {
+				return;
+			}
+
+			button.disabled = true;
+			chainSay( 'info', [ cfg( 'p', {}, data.value.loading ) ] );
+			options.chain( source( tr ).dataset.fieldmapSource, choice( tr ), JSON.stringify( chain ) )
+				.then( ( result ) => chainSay( null === result.won ? 'warning' : 'info', [
+					cfg( 'ul', { class: 'fieldmap__values' }, result.items.map( ( item, n ) => cfg( 'li', { class: n === result.won ? 'is-won' : '' }, [ cfg( 'strong', {}, item.label + ': ' ), item.values.length ? item.values.join( ', ' ) : item.why || data.chain.empty, n === result.won ? cfg( 'span', { class: 'fieldmap__chain-won' }, data.chain.won ) : '' ] ) ) ),
+					...( null === result.won ? [ cfg( 'p', {}, data.chain.none ) ] : [] ),
+				] ) )
+				.catch( ( e ) => chainSay( 'error', [ cfg( 'p', {}, e.message ) ] ) )
+				.finally( () => ( button.disabled = false ) );
+		}
+
+		/*
+		 * A key of the chain edited in the same dialog: a row that is not in the table (its source,
+		 * key, example and unit as the table has them), opened over the row whose dialog it came from.
+		 * Primijeni keeps its settings in that row's chain, Odustani changes nothing; both return to the
+		 * row with what was on screen (back), saved only by the row's own Primijeni.
+		 */
+		let back = null;
+
+		function candidateRow( c, tr ) {
+			const row = [ ...root.querySelectorAll( '[data-fieldmap-key][data-fieldmap-of="' + c.source + '"]' ) ].find( ( r ) => r.dataset.fieldmapPath === c.path );
+			const out = cfg( 'tr', { 'data-fieldmap-of': c.source, 'data-fieldmap-key': '', 'data-fieldmap-path': c.path }, [ cfg( 'th', { class: 'fieldmap__key' }, row ? name( row ) : c.path ), cfg( 'input', { type: 'hidden', value: choice( tr ), 'data-fieldmap-as': '' } ) ] );
+			const example = row && row.querySelector( '.fieldmap__example' );
+
+			if ( example ) {
+				out.append( example.cloneNode( true ) );
+			}
+
+			if ( row && row.dataset.fieldmapUnit ) {
+				out.dataset.fieldmapUnit = row.dataset.fieldmapUnit;
+			}
+
+			keepValue( out, c.value || {} );
+
+			if ( Object.keys( c.records || {} ).length ) {
+				out.dataset.fieldmapRecords = JSON.stringify( c.records );
+			}
+
+			return out;
+		}
+
+		function candidateOpen( li ) {
+			const list = [ ...chainBox().querySelectorAll( '[data-chain-item]' ) ];
+			let chain;
+
+			try {
+				chain = readChain();
+			} catch ( e ) {
+				chainSay( 'error', [ cfg( 'p', {}, e.message ) ] );
+				return;
+			}
+
+			const tr = editing.tr;
+
+			back = { tr: tr, value: readValue(), records: ruled( tr ) ? readPanel( editing.panel ) : {}, chain: chain, at: list.indexOf( li ) };
+			openPanel( candidateRow( chain[ back.at ], tr ), chain[ back.at ] );
+		}
+
+		/* Back to the row: with the key's settings (kept) or as it was. */
+		function candidateBack( kept ) {
+			const was = back;
+
+			back = null;
+
+			if ( kept ) {
+				was.chain[ was.at ] = Object.assign( {}, was.chain[ was.at ], kept );
+			}
+
+			openPanel( was.tr, null, was );
+			chainBox().querySelectorAll( '[data-chain-gear]' )[ was.chain.slice( 0, was.at ).filter( ( c ) => ! c.self && chainSources().some( ( src ) => src.id === c.source ) ).length ]?.focus( { preventScroll: true } );
+		}
+
+		/* Odustani, the cross and Escape: a key of the chain returns to its row, a row closes the dialog. */
+		function dismiss() {
+			if ( back ) {
+				candidateBack( null );
+			} else {
+				closePanel();
+			}
+		}
+
+		function openPanel( tr, candidate, restore ) {
 			const dialog = root.querySelector( '[data-fieldmap-dialog]' );
 			const template = own( source( tr ), '[data-fieldmap-panel][data-fieldmap-template]' );
 			const panel = template.cloneNode( true );
-			const rules = JSON.parse( tr.dataset.fieldmapRecords || '{}' );
+			const rules = restore ? restore.records : JSON.parse( tr.dataset.fieldmapRecords || '{}' );
 			const filter = rules.filter || {};
 			const group = rules.group || {};
 			const select = rules.select || {};
@@ -436,11 +633,13 @@
 			panel.querySelectorAll( 'select, input' ).forEach( ( field ) => {
 				field.disabled = !! field.closest( '[data-fieldmap-template]' );
 			} );
-			editing = { tr: tr, panel: panel };
+			editing = { tr: tr, panel: panel, candidate: candidate || null };
 			dialog.querySelector( '[data-fieldmap-dialog-slot]' ).replaceChildren( panel );
 			dialog.querySelector( '[data-fieldmap-dialog-more]' ).open = false;
 			dialog.querySelector( '[data-fieldmap-dialog-more]' ).hidden = ! ruled( tr );
-			dialog.querySelector( '[data-fieldmap-dialog-what]' ).textContent = data.rules.what.replace( '%1$s', name( tr ) ).replace( '%2$s', as.selectedOptions[ 0 ] ? as.selectedOptions[ 0 ].textContent : '' );
+			dialog.querySelector( '[data-fieldmap-dialog-what]' ).textContent = candidate
+				? data.chain.what.replace( '%1$s', name( tr ) ).replace( '%2$s', label( source( tr ) ) ).replace( '%3$s', name( back.tr ) )
+				: data.rules.what.replace( '%1$s', name( tr ) ).replace( '%2$s', as.selectedOptions ? ( as.selectedOptions[ 0 ] ? as.selectedOptions[ 0 ].textContent : '' ) : '' );
 			dialog.querySelector( '[data-fieldmap-dialog-example]' ).textContent = example ? ( example.dataset.tooltip || example.textContent ).trim() : '—';
 			panel.querySelector( '[data-rules-match]' ).value = filter.match || 'all';
 			panel.querySelector( '[data-rules-group]' ).checked = !! ( group.keys && group.keys.length );
@@ -452,8 +651,14 @@
 			( group.keys || [] ).forEach( ( k ) => ruleRow( panel, 'by', { key: k } ) );
 			( rules.sort || [] ).forEach( ( c ) => ruleRow( panel, 'sort', { key: c.key, type: c.type, times: c.by, dir: c.dir } ) );
 			enhance( panel );
-			valueOpen( tr );
+			valueOpen( tr, restore ? restore.value : null );
+			chainOpen( tr, restore ? restore.chain : null, !! restore );
 			refresh( panel );
+			dialog.querySelector( '[data-fieldmap-dialog-apply]' ).textContent = candidate ? data.chain.apply : data.chain.applyRow;
+
+			if ( dialog.open ) {
+				return panel;
+			}
 
 			if ( dialog.showModal ) {
 				dialog.showModal();
@@ -470,6 +675,7 @@
 			const tr = editing ? editing.tr : null;
 
 			editing = null;
+			back = null;
 			clearTimeout( valueTimer );
 			++valueAsk;
 
@@ -499,6 +705,33 @@
 				return;
 			}
 
+			// A key of the chain: its settings, checked, back into the row's chain on screen.
+			if ( editing.candidate ) {
+				let records;
+
+				try {
+					records = ruled( editing.tr ) ? checkPanel( panel ) : {};
+				} catch ( e ) {
+					root.querySelector( '[data-fieldmap-dialog-more]' ).open = true;
+					say( panel, 'error', [ e.message ] );
+					return;
+				}
+
+				keepValue( editing.tr, value );
+				candidateBack( { value: processing( editing.tr ), records: records } );
+				return;
+			}
+
+			let chain;
+
+			try {
+				chain = chained( editing.tr ) ? readChain() : [];
+			} catch ( e ) {
+				chainBox().open = true;
+				chainSay( 'error', [ cfg( 'p', {}, e.message ) ] );
+				return;
+			}
+
 			try {
 				keep( editing.tr, ruled( editing.tr ) ? checkPanel( panel ) : {} );
 			} catch ( e ) {
@@ -508,6 +741,7 @@
 			}
 
 			keepValue( editing.tr, value );
+			keepChain( editing.tr, chain );
 
 			closePanel();
 			gears();
@@ -558,6 +792,14 @@
 			const changed = processed( value );
 
 			lines.push( ...processing );
+
+			// The values in its place, as the list stands (each item but the row's own key).
+			const others = chained( tr ) && ! editing.candidate ? chainBox().querySelectorAll( '[data-chain-item]:not(.is-self)' ).length : 0;
+
+			if ( others ) {
+				lines.push( data.chain.summary.replace( '%s', others ) );
+			}
+
 			dialog.querySelector( '[data-fieldmap-dialog-mode]' ).classList.toggle( 'is-custom', custom || changed );
 			dialog.querySelector( '[data-fieldmap-dialog-title]' ).textContent = custom ? data.rules.custom : ( changed ? data.value.title : data.rules.plain );
 			dialog.querySelector( '[data-fieldmap-dialog-lines]' ).replaceChildren( ...( custom || changed ? [] : [ cfg( 'li', {}, data.rules.normal ) ] ), ...lines.map( ( line ) => cfg( 'li', {}, line ) ) );
@@ -636,7 +878,7 @@
 			every().forEach( ( tr ) => {
 				const gear = tr.querySelector( '[data-fieldmap-gear]' );
 
-				const settings = ruled( tr ) || shaped( tr ).length > 0;
+				const settings = ruled( tr ) || shaped( tr ).length > 0 || chained( tr );
 
 				if ( ! settings && panelOf( tr ) ) {
 					closePanel();
@@ -646,10 +888,11 @@
 					delete tr.dataset.fieldmapRecords;
 				}
 
-				// Another field keeps only the processing it takes.
+				// Another field keeps only the processing it takes (and values in its place only if it takes them).
 				keepValue( tr, processing( tr ) );
+				keepChain( tr, chainOf( tr ) );
 
-				const set = ruled( tr ) && Object.keys( rulesOf( tr ) ).length > 0;
+				const set = ( ruled( tr ) && Object.keys( rulesOf( tr ) ).length > 0 ) || chainSet( chainOf( tr ) );
 				const changed = processed( processing( tr ) );
 				const text = set ? data.rules.set : ( changed ? data.value.set : data.rules.open );
 
@@ -1261,6 +1504,11 @@
 						row.value = processing( tr );
 					}
 
+					// Every row of a field that takes values in its place sends them (none: [{ self }]), so a list taken off is saved.
+					if ( chained( tr ) ) {
+						row.chain = chainOf( tr ).length ? chainOf( tr ) : [ { self: true } ];
+					}
+
 					if ( tr.hasAttribute( 'data-fieldmap-key' ) ) {
 						keys[ tr.dataset.fieldmapKey ] = Object.assign( { key: tr.dataset.fieldmapPath }, row );
 					} else {
@@ -1323,6 +1571,14 @@
 		}
 
 		root.addEventListener( 'change', ( event ) => {
+			if ( event.target.matches( '[data-chain-source]' ) ) {
+				chainKeys( event.target.closest( '[data-chain-item]' ) );
+			}
+
+			if ( event.target.matches( '[data-chain-key]' ) ) {
+				event.target.removeAttribute( 'aria-invalid' );
+			}
+
 			// A menu of the processing (decimal separator, unit) says itself by change only.
 			if ( editing && event.target.matches( '[data-value-box] select' ) ) {
 				baseShown();
@@ -1406,7 +1662,7 @@
 		root.addEventListener( 'cancel', ( event ) => {
 			if ( event.target.matches( '[data-fieldmap-dialog]' ) ) {
 				event.preventDefault();
-				closePanel();
+				dismiss();
 			}
 		}, true );
 
@@ -1449,13 +1705,47 @@
 				openPanel( gear.closest( live ) );
 			}
 
+			const item = event.target.closest( '[data-chain-item]' );
+
+			if ( event.target.closest( '[data-chain-add]' ) ) {
+				const li = chainItem( { source: source( rowOf() ).dataset.fieldmapSource, path: '' }, rowOf() );
+
+				chainBox().querySelector( '[data-chain-list]' ).append( li );
+				( li.querySelector( '[data-cbc-select] .dropdown__trigger' ) || li.querySelector( 'select' ) ).focus();
+				describe();
+			}
+
+			if ( item && event.target.closest( '[data-chain-up]' ) && item.previousElementSibling ) {
+				item.after( item.previousElementSibling );
+				event.target.closest( 'button' ).focus();
+			}
+
+			if ( item && event.target.closest( '[data-chain-down]' ) && item.nextElementSibling ) {
+				item.before( item.nextElementSibling );
+				event.target.closest( 'button' ).focus();
+			}
+
+			if ( item && event.target.closest( '[data-chain-remove]' ) ) {
+				item.remove();
+				chainBox().querySelector( '[data-chain-add]' ).focus();
+				describe();
+			}
+
+			if ( item && event.target.closest( '[data-chain-gear]' ) ) {
+				candidateOpen( item );
+			}
+
+			if ( event.target.closest( '[data-chain-preview]' ) ) {
+				chainPreview( event.target.closest( '[data-chain-preview]' ) );
+			}
+
 			// The dialog: "Primijeni postavke" keeps its rules in the row; Odustani and the cross change nothing.
 			if ( event.target.closest( '[data-fieldmap-dialog-apply]' ) ) {
 				apply();
 			}
 
 			if ( event.target.closest( '[data-fieldmap-dialog-cancel]' ) ) {
-				closePanel();
+				dismiss();
 			}
 
 			if ( more ) {

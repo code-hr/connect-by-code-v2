@@ -811,6 +811,64 @@
                 }
             }
 
+            // Zamjenske vrijednosti: the row's key and the values in its place, in order.
+            .fieldmap__chain {
+                display: grid;
+                gap: 8px;
+                margin: 0 0 12px;
+                padding: 0;
+                list-style: none;
+                counter-reset: chain;
+            }
+
+            .fieldmap__chain-item {
+                display: grid;
+                grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.4fr) auto auto auto auto;
+                align-items: center;
+                gap: 8px;
+                margin: 0;
+                padding: 8px 10px;
+                border: 1px solid $border;
+                border-radius: $radius-small;
+                background: $white;
+                counter-increment: chain;
+
+                &::before {
+                    content: counter(chain);
+                    color: $text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    text-align: center;
+                }
+
+                .fieldmap__chain-what {
+                    grid-column: 2 / span 2;
+                    min-width: 0;
+                    color: $text;
+                    font-size: 13px;
+                    overflow-wrap: anywhere;
+
+                    strong {
+                        color: $heading;
+                    }
+                }
+
+                &.is-self {
+                    grid-template-columns: 24px minmax(0, 1fr) auto auto;
+                    background: $surface-head;
+                }
+            }
+
+            .fieldmap__chain-won {
+                margin-left: 8px;
+                padding: 1px 8px;
+                border-radius: 999px;
+                background: $success-soft;
+                color: $success-strong;
+                font-size: 12px;
+                font-weight: 600;
+            }
+
             .fieldmap__dialog-more {
                 border-radius: $radius;
                 background: $surface;
@@ -1018,6 +1076,18 @@
             }
         }
 
+
+        @media (max-width: 782px) {
+            .fieldmap__chain-item {
+                display: flex;
+                flex-wrap: wrap;
+
+                > [data-cbc-select],
+                > select {
+                    flex: 1 1 100%;
+                }
+            }
+        }
 
         .fieldmap__table {
                 margin-bottom: 0;

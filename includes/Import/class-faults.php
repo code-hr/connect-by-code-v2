@@ -56,7 +56,7 @@ class Faults {
 	public static function affected( Profile $profile, string $id ): array {
 		$by      = array_column( $profile->sources, null, 'id' );
 		$source  = $by[ $id ];
-		$fields  = $source['link'] ? Resolver::fields( $source ) : array_diff( array_keys( $source['fields'] ), array( 'sku' ) );
+		$fields  = array_unique( array_map( static fn( $f ) => Profile::base( (string) $f ), $source['link'] ? Resolver::fields( $source ) : array_diff( array_keys( Profile::own( $source ) ), array( 'sku' ) ) ) );
 		$targets = Profile::targets( true );
 		$names   = array_values( array_unique( array_map( static fn( $f ) => (string) ( $targets[ $f ]['label'] ?? $f ), array_filter( $fields, static fn( $f ) => ! Targets::is( (string) $f ) || isset( $targets[ $f ] ) ) ) ) );
 		$through = array();

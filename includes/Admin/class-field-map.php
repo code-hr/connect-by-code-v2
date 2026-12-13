@@ -184,7 +184,7 @@ class Field_Map {
 	 *         stock: its stock (stock_view()); values: by key label what the sample holds and the
 	 *         rules a status would start with (Stock::summary(), suggest()).
 	 */
-	public static function view( array $source, array $scan, bool $main ): array {
+	public static function view( array $source, array $scan, bool $main, array $bases = array() ): array {
 		$fields  = (array) $source['fields'];
 		$keys    = self::keys( $fields, (array) ( $scan['fields'] ?? array() ) );
 		$example = static fn( $k ) => (string) ( $k['examples'][0] ?? '' );
@@ -200,6 +200,7 @@ class Field_Map {
 				'keep'    => '',
 				'rules'   => array(),
 				'value'   => array(),
+				'chain'   => array(),
 			),
 			$keys
 		);
@@ -207,15 +208,17 @@ class Field_Map {
 		$rules  = array();
 		$more   = array();
 		// The first choice of a key is its row, any other one a row of its own under the table.
-		$assign = static function ( ?int $i, string $as, string $keep = '', array $rules = array(), array $value = array() ) use ( &$rows, &$more ): void {
+		$assign = static function ( ?int $i, string $as, string $keep = '', array $rules = array(), array $value = array(), array $chain = array() ) use ( &$rows, &$more ): void {
 			if ( null === $i ) {
 				return;
 			}
 
+			$set = array( 'as' => $as, 'keep' => $keep, 'rules' => $rules, 'value' => $value, 'chain' => $chain );
+
 			if ( '' === $rows[ $i ]['as'] ) {
-				$rows[ $i ] = array_merge( $rows[ $i ], array( 'as' => $as, 'keep' => $keep, 'rules' => $rules, 'value' => $value ) );
+				$rows[ $i ] = array_merge( $rows[ $i ], $set );
 			} else {
-				$more[] = array_merge( $rows[ $i ], array( 'i' => $i, 'as' => $as, 'keep' => $keep, 'rules' => $rules, 'value' => $value ) );
+				$more[] = array_merge( $rows[ $i ], array( 'i' => $i ), $set );
 			}
 		};
 
@@ -240,7 +243,7 @@ class Field_Map {
 
 			if ( null !== $picks ) {
 				foreach ( $picks as [ $i, $choice ] ) {
-					$assign( $i, $choice, '', self::rules_of( $fields[ $target ] ?? null ), self::value_of( $target, $fields[ $target ] ?? null, $keys[ $i ]['path'] ?? '', (string) ( $source['url_base'] ?? '' ) ) );
+					$assign( $i, $choice, '', self::rules_of( $fields[ $target ] ?? null ), self::value_of( $target, $fields[ $target ] ?? null, $keys[ $i ]['path'] ?? '', (string) ( $source['url_base'] ?? '' ) ), self::chain_of( (string) $target, $fields[ $target ] ?? null, (string) $source['id'], $bases ) );
 				}
 				continue;
 			}
@@ -416,7 +419,8 @@ class Field_Map {
 			$was    = self::groups( $old, $keys );
 			$rules  = array();
 			$shaped = array();
-			$chosen = self::chosen( (array) ( $posted[ $id ] ?? array() ), $keys, $id === $main, $rules, $shaped );
+			$chains = array();
+			$chosen = self::chosen( (array) ( $posted[ $id ] ?? array() ), $keys, $id === $main, $rules, $shaped, $chains );
 			$fields = array();
 
 			foreach ( self::fields( $old ) as $target ) {
@@ -444,6 +448,13 @@ class Field_Map {
 			foreach ( $shaped as $target => $by_key ) {
 				if ( isset( $fields[ $target ] ) ) {
 					$fields[ $target ] = self::with_value( (string) $target, $fields[ $target ], $by_key, $keys, (string) ( $source['url_base'] ?? '' ) );
+				}
+			}
+
+			// And with the values in its place its row sent, in order (Profile::chains() checks the rest).
+			foreach ( $chains as $target => $chain ) {
+				if ( isset( $fields[ $target ] ) ) {
+					$fields[ $target ] = self::with_chain( (string) $target, $fields[ $target ], $chain, $by, $found, $names[ $id ], $id );
 				}
 			}
 
@@ -966,7 +977,7 @@ class Field_Map {
 		$i    = self::find( $spec['path'], $keys );
 		// The mapping's rules, a value's text put in its place (replace) and the value's processing its field takes
 		// (SHAPES: the dialog shows it) stay with the key: the table shows the key.
-		$own  = array_fill_keys( array_merge( array( 'path', 'records', 'replace' ), self::spec_keys( $target ) ), 1 );
+		$own  = array_fill_keys( array_merge( array( 'path', 'records', 'replace', 'prefer', 'fallback' ), self::spec_keys( $target ) ), 1 );
 		$rest = array_diff_key( $spec, $own );
 
 		if ( null === $i || ! $rest ) {
@@ -989,10 +1000,11 @@ class Field_Map {
 	 * @param array $posted keys (index → key, as, rules), more, join.
 	 * @param array $rules  Gets the rules a row sent, by target (none: the row has none).
 	 * @param array $values Gets the value's processing a row sent, by target and key index (none: not sent).
+	 * @param array $chains Gets the values in a field's place a row sent (Postavke mapiranja), by target (none: not sent).
 	 * @return array<string, array|string> Per target its picks sorted, or "keep".
 	 * @throws \InvalidArgumentException When the keys changed, a choice is locked or a field is on two keys.
 	 */
-	private static function chosen( array $posted, array $keys, bool $main, array &$rules = array(), array &$values = array() ): array {
+	private static function chosen( array $posted, array $keys, bool $main, array &$rules = array(), array &$values = array(), array &$chains = array() ): array {
 		$out  = array();
 		$used = array();
 		$rows = array();
@@ -1056,6 +1068,10 @@ class Field_Map {
 
 				if ( isset( $choice['value'] ) && is_array( $choice['value'] ) ) {
 					$values[ $target ][ (int) $i ] = $choice['value'];
+				}
+
+				if ( isset( $choice['chain'] ) && is_array( $choice['chain'] ) ) {
+					$chains[ $target ] = $choice['chain'];
 				}
 			}
 		}
@@ -1155,6 +1171,129 @@ class Field_Map {
 	}
 
 	/**
+	 * The values in a field's place, for the dialog: in order, the row's own key as { self: true }
+	 * between those before it (prefer) and after it (fallback); each { source, path, value, records }:
+	 * its processing as the dialog shows it (value_of(), with its source's base of relative URLs)
+	 * and its rules, so the dialog edits each key as it edits a row's own.
+	 *
+	 * @param mixed                 $spec  The field's spec.
+	 * @param string                $own   The row's source (a candidate without a source is its).
+	 * @param array<string, string> $bases Base of relative URLs by source id.
+	 */
+	private static function chain_of( string $target, $spec, string $own, array $bases ): array {
+		if ( ! is_array( $spec ) || array_is_list( $spec ) || ! array_intersect_key( $spec, array( 'prefer' => 1, 'fallback' => 1 ) ) ) {
+			return array();
+		}
+
+		$named = static fn( array $list ) => array_map(
+			static function ( $c ) use ( $target, $own, $bases ) {
+				$from = (string) ( $c['source'] ?? $own );
+
+				return array(
+					'source'  => $from,
+					'path'    => (string) ( $c['path'] ?? '' ),
+					'value'   => (object) self::value_of( $target, array_diff_key( (array) $c, array( 'source' => 1, 'records' => 1 ) ), $c['path'] ?? '', $bases[ $from ] ?? '' ),
+					'records' => (object) ( $c['records'] ?? array() ),
+				);
+			},
+			array_values( $list )
+		);
+
+		return array_merge( $named( (array) ( $spec['prefer'] ?? array() ) ), array( array( 'self' => true ) ), $named( (array) ( $spec['fallback'] ?? array() ) ) );
+	}
+
+	/**
+	 * A spec with the values in its place as the dialog sent them (chain_of()): each a key of a source
+	 * of the profile (a source that is analysed: one of its keys); a candidate the spec had keeps its
+	 * processing and rules. None: the plain mapping.
+	 *
+	 * @param mixed   $spec  The field's spec.
+	 * @param array[] $by    The profile's sources by id.
+	 * @param array[] $found Detected fields by source id.
+	 * @return mixed The spec.
+	 * @throws \InvalidArgumentException When the field takes no values in its place, or a candidate is not a key of its source.
+	 */
+	private static function with_chain( string $target, $spec, array $chain, array $by, array $found, string $source, string $own ) {
+		$fail = static function ( string $why ) use ( $target, $source ): void {
+			/* translators: 1: a field of the shop, 2: source name, 3: what is wrong */
+			throw new \InvalidArgumentException( sprintf( __( 'Zamjenske vrijednosti za „%1$s” (izvor %2$s): %3$s.', 'connect-by-code' ), self::name( $target ), $source, $why ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		};
+		$item = is_string( $spec ) ? array( 'path' => $spec ) : $spec;
+		$had  = array();
+
+		if ( ! is_array( $item ) || array_is_list( $item ) || ! is_string( $item['path'] ?? null ) ) {
+			return $spec;
+		}
+
+		foreach ( array_merge( (array) ( $item['prefer'] ?? array() ), (array) ( $item['fallback'] ?? array() ) ) as $old ) {
+			$old = array( 'source' => (string) ( $old['source'] ?? $own ) ) + (array) $old;
+			$had[ $old['source'] . "\n" . ( $old['path'] ?? '' ) ] = $old;
+		}
+
+		unset( $item['prefer'], $item['fallback'] );
+
+		$side = 'prefer';
+		$seen = array();
+
+		if ( array_filter( $chain, static fn( $c ) => empty( $c['self'] ) ) && ( in_array( $target, Profile::FIXED, true ) || 'attributes' === $target ) ) {
+			$fail( __( 'ovo polje nema zamjenskih vrijednosti', 'connect-by-code' ) );
+		}
+
+		foreach ( $chain as $candidate ) {
+			$candidate = (array) $candidate;
+
+			if ( ! empty( $candidate['self'] ) ) {
+				$side = 'fallback';
+				continue;
+			}
+
+			$from = sanitize_key( (string) ( $candidate['source'] ?? '' ) );
+			$path = $candidate['path'] ?? null;
+			$id   = $from . "\n" . ( is_string( $path ) ? $path : '' );
+
+			if ( ! is_string( $path ) || '' === $path || ( ! isset( $had[ $id ] ) && ( ! isset( $by[ $from ] ) || null === self::find( $path, self::keys( (array) $by[ $from ]['fields'], $found[ $from ] ?? array() ) ) ) ) ) {
+				$fail( __( 'odaberi ključ analiziranog izvora', 'connect-by-code' ) );
+			}
+
+			if ( isset( $seen[ $id ] ) ) {
+				continue;
+			}
+
+			$seen[ $id ]     = true;
+			$item[ $side ][] = isset( $by[ $from ] ) ? self::candidate( $target, $had[ $id ] ?? array( 'source' => $from, 'path' => $path ), $candidate, (array) $by[ $from ], $found[ $from ] ?? array() ) : $had[ $id ];
+			// A key of the row's own source is written without it, as a template has it.
+			$item[ $side ][ array_key_last( $item[ $side ] ) ] = $own === $from ? array_diff_key( end( $item[ $side ] ), array( 'source' => 1 ) ) : end( $item[ $side ] );
+		}
+
+		return array( 'path' ) === array_keys( $item ) ? $item['path'] : $item;
+	}
+
+	/**
+	 * One candidate of a chain with the processing and rules the dialog sent for it (with_value(),
+	 * with_rules(), checked against its own source's keys); what it did not send it keeps.
+	 *
+	 * @param array $spec   The candidate as the profile has it ({ source, path, … }).
+	 * @param array $posted The dialog's: value (processing), records (rules).
+	 * @param array $source The candidate's source.
+	 * @throws \InvalidArgumentException When its processing or rules are not valid.
+	 */
+	private static function candidate( string $target, array $spec, array $posted, array $source, array $found ): array {
+		$keys = self::keys( (array) $source['fields'], $found );
+		$from = $spec['source'];
+		$item = array_diff_key( $spec, array( 'source' => 1 ) );
+
+		if ( isset( $posted['value'] ) && is_array( $posted['value'] ) ) {
+			$item = self::with_value( $target, $item, array( (int) self::find( $item['path'], $keys ) => $posted['value'] ), $keys, (string) ( $source['url_base'] ?? '' ) );
+		}
+
+		if ( array_key_exists( 'records', $posted ) ) {
+			$item = self::with_rules( $target, $item, (array) $posted['records'], $keys, Progress::label( $source ) );
+		}
+
+		return array( 'source' => $from ) + ( is_array( $item ) ? $item : array( 'path' => $item ) );
+	}
+
+	/**
 	 * A mapping's spec with the rules its row sent (Record_Rules::check() against the source's keys):
 	 * none leaves the spec as it was without rules (a key alone is its path again, so a mapping
 	 * without rules is the JSON it always was). Rules go only with a field that takes them, filled
@@ -1240,7 +1379,7 @@ class Field_Map {
 	 *
 	 * @param mixed $spec The field's spec (a list: the item of that key).
 	 */
-	private static function value_of( string $target, $spec, $path, string $url_base = '' ): array {
+	public static function value_of( string $target, $spec, $path, string $url_base = '' ): array {
 		$items = is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
 		$item  = current( array_filter( $items, static fn( $s ) => ( is_array( $s ) ? ( $s['path'] ?? null ) : $s ) === $path ) );
 		$parts = self::shape( $target );

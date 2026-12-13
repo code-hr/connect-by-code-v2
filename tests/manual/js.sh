@@ -439,6 +439,7 @@ const settle = async () => {
 		cbc_wizard_categories: fx.catset,
 		cbc_wizard_join: fx.joins[ body.key ],
 		cbc_wizard_rules: { lines: [ 'Pregled za primjer proizvoda (šifra CBC-TEST-JS-1): samo zapisi tog proizvoda u ovom izvoru, ne cijeli katalog.' ], values: [ 'Acme' ], warn: false },
+		cbc_wizard_chain: { items: [ { label: 'Katalog · naziv', values: [], why: '' }, { label: 'Katalog · brend', values: [ 'Acme' ], why: '' } ], won: 1 },
 		cbc_wizard_stock: { records: 12, instock: 10, outofstock: 1, onbackorder: 0, unknown: 1, exact: true },
 		cbc_wizard_save: { redirect: 'http://shop.local/wp-admin/admin.php?page=connect-by-code&cbc_done=added' },
 		cbc_source_put: { token: fx.token, id: 'src_test' },
@@ -984,6 +985,57 @@ const settle = async () => {
 		gear.click();
 		check( 'ponovno otvaranje: uvjet i kriterij vraćeni', 'grupa:starts:Rač/naziv', qa( '[data-rules-when]:not([data-fieldmap-template])', inDialog() ).map( ( row ) => q( '[data-rules-key]', row ).value + ':' + q( '[data-rules-op]', row ).value + ':' + q( '[data-rules-value]', row ).value ).join( ',' ) + '/' + qa( '[data-rules-sort]:not([data-fieldmap-template])', inDialog() ).map( ( row ) => q( '[data-rules-key]', row ).value ).join( ',' ) );
 		q( '[data-fieldmap-dialog-cancel]', map ).click();
+
+		// Zamjenske vrijednosti: closed, the row's own key first; a candidate added, moved before it, kept by Primijeni.
+		gear.click();
+		const chainBox = q( '[data-chain-box]', map );
+		const items = () => qa( '[data-chain-item]', chainBox );
+		const startShown = ( chainBox.hidden ? 'skriveno' : 'vidljivo' ) + '/' + ( chainBox.open ? 'otvoreno' : 'zatvoreno' ) + '/' + items().length + ':' + ( items()[ 0 ]?.classList.contains( 'is-self' ) ? 'self' : '-' );
+		q( '[data-chain-add]', chainBox ).click();
+		const added = items()[ 1 ];
+		q( '[data-chain-key]', added ).value = 'naziv';
+		fire( q( '[data-chain-key]', added ), 'change' );
+		q( '[data-chain-up]', added ).click();
+		check( 'zamjenske vrijednosti: zatvoreno uz vlastiti ključ; dodani kandidat (izvor i ključ) pomaknut ispred; sažetak', 'vidljivo/zatvoreno/1:self/catalog:naziv,self/da', startShown + '/' + items().map( ( li ) => ( li.classList.contains( 'is-self' ) ? 'self' : q( '[data-chain-source]', li ).value + ':' + q( '[data-chain-key]', li ).value ) ).join( ',' ) + '/' + ( summary().some( ( l ) => l.startsWith( 'Zamjenske vrijednosti: 1' ) ) ? 'da' : 'ne' ) );
+		const askedAt = wiz.calls.length;
+		q( '[data-chain-preview]', chainBox ).click();
+		await settle();
+		const chainAsk = wiz.calls.slice( askedAt ).find( ( c ) => 'cbc_wizard_chain' === c.action );
+		check( 'Pregledaj rezultat: šalje lanac redom (vlastiti ključ s obradom); prikazuje koja vrijednost se koristi', 'catalog/brand/naziv,brend:self/Koristi se', [ chainAsk?.id, chainAsk?.target, JSON.parse( chainAsk?.chain || '[]' ).map( ( c ) => ( c.self ? c.path + ':self' : c.path ) ).join( ',' ), q( '[data-chain-result] .is-won .fieldmap__chain-won', chainBox )?.textContent || '-' ].join( '/' ) );
+		// The candidate's own gear: the same dialog for its key (processing, rules), back to the row.
+		const prefix = () => qa( '[data-value-before]', map ).find( ( f ) => ! f.disabled );
+		q( '[data-chain-gear]', items()[ 0 ] ).click();
+		check( 'zupčanik zamjenskog ključa: isti modal za njegov ključ, bez vlastitog lanca', 'otvoren/da/skriveno/da', ( dialog.open ? 'otvoren' : 'zatvoren' ) + '/' + ( q( '[data-fieldmap-dialog-what]', map ).textContent.startsWith( 'Zamjenska vrijednost: ključ naziv' ) ? 'da' : 'ne' ) + '/' + ( chainBox.hidden ? 'skriveno' : 'vidljivo' ) + '/' + ( prefix() ? 'da' : 'ne' ) );
+		prefix().value = 'Z: ';
+		fire( prefix(), 'input' );
+		q( '[data-rules-add="sort"]', inDialog() ).click();
+		q( '[data-rules-key]', qa( '[data-rules-sort]:not([data-fieldmap-template])', inDialog() )[ 0 ] ).value = 'naziv';
+		q( '[data-rules-mode]', inDialog() ).value = 'last';
+		fire( q( '[data-rules-mode]', inDialog() ), 'change' );
+		q( '[data-fieldmap-dialog-apply]', map ).click();
+		check( 'Primijeni na zamjensku vrijednost: natrag u modal retka, lanac otvoren, zupčanik kandidata aktivan, redak još nepromijenjen', 'otvoren/brend/vidljivo/da/' + JSON.stringify( kept ), ( dialog.open ? 'otvoren' : 'zatvoren' ) + '/' + q( '[data-fieldmap-dialog-what]', map ).textContent.split( ' ' )[ 0 ] + '/' + ( chainBox.hidden ? 'skriveno' : 'vidljivo' ) + '/' + ( q( '[data-chain-gear]', items()[ 0 ] ).classList.contains( 'is-active' ) ? 'da' : 'ne' ) + '/' + ( brand.dataset.fieldmapRecords || '' ) );
+		q( '[data-chain-gear]', items()[ 0 ] ).click();
+		const reopened = prefix().value + '/' + q( '[data-rules-mode]', inDialog() ).value;
+		prefix().value = 'drugo';
+		fire( prefix(), 'input' );
+		q( '[data-fieldmap-dialog-cancel]', map ).click();
+		check( 'ponovno otvaranje kandidata vraća njegove postavke; Odustani ih ne mijenja i vraća u modal retka', 'Z: /last/otvoren/vidljivo', reopened + '/' + ( dialog.open ? 'otvoren' : 'zatvoren' ) + '/' + ( chainBox.hidden ? 'skriveno' : 'vidljivo' ) );
+		const candAt = wiz.calls.length;
+		q( '[data-chain-preview]', chainBox ).click();
+		await settle();
+		const candAsk = JSON.parse( wiz.calls.slice( candAt ).find( ( c ) => 'cbc_wizard_chain' === c.action )?.chain || '[]' );
+		check( 'Pregledaj rezultat: kandidat šalje vlastitu obradu i pravila, vlastiti ključ svoja', 'Z: /last/da', ( candAsk[ 0 ]?.value?.before || '-' ) + '/' + ( candAsk[ 0 ]?.records?.select?.mode || '-' ) + '/' + ( candAsk[ 1 ]?.self && candAsk[ 1 ]?.records ? 'da' : 'ne' ) );
+		q( '[data-fieldmap-dialog-apply]', map ).click();
+		const rowChain = JSON.parse( brand.dataset.fieldmapChain || '[]' );
+		check( 'Primijeni postavke: lanac u retku s postavkama kandidata, zupčanik aktivan', 'catalog:naziv/Z: /last/self/da', rowChain[ 0 ]?.source + ':' + rowChain[ 0 ]?.path + '/' + ( rowChain[ 0 ]?.value?.before || '-' ) + '/' + ( rowChain[ 0 ]?.records?.select?.mode || '-' ) + '/' + ( rowChain[ 1 ]?.self ? 'self' : '-' ) + '/' + ( gear.classList.contains( 'is-active' ) ? 'da' : 'ne' ) );
+		gear.click();
+		q( '[data-chain-add]', chainBox ).click();
+		q( '[data-fieldmap-dialog-apply]', map ).click();
+		check( 'kandidat bez ključa: Primijeni odbijen uz poruku, modal otvoren', 'otvoren/Zamjenska vrijednost treba ključ.', ( dialog.open ? 'otvoren' : 'zatvoren' ) + '/' + ( q( '[data-chain-result]', chainBox ).textContent.trim() ) );
+		q( '[data-chain-remove]', items().at( -1 ) ).click();
+		q( '[data-chain-remove]', items()[ 0 ] ).click();
+		q( '[data-fieldmap-dialog-apply]', map ).click();
+		check( 'svi kandidati uklonjeni: redak bez lanca', '-', brand.dataset.fieldmapChain || '-' );
 	}
 
 
@@ -991,7 +1043,7 @@ const settle = async () => {
 	await settle();
 	sent.changed = wiz.calls.at( -1 ).mapping;
 	const read = JSON.parse( sent.changed || '{}' );
-	check( 'poslano ključ, izbor i prazna obrada vrijednosti po retku (bez postavki)', 'key,as,value:{}/key,as,value:{}', [ read.catalog.keys[ tr( 'catalog', 'masa' ).dataset.fieldmapKey ], read.prices.keys[ tr( 'prices', '@cijena' ).dataset.fieldmapKey ] ].map( ( row ) => Object.keys( row ).join( ',' ) + ':' + JSON.stringify( row.value ) ).join( '/' ) );
+	check( 'poslano ključ, izbor, prazna obrada vrijednosti i lanac samo s vlastitim ključem po retku (bez postavki; cijena nema zamjenske vrijednosti)', 'key,as,value,chain:{}/key,as,value:{}', [ read.catalog.keys[ tr( 'catalog', 'masa' ).dataset.fieldmapKey ], read.prices.keys[ tr( 'prices', '@cijena' ).dataset.fieldmapKey ] ].map( ( row ) => Object.keys( row ).join( ',' ) + ':' + JSON.stringify( row.value ) ).join( '/' ) );
 	check( 'poslan dodani redak: ključ po indeksu i putanji, novo polje', 'naziv/short_description', ( read.catalog.more[ 0 ]?.key || '-' ) + '/' + ( read.catalog.more[ 0 ]?.as || '-' ) );
 	check( 'Nastavi: Kategorije i marže sa stablom kategorija (korijen Računala)', 'preview/categories/Računala', wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + active() + '/' + qa( '[data-cattree] tr[data-key]' ).map( ( row ) => ( row.textContent.includes( 'Računala' ) ? 'Računala' : row.textContent.trim() ) ).join( ',' ) );
 

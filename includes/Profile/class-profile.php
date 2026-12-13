@@ -41,6 +41,14 @@ class Profile {
 	/** At most this many keys make a composite key (link.to as a list). */
 	public const MAX_PARTS = 10;
 
+	/**
+	 * Fields that never take other values in their place (prefer, fallback): the identity (sku),
+	 * prices and stock (an offer is what the supplier says now), and the category's identity.
+	 */
+	public const FIXED = array( 'sku', 'cost', 'msrp', 'stock', 'in_stock', 'stock_status', 'category_path', 'category_label' );
+
+	/** A candidate of a field's chain is staged as the field, "~" and its place (description~1): Staging::fallback(). */
+	public const CHAIN = '~';
 
 	public string $id;
 	public string $name;
@@ -184,7 +192,7 @@ class Profile {
 		// Catalog sources run first: they decide the run and create rows that price sources update.
 		usort( $sources, static fn( $a, $b ) => array_search( $a['role'], self::ROLES, true ) <=> array_search( $b['role'], self::ROLES, true ) );
 
-		$sources = self::links( $sources );
+		$sources = self::chains( self::links( $sources ) );
 
 		$margin = $data['default_margin'] ?? null;
 
@@ -348,11 +356,48 @@ class Profile {
 			}
 		}
 
+		// Values in a field's place, in order (prefer: before its own key, fallback: after it): each a key of this or
+		// another source, with its own processing and rules (records); the first valid value wins (Staging::fallback()).
+		foreach ( $source['fields'] as $field => $spec ) {
+			if ( ! is_array( $spec ) || array_is_list( $spec ) || ! array_intersect_key( $spec, array( 'prefer' => 1, 'fallback' => 1 ) ) ) {
+				continue;
+			}
+
+			if ( in_array( $field, self::FIXED, true ) || ! is_string( $spec['path'] ?? null ) ) {
+				/* translators: 1: source label, 2: field */
+				self::fail( sprintf( __( '%1$s: polje %2$s ne može imati zamjenske vrijednosti (šifra, cijene, zaliha i kategorija ih nemaju; ostala polja samo uz jedan ključ).', 'connect-by-code' ), $label, $field ) );
+			}
+
+			foreach ( array( 'prefer', 'fallback' ) as $side ) {
+				$list = $spec[ $side ] ?? array();
+
+				if ( ! is_array( $list ) || ! array_is_list( $list ) ) {
+					$list = array( null );
+				}
+
+				foreach ( $list as $n => $candidate ) {
+					if ( ! is_array( $candidate ) || array_is_list( $candidate ) || ! is_string( $candidate['path'] ?? null ) || '' === trim( $candidate['path'] ) || array_intersect_key( $candidate, array( 'prefer' => 1, 'fallback' => 1 ) ) ) {
+						/* translators: 1: source label, 2: field */
+						self::fail( sprintf( __( '%1$s: zamjenska vrijednost polja %2$s mora navesti ključ izvora.', 'connect-by-code' ), $label, $field ) );
+					}
+
+					$candidate['source'] = sanitize_key( (string) ( $candidate['source'] ?? $id ) );
+					$list[ $n ]          = $candidate;
+				}
+
+				if ( $list ) {
+					$source['fields'][ $field ][ $side ] = $list;
+				} else {
+					unset( $source['fields'][ $field ][ $side ] );
+				}
+			}
+		}
+
 		// A mapping's rules (records, Record_Rules): checked as they are kept; none left is no rules. A field of the shop is
 		// checked as a list here (its type is the shop's: Field_Map::apply() checks it with the shop's targets).
-		foreach ( $source['fields'] as $field => $spec ) {
+		$ruled = static function ( string $field, $spec ) use ( $label ) {
 			if ( ! is_array( $spec ) || ! array_key_exists( 'records', $spec ) ) {
-				continue;
+				return $spec;
 			}
 
 			if ( in_array( $field, Record_Rules::NOT, true ) || array_is_list( $spec ) || ! is_string( $spec['path'] ?? null ) ) {
@@ -367,10 +412,24 @@ class Profile {
 			}
 
 			if ( $rules ) {
-				$source['fields'][ $field ]['records'] = $rules;
+				$spec['records'] = $rules;
 			} else {
-				unset( $source['fields'][ $field ]['records'] );
+				unset( $spec['records'] );
 			}
+
+			return $spec;
+		};
+
+		foreach ( $source['fields'] as $field => $spec ) {
+			$spec = $ruled( (string) $field, $spec );
+
+			foreach ( array( 'prefer', 'fallback' ) as $side ) {
+				foreach ( (array) ( is_array( $spec ) ? ( $spec[ $side ] ?? array() ) : array() ) as $n => $candidate ) {
+					$spec[ $side ][ $n ] = $ruled( (string) $field, $candidate );
+				}
+			}
+
+			$source['fields'][ $field ] = $spec;
 		}
 
 		// Text of the values put in their place (replace: {"<SCI>": "{sci}"}): literal text, or the profile's variables.
@@ -568,6 +627,74 @@ class Profile {
 		}
 
 		return array_values( $out );
+	}
+
+	/**
+	 * Each field's chain of values (prefer, its own key, fallback) as the engine reads it: a source's
+	 * own fields (own()) with the field's candidates in the sources they come from, as field~place
+	 * (Staging::fallback() takes the first valid one). A candidate of a source the profile does not
+	 * read (a group that is off, a source removed) is left out and the chain goes on without it; a
+	 * chain of one value is the plain mapping. A source without a chain has no own, so its mapping
+	 * (and its hash) stays what it was.
+	 */
+	private static function chains( array $sources ): array {
+		$ids  = array_column( $sources, 'id' );
+		$own  = array_combine( $ids, array_column( $sources, 'fields' ) );
+		$seen = array();
+
+		foreach ( $sources as $source ) {
+			foreach ( $source['fields'] as $field => $spec ) {
+				if ( ! is_array( $spec ) || ! array_intersect_key( $spec, array( 'prefer' => 1, 'fallback' => 1 ) ) ) {
+					continue;
+				}
+
+				$plain = array_diff_key( $spec, array( 'prefer' => 1, 'fallback' => 1 ) );
+				$chain = array_merge( (array) ( $spec['prefer'] ?? array() ), array( array( 'source' => $source['id'] ) + $plain ), (array) ( $spec['fallback'] ?? array() ) );
+
+				foreach ( $chain as $candidate ) {
+					$from = $candidate['source'];
+
+					if ( $from !== $source['id'] && isset( $own[ $from ][ $field ] ) ) {
+						/* translators: 1: field, 2: source id */
+						self::fail( sprintf( __( 'Polje %1$s izvor "%2$s" mapira i sam: jedno polje ima jedan lanac vrijednosti.', 'connect-by-code' ), $field, $from ) );
+					}
+				}
+
+				if ( isset( $seen[ $field ] ) ) {
+					/* translators: %s: field */
+					self::fail( sprintf( __( 'Polje %s ima zamjenske vrijednosti u dva izvora: jedno polje ima jedan lanac vrijednosti.', 'connect-by-code' ), $field ) );
+				}
+
+				$seen[ $field ] = true;
+				$chain          = array_values( array_filter( $chain, static fn( $c ) => in_array( $c['source'], $ids, true ) ) );
+
+				unset( $own[ $source['id'] ][ $field ] );
+
+				foreach ( $chain as $place => $candidate ) {
+					$name                                   = 1 === count( $chain ) ? $field : $field . self::CHAIN . $place;
+					$own[ $candidate['source'] ][ $name ] = array_diff_key( $candidate, array( 'source' => 1 ) );
+				}
+			}
+		}
+
+		foreach ( $sources as &$source ) {
+			if ( $own[ $source['id'] ] !== $source['fields'] ) {
+				$source['own'] = $own[ $source['id'] ];
+			}
+		}
+		unset( $source );
+
+		return $sources;
+	}
+
+	/** What a source's records give as the engine reads them: its fields, with the chains' candidates (chains()). */
+	public static function own( array $source ): array {
+		return (array) ( $source['own'] ?? $source['fields'] );
+	}
+
+	/** A field without its place in a chain (description~1 → description). */
+	public static function base( string $field ): string {
+		return (string) preg_replace( '/' . self::CHAIN . '\d+$/', '', $field );
 	}
 
 	/**

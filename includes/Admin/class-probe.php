@@ -1149,7 +1149,7 @@ class Probe {
 
 	/** A source's product identifier as the import reads it: its sku spec alone (a rule such as #kit too). */
 	private static function identity( array $draft, array $source ): Normalizer {
-		return new Normalizer( array_merge( $source, array( 'fields' => array( 'sku' => $source['fields']['sku'] ), 'decimal' => $source['decimal'] ?? 'auto' ) ), self::profile( $draft ) );
+		return new Normalizer( array_merge( $source, array( 'fields' => array( 'sku' => $source['fields']['sku'] ), 'own' => null, 'decimal' => $source['decimal'] ?? 'auto' ) ), self::profile( $draft ) );
 	}
 
 	/**
@@ -2009,6 +2009,45 @@ class Probe {
 	}
 
 	/**
+	 * Which value of a field's chain the example product gets, as the import chooses it
+	 * (Staging::fallback()): each candidate read from its source's download with its own processing
+	 * (value_preview()) or rules (rules_preview()); the first with a value wins. A candidate that
+	 * cannot be read says why and the chain goes on.
+	 *
+	 * @param array[] $chain source, path, records, value (as the dialog sends it), in order.
+	 * @return array{items: array[], won: int|null} items: label, values, why.
+	 */
+	public static function chain_preview( array $draft, array $sources, string $target, array $chain ): array {
+		$by    = array_column( $sources, null, 'id' );
+		$items = array();
+		$won   = null;
+
+		foreach ( $chain as $n => $c ) {
+			$why = '';
+
+			try {
+				$values = $c['records'] ? self::rules_preview( $draft, $sources, $c['source'], $target, $c['path'], $c['records'], $c['value'] )['values'] : self::value_preview( $draft, $sources, $c['source'], $target, $c['path'], $c['value'] )['values'];
+			} catch ( \RuntimeException | \InvalidArgumentException $e ) {
+				$values = array();
+				$why    = $e->getMessage();
+			}
+
+			$values  = array_values( array_filter( $values, static fn( $v ) => '' !== trim( (string) $v ) ) );
+			$won     = null === $won && $values ? $n : $won;
+			$items[] = array(
+				'label'  => Progress::label( $by[ $c['source'] ] ) . ' · ' . $c['path'],
+				'values' => $values,
+				'why'    => $why,
+			);
+		}
+
+		return array(
+			'items' => $items,
+			'won'   => $won,
+		);
+	}
+
+	/**
 	 * What a mapping's rules (Record_Rules) give the example product (examples()) before they are
 	 * saved: its records in this source (by the source's identifier, or the values its link reaches,
 	 * as the example finds them), how many pass the filter, the groups, the records selected and the
@@ -2018,15 +2057,19 @@ class Probe {
 	 *
 	 * @param array[] $sources The sources (identified() gives every other one its identifier).
 	 * @param array   $rules   Checked rules (Record_Rules::check()).
+	 * @param array   $value   The value's processing as the dialog has it (none: the key as it is).
 	 * @throws \RuntimeException When there is no example, no download, or the time ran out.
 	 */
-	public static function rules_preview( array $draft, array $sources, string $id, string $target, string $path, array $rules ): array {
+	public static function rules_preview( array $draft, array $sources, string $id, string $target, string $path, array $rules, array $value = array() ): array {
 		$until = microtime( true ) + self::PREVIEW;
 		$late  = __( 'Pregled pravila traje predugo za ovu datoteku. Spremi mapiranje: pravila se primjenjuju u lokalnoj obradi izvora.', 'connect-by-code' );
 
 		[ $source, $item, $file, $look ] = self::example_of( $draft, $sources, $id );
 
-		$norm = new Normalizer( array_merge( $source, array( 'fields' => array( 'sku' => $source['fields']['sku'], $target => array( 'path' => $path, 'records' => $rules ) ) ) ), self::profile( $draft ) );
+		// With the value's processing as the dialog has it (a candidate of a chain), read as the import reads it.
+		$keys = array_map( static fn( $f ) => array( 'path' => $f['path'], 'label' => is_string( $f['path'] ) ? $f['path'] : '' ), (array) ( $draft['probe']['sources'][ $id ]['fields'] ?? array() ) );
+		$spec = $value ? Field_Map::processed( $target, $path, $value, $keys, (string) ( $source['url_base'] ?? '' ) ) : $path;
+		$norm = new Normalizer( array_merge( $source, array( 'fields' => array( 'sku' => $source['fields']['sku'], $target => array_merge( is_array( $spec ) ? $spec : array( 'path' => $spec ), array( 'records' => $rules ) ) ), 'own' => null ) ), self::profile( $draft ) );
 		$out  = array( 'sku' => (string) $item['sku'], 'records' => 0, 'passed' => 0 );
 		$all  = array();
 		$read = 0;
@@ -2120,8 +2163,8 @@ class Probe {
 		$type    = Profile::targets( true )[ $target ]['type'] ?? 'text';
 		$profile = self::profile( $draft );
 		// The product's records are found by the source's own identifier (a processed sku is the field shown).
-		$find = new Normalizer( array_merge( $source, array( 'fields' => array( 'sku' => $source['fields']['sku'] ) ) ), $profile );
-		$norm = new Normalizer( array_merge( $source, array( 'fields' => 'sku' === $target ? array( 'sku' => $spec ) : array( 'sku' => $source['fields']['sku'], $target => $spec ) ) ), $profile );
+		$find = new Normalizer( array_merge( $source, array( 'fields' => array( 'sku' => $source['fields']['sku'] ), 'own' => null ) ), $profile );
+		$norm = new Normalizer( array_merge( $source, array( 'fields' => 'sku' === $target ? array( 'sku' => $spec ) : array( 'sku' => $source['fields']['sku'], $target => $spec ), 'own' => null ) ), $profile );
 		$read = 0;
 		$node = null;
 

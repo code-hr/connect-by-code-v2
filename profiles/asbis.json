@@ -20,9 +20,9 @@
       "timeout": 600,
       "fields": {
         "sku": "ProductCode",
-        "name": "ProductDescription",
+        "name": { "path": "ProductDescription", "fallback": [ { "source": "prices", "path": "DESCRIPTION" } ] },
         "description": "MarketingInfo/element",
-        "brand": "Vendor",
+        "brand": { "path": "Vendor", "fallback": [ { "source": "prices", "path": "VENDOR_NAME" } ] },
         "category_path": ["ProductCategory", { "path": "ProductType", "split": " - " }],
         "image": "Image",
         "gallery": "Images/Image",

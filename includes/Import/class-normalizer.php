@@ -151,8 +151,16 @@ class Normalizer {
 	private array $replace = array();
 
 	public function __construct( array $source, private Profile $profile ) {
-		$this->fields   = $source['fields'];
-		$this->targets  = Profile::targets( (bool) array_filter( array_map( 'strval', array_keys( $this->fields ) ), array( Targets::class, 'is' ) ) );
+		$this->fields   = Profile::own( $source );
+		$this->targets  = Profile::targets( (bool) array_filter( array_map( static fn( $f ) => Profile::base( (string) $f ), array_keys( $this->fields ) ), array( Targets::class, 'is' ) ) );
+
+		// A candidate of a chain (description~1) is read as its field.
+		foreach ( array_keys( $this->fields ) as $field ) {
+			if ( isset( $this->targets[ Profile::base( (string) $field ) ] ) ) {
+				$this->targets[ $field ] ??= $this->targets[ Profile::base( (string) $field ) ];
+			}
+		}
+
 		$this->types    = array_map( static fn( $t ) => $t['type'], $this->targets );
 		$this->decimal  = $source['decimal'];
 		$this->msrp_vat = $source['msrp_vat'] ?? null;
@@ -205,7 +213,7 @@ class Normalizer {
 		$out = array( 'sku' => mb_substr( $sku, 0, 191 ) );
 
 		foreach ( $this->fields as $field => $spec ) {
-			if ( ! isset( $this->types[ $field ] ) && Targets::is( (string) $field ) ) {
+			if ( ! isset( $this->types[ $field ] ) && Targets::is( Profile::base( (string) $field ) ) ) {
 				continue;
 			}
 
@@ -274,7 +282,7 @@ class Normalizer {
 				$urls = $this->images( $node, $spec );
 
 				// The first mapping (images) stays as it was; the new photo fields leave out what has no URL.
-				if ( 'images' === $field || $urls ) {
+				if ( 'images' === Profile::base( $field ) || $urls ) {
 					$out[ $field ] = 'url' === $this->types[ $field ] ? $urls[0] : $urls;
 				}
 				break;

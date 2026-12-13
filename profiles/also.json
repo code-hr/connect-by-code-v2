@@ -36,12 +36,25 @@
         "sku": "BrojArtikla",
         "ean": "EAN_Code",
         "name": "Naziv",
-        "description": "Opis",
+        "description": { "path": "Opis", "prefer": [ { "source": "cnet_text", "path": "Text" } ] },
         "brand": "Proizvodjac",
         "category_path": ["WEB_NadGrupa", "WEB_Grupa", "WEB_Podgrupa"],
         "cost": "NetoPrice",
-        "stock": { "path": "Status", "mode": "status", "rules": [] },
-        "image": "image"
+        "stock": { "path": "Status", "mode": "status", "rules": [ { "op": "=", "value": "Raspoloživo", "status": "instock" }, { "op": "=", "value": "Na upit", "status": "outofstock" } ] },
+        "image": {
+          "path": "image",
+          "fallback": [
+            {
+              "source": "cnet_resource",
+              "path": "URI",
+              "records": {
+                "filter": { "match": "all", "when": [ { "key": "MimeType", "op": "starts", "value": "image/" } ] },
+                "sort": [ { "key": "Width", "type": "product", "by": "Height", "dir": "desc" } ],
+                "select": { "mode": "first" }
+              }
+            }
+          ]
+        }
       }
     },
     {

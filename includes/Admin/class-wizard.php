@@ -34,7 +34,7 @@ defined( 'ABSPATH' ) || exit;
 class Wizard {
 
 	public static function register(): void {
-		foreach ( array( 'start', 'poll', 'preview', 'categories', 'join', 'link', 'rules', 'value', 'stock', 'save' ) as $action ) {
+		foreach ( array( 'start', 'poll', 'preview', 'categories', 'join', 'link', 'rules', 'value', 'chain', 'stock', 'save' ) as $action ) {
 			add_action( "wp_ajax_cbc_wizard_{$action}", array( self::class, $action ) );
 		}
 	}
@@ -236,7 +236,9 @@ class Wizard {
 		$found = 'done' === $draft['probe']['status'] ? $draft['probe']['sources'] : array();
 		$main  = Profile::main( $sources );
 
-		return array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), $s['id'] === $main ), $sources );
+		$bases = array_map( static fn( $s ) => (string) ( $s['url_base'] ?? '' ), array_column( $sources, null, 'id' ) );
+
+		return array_map( static fn( $s ) => Field_Map::view( $s, $found[ $s['id'] ] ?? array(), $s['id'] === $main, $bases ), $sources );
 	}
 
 	/** The mapping's example products (Probe::examples()) once the probe is done, or none. */
@@ -500,6 +502,56 @@ class Wizard {
 
 		try {
 			wp_send_json_success( Probe::value_preview( $draft, $sources, $id, (string) Field_Map::choices()[ $choice ]['field'], $path, is_array( $posted ) ? $posted : array() ) );
+		} catch ( \InvalidArgumentException | \RuntimeException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
+		}
+	}
+
+	/**
+	 * AJAX (wizard and the supplier page's mapping): which value of a field's chain (its key and the
+	 * values in its place, in order) the example product gets (Probe::chain_preview()): each from
+	 * its source's download with its own processing and rules. Nothing is stored or fetched.
+	 */
+	public static function chain(): void {
+		[ , $draft ] = self::draft();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$id     = sanitize_key( wp_unslash( $_POST['id'] ?? '' ) );
+		$choice = sanitize_text_field( wp_unslash( $_POST['target'] ?? '' ) );
+		$posted = json_decode( (string) wp_unslash( $_POST['chain'] ?? '' ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read as data, every key checked below.
+		// phpcs:enable
+
+		$sources = self::sources( $draft );
+		$by      = array_column( $sources, null, 'id' );
+		$field   = (string) ( Field_Map::choices()[ $choice ]['field'] ?? '' );
+		$keys    = static fn( string $from ) => array_values( array_filter( array_column( (array) ( $draft['probe']['sources'][ $from ]['fields'] ?? array() ), 'path' ), 'is_string' ) );
+		$fail    = static fn() => Admin::fail( __( 'Pregled zamjenskih vrijednosti: odaberi ključeve analiziranih izvora.', 'connect-by-code' ), 400 );
+		$chain   = array();
+
+		if ( 'done' !== $draft['probe']['status'] || ! isset( $by[ $id ] ) || '' === $field || in_array( $field, Profile::FIXED, true ) || ! is_array( $posted ) ) {
+			$fail();
+		}
+
+		try {
+			foreach ( $posted as $c ) {
+				$c    = (array) $c;
+				$from = empty( $c['self'] ) ? sanitize_key( (string) ( $c['source'] ?? '' ) ) : $id;
+				$path = (string) ( $c['path'] ?? '' );
+
+				if ( ! isset( $by[ $from ] ) || ! in_array( $path, $keys( $from ), true ) ) {
+					$fail();
+				}
+
+				// Each key with its own processing and rules as the dialog has them (Field_Map::chain_of()).
+				$chain[] = array(
+					'source'  => $from,
+					'path'    => $path,
+					'records' => Record_Rules::check( (array) ( $c['records'] ?? array() ), $keys( $from ), Record_Rules::multi( Profile::targets( true )[ $field ] ?? array() ) ),
+					'value'   => (array) ( $c['value'] ?? array() ),
+				);
+			}
+
+			wp_send_json_success( Probe::chain_preview( $draft, $sources, $field, $chain ) );
 		} catch ( \InvalidArgumentException | \RuntimeException $e ) {
 			Admin::fail( $e->getMessage(), 400 );
 		}

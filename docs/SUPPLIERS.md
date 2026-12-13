@@ -276,6 +276,33 @@ EAN, zaliha, kategorije, svojstva, izbori, da/ne, e-pošta i klasa dostave nemaj
 
 Provjera: `tests/manual/korak-8-8-4.sh`, `tests/manual/js.sh`.
 
+## Zamjenske vrijednosti (od 8.8.5)
+
+Polje proizvoda može imati lanac vrijednosti: `prefer` (kandidati prije vlastitog ključa) i `fallback` (poslije), u specifikaciji polja izvora koji ga mapira. Kandidat je `{ "source": id, "path": ključ, … }` (bez `source`: isti izvor) s vlastitom obradom vrijednosti (8.8.4) i pravilima obrade zapisa (`records`, 8.8.3). Izvor kandidata može biti izravan (po SKU-u), povezan ili višerazinski povezan. Primjer (ALSO): `"description": { "path": "Opis", "prefer": [ { "source": "cnet_text", "path": "Text" } ] }`.
+
+- **Prva valjana normalizirana vrijednost pobjeđuje**, redom (`Staging::fallback()`): nedostaje, prazan tekst (i samo razmaci), nepročitljiva vrijednost (npr. neispravan broj ili EAN) i prazan popis nisu valjani; nula i `false` jesu. Popis (galerija) uzima prvi neprazan skup, ne spaja kandidate.
+- **Bez valjane vrijednosti polje zadržava postojeću**: prazno nikad ne briše valjan podatak. Neuspio izvor kandidata zadržava posljednje valjane podatke (8.8.2).
+- **Motor:** `Profile::chains()` razvija lanac u kandidate `polje~mjesto` u izvorima iz kojih dolaze (`Profile::own()`; JSON profila ostaje kako je spremljen). Svaki izvor čita samo svoje kandidate (Normalizer, `Resolver` za povezane), staging bira vrijednost nakon svakog čitanja i razrješavanja veza. Kandidati su u retku staginga, ali nisu u hashu sadržaja (proizvod se mijenja samo kad se promijeni odabrana vrijednost).
+- **Bez zamjenskih vrijednosti:** šifra (jedini identitet, 2i), nabavna i preporučena cijena, zaliha i status zalihe, kategorije i prikazni nazivi kategorija (`Profile::FIXED`) te svojstva.
+- **Provjere profila:** kandidat mora navesti ključ; izvor kandidata ne smije sam mapirati isto polje; jedno polje ima jedan lanac. Kandidat izvora koji profil ne čita (cjelina isključena, izvor uklonjen) preskače se, pa katalog radi sam; lanac od jedne vrijednosti je obično mapiranje. Profil bez lanca ima isto mapiranje i hash kao prije (bez ponovne obrade).
+- **Promjena lanca** mijenja hash mapiranja samo izvora čiji se kandidati mijenjaju; ti se izvori lokalno obrađuju iz zadržanih kopija (`Cycle::refresh()`), bez poziva dobavljaču, bez primjene na proizvode i bez promjene vremena dohvata i rasporeda.
+- **Sučelje:** modal Postavke mapiranja, odjeljak „Zamjenske vrijednosti” (zatvoren dok lanac ne postoji): vlastiti ključ i kandidati redom (izvor, ključ, gore/dolje, ukloni), „Dodaj zamjensku vrijednost” i „Pregledaj rezultat” (`cbc_wizard_chain`, `Probe::chain_preview()`: za primjer proizvoda svaki kandidat iz lokalne kopije svojeg izvora istim Normalizerom i pravilima kao uvoz, oznaka koja se vrijednost koristi; ništa se ne sprema ni dohvaća). Svaki kandidat ima zupčanik koji otvara isti modal za njegov ključ: obrada vrijednosti (8.8.4) i pravila obrade zapisa (8.8.3) istim komponentama i provjerama (`Field_Map::candidate()`: `with_value()` s osnovom adresa izvora kandidata, `with_rules()` nad ključevima njegova izvora); pregled lanca koristi postavke svakog kandidata. Promjena izvora ili ključa kandidata briše njegove postavke; kandidat isključene cjeline prikazuje se i ostaje kako je spremljen. Kandidat izvora samog retka sprema se bez `source`, pa lanac iz sučelja daje isti JSON kao predložak (provjereno za sve lance predložaka).
+
+**Predlošci (samo potvrđeno, pravilo 2k):**
+
+| Predložak | Polje | Lanac | Potvrda |
+|---|---|---|---|
+| MICROLINE | slika | `pictureURLHighResolution` → `pictureURL` (ista osnovna adresa feeda) | uzorak: 308 proizvoda samo s malom slikom |
+| MICROLINE | naziv | katalog `name` → cjenik `name` | oba feeda, isto značenje |
+| MICROLINE | težina, duljina, širina, visina | `mass`, `length`, `width`, `height` s ključem jedinice `…/@uom` (kg, cm; decimalni zarez kataloga) | uzorak: svi zapisi s jedinicom |
+| ASBIS | naziv, brend | katalog `ProductDescription`, `Vendor` → cjenik `DESCRIPTION`, `VENDOR_NAME` | oba feeda, isto značenje |
+| MSAN | opis | `MarketingDescription` → `TechnicalDescription` | specifikacija v1.90 |
+| ALSO | opis | CNET Text `Text` → katalog `Opis` | kopije stvarnih datoteka (stupci `ID`, `Text`) |
+| ALSO | slika | katalog `image` → CNET Resource `URI` (MimeType `image/`, Width × Height silazno, prvi) | kopije stvarnih datoteka; 820 proizvoda kataloga bez slike |
+| ALSO | zaliha | `Raspoloživo` → na zalihi; `Na upit` → nema na zalihi (konzervativno zadano, korisnik mijenja) | poslovno značenje „Na upit” (po narudžbi ili nema) nije potvrđeno |
+
+Nije u predlošcima jer stvarne alternative nema ili nije potvrđena: ASBIS slika iz cjenika (`SMALL_IMAGE` je sličica 60 × 60), ASBIS mjere i težina (samo kao nazivi svojstava u `AttrList`, ne zasebni ključevi), ASBIS opis (samo `MarketingInfo`), MSAN mjere (nema ih u feedu) i razine zalihe 0–4, MICROLINE `tradeMark` kataloga (kratica, ne naziv brenda). Naknadno uključena cjelina predloška (`Connection::switch()`) dodaje lance samo poljima ostalih izvora koja su još mapirana kao u predlošku; polje koje je korisnik promijenio ostaje, ništa se ne dodaje dvaput.
+
 ## Engine predložaka: cjeline izvora (od 8.9.1)
 
 Isti model za predloške i vlastite dobavljače (profil je JSON; predložak ga samo predpopunjava):
@@ -291,7 +318,7 @@ Zamjena se može postaviti i na izvoru, po ključu feeda (`"replace": {"Datashee
 
 Provjera: `tests/manual/korak-8-9-1.sh`.
 
-**ALSO predložak (8.9.2, `profiles/also.json`):** obavezno samo URL XML kataloga (mapiranje kataloga kao do sada; status zalihe za `Raspoloživo` i `Na upit` bira korisnik). Opcionalna cjelina „Dodatni podaci proizvoda” (zadano isključena): poslužitelj `paco.also.com` i port 22 unaprijed popunjeni, korisničko ime, lozinka, opcionalni SCI. Pet poznatih datoteka s istom prijavom: CNET Product (`cnet-product-en.txt.zip`, SCI pripremljen za `DatasheetUrl`, bez mapiranja), CNET Text (veza `MarketingTextID` → `ID`, bez mapiranja: opis ostaje iz kataloga, jedno odredište), CNET Resource (galerija: `MimeType` počinje s `image/`, grupa `ImageID` uz prazan zasebno, `Width` × `Height` silazno, prvi iz grupe, bez duplikata), APOC EN (stablo, puna putanja ↔ tri razine kataloga) i APOC HR (prijevod po `CategoryIDN`). Ključ poslužitelja potvrđuje korisnik jednom (vrijedi za svih pet). Ograničenje poziva SFTP datoteka nije potvrđeno (predložak ga ne postavlja). Provjera na kopijama stvarnih datoteka (13. 12. 2026.): 11.486 proizvoda kataloga, 10.941 s galerijom, 11.477 s hrvatskim kategorijama, SCI nigdje u stagingu; `tests/manual/korak-8-9-2.sh --also MAPA`.
+**ALSO predložak (8.9.2, `profiles/also.json`):** obavezno samo URL XML kataloga (mapiranje kataloga kao do sada; od 8.8.5 `Raspoloživo` → na zalihi, `Na upit` → nema na zalihi kao konzervativno zadano pravilo koje korisnik mijenja; značenje nije potvrđeno). Opcionalna cjelina „Dodatni podaci proizvoda” (zadano isključena): poslužitelj `paco.also.com` i port 22 unaprijed popunjeni, korisničko ime, lozinka, opcionalni SCI. Pet poznatih datoteka s istom prijavom: CNET Product (`cnet-product-en.txt.zip`, SCI pripremljen za `DatasheetUrl`, bez mapiranja), CNET Text (veza `MarketingTextID` → `ID`; od 8.8.5 `Text` je prvi opis, katalog `Opis` zamjena), CNET Resource (galerija: `MimeType` počinje s `image/`, grupa `ImageID` uz prazan zasebno, `Width` × `Height` silazno, prvi iz grupe, bez duplikata; od 8.8.5 i zamjena slike kataloga: najveća slika), APOC EN (stablo, puna putanja ↔ tri razine kataloga) i APOC HR (prijevod po `CategoryIDN`). Ključ poslužitelja potvrđuje korisnik jednom (vrijedi za svih pet). Ograničenje poziva SFTP datoteka nije potvrđeno (predložak ga ne postavlja). Provjera na kopijama stvarnih datoteka (13. 12. 2026.): 11.486 proizvoda kataloga, 10.941 s galerijom, 11.477 s hrvatskim kategorijama, SCI nigdje u stagingu; `tests/manual/korak-8-9-2.sh --also MAPA`.
 
 ## Zaliha (od 8.7.4)
 
@@ -315,7 +342,7 @@ Nalazi iz lokalnih uzoraka:
 | MICROLINE | `@quantityAvailable` | 5774 zapisa, −127983 do 2275 | brojčana količina, pravilo `< 0` → nema na zalihi | 371 negativnih (64 različite), od toga 118 × `-1`; `availability` za 0 i negativne nikad ne kaže da ima robe (Nije na putu, Po narudžbi, Stiže, Nepoznat rok, Više ne dolazi) |
 | ASBIS | `AVAIL` | 5134, 0–488 | brojčana količina | nema |
 | MUK | `zaloga` | 644, 0–500 | brojčana količina | nema |
-| ALSO | `Status` | 11.486 (stvarni katalog): `Raspoloživo` 1.247, `Na upit` 10.239 | samo status, pravila postavlja korisnik | nema brojčane količine |
+| ALSO | `Status` | 11.486 (stvarni katalog): `Raspoloživo` 1.247, `Na upit` 10.239 | samo status: `Raspoloživo` → na zalihi, `Na upit` → nema na zalihi (konzervativno, nepotvrđeno) | nema brojčane količine |
 | MSAN | `ProductAvailability` | razine 0–4 | samo status, pravila postavlja korisnik | značenje razina nepotvrđeno |
 
 MSAN prijelaz: stara mapa razina → količina (0 → 0, 1 → 5, …) bila je pretpostavka i uklonjena je iz predloška. Spremljeni profil sa starom mapom i dalje radi kako je spremljen; mapiranje ga prikazuje kao „Samo status zalihe” s jednim retkom po razini i upozorenjem sa starim pravilom, a spremanje traži da korisnik odabere status za svaku razinu.

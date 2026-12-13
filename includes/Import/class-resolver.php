@@ -112,7 +112,7 @@ class Resolver {
 	/** What the pass depends on besides the staged rows: the links, what each source maps and its tree. */
 	private static function signature( Profile $profile ): string {
 		// A tree only when there is one: the signature of a profile without trees is the one it had.
-		return md5( (string) wp_json_encode( array_map( static fn( $s ) => array_merge( array( $s['id'], $s['link'], $s['capture'], $s['link'] ? array_keys( $s['fields'] ) : array() ), $s['tree'] ? array( $s['tree'] ) : array() ), $profile->sources ) ) );
+		return md5( (string) wp_json_encode( array_map( static fn( $s ) => array_merge( array( $s['id'], $s['link'], $s['capture'], $s['link'] ? array_keys( Profile::own( $s ) ) : array() ), $s['tree'] ? array( $s['tree'] ) : array() ), $profile->sources ) ) );
 	}
 
 	/**
@@ -182,6 +182,8 @@ class Resolver {
 
 			unset( $row['_resolved'] );
 
+			$row = Staging::fallback( $row );
+
 			if ( $given ) {
 				ksort( $given );
 				$row['_resolved'] = $given;
@@ -215,7 +217,7 @@ class Resolver {
 
 	/** The fields a linked source gives: what it maps besides its identifier, and a tree's display names. */
 	public static function fields( array $source ): array {
-		return array_values( array_unique( array_merge( array_diff( array_keys( $source['fields'] ), array( 'sku' ) ), ! empty( $source['tree']['label'] ) ? array( 'category_label' ) : array() ) ) );
+		return array_values( array_unique( array_merge( array_diff( array_map( 'strval', array_keys( Profile::own( $source ) ) ), array( 'sku' ) ), ! empty( $source['tree']['label'] ) ? array( 'category_label' ) : array() ) ) );
 	}
 
 	/** Whether a field gathers values (a list), or has one value, even if that value is a list of levels. */
@@ -237,12 +239,14 @@ class Resolver {
 		$clashed  = array();
 
 		foreach ( self::fields( $source ) as $field ) {
-			$rules = (array) ( is_array( $source['fields'][ $field ] ?? null ) ? ( $source['fields'][ $field ]['records'] ?? array() ) : array() );
+			$spec  = Profile::own( $source )[ $field ] ?? null;
+			$rules = (array) ( is_array( $spec ) ? ( $spec['records'] ?? array() ) : array() );
+			$base  = Profile::base( (string) $field );
 
 			// A mapping with rules (Record_Rules): chosen from the candidates of every record the product reaches, as one set.
 			if ( $rules ) {
 				$cands             = array_merge( array(), ...array_map( static fn( $r ) => (array) ( $r['_rec'][ $source['id'] ][ $field ] ?? array() ), $records ) );
-				[ $value, $clash ] = Record_Rules::result( $rules, Record_Rules::keep( $rules, $cands ), Record_Rules::multi( Profile::targets( Targets::is( (string) $field ) )[ $field ] ?? array() ) );
+				[ $value, $clash ] = Record_Rules::result( $rules, Record_Rules::keep( $rules, $cands ), Record_Rules::multi( Profile::targets( Targets::is( $base ) )[ $base ] ?? array() ) );
 
 				if ( $clash ) {
 					$conflict  = true;
@@ -253,7 +257,7 @@ class Resolver {
 				continue;
 			}
 
-			$list   = self::gathers( (string) $field );
+			$list   = self::gathers( $base );
 			$seen   = array();
 			$merged = array();
 			$clash  = false;
@@ -305,7 +309,7 @@ class Resolver {
 		foreach ( $values as $field => $value ) {
 			$own = $row[ $field ] ?? null;
 
-			if ( self::gathers( (string) $field ) && is_array( $value ) && is_array( $own ) && $own ) {
+			if ( self::gathers( Profile::base( (string) $field ) ) && is_array( $value ) && is_array( $own ) && $own ) {
 				$add = array_is_list( $value ) ? array_values( array_filter( $value, static fn( $v ) => ! in_array( $v, $own, true ) ) ) : array_diff_key( $value, $own );
 
 				if ( $add ) {
@@ -326,7 +330,7 @@ class Resolver {
 		foreach ( $given as $field => $value ) {
 			$own = $row[ $field ] ?? null;
 
-			if ( self::gathers( (string) $field ) && is_array( $value ) && is_array( $own ) && $value !== $own ) {
+			if ( self::gathers( Profile::base( (string) $field ) ) && is_array( $value ) && is_array( $own ) && $value !== $own ) {
 				$row[ $field ] = array_is_list( $own ) ? array_values( array_filter( $own, static fn( $v ) => ! in_array( $v, $value, true ) ) ) : array_diff_key( $own, $value );
 			} elseif ( $own === $value ) {
 				unset( $row[ $field ] );

@@ -419,7 +419,10 @@ final class Connection {
 	 * not have yet comes from the template, only on the user's action and only with the files the
 	 * profile lacks (adopted(): its own sources of those files stay as they are, ids, mapping, links
 	 * and access data; a link to such a file goes to that source). Nothing to add: nothing changes.
-	 * Turned on again: nothing is added twice. Nothing else of the profile changes.
+	 * Turned on again: nothing is added twice. A field of the profile's other sources whose template
+	 * mapping takes values from the group (prefer, fallback: Profile::chains()) gets them only while
+	 * it is still the template's plain mapping (a field the user changed stays as it is). Nothing else
+	 * of the profile changes.
 	 *
 	 * @param array                $data Saved profile.
 	 * @param array<string, mixed> $on   Group => on.
@@ -451,8 +454,51 @@ final class Connection {
 				$data['groups'][ $name ] = array_merge( (array) $tpl['groups'][ $name ], array( 'enabled' => false, 'sources' => $add ) );
 				$data['vars']            = (array) ( $data['vars'] ?? array() ) + array_filter( (array) ( $tpl['vars'] ?? array() ), static fn( $v ) => ( $v['group'] ?? '' ) === $name );
 			}
+
+			$data = self::chained( $data, $tpl, $name, $adopted );
 		}
 
 		return Profile::settle( $data, array_intersect_key( $on, (array) ( $data['groups'] ?? array() ) ) );
+	}
+
+	/**
+	 * The template's values in a field's place that come from group $name, on the fields of the
+	 * profile's sources that still have the template's plain mapping (switch()); a candidate of a
+	 * file the profile already had (adopted()) names that source.
+	 *
+	 * @param array<string, string> $adopted Template source id => the profile's source of that file.
+	 */
+	private static function chained( array $data, array $tpl, string $name, array $adopted ): array {
+		$group = array_column( array_filter( (array) $tpl['sources'], static fn( $s ) => ( $s['group'] ?? '' ) === $name ), 'id' );
+		$plain = static fn( $spec ) => is_array( $spec ) && ! array_is_list( $spec ) && array( 'path' ) === array_keys( array_diff_key( $spec, array( 'prefer' => 1, 'fallback' => 1 ) ) ) ? $spec['path'] : ( is_array( $spec ) ? array_diff_key( $spec, array( 'prefer' => 1, 'fallback' => 1 ) ) : $spec );
+
+		foreach ( (array) $tpl['sources'] as $t ) {
+			if ( in_array( $t['id'], $group, true ) ) {
+				continue;
+			}
+
+			foreach ( (array) ( $t['fields'] ?? array() ) as $field => $spec ) {
+				$from = array_column( array_merge( (array) ( $spec['prefer'] ?? array() ), (array) ( $spec['fallback'] ?? array() ) ), 'source' );
+
+				if ( ! is_array( $spec ) || ! array_intersect( $from, $group ) ) {
+					continue;
+				}
+
+				foreach ( array( 'prefer', 'fallback' ) as $side ) {
+					foreach ( (array) ( $spec[ $side ] ?? array() ) as $n => $c ) {
+						$spec[ $side ][ $n ]['source'] = $adopted[ $c['source'] ?? '' ] ?? ( $c['source'] ?? $t['id'] );
+					}
+				}
+
+				foreach ( $data['sources'] as &$source ) {
+					if ( $source['id'] === $t['id'] && isset( $source['fields'][ $field ] ) && $plain( $source['fields'][ $field ] ) === $plain( $spec ) ) {
+						$source['fields'][ $field ] = $spec;
+					}
+				}
+				unset( $source );
+			}
+		}
+
+		return $data;
 	}
 }

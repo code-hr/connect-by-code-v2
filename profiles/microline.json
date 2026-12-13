@@ -22,8 +22,12 @@
       "fields": {
         "sku": "key",
         "ean": "gtin",
-        "name": "name",
-        "image": "pictureURLHighResolution"
+        "name": { "path": "name", "fallback": [ { "source": "prices", "path": "name" } ] },
+        "image": { "path": "pictureURLHighResolution", "fallback": [ { "path": "pictureURL" } ] },
+        "weight": { "path": "mass", "unit": "mass/@uom" },
+        "length": { "path": "length", "unit": "length/@uom" },
+        "width": { "path": "width", "unit": "width/@uom" },
+        "height": { "path": "height", "unit": "height/@uom" }
       }
     },
     {

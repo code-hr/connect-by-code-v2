@@ -79,6 +79,39 @@ class Staging {
 		if ( '' !== $main ) {
 			$this->counts['joined'] = 0;
 		}
+
+		// A chain's candidates (description~1) keep their field (Staging::fallback()).
+		$this->all = array_values( array_unique( array_merge( $all, array_map( array( Profile::class, 'base' ), $all ) ) ) );
+	}
+
+	/**
+	 * Each field of a chain (Profile::chains()) as its first valid candidate, in order: a value that is
+	 * neither missing, empty text nor an empty list (0 and false are values). None valid: the field
+	 * keeps what it had, so an empty or unreadable value never takes the place of a valid one.
+	 */
+	public static function fallback( array $data ): array {
+		$chains = array();
+
+		foreach ( array_keys( $data ) as $key ) {
+			if ( preg_match( '/^(.+)' . Profile::CHAIN . '(\d+)$/', (string) $key, $m ) ) {
+				$chains[ $m[1] ][ (int) $m[2] ] = $key;
+			}
+		}
+
+		foreach ( $chains as $field => $keys ) {
+			ksort( $keys );
+
+			foreach ( $keys as $key ) {
+				$value = $data[ $key ];
+
+				if ( null !== $value && array() !== $value && ! ( is_string( $value ) && '' === trim( $value ) ) ) {
+					$data[ $field ] = $value;
+					break;
+				}
+			}
+		}
+
+		return $data;
 	}
 
 	public function add( array $record ): void {
@@ -174,10 +207,11 @@ class Staging {
 			}
 
 			$data        = $this->choose( $data );
+			$data        = $this->strict ? $data : self::fallback( $data );
 			$data['sku'] = $sku;
 
-			// Unchanged only with the same bookkeeping too: the records it names of linked sources, conflicts, a tree's parent and name, candidates.
-			$book             = array( '_link' => 1, '_conflict' => 1, '_tree' => 1, '_rec' => 1 );
+			// Unchanged only with the same bookkeeping too: the records it names of linked sources, conflicts, a tree's parent and name, candidates (of rules and chains).
+			$book             = array( '_link' => 1, '_conflict' => 1, '_tree' => 1, '_rec' => 1 ) + array_flip( array_filter( array_keys( $data + $was ), static fn( $k ) => str_contains( (string) $k, Profile::CHAIN ) ) );
 			$known            = in_array( $this->source, (array) ( $was['_sources'] ?? array() ), true ) && array_intersect_key( $data, $book ) == array_intersect_key( $was, $book ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- the same lists, whatever the key order.
 			$data['_sources'] = array_values( array_unique( array_merge( (array) ( $data['_sources'] ?? array() ), array( $this->source ) ) ) );
 
@@ -567,8 +601,8 @@ class Staging {
 	 * @return array{0: string, 1: string}
 	 */
 	public static function hashes( array $data ): array {
-		// Bookkeeping keys (_sources) are not data.
-		$data    = array_filter( $data, static fn( $key ) => '_' !== $key[0], ARRAY_FILTER_USE_KEY );
+		// Bookkeeping keys (_sources) are not data, nor a chain's candidates: the field they give is.
+		$data    = array_filter( $data, static fn( $key ) => '_' !== $key[0] && ! str_contains( $key, Profile::CHAIN ), ARRAY_FILTER_USE_KEY );
 		// The stock's status and its value as the feed has it are part of the offer (Stock).
 		$offer   = array_intersect_key( $data, array_flip( array_merge( Profile::fields( 'part', 'offer' ), array( 'stock_status', 'stock_raw' ) ) ) );
 		$content = array_diff_key( $data, $offer );
@@ -623,7 +657,9 @@ class Staging {
 			}
 
 			// The shop's lists (attributes, taxonomies) gather too; its other targets are single values.
-			if ( ( in_array( $field, $gather, true ) || Targets::is( (string) $field ) ) && is_array( $value ) ) {
+			$base = Profile::base( (string) $field );
+
+			if ( ( in_array( $base, $gather, true ) || Targets::is( $base ) ) && is_array( $value ) ) {
 				$merged         = array_merge( (array) ( $into[ $field ] ?? array() ), $value );
 				$into[ $field ] = array_is_list( $merged ) ? array_values( array_unique( $merged ) ) : $merged;
 			} elseif ( null !== $value && '' !== $value && array() !== $value ) {

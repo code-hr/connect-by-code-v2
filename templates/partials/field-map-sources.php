@@ -120,7 +120,8 @@ $cbc_gear = static function (): void {
 
 // A row's saved rules and value processing, for field-map.js.
 $cbc_rules_attr = static fn( array $key ): string => ( empty( $key['rules'] ) ? '' : ' data-fieldmap-records="' . esc_attr( (string) wp_json_encode( $key['rules'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"' )
-	. ( empty( $key['value'] ) ? '' : ' data-fieldmap-value="' . esc_attr( (string) wp_json_encode( $key['value'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"' );
+	. ( empty( $key['value'] ) ? '' : ' data-fieldmap-value="' . esc_attr( (string) wp_json_encode( $key['value'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"' )
+	. ( empty( $key['chain'] ) ? '' : ' data-fieldmap-chain="' . esc_attr( (string) wp_json_encode( $key['chain'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"' );
 
 // An example: a long one cut, whole in its tooltip.
 $cbc_example = static function ( string $example ): void {
@@ -346,6 +347,19 @@ $cbc_saved_rules = array_filter( $cbc_map, static fn( $src ) => ! empty( $src['r
 			<div class="fieldmap__dialog-example" data-fieldmap-dialog-example></div>
 		</div>
 		<?php require __DIR__ . '/field-map-value.php'; ?>
+		<details class="fieldmap__dialog-more" data-chain-box hidden>
+			<summary>
+				<strong><?php echo esc_html__( 'Zamjenske vrijednosti', 'connect-by-code' ); ?></strong>
+				<span class="fieldmap__meta"><?php echo esc_html__( 'Kad ovaj ključ nema valjanu vrijednost.', 'connect-by-code' ); ?></span>
+			</summary>
+			<p class="fieldmap__meta"><?php echo esc_html__( 'Vrijednosti se provjeravaju redom i koristi se prva valjana (nula je valjana). Prazna ili neispravna vrijednost nikad ne zamjenjuje postojeću.', 'connect-by-code' ); ?></p>
+			<ol class="fieldmap__chain" data-chain-list></ol>
+			<p class="fieldmap__add">
+				<button type="button" class="btn btn--ghost btn--plus" data-chain-add><?php echo esc_html__( 'Dodaj zamjensku vrijednost', 'connect-by-code' ); ?></button>
+				<button type="button" class="btn btn--ghost" data-chain-preview><?php echo esc_html__( 'Pregledaj rezultat', 'connect-by-code' ); ?></button>
+			</p>
+			<div data-chain-result></div>
+		</details>
 		<h5><?php echo esc_html__( 'Način obrade', 'connect-by-code' ); ?></h5>
 		<div class="fieldmap__dialog-mode" data-fieldmap-dialog-mode>
 			<strong data-fieldmap-dialog-title></strong>

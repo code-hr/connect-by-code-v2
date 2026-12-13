@@ -205,6 +205,17 @@
         @include glyph($glyph-category, 16px);
     }
 
+    // Move an item up or down a list in order.
+    .btn--up::before,
+    .btn--down::before {
+        @include glyph($glyph-arrow-left, 16px);
+        transform: rotate(90deg);
+    }
+
+    .btn--down::before {
+        transform: rotate(-90deg);
+    }
+
     // A mapping's rules (the gear of a mapping row).
     .btn--settings::before {
         @include glyph($glyph-generic, 16px);

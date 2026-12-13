@@ -47,6 +47,30 @@ $cbc_map_data    = array(
 	// Choices whose value may be processed (Field_Map::shapes(): the parts by the field's type), the kind of a size, and the texts.
 	'shaped'   => Field_Map::shapes(),
 	'measure'  => array_map( static fn( $t ) => Profile::targets( true )[ $t['field'] ]['type'], array_filter( $cbc_map_choices, static fn( $t ) => in_array( Profile::targets( true )[ $t['field'] ]['type'] ?? '', array( 'weight', 'dimension' ), true ) ) ),
+	// Choices whose field takes values in its place (Profile::FIXED: never the identity, prices, stock or categories), and the texts.
+	'chained'  => array_keys( array_filter( $cbc_map_choices, static fn( $t ) => ! in_array( $t['field'], array_merge( Profile::FIXED, array( 'attributes' ) ), true ) ) ),
+	'chain'    => array(
+		'self'    => __( 'Ovaj ključ', 'connect-by-code' ),
+		'source'  => __( 'Izvor', 'connect-by-code' ),
+		'key'     => __( 'Ključ', 'connect-by-code' ),
+		'pick'    => __( 'Odaberi ključ', 'connect-by-code' ),
+		'up'      => __( 'Pomakni gore', 'connect-by-code' ),
+		'down'    => __( 'Pomakni dolje', 'connect-by-code' ),
+		'remove'  => __( 'Ukloni zamjensku vrijednost', 'connect-by-code' ),
+		/* translators: %s: source id */
+		'off'     => __( 'Izvor %s (cjelina je isključena: preskače se dok je ne uključiš)', 'connect-by-code' ),
+		'settings' => __( 'Postavke zamjenske vrijednosti', 'connect-by-code' ),
+		/* translators: 1: key, 2: source, 3: the row's key */
+		'what'     => __( 'Zamjenska vrijednost: ključ %1$s (izvor %2$s), umjesto ključa %3$s.', 'connect-by-code' ),
+		'apply'    => __( 'Primijeni na zamjensku vrijednost', 'connect-by-code' ),
+		'applyRow' => __( 'Primijeni postavke', 'connect-by-code' ),
+		'won'     => __( 'Koristi se', 'connect-by-code' ),
+		'none'    => __( 'Nijedna vrijednost nije valjana: proizvod zadržava postojeću vrijednost.', 'connect-by-code' ),
+		'empty'   => __( 'nema vrijednosti', 'connect-by-code' ),
+		'missing' => __( 'Zamjenska vrijednost treba ključ.', 'connect-by-code' ),
+		/* translators: %s: how many values in its place */
+		'summary' => __( 'Zamjenske vrijednosti: %s, redom dok jedna ne bude valjana.', 'connect-by-code' ),
+	),
 	'value'    => array(
 		'from'    => __( 'Zamijeni', 'connect-by-code' ),
 		'to'      => __( 'Sa', 'connect-by-code' ),
