@@ -3,7 +3,7 @@
  * The slow path, through WC_Product: new products and content changes. Products the plugin
  * created carry _cbc_supplier; only those ever get their content changed. Tags are product_tag
  * terms, made when missing; a shipping class only one the shop already has. A new product gets its
- * category here; later category changes go through Categories::assign(). Images come in step 9.
+ * category here; later category changes go through Categories::assign(). Photos: Images, in the background.
  *
  * The shop's targets (Targets), only those it has now and the licence includes (shop()):
  *   global attribute  its terms (found by name or slug, made when missing, never guessed when two
@@ -19,6 +19,7 @@
 
 namespace ConnectByCode\Import;
 
+use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Targets;
 use ConnectByCode\Support\Settings;
@@ -151,6 +152,31 @@ class Product_Writer {
 		$this->saved( $id, $data );
 
 		return true;
+	}
+
+	/**
+	 * Photos of the supplier's products whose photos were never noted (imported before step 9, or
+	 * their content unchanged since): noted from the staging as a content write notes them (Images),
+	 * only on products whose content the supplier writes (owner), a batch per run.
+	 *
+	 * @return int Products noted.
+	 */
+	public function photos( int $limit = 200 ): int {
+		global $wpdb;
+
+		if ( ! array_intersect( array( 'image', 'gallery', 'images' ), $this->mapped() ) ) {
+			return 0;
+		}
+
+		$links = Schema::links();
+		$feed  = Schema::feed();
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT l.product_id, f.data FROM {$links} l JOIN {$feed} f ON f.supplier = l.supplier AND f.sku = l.sku JOIN {$wpdb->posts} p ON p.ID = l.product_id AND p.post_status IN ('publish', 'private', 'draft', 'pending', 'future') LEFT JOIN {$wpdb->postmeta} w ON w.post_id = l.product_id AND w.meta_key = %s WHERE l.supplier = %s AND l.owner = 1 AND w.post_id IS NULL LIMIT %d", Images::WANT, $this->profile->id, $limit ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names are ours.
+
+		foreach ( $rows as $row ) {
+			Images::want( $this->profile->id, (int) $row['product_id'], (array) json_decode( (string) $row['data'], true ), $this->mapped() );
+		}
+
+		return count( $rows );
 	}
 
 	/**
@@ -425,6 +451,9 @@ class Product_Writer {
 	 * taxonomy switched off is no longer written; its terms on products stay.
 	 */
 	private function saved( int $id, array $data ): void {
+		// The photos the feed maps now: fetched in the background (Images), never waited for here.
+		Images::want( $this->profile->id, $id, $data, $this->mapped() );
+
 		$brand = (string) ( $data['brand'] ?? '' );
 
 		foreach ( $this->shop()['brand'] as $taxonomy ) {

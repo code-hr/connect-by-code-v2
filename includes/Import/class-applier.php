@@ -197,6 +197,11 @@ class Applier {
 			$this->orphans( $profile );
 		}
 
+		// Photos of products never noted (before step 9, content unchanged): into the photos' queue.
+		if ( $this->counts['done'] && 'offer' !== $this->mode ) {
+			$writer->photos();
+		}
+
 		if ( $this->counts['done'] && 'content' !== $this->mode && empty( $this->counts['skipped']['adopt_pending'] ) ) {
 			Alerts::clear( $profile->id, 'adopt' );
 		}

@@ -14,6 +14,7 @@ use ConnectByCode\License\License;
 use ConnectByCode\Profile\Targets;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Restock;
+use ConnectByCode\Import\Images;
 use ConnectByCode\Schedule\Sweep;
 use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Update\Updater;
@@ -30,6 +31,7 @@ class Plugin {
 		Scheduler::register();
 		Withdrawal::register();
 		Restock::register();
+		Images::register();
 		Sweep::register();
 		Probe::register(); // Action Scheduler may run it from WP Cron, outside wp-admin.
 

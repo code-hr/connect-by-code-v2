@@ -944,7 +944,7 @@ class Profile {
 			'image'         => $field( $label['image'], $photo, 'url', array( 'image' => array( $label['image'], false ) ), array( 'image', 'mainimage', 'featuredimage', 'slika', 'slikavelika', 'glavnaslika', 'picture', 'pictureurl', 'pictureurlhighresolution', 'imageurl', 'photo', 'foto', 'img' ), array( 'image', 'url' ) ),
 			'gallery'       => $field( $label['gallery'], $photo, 'urls', array( 'gallery' => array( $label['gallery'], true ) ), array( 'gallery', 'galerija', 'images', 'slike', 'dodatneslike', 'dodatnaslika', 'additionalimages', 'moreimages', 'pictures', 'photos' ), array( 'image', 'url' ), array( 'gather' => true ) ),
 			// The first mapping of photos (one list): kept where a mapping has it, no longer offered.
-			'images'        => $field( __( 'Images', 'woocommerce' ), $photo, 'urls', array(), array(), array(), array( 'gather' => true, 'note' => __( 'prvi oblik: prva je slika proizvoda, ostale galerija; uvoz fotografija dolazi kasnije', 'connect-by-code' ) ) ),
+			'images'        => $field( __( 'Images', 'woocommerce' ), $photo, 'urls', array(), array(), array(), array( 'gather' => true, 'note' => __( 'prvi oblik: prva je slika proizvoda, ostale galerija', 'connect-by-code' ) ) ),
 			'attributes'    => $field( __( 'Lokalna svojstva', 'connect-by-code' ), $more, 'pairs', array( 'attribute' => array( __( 'Svojstva proizvoda', 'connect-by-code' ), true ) ), array( 'lastnost', 'dodatnelastnosti', 'attributes', 'attribute', 'attrlist', 'property', 'properties', 'specs', 'specifications', 'parametri', 'svojstva' ), array( 'pairs' ), array( 'gather' => true ) ),
 		);
 	}
