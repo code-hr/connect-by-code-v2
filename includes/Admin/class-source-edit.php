@@ -258,7 +258,6 @@ class Source_Edit {
 
 		if ( 'sftp' === $transport ) {
 			$print = trim( (string) ( $posted['host_key'] ?? '' ) );
-			$where = static fn( string $address ): string => strtolower( (string) wp_parse_url( $address, PHP_URL_HOST ) ) . ':' . (int) ( wp_parse_url( $address, PHP_URL_PORT ) ?: 22 );
 
 			if ( '' !== $print ) {
 				$source['host_key'] = Sftp::expected( $print );
@@ -266,10 +265,10 @@ class Source_Edit {
 				if ( '' === $source['host_key'] ) {
 					Admin::fail( __( 'Otisak ključa poslužitelja nije ispravan: upiši ga kao SHA256: i 43 znaka (kako ga prikazuje ssh-keygen -lf).', 'connect-by-code' ), 400, 'host_key' );
 				}
-			} elseif ( '' !== (string) ( $old['host_key'] ?? '' ) && $where( $value( (string) $old['url'] ) ) === $where( $url ) ) {
+			} elseif ( '' !== (string) ( $old['host_key'] ?? '' ) && self::server( $value( (string) $old['url'] ) ) === self::server( $url ) ) {
 				// Another server is never trusted by the fingerprint of the last one.
 				$source['host_key'] = $old['host_key'];
-			} elseif ( '' !== (string) ( $same['host_key'] ?? '' ) && $where( $value( (string) $same['url'] ) ) === $where( $url ) ) {
+			} elseif ( '' !== (string) ( $same['host_key'] ?? '' ) && self::server( $value( (string) $same['url'] ) ) === self::server( $url ) ) {
 				$source['host_key'] = $same['host_key'];
 			}
 		}
@@ -500,7 +499,7 @@ class Source_Edit {
 	}
 
 	/** A source id none of $ids is. */
-	private static function new_id( array $ids ): string {
+	public static function new_id( array $ids ): string {
 		do {
 			$id = 'src_' . strtolower( wp_generate_password( 6, false ) );
 		} while ( in_array( $id, $ids, true ) );
@@ -508,9 +507,12 @@ class Source_Edit {
 		return $id;
 	}
 
-	/** @return string[] The files chosen on the server (paths), each once; at most Browse::MAX_ENTRIES. */
-	public static function paths(): array {
-		$posted = isset( $_POST['paths'] ) && is_array( $_POST['paths'] ) ? wp_unslash( $_POST['paths'] ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- checked in ajax_guard(); a path, cleaned by Browse::path().
+	/**
+	 * @param array|null $posted The paths sent with another source (Wizard::more()); null: the request's.
+	 * @return string[] The files chosen on the server (paths), each once; at most Browse::MAX_ENTRIES.
+	 */
+	public static function paths( ?array $posted = null ): array {
+		$posted = $posted ?? ( isset( $_POST['paths'] ) && is_array( $_POST['paths'] ) ? wp_unslash( $_POST['paths'] ) : array() ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- checked in ajax_guard(); a path, cleaned by Browse::path().
 		$out    = array();
 
 		foreach ( array_slice( array_filter( $posted, 'is_string' ), 0, Browse::MAX_ENTRIES ) as $path ) {
@@ -707,18 +709,49 @@ class Source_Edit {
 			Admin::fail( __( 'Nema ključa poslužitelja za potvrdu. Ponovno testiraj izvor.', 'connect-by-code' ), 400 );
 		}
 
-		foreach ( $draft['profile']['sources'] as &$source ) {
-			if ( $source['id'] === $id ) {
+		// The same server (host and port) is the same key: every SFTP source of it that has none takes it,
+		// those of an optional group that is off too (Profile::settle()), so one confirmation does for a shared login.
+		$profile = Probe::profile( $draft );
+		$server  = '';
+		$same    = array( $id );
+
+		foreach ( $draft['profile']['sources'] as $source ) {
+			$server = $source['id'] === $id ? self::server( $profile->expand( (string) $source['url'] ) ) : $server;
+		}
+
+		// On the supplier page only the sources being added (pending): a saved one keeps what it has.
+		$open = static fn( array $source ): bool => '' === $supplier || in_array( $source['id'], (array) ( $draft['pending'] ?? array() ), true );
+		$take = static function ( array &$source ) use ( $id, $print, $profile, $server, $open, &$same ): void {
+			if ( $source['id'] === $id || ( $open( $source ) && 'sftp' === ( $source['transport'] ?? '' ) && '' === (string) ( $source['host_key'] ?? '' ) && self::server( $profile->expand( (string) $source['url'] ) ) === $server ) ) {
 				$source['host_key'] = $print;
+				$same[]             = $source['id'];
+			}
+		};
+
+		array_walk( $draft['profile']['sources'], $take );
+
+		foreach ( (array) ( $draft['profile']['groups'] ?? array() ) as $name => $group ) {
+			if ( isset( $group['sources'] ) ) {
+				array_walk( $draft['profile']['groups'][ $name ]['sources'], $take );
 			}
 		}
-		unset( $source );
 
-		Log::info( $supplier, 'settings', __( 'Ključ SFTP poslužitelja potvrđen je u sučelju.', 'connect-by-code' ), array( 'source' => $id, 'host_key' => $print ) );
-		Probe::drop_sample( $draft, $id );
+		Log::info( $supplier, 'settings', __( 'Ključ SFTP poslužitelja potvrđen je u sučelju.', 'connect-by-code' ), array( 'source' => implode( ', ', array_unique( $same ) ), 'host_key' => $print ) );
+
+		// Read again: the source confirmed, and the others of its server that were refused on the key.
+		foreach ( array_unique( $same ) as $other ) {
+			if ( $other === $id || isset( $draft['host_keys'][ $other ] ) || isset( $draft['errors'][ $other ] ) ) {
+				Probe::drop_sample( $draft, $other );
+			}
+		}
 		Probe::queue( $token, $draft );
 
 		wp_send_json_success( array( 'token' => $token ) );
+	}
+
+	/** An SFTP address's server: host and port (a fingerprint is the server's, whatever the file). */
+	public static function server( string $address ): string {
+		return strtolower( (string) wp_parse_url( $address, PHP_URL_HOST ) ) . ':' . (int) ( wp_parse_url( $address, PHP_URL_PORT ) ?: 22 );
 	}
 
 	/** AJAX (wizard): a source's name; nothing is fetched. */

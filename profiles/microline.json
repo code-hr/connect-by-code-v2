@@ -1,9 +1,10 @@
 {
   "id": "microline",
   "name": "Microline",
+  "description": "Katalog proizvoda te cijene i zalihe preko dvije adrese koje daje MICROLINE.",
   "vars": {
     "catalog_url": { "secret": true, "label": "URL kataloga", "hint": "Adresa ItemListAndData.ashx s parametrima customerKey i password, kako ju je dao MICROLINE." },
-    "price_url": { "secret": true, "label": "URL cjenika", "hint": "Adresa PriceList.ashx s parametrima customerKey i password, kako ju je dao MICROLINE." }
+    "price_url": { "secret": true, "label": "URL cijena i zaliha", "hint": "Adresa PriceList.ashx s parametrima customerKey i password, kako ju je dao MICROLINE." }
   },
   "require_sources": ["catalog"],
   "sources": [

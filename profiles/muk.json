@@ -1,6 +1,8 @@
 {
   "id": "muk",
+  "quick": false,
   "name": "MUK",
+  "description": "Katalog s cijenama i zalihom preko jedne adrese koju daje MUK.",
   "vars": {
     "url": { "secret": true, "label": "URL feeda", "hint": "Adresa feeda s parametrom _auth (token), kako ju je dao MUK." }
   },

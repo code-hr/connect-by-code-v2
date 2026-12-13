@@ -223,16 +223,18 @@ function cbc_test_field_map( string $html ): array {
 	$text   = static fn( $node ) => trim( preg_replace( '/\s+/u', ' ', (string) $node?->textContent ) );
 	$picked = static fn( $select ) => $xp->query( './/option[@selected]', $select )->item( 0 ) ?? $xp->query( './/option', $select )->item( 0 );
 
-	foreach ( $xp->query( '//section[@data-fieldmap-source]' ) as $section ) {
+	// One table of every source's rows (data-fieldmap-of), each source's link in Napredne postavke (8.9.4).
+	foreach ( $xp->query( '//*[@data-fieldmap-source]' ) as $section ) {
 		$keys = array();
+		$of   = '[@data-fieldmap-of="' . $section->getAttribute( 'data-fieldmap-source' ) . '"]';
 
-		foreach ( $xp->query( './/tr[@data-fieldmap-key]', $section ) as $tr ) {
+		foreach ( $xp->query( '//tr[@data-fieldmap-key]' . $of ) as $tr ) {
 			$select = $xp->query( './/select[@data-fieldmap-as]', $tr )->item( 0 );
 			$option = $picked( $select );
 
 			$keys[ (int) $tr->getAttribute( 'data-fieldmap-key' ) ] = array(
 				'label'   => $tr->getAttribute( 'data-fieldmap-path' ),
-				'name'    => $text( $xp->query( './th', $tr )->item( 0 ) ),
+				'name'    => $text( $xp->query( './th/*[contains(@class,"fieldmap__key")]', $tr )->item( 0 ) ?? $xp->query( './th', $tr )->item( 0 ) ),
 				'example' => $text( $xp->query( './td', $tr )->item( 0 ) ),
 				'as'      => $option->getAttribute( 'value' ),
 				'text'    => $text( $option ),
@@ -246,7 +248,7 @@ function cbc_test_field_map( string $html ): array {
 		// Rows added under the table: a key's further choices (the template of a new one apart).
 		$more = array();
 
-		foreach ( $xp->query( './/tr[@data-fieldmap-more][not(@data-fieldmap-template)]', $section ) as $tr ) {
+		foreach ( $xp->query( '//tr[@data-fieldmap-more][not(@data-fieldmap-template)]' . $of ) as $tr ) {
 			$key    = $picked( $xp->query( './/select[@data-fieldmap-more-key]', $tr )->item( 0 ) );
 			$option = $picked( $xp->query( './/select[@data-fieldmap-as]', $tr )->item( 0 ) );
 			$more[] = array(
@@ -261,7 +263,7 @@ function cbc_test_field_map( string $html ): array {
 		$join = $xp->query( './/select[@data-fieldmap-join-select]/option[@selected]', $section )->item( 0 );
 
 		// The stock block (field-map.js reads it the same way): mode, rules, the keys with values.
-		$box   = $xp->query( './/*[@data-fieldmap-stock]', $section )->item( 0 );
+		$box   = $xp->query( '//*[@data-fieldmap-stock]' . $of )->item( 0 );
 		$rules = array();
 
 		foreach ( $box ? $xp->query( './/tr[@data-fieldmap-rule][not(@data-fieldmap-template)]', $box ) : array() as $tr ) {
@@ -285,7 +287,7 @@ function cbc_test_field_map( string $html ): array {
 			'main'   => $section->hasAttribute( 'data-fieldmap-main' ),
 			'keys'   => $keys,
 			'more'   => $more,
-			'add'    => (bool) $xp->query( './/*[@data-fieldmap-more-add]', $section )->length,
+			'add'    => (bool) $xp->query( '//*[@data-fieldmap-more-add]' )->length,
 			'order'  => array_keys( $keys ),
 			'by'     => array_combine( array_column( $keys, 'label' ), array_keys( $keys ) ),
 			'join'   => $join ? $join->getAttribute( 'value' ) : ( $xp->query( './/select[@data-fieldmap-join-select]', $section )->length ? '' : null ),
@@ -294,14 +296,15 @@ function cbc_test_field_map( string $html ): array {
 			'ask'    => (bool) $xp->query( './/*[@data-fieldmap-join-ask][not(@hidden)]', $section )->length,
 			// Anything else about the identifier: an explanation, an edit button, a template's rule.
 			'rule'   => $text( $xp->query( './/*[@data-fieldmap-join]//*[@data-tooltip or self::button or contains(@class,"fieldmap__note")]', $section )->item( 0 ) ),
-			'rules'  => $text( $xp->query( './/*[@data-fieldmap-rules]', $section )->item( 0 ) ),
-			'search' => (bool) $xp->query( './/*[@data-fieldmap-search]', $section )->length,
-			'count'  => $text( $xp->query( './/*[contains(@class,"fieldmap__count")]', $section )->item( 0 ) ),
+			// Warnings are over the table, with the source's name when there are more.
+			'rules'  => (string) preg_replace( '/^' . preg_quote( $text( $xp->query( './/h3', $section )->item( 0 ) ), '/' ) . ': /u', '', $text( $xp->query( '//*[@data-fieldmap-rules]' )->item( 0 ) ) ),
+			'search' => (bool) $xp->query( '//*[@data-fieldmap-search]' )->length,
+			'count'  => $text( $xp->query( './/summary/*[contains(@class,"fieldmap__meta")]', $section )->item( 0 ) ),
 			'stock'  => $box ? array(
 				'mode'  => $picked( $xp->query( './/select[@data-fieldmap-stock-mode]', $box )->item( 0 ) )->getAttribute( 'value' ),
 				'rules' => $rules,
 			) : null,
-			'old'    => $text( $xp->query( './/*[@data-fieldmap-stock-old]', $section )->item( 0 ) ),
+			'old'    => $box ? $text( $xp->query( './/*[@data-fieldmap-stock-old]', $box )->item( 0 ) ) : '',
 			'values' => $suggest,
 		);
 	}

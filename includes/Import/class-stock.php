@@ -234,11 +234,62 @@ final class Stock {
 	}
 
 	/**
+	 * What the source's records of a key give by the spec, as the sample counted them (summary()):
+	 * records, instock, outofstock, onbackorder, unknown (a quantity above 0 is in stock, 0 out of
+	 * stock, as WooCommerce has it). Exact while every value was counted one by one; values left out
+	 * of the list count by their kind (zero, above zero) when no rule tells such numbers apart,
+	 * otherwise the counts are not exact (exact false). Statistics of the source, not of the shop.
+	 *
+	 * @param array $spec    spec().
+	 * @param array $summary summary() of its key.
+	 * @return array{records: int, instock: int, outofstock: int, onbackorder: int, unknown: int, exact: bool}
+	 */
+	public static function outcome( array $spec, array $summary, string $decimal = 'auto' ): array {
+		$out  = array( 'records' => (int) $summary['records'], 'instock' => 0, 'outofstock' => 0, 'onbackorder' => 0, 'unknown' => 0, 'exact' => true );
+		$seen = array( 'zero' => 0, 'positive' => 0 );
+		$add  = static function ( ?string $value, int $count ) use ( &$out, $spec, $decimal ): void {
+			$read = self::read( $spec, $value, $decimal );
+
+			$out[ '' === $read['status'] ? ( $read['stock'] > 0 ? 'instock' : 'outofstock' ) : $read['status'] ] += $count;
+		};
+
+		$add( null, $summary['empty'] + $summary['missing'] );
+		$rest = $summary['records'] - $summary['empty'] - $summary['missing'];
+
+		foreach ( $summary['values'] as $value => $count ) {
+			$add( (string) $value, $count );
+			$rest  -= $count;
+			$number = self::number( (string) $value, $decimal );
+
+			if ( null !== $number && $number >= 0 ) {
+				$seen[ $number > 0 ? 'positive' : 'zero' ] += $count;
+			}
+		}
+
+		if ( $rest > 0 ) {
+			$zero     = isset( $summary['zero'] ) ? $summary['zero'] - $seen['zero'] : -1;
+			$positive = isset( $summary['positive'] ) ? $summary['positive'] - $seen['positive'] : -1;
+			// A rule on a number above 0 tells numbers above 0 apart: those left out cannot be counted.
+			$apart    = array_filter( $spec['rules'], static fn( $r ) => null !== $r['n'] && $r['n'] > 0 );
+
+			if ( $zero < 0 || $positive < 0 || $zero + $positive !== $rest || $apart ) {
+				$out['exact'] = false;
+			} else {
+				$add( '0', $zero );
+				$add( '1', $positive );
+			}
+		}
+
+		return $out;
+	}
+
+	/**
 	 * Counts the values of a record's keys (Node_Interface::leaves()) into $tally.
 	 *
 	 * @param array $tally By path: records with the key, empty, numbers, min, max, negative, values
 	 *                     (distinct, with counts, at most DISTINCT, none over 100 bytes), special
-	 *                     (not a quantity: a negative number or text), more (values were left out).
+	 *                     (not a quantity: a negative number or text), more (values were left out),
+	 *                     zero and positive (numbers 0 and above 0, every one: outcome()).
 	 */
 	public static function tally( array &$tally, array $leaves, string $decimal = 'auto' ): void {
 		$seen = array();
@@ -259,7 +310,7 @@ final class Stock {
 				$seen[ $path ] = true;
 				$value         = trim( (string) $value );
 				$t             = &$tally[ $path ];
-				$t           ??= array( 'records' => 0, 'empty' => 0, 'numbers' => 0, 'min' => null, 'max' => null, 'negative' => 0, 'values' => array(), 'special' => array(), 'more' => false );
+				$t           ??= array( 'records' => 0, 'empty' => 0, 'numbers' => 0, 'min' => null, 'max' => null, 'negative' => 0, 'zero' => 0, 'positive' => 0, 'values' => array(), 'special' => array(), 'more' => false );
 
 				++$t['records'];
 
@@ -276,6 +327,8 @@ final class Stock {
 					$t['min']       = null === $t['min'] ? $number : min( $t['min'], $number );
 					$t['max']       = null === $t['max'] ? $number : max( $t['max'], $number );
 					$t['negative'] += $number < 0 ? 1 : 0;
+					$t['zero']     += 0.0 === $number ? 1 : 0;
+					$t['positive'] += $number > 0 ? 1 : 0;
 				}
 
 				foreach ( null !== $number && $number >= 0 ? array( 'values' ) : array( 'values', 'special' ) as $list ) {

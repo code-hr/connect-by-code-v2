@@ -26,7 +26,7 @@
  *     const browser = window.cbcSourceForm.browser( scope, { where, id, single, add } );
  *     browser.paths();                        // the files chosen, in every folder
  *
- * "Poveži se" asks cbc_source_browse for one folder at a time (an SFTP key not confirmed yet is
+ * "Odaberi datoteke" asks cbc_source_browse for one folder at a time (an SFTP key not confirmed yet is
  * confirmed in the dialog first, then asked again); a folder read once is shown again without a
  * request until "Osvježi" or a change of the access data. The choice stays while folders change;
  * "Dodaj izvore (X)" calls add( paths ): one source per file (an edited source takes one).
@@ -94,6 +94,12 @@
 		if ( port ) {
 			port.placeholder = 'sftp' === transport( scope ) ? '22' : '21';
 		}
+
+		// The way of connecting as chosen (URL, FTP, FTPS, SFTP or a certificate): its button is pressed.
+		const tls = part( scope, 'tls' );
+		const now = 'ftp' === transport( scope ) && tls && 'ftps' === tls.value ? 'ftps' : transport( scope );
+
+		scope.querySelectorAll( '[data-source-mode]' ).forEach( ( button ) => button.setAttribute( 'aria-pressed', String( button.dataset.sourceMode === now ) ) );
 	}
 	/*
 	 * The choice of access data: new (or, for an edited source, its own) or another source's of the
@@ -262,6 +268,26 @@
 	 * a whole address in "Poslužitelj" is split; a corrected field is no longer marked.
 	 */
 	function bind( scope ) {
+		// A way of connecting chosen on its button: the transport (and for FTP or FTPS the connection) as the selects have them.
+		scope.addEventListener( 'click', ( event ) => {
+			const mode = event.target.closest( '[data-source-mode]' );
+			const select = scope.querySelector( '[data-source-transport]' );
+			const tls = part( scope, 'tls' );
+
+			if ( ! mode || ! select ) {
+				return;
+			}
+
+			select.value = mode.dataset.transport;
+			select.dispatchEvent( new Event( 'cbc-paint' ) );
+
+			if ( tls && mode.dataset.tls ) {
+				tls.value = mode.dataset.tls;
+				tls.dispatchEvent( new Event( 'cbc-paint' ) );
+			}
+
+			select.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+		} );
 		scope.addEventListener( 'change', ( event ) => {
 			if ( event.target.matches( '[data-source-part="host"]' ) ) {
 				split( scope );

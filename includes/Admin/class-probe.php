@@ -416,10 +416,14 @@ class Probe {
 			}
 
 			if ( ! is_readable( (string) ( $draft['files'][ $id ] ?? '' ) ) ) {
-				if ( is_readable( (string) ( $draft['archives'][ $id ] ?? '' ) ) ) {
-					self::unpack( $draft, $source, $index );
-				} else {
-					self::download( $draft, $profile, $source, $index, $token );
+				try {
+					if ( is_readable( (string) ( $draft['archives'][ $id ] ?? '' ) ) ) {
+						self::unpack( $draft, $source, $index );
+					} else {
+						self::download( $draft, $profile, $source, $index, $token );
+					}
+				} catch ( \RuntimeException $e ) {
+					self::skip( $draft, $profile, $source, $e );
 				}
 
 				return false;
@@ -428,7 +432,11 @@ class Probe {
 
 		foreach ( $profile->sources as $index => $source ) {
 			if ( empty( $found[ $source['id'] ]['complete'] ) ) {
-				self::detect( $draft, $profile, $source, $index, $budget );
+				try {
+					self::detect( $draft, $profile, $source, $index, $budget );
+				} catch ( \RuntimeException $e ) {
+					self::skip( $draft, $profile, $source, $e );
+				}
 
 				return false;
 			}
@@ -498,6 +506,36 @@ class Probe {
 		self::availability( $draft, $profile );
 
 		return true;
+	}
+
+	/**
+	 * A source of an optional group (Profile::settle()) that cannot be fetched or read: the group is
+	 * turned off with what it read, and the probe goes on with the rest; the warning (skipped: group
+	 * => its label and the reason) says the group's data are not connected. Any other source fails
+	 * the probe, as does a server key that waits for the user's confirmation (Source_Edit::trust()).
+	 *
+	 * @throws \RuntimeException When the source is not of an optional group.
+	 */
+	private static function skip( array &$draft, Profile $profile, array $source, \RuntimeException $e ): void {
+		$group = (string) $source['group'];
+
+		if ( '' === $group || empty( $profile->groups[ $group ]['optional'] ) || isset( $draft['host_keys'][ $source['id'] ] ) ) {
+			throw $e;
+		}
+
+		$draft['probe']['skipped'][ $group ] = array(
+			'label'  => $profile->groups[ $group ]['label'],
+			'source' => Progress::label( $source ),
+			'reason' => (string) ( $draft['errors'][ $source['id'] ] ?? Log::mask( $e->getMessage() ) ),
+		);
+
+		foreach ( $profile->sources as $own ) {
+			if ( $own['group'] === $group ) {
+				self::drop_sample( $draft, $own['id'] );
+			}
+		}
+
+		$draft['profile'] = Profile::settle( $draft['profile'], array( $group => false ) );
 	}
 
 	/**

@@ -1,9 +1,10 @@
 {
   "id": "asbis",
   "name": "ASBIS",
+  "description": "Katalog proizvoda te cijene i zalihe preko dvije adrese koje daje ASBIS.",
   "vars": {
     "catalog_url": { "secret": true, "label": "URL kataloga", "hint": "Adresa ProductList.xml s parametrima USERNAME i PASSWORD, kako ju je dao ASBIS." },
-    "price_url": { "secret": true, "label": "URL cjenika", "hint": "Adresa PriceAvail.xml s parametrima USERNAME i PASSWORD, kako ju je dao ASBIS." }
+    "price_url": { "secret": true, "label": "URL cijena i zaliha", "hint": "Adresa PriceAvail.xml s parametrima USERNAME i PASSWORD, kako ju je dao ASBIS." }
   },
   "require_sources": ["catalog"],
   "sources": [

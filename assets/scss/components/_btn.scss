@@ -134,6 +134,10 @@
         @include glyph($glyph-plus, 16px);
     }
 
+    .btn--upload::before {
+        @include glyph($glyph-upload, 16px);
+    }
+
     .btn--help::before {
         @include glyph($glyph-help, 16px);
     }
@@ -194,6 +198,11 @@
     // Connect to a server (browse its folders).
     .btn--networking::before {
         @include glyph($glyph-networking, 16px);
+    }
+
+    // Choose files on a server.
+    .btn--folder::before {
+        @include glyph($glyph-category, 16px);
     }
 
     // A mapping's rules (the gear of a mapping row).

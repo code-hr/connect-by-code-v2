@@ -22,7 +22,9 @@
 	const $ = ( selector ) => form.querySelector( selector );
 	const steps = data.steps;
 	// category: corrected category sources by source id (levels, split), sent with the mapping.
-	const state = { step: steps[ 0 ], token: '', custom: false, probe: null, mapping: {}, category: {}, map: '', tree: '', brands: '' };
+	// auto: a test from Povezivanje goes on to the mapping once its analysis is done.
+	// kept, brandsKept: choices of the category and brand rows by key, while other settings show other rows.
+	const state = { step: steps[ 0 ], token: '', custom: false, auto: false, probe: null, mapping: {}, category: {}, map: '', catset: '', tree: '', brands: '', kept: {}, brandsKept: {} };
 
 	const el = window.cbcAdmin.el;
 
@@ -37,19 +39,26 @@
 		state.step = step;
 		error( '' );
 		form.querySelectorAll( '[data-wizard-panel]' ).forEach( ( panel ) => panel.classList.toggle( 'is-active', panel.dataset.step === step ) );
+		// The progress and the sources are a part of Povezivanje: the stepper shows that step.
+		const at = 'connect' === step ? 'source' : step;
+
 		document.querySelectorAll( '[data-wizard-step]' ).forEach( ( item ) => {
-			item.classList.toggle( 'is-active', item.dataset.step === step );
-			item.classList.toggle( 'is-done', steps.indexOf( item.dataset.step ) < steps.indexOf( step ) );
+			item.classList.toggle( 'is-active', item.dataset.step === at );
+			item.classList.toggle( 'is-done', steps.indexOf( item.dataset.step ) < steps.indexOf( at ) );
 		} );
 		window.scrollTo( 0, 0 );
 	}
 
 	function busy( button, on ) {
+		if ( ! button ) {
+			return;
+		}
+
 		button.disabled = on;
 		button.classList.toggle( 'is-loading', on );
 	}
 
-	/* Step 1: the mode opens its panel, a card opens its credentials, the test waits for a valid pick. */
+	/* Povezivanje: a supplier picked opens its form only; the test waits for a valid pick. */
 	function creds( value ) {
 		form.querySelectorAll( '[data-wizard-form]' ).forEach( ( set ) => {
 			const on = set.dataset.wizardForm === value;
@@ -57,10 +66,19 @@
 			set.hidden = ! on;
 			set.disabled = ! on;
 		} );
-		$( '[data-wizard-note]' ).hidden = 'custom' !== value;
 	}
 
-	/* A template card picked by the user: its credentials come into view, below the admin bar, once drawn. */
+	/* An optional group of sources (a template's toggle): its fields show and are sent only while it is on. */
+	function group( toggle ) {
+		const body = toggle.closest( '[data-wizard-group]' ).querySelector( '[data-wizard-group-body]' );
+
+		if ( body ) {
+			body.hidden = ! toggle.checked;
+			body.disabled = ! toggle.checked;
+		}
+	}
+
+	/* A supplier picked by the user: its form comes into view, below the admin bar, once drawn. */
 	function reveal( value ) {
 		const set = $( '[data-wizard-form="' + value + '"]' );
 		const bar = document.getElementById( 'wpadminbar' );
@@ -75,28 +93,74 @@
 		} );
 	}
 
-	/* A custom source: the source form (sources.js) picks the address schemes and which access fields are sent. */
+	/*
+	 * A custom supplier: its sources, each the source form (sources.js: the address schemes and which
+	 * access fields are sent) with its own browser of the server; "Dodaj izvor" adds one, any transport.
+	 */
 	const source = window.cbcSourceForm;
 	const custom = () => $( '[data-wizard-form="custom"]' );
+	const blocks = () => [ ...custom().querySelectorAll( '[data-wizard-source]' ) ];
+	const browsers = new Map();
+	let added = 1;
 
-	/* What a custom source lacks (its name, then the source form's sources.js lacks()), as [ field, message ] or null. */
+	/* A source's name in messages and in "Prijava na poslužitelj": as typed, else its number. */
+	const label = ( block, n ) => ( ( block.querySelector( '[data-source-field="name"]' ) || {} ).value || '' ).trim() || text.sourceN.replace( '%d', n + 1 );
+
+	/* Each other source may sign in with the access data of a source above it of its transport (same: never a copy). */
+	function shared() {
+		const all = blocks();
+
+		all.forEach( ( block, i ) => {
+			const title = block.querySelector( '[data-wizard-source-title]' );
+
+			if ( title ) {
+				title.textContent = text.sourceN.replace( '%d', i + 1 );
+			}
+
+			if ( i ) {
+				source.access( block, all.slice( 0, i ).map( ( one, n ) => ( { id: one.dataset.wizardSource, label: label( one, n ), transport: source.transport( one ) } ) ), '', block.querySelector( '[data-source-same]' ).value );
+			}
+		} );
+	}
+
+	function setup( block ) {
+		source.bind( block );
+		// FTP, FTPS and SFTP: the server's files; several chosen are several sources (the first the main one, changed later).
+		browsers.set( block, source.browser( block, {
+			where: () => ( {} ),
+			id: () => '',
+			single: () => false,
+			add: () => start( $( '[data-wizard="start"]' ) ),
+		} ) );
+		block.addEventListener( 'change', ( event ) => event.target.matches( '[data-source-browse-pick]' ) && ready() );
+	}
+
+	/* What a custom supplier lacks (its name, then each source's sources.js lacks()), as [ field, message, source ] or null. */
 	function lacks() {
 		if ( ! $( '[data-wizard-form="custom"] [name="values[name]"]' ).value.trim() ) {
-			return [ 'name', text.needName ];
+			return [ 'name', text.needName, null ];
 		}
 
-		return source.lacks( custom(), text, false, browser.paths().length ? browser.paths() : null );
+		for ( const [ i, block ] of blocks().entries() ) {
+			const paths = browsers.get( block ).paths();
+			const lack = source.lacks( block, text, false, paths.length ? paths : null );
+
+			if ( lack ) {
+				return [ lack[ 0 ], ( i ? label( block, i ) + ': ' : '' ) + lack[ 1 ], block ];
+			}
+		}
+
+		return null;
 	}
 
 	function ready() {
-		const mode = $( 'input[name="cbc_source_mode"]:checked' );
 		const pick = $( 'input[name="template"]:checked' );
 		const hint = $( '[data-wizard-hint]' );
 		const lack = pick && 'custom' === pick.value ? lacks() : null;
 		let message = '';
 
 		if ( ! pick ) {
-			message = mode && 'template' === mode.value ? text.pickTemplate : text.pick;
+			message = text.pick;
 		} else if ( lack ) {
 			message = lack[ 1 ];
 		}
@@ -107,40 +171,43 @@
 	}
 
 	form.addEventListener( 'change', ( event ) => {
-		if ( 'cbc_source_mode' === event.target.name ) {
-			const custom = 'custom' === event.target.value;
-			const pick = $( 'input[name="template"]:checked' );
-
-			form.querySelectorAll( '[data-wizard-mode]' ).forEach( ( panel ) => ( panel.hidden = panel.dataset.wizardMode !== event.target.value ) );
-
-			if ( custom ) {
-				$( 'input[name="template"][value="custom"]' ).checked = true;
-			} else if ( pick && 'custom' === pick.value ) {
-				pick.checked = false;
-			}
-
-			creds( custom ? 'custom' : '' );
-		} else if ( 'template' === event.target.name ) {
+		if ( 'template' === event.target.name ) {
 			creds( event.target.value );
-
-			if ( 'custom' !== event.target.value ) {
-				reveal( event.target.value );
-			}
+			reveal( event.target.value );
+		} else if ( event.target.matches( '[data-wizard-group-toggle]' ) ) {
+			group( event.target );
 		}
 
 		ready();
 	} );
-	source.bind( custom() );
+	form.querySelectorAll( '[data-wizard-group-toggle]' ).forEach( group );
+	blocks().forEach( setup );
 	form.addEventListener( 'input', ( event ) => event.target.closest( '[data-wizard-form="custom"]' ) && ready() );
+	// A source's name or transport changes what the sources below it may sign in with.
+	custom().addEventListener( 'change', ( event ) => event.target.matches( '[data-source-transport], [data-source-part="tls"], [data-source-field="name"]' ) && shared() );
+	custom().addEventListener( 'click', ( event ) => {
+		const drop = event.target.closest( '[data-wizard-source-drop]' );
 
-	// FTP, FTPS and SFTP: the server's files; several chosen are several sources (the first the main one, changed in the next step).
-	const browser = source.browser( custom(), {
-		where: () => ( {} ),
-		id: () => '',
-		single: () => false,
-		add: () => start( $( '[data-wizard="start"]' ) ),
+		if ( event.target.closest( '[data-wizard-source-add]' ) ) {
+			const holder = document.createElement( 'div' );
+
+			holder.innerHTML = $( '[data-wizard-source-template]' ).innerHTML.replaceAll( '__KEY__', 'more' + ++added ).trim();
+
+			const block = holder.firstElementChild;
+
+			$( '[data-wizard-source-list]' ).append( block );
+			window.cbcAdmin.selects( block );
+			setup( block );
+		} else if ( drop ) {
+			browsers.delete( drop.closest( '[data-wizard-source]' ) );
+			drop.closest( '[data-wizard-source]' ).remove();
+		} else {
+			return;
+		}
+
+		shared();
+		ready();
 	} );
-	custom().addEventListener( 'change', ( event ) => event.target.matches( '[data-source-browse-pick]' ) && ready() );
 	ready();
 
 	/*
@@ -156,29 +223,37 @@
 
 		const own = 'custom' === pick.value;
 		const lack = own ? lacks() : null;
+		const main = blocks()[ 0 ];
 
 		if ( lack ) {
-			source.mark( custom(), lack[ 0 ] );
+			source.mark( lack[ 2 ] || custom(), lack[ 0 ] );
 
 			return error( lack[ 1 ] );
 		}
 
-		const inputs = [ ...form.querySelectorAll( '[data-wizard-form="' + pick.value + '"] [name^="values["]' ) ].filter( ( input ) => ! input.disabled && ( ! own || ! input.hasAttribute( 'data-source-field' ) ) );
+		// What is sent: the fields shown (a group that is off, or a hidden field, is disabled), and each optional group on or off.
+		const inputs = [ ...form.querySelectorAll( '[data-wizard-form="' + pick.value + '"] [name^="values["]' ) ].filter( ( input ) => ! input.matches( ':disabled' ) && ( ! own || ! input.hasAttribute( 'data-source-field' ) ) );
+		const groups = Object.fromEntries( [ ...form.querySelectorAll( '[data-wizard-form="' + pick.value + '"] [data-wizard-group-toggle]' ) ].map( ( toggle ) => [ toggle.name, toggle.checked ? '1' : '0' ] ) );
 		const typed = Promise.all( inputs.map( ( input ) => ( 'file' === input.type ? source.read( input, text.certRead ) : Promise.resolve( input.value ) ) ) )
 			.then( ( read ) => Object.fromEntries( inputs.map( ( input, i ) => [ input.name.slice( 7, -1 ), read[ i ] ] ) ) );
 
+		// A custom supplier's other sources: each its values, the files chosen on its server and its key (for same and for a field to correct).
+		const more = own ? Promise.all( blocks().slice( 1 ).map( ( block ) => source.values( block, text.certRead ).then( ( values ) => ( { key: block.dataset.wizardSource, values: values, paths: browsers.get( block ).paths() } ) ) ) ) : [];
+
 		busy( button, true );
-		Promise.all( [ typed, own ? source.values( custom(), text.certRead ) : {} ] )
-			.then( ( [ mine, sent ] ) => {
+		Promise.all( [ typed, own ? source.values( main, text.certRead ) : {}, more ] )
+			.then( ( [ mine, sent, others ] ) => {
 				const values = {};
+				const paths = own ? browsers.get( main ).paths() : [];
 
 				Object.entries( Object.assign( mine, sent ) ).forEach( ( [ key, value ] ) => ( values[ 'values[' + key + ']' ] = value ) );
 
-				return post( 'cbc_wizard_start', Object.assign( { template: pick.value }, values, own && browser.paths().length ? { paths: browser.paths() } : {} ) );
+				return post( 'cbc_wizard_start', Object.assign( { template: pick.value }, values, groups, paths.length ? { paths: paths } : {}, others.length ? { more: JSON.stringify( others ) } : {} ) );
 			} )
 			.then( ( result ) => {
 				state.token = result.token;
 				state.custom = own;
+				state.auto = true;
 				show( 'connect' );
 				poll();
 			} )
@@ -186,7 +261,7 @@
 				error( e.message );
 
 				if ( own ) {
-					source.mark( custom(), e.field || '' );
+					source.mark( ( e.within && $( '[data-wizard-source="' + e.within + '"]' ) ) || main, e.field || '' );
 				}
 			} )
 			.finally( () => busy( button, false ) );
@@ -220,12 +295,27 @@
 				}
 
 				if ( 'failed' === probe.status ) {
+					// A source needs the user (its server key, the file of a ZIP, another address): the sources stay open.
+					state.auto = false;
+
 					return error( probe.message );
 				}
 
 				state.probe = probe;
 				state.category = {};
+
+				// An optional group of sources that is not available: connected without it, said once and plainly.
+				const warning = document.querySelector( '[data-wizard-warning]' );
+
+				warning.querySelector( 'p' ).textContent = ( probe.skipped || [] ).join( ' ' );
+				warning.hidden = ! ( probe.skipped || [] ).length;
 				panel.querySelector( '[data-wizard="next"]' ).disabled = false;
+
+				// Tested and analysed from Povezivanje: straight on to the mapping, no technical step between.
+				if ( state.auto && 'connect' === state.step ) {
+					state.auto = false;
+					next();
+				}
 			} )
 			.catch( ( e ) => {
 				url.searchParams.delete( 'cbc_draft' );
@@ -236,7 +326,7 @@
 	}
 
 	/* Mapping: every source's, from the template or the suggestion; a new probe starts it again. */
-	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key, links ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: state.token, key: key, links: JSON.stringify( links || {} ) } ), preview: ( id, link ) => window.cbcAdmin.post( 'cbc_wizard_link', { token: state.token, id: id, link: link } ), rules: ( id, target, key, rules ) => window.cbcAdmin.post( 'cbc_wizard_rules', { token: state.token, id: id, target: target, key: key, rules: rules } ) } );
+	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key, links ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: state.token, key: key, links: JSON.stringify( links || {} ) } ), preview: ( id, link ) => window.cbcAdmin.post( 'cbc_wizard_link', { token: state.token, id: id, link: link } ), rules: ( id, target, key, rules ) => window.cbcAdmin.post( 'cbc_wizard_rules', { token: state.token, id: id, target: target, key: key, rules: rules } ), stock: ( id, key, stock ) => window.cbcAdmin.post( 'cbc_wizard_stock', { token: state.token, id: id, key: key, stock: stock } ) } );
 
 	function renderFields() {
 		// Only another sample or other sources load the tables again; back and forward keep the choices.
@@ -267,7 +357,10 @@
 		busy( button, true );
 
 		return window.cbcAdmin.settled( 'cbc_wizard_preview', { token: state.token, mapping: JSON.stringify( mapping() ) } )
-			.then( ( result ) => Object.keys( result.sources ).forEach( ( id ) => Object.assign( state.probe.sources[ id ], result.sources[ id ] ) ) )
+			.then( ( result ) => {
+				Object.keys( result.sources ).forEach( ( id ) => Object.assign( state.probe.sources[ id ], result.sources[ id ] ) );
+				state.probe.setup = result.setup;
+			} )
 			.finally( () => busy( button, false ) );
 	}
 
@@ -286,8 +379,16 @@
 		const keys = Object.keys( cats ).sort();
 
 		if ( state.tree !== state.token + keys.join( '|' ) ) {
+			// Choices stay by category key, also through other category settings and back (state.kept).
+			if ( state.tree ) {
+				const read = tree.read();
+				const off = new Set( read.excluded );
+
+				read.categories.forEach( ( cat ) => ( state.kept[ cat.key ] = { term: cat.term, margin: cat.margin, off: off.has( cat.key ) } ) );
+			}
+
 			state.tree = state.token + keys.join( '|' );
-			tree.load( keys.map( ( key ) => Object.assign( { key }, cats[ key ] ) ) );
+			tree.load( keys.map( ( key ) => Object.assign( { key }, cats[ key ], state.kept[ key ] || {} ) ) );
 		}
 	}
 
@@ -295,122 +396,84 @@
 		return tree.read().categories.filter( ( cat ) => cat.term || '' !== cat.margin );
 	}
 
-	/* Categories come from one source: its levels as set now (a correction, or what was detected or the template's). */
-	const current = ( cat ) => ( state.category[ cat.id ] ? state.category[ cat.id ] : { levels: cat.levels, split: cat.split } );
-	const gives = ( cat ) => null === current( cat ).levels || current( cat ).levels.length > 0;
+	/* The compact line over the step: the server's words (Field_Map::category_setup()), one for the tab and the wizard. */
+	function renderSetup() {
+		const setup = state.probe.setup || { ok: true, from: '', refs: '' };
+		const box = $( '[data-category-setup]' );
 
-	/* The source select (the source giving the categories first picked) and that source's levels. */
-	function renderSources() {
-		const select = $( '[data-wizard-catsource-source]' );
-		const from = state.probe.category.find( gives );
-
-		$( '[data-wizard-catsource-now]' ).textContent = from ? text.catFrom.replace( '%s', from.name ) : text.catNone;
-		select.replaceChildren( ...state.probe.category.map( ( cat ) => el( 'option', { value: cat.id }, cat.name ) ) );
-		select.value = ( from || state.probe.category[ 0 ] || {} ).id || '';
-		window.cbcAdmin.select( select );
-		select.dispatchEvent( new Event( 'cbc-paint' ) );
-		renderLevels();
+		box.classList.toggle( 'is-ok', !! setup.ok );
+		box.classList.toggle( 'is-warn', ! setup.ok );
+		box.querySelector( '[data-category-setup-from]' ).textContent = setup.from;
+		box.querySelector( '[data-category-setup-refs]' ).textContent = setup.refs;
 	}
 
-	function renderLevels() {
-		const cat = state.probe.category.find( ( c ) => c.id === $( '[data-wizard-catsource-source]' ).value );
-		const own = cat ? current( cat ) : { levels: [], split: '' };
-		const rule = $( '[data-wizard-catsource-rule]' );
-		const rows = $( '[data-levels]' );
-
-		rule.textContent = cat && null === own.levels ? text.rule.replace( '%s', cat.rule ) : text.noCategory;
-		rule.hidden = ! cat || ( null !== own.levels && own.levels.length > 0 );
-		rows.replaceChildren( ...( own.levels && own.levels.length ? own.levels : [ '' ] ).map( ( key, i ) => level( cat, key, i + 1 ) ) );
-		rows.querySelectorAll( 'select' ).forEach( window.cbcAdmin.select );
-		$( '[data-split]' ).value = own.split || '';
-	}
-
-	/* One level: the source's keys, none first; a level after the first can be removed. */
-	function level( cat, key, n ) {
-		const keys = cat ? cat.keys : {};
-		const select = el( 'select', { 'aria-label': text.level.replace( '%d', n ), 'data-level': '' }, [ el( 'option', { value: '' }, text.none ) ].concat( Object.keys( keys ).map( ( path ) => el( 'option', { value: path }, keys[ path ] ) ) ) );
-
-		select.value = key || '';
-
-		return el( 'div', { class: 'wizard__catsource-level' }, [ select, el( 'button', { type: 'button', class: 'btn btn--ghost btn--icon btn--trash', 'aria-label': text.removeLevel, 'data-tooltip': text.removeLevel, 'data-level-remove': '' } ) ] );
-	}
-
-	/**
-	 * The corrections the form asks for: the picked source gets its levels (its template rule stays when
-	 * none is picked), every other source that gives categories now gives none (a replacement).
-	 *
-	 * @return {Object} Corrections by source id, as state.category.
+	/*
+	 * "Postavke kategorija" (category-settings.js): the modal of the tab, from cbc_wizard_poll. The
+	 * levels are corrections in state.category, the links those of the mapping (its Napredne
+	 * postavke show them too); applied only when the samples, read again with them, give categories.
 	 */
-	function candidate() {
-		const id = $( '[data-wizard-catsource-source]' ).value;
-		const levels = [ ...$( '[data-levels]' ).querySelectorAll( '[data-level]' ) ].map( ( select ) => select.value ).filter( Boolean );
-		const split = $( '[data-split]' ).value;
-		const out = {};
+	const mapLink = ( id ) => $( '[data-fieldmap] [data-link][data-link-id="' + id + '"]' );
+	let catset = null;
 
-		state.probe.category.forEach( ( cat ) => {
-			let want = null;
+	function loadCatset() {
+		const slot = $( '[data-wizard-catset]' );
 
-			if ( cat.id === id && levels.length ) {
-				want = { levels: levels, split: split };
-			} else if ( cat.id === id && null === cat.levels ) {
-				want = null;
-			} else if ( cat.id === id ) {
-				throw new Error( text.needLevel );
-			} else if ( null === cat.levels || cat.levels.length ) {
-				want = { levels: [], split: '' };
-			}
+		if ( state.catset === state.probe.catset ) {
+			return;
+		}
+
+		slot.innerHTML = state.probe.catset;
+		window.cbcAdmin.selects( slot );
+		state.catset = state.probe.catset;
+		catset = slot.querySelector( '[data-catset]' ) && window.cbcCategorySettings( slot.querySelector( '[data-catset]' ), {
+			current: ( cat ) => state.category[ cat.id ] || { levels: cat.levels, split: cat.split },
+			links: () => Object.fromEntries( Object.keys( state.mapping ).filter( ( id ) => state.mapping[ id ].link ).map( ( id ) => [ id, state.mapping[ id ].link ] ) ),
+			chosen: () => {
+				const read = tree.read();
+
+				return read.categories.filter( ( cat ) => cat.term || '' !== cat.margin ).map( ( cat ) => cat.key ).concat( read.excluded );
+			},
+			preview: ( settings ) => window.cbcAdmin.settled( 'cbc_wizard_categories', { token: state.token, mapping: JSON.stringify( mapping() ), categories: JSON.stringify( settings ) } ),
+			apply: applyCatset,
+			linkPreview: ( id, link ) => post( 'cbc_wizard_link', { token: state.token, id: id, link: link } ),
+		} );
+	}
+
+	function applyCatset( settings ) {
+		const was = { category: state.category, links: {} };
+		const category = Object.assign( {}, state.category );
+
+		Object.keys( settings ).forEach( ( id ) => {
+			const one = settings[ id ];
+			const cat = state.probe.category.find( ( c ) => c.id === id );
 
 			// The same as detected or the template's is no correction.
-			if ( want && JSON.stringify( [ want.levels, want.split ] ) !== JSON.stringify( [ cat.levels, cat.split ] ) ) {
-				out[ cat.id ] = want;
+			if ( one.category && cat && JSON.stringify( [ one.category.levels, one.category.split ] ) === JSON.stringify( [ cat.levels, cat.split ] ) ) {
+				delete category[ id ];
+			} else if ( one.category ) {
+				category[ id ] = one.category;
+			}
+
+			if ( one.link && mapLink( id ) ) {
+				was.links[ id ] = mapLink( id ).cbcLink();
+				mapLink( id ).cbcLinkSet( one.link );
 			}
 		} );
 
-		return out;
-	}
+		state.category = category;
 
-	/* "Primijeni": the samples read again with the candidate; only then it becomes the state, else nothing changes. */
-	function applySources( button ) {
-		let next;
-
-		try {
-			next = candidate();
-		} catch ( e ) {
-			return error( e.message );
-		}
-
-		if ( JSON.stringify( next ) === JSON.stringify( state.category ) ) {
-			return error( '' );
-		}
-
-		const run = () => {
-			const was = state.category;
-			const scans = JSON.parse( JSON.stringify( state.probe.sources ) );
-
-			state.category = next;
-			error( '' );
-			preview( button, false )
-				.then( () => {
-					// Other categories: the trees start again (no rule goes to a category of a similar name).
-					state.tree = '';
-					state.brands = '';
-					brandTree && brandTree.load( [] );
-					renderCategories();
-					renderSources();
-				} )
-				.catch( ( e ) => {
-					state.category = was;
-					state.probe.sources = scans;
-					error( e.message );
-				} );
-		};
-
-		// Choices already made in the trees go: say so first.
-		if ( readCategories().length || tree.read().excluded.length || readBrands().length ) {
-			return window.cbcConfirm.open( { title: text.catTitle, message: text.catChange, confirm: text.catChangeOk, danger: true, onConfirm: run } );
-		}
-
-		run();
+		return preview( null, true )
+			.then( () => {
+				// Choices made stay by their category (renderCategories()); brands follow the categories.
+				renderCategories();
+				renderSetup();
+			} )
+			.catch( ( e ) => {
+				state.category = was.category;
+				Object.keys( was.links ).forEach( ( id ) => mapLink( id ).cbcLinkSet( was.links[ id ] ) );
+				state.mapping = map.read();
+				throw e;
+			} );
 	}
 
 	/* Brands: those of the sample with products in the categories going into the shop, a margin each. */
@@ -444,10 +507,12 @@
 
 		// A new sample, mapping or choice of categories brings other rows; back and forward keep the margins.
 		if ( state.brands !== state.token + keys.join( '|' ) ) {
-			const kept = Object.fromEntries( readBrands().map( ( row ) => [ row.key, row.margin ] ) );
+			if ( state.brands ) {
+				brandTree.read().categories.forEach( ( row ) => ( state.brandsKept[ row.key ] = row.margin ) );
+			}
 
 			state.brands = state.token + keys.join( '|' );
-			brandTree.load( keys.map( ( key ) => Object.assign( { key, margin: kept[ key ] || '' }, nodes[ key ] ) ) );
+			brandTree.load( keys.map( ( key ) => Object.assign( { key, margin: state.brandsKept[ key ] || '' }, nodes[ key ] ) ) );
 		}
 	}
 
@@ -496,7 +561,8 @@
 		mapping: renderFields,
 		categories: () => {
 			renderCategories();
-			renderSources();
+			renderSetup();
+			loadCatset();
 		},
 		brands: renderBrands,
 		summary: renderSummary,
@@ -519,8 +585,9 @@
 			.catch( ( e ) => error( e.message ) );
 	}
 
+	/* Back from the mapping is Povezivanje (the sources are opened on their own button). */
 	function back() {
-		show( steps[ Math.max( 0, steps.indexOf( state.step ) - 1 ) ] );
+		show( 'mapping' === state.step ? 'source' : steps[ Math.max( 0, steps.indexOf( state.step ) - 1 ) ] );
 	}
 
 	form.addEventListener( 'click', ( event ) => {
@@ -535,35 +602,19 @@
 			next: next,
 			back: back,
 			save: () => save( button ),
+			sources: () => show( 'connect' ),
+			'add-source': () => {
+				show( 'connect' );
+				$( '[data-step="connect"] [data-source-add]' ).click();
+			},
 		};
 
 		actions[ button.dataset.wizard ]();
 	} );
 
-	// Category source: another source shows its levels, a level more or less, and "Primijeni".
-	form.addEventListener( 'click', ( event ) => {
-		const add = event.target.closest( '[data-level-add]' );
-		const remove = event.target.closest( '[data-level-remove]' );
-		const apply = event.target.closest( '[data-wizard-catsource-apply]' );
+	// "Postavke" of the categories: the modal.
+	form.addEventListener( 'click', ( event ) => event.target.closest( '[data-catset-open]' ) && catset && catset.open() );
 
-		if ( add ) {
-			const levels = $( '[data-levels]' );
-			const row = level( state.probe.category.find( ( c ) => c.id === $( '[data-wizard-catsource-source]' ).value ), '', levels.children.length + 1 );
-
-			levels.append( row );
-			window.cbcAdmin.select( row.querySelector( 'select' ) );
-		}
-
-		if ( remove && remove.closest( '[data-levels]' ).children.length > 1 ) {
-			remove.closest( '.wizard__catsource-level' ).remove();
-		}
-
-		if ( apply ) {
-			applySources( apply );
-		}
-	} );
-
-	form.addEventListener( 'change', ( event ) => event.target.matches( '[data-wizard-catsource-source]' ) && renderLevels() );
 	form.addEventListener( 'input', ( event ) => event.target.matches( '[data-wizard-margin]' ) && tree.refresh() );
 	form.addEventListener( 'change', ( event ) => event.target.matches( '[data-wizard-unmapped]' ) && tree.refresh() );
 	form.addEventListener( 'submit', ( event ) => event.preventDefault() );
@@ -572,6 +623,7 @@
 	state.token = new URL( window.location.href ).searchParams.get( 'cbc_draft' ) || '';
 
 	if ( state.token ) {
+		state.auto = true;
 		show( 'connect' );
 		poll();
 	}

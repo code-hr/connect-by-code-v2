@@ -1,11 +1,13 @@
 <?php
 /**
- * Tab Kategorije i marže: default margin, the rule for unmapped categories, the supplier's
+ * Tab Kategorije i marže: what the categories come from (partials/category-setup.php, "Postavke"
+ * opens "Postavke kategorija": partials/category-settings.php), default margin, the rule for unmapped categories, the supplier's
  * categories (from staging) as a tree (partials/category-tree.php: which go into the shop, shop
  * category, margin), and margins per article when the plan allows them (brands have their own tab,
  * brands.php). supplier.js sends the tree as two JSON fields (max_input_vars).
  *
  * @var string   $cbc_supplier_id
+ * @var Profile  $cbc_profile
  * @var Rules    $cbc_rules
  * @var string   $cbc_post_url
  * @var callable $cbc_hidden
@@ -15,8 +17,11 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Admin\Field_Map;
+use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Rules;
+use ConnectByCode\Profile\Profiles;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -51,6 +56,11 @@ $cbc_more = array(
 				<p><?php echo esc_html__( 'Cijena u trgovini je nabavna cijena uvećana za maržu. Promjene vrijede od sljedećeg ciklusa cijena i zaliha.', 'connect-by-code' ); ?></p>
 			</div>
 		</div>
+
+		<?php
+		$cbc_cat_setup = Field_Map::category_setup( (array) ( Profiles::all()[ $cbc_supplier_id ]['sources'] ?? array() ) );
+		include CBC_PATH . 'templates/partials/category-setup.php';
+		?>
 
 		<div class="panel">
 			<div class="panel__body">
@@ -112,3 +122,11 @@ $cbc_more = array(
 		</div>
 	</aside>
 </form>
+<?php
+// "Postavke kategorija" (outside the form: it saves itself, supplier.js): the sample's keys when it is done.
+[ $cbc_cat_views, $cbc_cat_token, $cbc_cat_draft ] = Supplier_Page::mapping( $cbc_profile );
+$cbc_cat_done = $cbc_cat_draft && 'done' === $cbc_cat_draft['probe']['status'];
+?>
+<div data-supplier-catset data-supplier="<?php echo esc_attr( $cbc_supplier_id ); ?>" data-token="<?php echo esc_attr( $cbc_cat_done ? $cbc_cat_token : '' ); ?>">
+	<?php echo Field_Map::category_html( $cbc_cat_views, (array) Profiles::all()[ $cbc_supplier_id ]['sources'], $cbc_cat_done ? (array) $cbc_cat_draft['probe']['sources'] : array(), $cbc_cat_done ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the template. ?>
+</div>

@@ -90,8 +90,9 @@
 				if ( ! json.success ) {
 					const error = new Error( ( json.data && json.data.message ) || cfg.error );
 
-					// The field to correct, when the server names it.
+					// The field to correct, when the server names it, and the part of the request it is in.
 					error.field = ( json.data && json.data.field ) || '';
+					error.within = ( json.data && json.data.within ) || '';
 					throw error;
 				}
 
@@ -216,7 +217,7 @@
 	/*
 	 * A native <select> shown as the plugin's dropdown (cfg.select( select )): the select stays in the
 	 * form, hidden, and keeps its value, options and change events; the menu is drawn from it each time
-	 * it opens, so disabled options and optgroups (groups) are always current. A long list gets a
+	 * it opens, so disabled options and optgroups (groups) are always current; a hidden option is left out. A long list gets a
 	 * search. Keyboard: arrows, Home, End, Enter, Escape, Tab. A label change made in code without a
 	 * change event is shown after a 'cbc-paint' event on the select. A select with multiple shows its
 	 * chosen options as chips over the trigger; a click toggles an option and the menu stays open. A
@@ -294,8 +295,8 @@
 				? [ cfg.el( 'span', {}, node.textContent.trim() ), cfg.el( 'span', { class: 'dropdown__badge' }, node.dataset.cbcBadge ) ]
 				: node.textContent.trim() );
 
-			list.replaceChildren( ...[ ...select.children ].flatMap( ( node ) => ( 'OPTGROUP' === node.tagName
-				? [ cfg.el( 'li', { role: 'presentation', class: 'dropdown__group' }, node.label ) ].concat( [ ...node.children ].map( option ) )
+			list.replaceChildren( ...[ ...select.children ].filter( ( node ) => ! node.hidden ).flatMap( ( node ) => ( 'OPTGROUP' === node.tagName
+				? [ cfg.el( 'li', { role: 'presentation', class: 'dropdown__group' }, node.label ) ].concat( [ ...node.children ].filter( ( one ) => ! one.hidden ).map( option ) )
 				: [ option( node ) ] ) ) );
 
 			// A long list gets a search, as the shop category picker.
@@ -455,7 +456,8 @@
 	 * can add to). "Pregledaj vezu" asks the screen (event cbc:link-preview, detail.answer: the
 	 * request) and shows the paths and the match in an alert. box.cbcLink() gives { source, to,
 	 * key, tree } (to: the other source's key path, or keys in order for the full path, '' with the
-	 * main sku; key: this source's identifier path or #path; tree: its keys, or null).
+	 * main sku; key: this source's identifier path or #path; tree: its keys, or null);
+	 * box.cbcLinkSet( link ) sets the same shape.
 	 */
 	cfg.link = function ( box ) {
 		if ( box.cbcLink ) {
@@ -520,7 +522,66 @@
 			preview.hidden = false;
 		};
 
+		// One more key of the composite path: a copy of the last row, its plugin's dropdown built again around its bare select.
+		const addPart = ( list ) => {
+			const row = list.lastElementChild.cloneNode( true );
+			const select = row.querySelector( 'select' );
+			const wrap = row.querySelector( '[data-cbc-select]' );
+
+			if ( wrap ) {
+				wrap.replaceWith( select );
+			}
+
+			select.value = '';
+			list.append( row );
+
+			if ( select.hasAttribute( 'data-cbc-dropdown' ) ) {
+				cfg.select( select );
+			}
+
+			return select;
+		};
+		const choose = ( select, value ) => {
+			if ( select ) {
+				select.value = [ ...select.options ].some( ( o ) => o.value === value ) ? value : '';
+				repaint( select );
+			}
+		};
+
 		box.cbcLink = () => ( { source: source.value, to: chosenTo(), key: path( own ), tree: tree() } );
+
+		// The same shape back (the categories' settings show and apply a link of the mapping): keys not in the menus stay empty.
+		box.cbcLinkSet = ( link ) => {
+			const set = link.tree || {};
+
+			choose( source, link.source || '' );
+			treeOn.checked = !! link.tree;
+			[ 'id', 'parent', 'name' ].forEach( ( part ) => choose( box.querySelector( '[data-link-tree-key="' + part + '"]' ), set[ part ] || '' ) );
+			choose( box.querySelector( '[data-link-tree-root]' ), 'self' === set.root ? 'self' : 'empty' );
+			box.querySelector( '[data-link-tree-drop]' ).checked = !! set.drop;
+			box.querySelector( '[data-link-tree-label]' ).checked = !! set.label;
+			paint();
+
+			const key = [ ...own.options ].find( ( o ) => o.dataset.linkPath === link.key && ! o.disabled );
+
+			own.value = key ? key.value : '';
+			repaint( own );
+
+			if ( Array.isArray( link.to ) && parts() ) {
+				const list = parts().querySelector( '[data-link-part-list]' );
+
+				while ( list.children.length > 1 ) {
+					list.lastElementChild.remove();
+				}
+
+				link.to.forEach( ( one, i ) => choose( i ? addPart( list ) : list.querySelector( 'select' ), one ) );
+			} else {
+				choose( to(), Array.isArray( link.to ) ? '' : link.to || '' );
+			}
+
+			preview.hidden = true;
+			paint();
+		};
 
 		box.addEventListener( 'change', ( event ) => {
 			if ( ! event.target.closest( '[data-link-preview]' ) ) {
@@ -536,23 +597,7 @@
 			const run = event.target.closest( '[data-link-preview-run]' );
 
 			if ( add ) {
-				const list = add.parentElement.querySelector( '[data-link-part-list]' );
-				const row = list.lastElementChild.cloneNode( true );
-				const select = row.querySelector( 'select' );
-				const wrap = row.querySelector( '[data-cbc-select]' );
-
-				// A copy of the plugin's dropdown is built again around its bare select.
-				if ( wrap ) {
-					wrap.replaceWith( select );
-				}
-
-				select.value = '';
-				list.append( row );
-
-				if ( select.hasAttribute( 'data-cbc-dropdown' ) ) {
-					cfg.select( select );
-				}
-
+				addPart( add.parentElement.querySelector( '[data-link-part-list]' ) );
 				paint();
 			}
 
@@ -635,7 +680,9 @@
 	 */
 	document.addEventListener( 'submit', function ( event ) {
 		const form = event.target;
-		const slot = document.querySelector( '[data-cbc-save-error]' );
+		// In a dialog its own slot: the page's is under the dialog.
+		const box = form.closest( 'dialog' );
+		const slot = ( box && box.querySelector( '[data-cbc-save-error]' ) ) || document.querySelector( '[data-cbc-save-error]' );
 
 		if ( event.defaultPrevented || ! slot || ! form.querySelector( 'input[name="action"][data-cbc-keep]' ) ) {
 			return;
@@ -689,14 +736,29 @@
 					field.setAttribute( 'aria-invalid', 'true' );
 
 					// A field under a closed section ("Napredne postavke") is shown.
-					if ( field.closest( 'details' ) ) {
-						field.closest( 'details' ).open = true;
+					for ( let section = field.closest( 'details' ); section; section = section.parentElement.closest( 'details' ) ) {
+						section.open = true;
 					}
 
 					( select ? select.querySelector( '.dropdown__trigger' ) : field ).focus( { preventScroll: true } );
 				}
 			} );
 	} );
+
+	/*
+	 * File fields (.upload): the input is hidden behind its button ("Odaberi datoteke"), the names of
+	 * the files chosen beside it; a field emptied by code (cbc-paint) or a reset form says so again.
+	 */
+	const uploaded = ( input ) => {
+		const name = input.parentElement.querySelector( '.upload__name' );
+
+		if ( name ) {
+			name.textContent = [ ...( input.files || [] ) ].map( ( file ) => file.name ).join( ', ' ) || name.dataset.cbcUploadEmpty;
+		}
+	};
+
+	[ 'change', 'cbc-paint' ].forEach( ( type ) => document.addEventListener( type, ( event ) => event.target.matches && event.target.matches( '.upload__input' ) && uploaded( event.target ), true ) );
+	document.addEventListener( 'reset', ( event ) => setTimeout( () => event.target.querySelectorAll( '.upload__input' ).forEach( uploaded ) ), true );
 
 	/* Clickable rows: the row opens its link unless a control inside it was clicked. */
 	document.addEventListener( 'click', function ( event ) {

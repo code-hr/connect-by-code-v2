@@ -56,6 +56,7 @@ $cbc_alerts = array(
 			'rules'   => __( 'Spremljeno. Pravila vrijede od sljedećeg ciklusa uvoza; proizvode koji su već bez ponude mijenja tek „Primijeni” ispod.', 'connect-by-code' ),
 			'preview' => __( 'Učinak je izračunan; ništa nije promijenjeno.', 'connect-by-code' ),
 			'apply'   => __( 'Pravila se primjenjuju u pozadini. Rezultat se upisuje u Logove.', 'connect-by-code' ),
+			'categories_setup' => __( 'Postavke kategorija su spremljene. Kategorije se lokalno obrađuju iz preuzetih datoteka, bez novog dohvata; stablo se osvježava kad obrada završi. Spremljene marže, kategorije trgovine i isključenja ostaju spremljeni.', 'connect-by-code' ),
 			'adopt'   => __( 'Povezivanje je potvrđeno: proizvodi trgovine povezuju se u sljedećem ciklusu uvoza.', 'connect-by-code' ),
 		)[ $cbc_saved ] ?? __( 'Spremljeno. Cijene i kategorije se preračunavaju u sljedećem ciklusu cijena i zaliha.', 'connect-by-code' ),
 	),

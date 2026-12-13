@@ -28,6 +28,10 @@
  *                  source's url_base does the same for every photo field (a property of the feed)
  *   template       "https://x/{value}?sci={sci}": profile variables, then other keys of the record
  *                  ("{naziv} {boja}")
+ *   replace        {"<SCI>": "{sci}"}: text inside the value put in its place, literal or the profile's
+ *                  variables (a feed's own placeholder for the customer's code); a variable without a
+ *                  value leaves the text as it is. The source's replace does the same for a key's
+ *                  values ({"DatasheetUrl": {…}}) whatever field the key is mapped to.
  *   split          separator for category levels, e.g. " - "
  *   vat_included   cost includes VAT; vat_rate is a number or a path (also per source), the shop's
  *                  standard rate without one (Pricing::vat()). Only here is VAT taken off a cost.
@@ -135,6 +139,9 @@ class Normalizer {
 	/** @var array<string, array> The rules of its mappings that have them (Record_Rules), by field. */
 	private array $rules = array();
 
+	/** @var array<string, array> Text put in place in a key's values (the source's replace), by key. */
+	private array $replace = array();
+
 	public function __construct( array $source, private Profile $profile ) {
 		$this->fields   = $source['fields'];
 		$this->targets  = Profile::targets( (bool) array_filter( array_map( 'strval', array_keys( $this->fields ) ), array( Targets::class, 'is' ) ) );
@@ -147,6 +154,10 @@ class Normalizer {
 		$this->capture  = (array) ( $source['capture'] ?? array() );
 		$this->tree     = (array) ( $source['tree'] ?? array() );
 		$this->source   = (string) ( $source['id'] ?? '' );
+
+		foreach ( (array) ( $source['replace'] ?? array() ) as $key => $map ) {
+			$this->replace[ (string) $key ] = $this->pairs( (array) $map );
+		}
 
 		foreach ( $this->fields as $field => $spec ) {
 			if ( is_array( $spec ) && ! empty( $spec['records'] ) ) {
@@ -411,7 +422,13 @@ class Normalizer {
 		$values = array();
 
 		foreach ( (array) ( $spec['paths'] ?? $spec['path'] ?? array() ) as $path ) {
-			array_push( $values, ...$node->values( (string) $path ) );
+			$found = $node->values( (string) $path );
+
+			if ( isset( $this->replace[ $path ] ) ) {
+				$found = array_map( fn( $v ) => is_string( $v ) ? strtr( $v, $this->replace[ $path ] ) : $v, $found );
+			}
+
+			array_push( $values, ...$found );
 
 			if ( ( ! $all || ! empty( $spec['first'] ) ) && $values ) {
 				break;
@@ -434,6 +451,10 @@ class Normalizer {
 				continue;
 			}
 
+			if ( isset( $spec['replace'] ) ) {
+				$value = strtr( $value, $this->pairs( (array) $spec['replace'] ) );
+			}
+
 			if ( isset( $spec['prefix'] ) ) {
 				$value = $this->absolute( $node, $value, (string) $spec['prefix'] );
 			}
@@ -452,6 +473,11 @@ class Normalizer {
 		}
 
 		return $out;
+	}
+
+	/** A replace map with the profile's variables put in; a pair whose variable has no value is left out. */
+	private function pairs( array $map ): array {
+		return array_map( fn( $to ) => $this->profile->expand( (string) $to ), array_filter( $map, fn( $to ) => $this->profile->filled( (string) $to ) ) );
 	}
 
 	private function text( Node_Interface $node, string $field ): string {

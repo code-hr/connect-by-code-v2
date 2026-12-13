@@ -1,12 +1,29 @@
 {
   "id": "also",
   "name": "ALSO",
-  "vars": {
-    "catalog_url": { "secret": true, "label": "URL kataloga", "hint": "Adresa XML kataloga s parametrima j_u i j_p, kako ju je dao ALSO." }
+  "description": "XML katalog s cijenama i zalihom; uz CNET ugovor i slike, dugi opisi i hrvatski nazivi kategorija.",
+  "groups": {
+    "extra": {
+      "label": "Dodatni podaci proizvoda",
+      "toggle": "Poveži dodatne podatke proizvoda",
+      "hint": "Slike, dugi opisi i hrvatski nazivi kategorija s ALSO SFTP poslužitelja (zasebna prijava uz CNET ugovor).",
+      "optional": true,
+      "enabled": false
+    }
   },
+  "vars": {
+    "catalog_url": { "secret": true, "label": "URL kataloga", "hint": "Adresa XML kataloga s parametrima j_u i j_p, kako ju je dao ALSO." },
+    "sftp_host": { "label": "Poslužitelj", "span": 3, "default": "paco.also.com", "group": "extra" },
+    "sftp_port": { "label": "Port", "span": 1, "default": "22", "group": "extra" },
+    "sftp_user": { "label": "Korisničko ime", "group": "extra" },
+    "sftp_pass": { "secret": true, "label": "Lozinka", "group": "extra" },
+    "sci": { "secret": true, "label": "SCI", "span": 4, "hint": "Samo za funkcionalnosti koje ga trebaju (poveznice na tehničku dokumentaciju); slike, opisi i kategorije rade bez njega.", "optional": true, "group": "extra" }
+  },
+  "require_sources": ["catalog"],
   "sources": [
     {
       "id": "catalog",
+      "name": "Katalog",
       "role": "catalog",
       "transport": "http",
       "url": "{catalog_url}",
@@ -26,6 +43,82 @@
         "stock": { "path": "Status", "mode": "status", "rules": [] },
         "image": "image"
       }
+    },
+    {
+      "id": "cnet_product",
+      "name": "CNET proizvodi (EN)",
+      "group": "extra",
+      "role": "price_stock",
+      "transport": "sftp",
+      "url": "sftp://{sftp_host}:{sftp_port}/cnet-product-en.txt.zip",
+      "auth": { "type": "basic", "user": "{sftp_user}", "pass": "{sftp_pass}" },
+      "entry": "cnet-product-en.txt",
+      "format": "csv",
+      "replace": { "DatasheetUrl": { "<SCI>": "{sci}" } },
+      "fields": { "sku": "ProductID" }
+    },
+    {
+      "id": "cnet_text",
+      "name": "CNET opisi (EN)",
+      "group": "extra",
+      "role": "price_stock",
+      "transport": "sftp",
+      "url": "sftp://{sftp_host}:{sftp_port}/cnet-text-en.txt.zip",
+      "auth": { "type": "basic", "user": "{sftp_user}", "pass": "{sftp_pass}" },
+      "entry": "cnet-text-en.txt",
+      "format": "csv",
+      "link": { "source": "cnet_product", "to": "MarketingTextID" },
+      "fields": { "sku": "ID" }
+    },
+    {
+      "id": "cnet_resource",
+      "name": "CNET slike i dokumenti (EN)",
+      "group": "extra",
+      "role": "price_stock",
+      "transport": "sftp",
+      "url": "sftp://{sftp_host}:{sftp_port}/cnet-resource-en.txt.zip",
+      "auth": { "type": "basic", "user": "{sftp_user}", "pass": "{sftp_pass}" },
+      "entry": "cnet-resource-en.txt",
+      "format": "csv",
+      "fields": {
+        "sku": "ProductID",
+        "gallery": {
+          "path": "URI",
+          "records": {
+            "filter": { "match": "all", "when": [ { "key": "MimeType", "op": "starts", "value": "image/" } ] },
+            "group": { "keys": ["ImageID"], "empty": "keep" },
+            "sort": [ { "key": "Width", "type": "product", "by": "Height", "dir": "desc" } ],
+            "select": { "mode": "group_first" },
+            "unique": true
+          }
+        }
+      }
+    },
+    {
+      "id": "apoc_en",
+      "name": "APOC kategorije (EN)",
+      "group": "extra",
+      "role": "price_stock",
+      "transport": "sftp",
+      "url": "sftp://{sftp_host}:{sftp_port}/apoc-en.txt",
+      "auth": { "type": "basic", "user": "{sftp_user}", "pass": "{sftp_pass}" },
+      "format": "csv",
+      "link": { "source": "catalog", "to": ["WEB_NadGrupa", "WEB_Grupa", "WEB_Podgrupa"] },
+      "tree": { "id": "CategoryIDN", "parent": "ParentCategoryIDN", "name": "CategoryText", "root": "empty", "drop": true, "label": false },
+      "fields": { "sku": "#path" }
+    },
+    {
+      "id": "apoc_hr",
+      "name": "APOC kategorije (HR)",
+      "group": "extra",
+      "role": "price_stock",
+      "transport": "sftp",
+      "url": "sftp://{sftp_host}:{sftp_port}/apoc-hr.txt",
+      "auth": { "type": "basic", "user": "{sftp_user}", "pass": "{sftp_pass}" },
+      "format": "csv",
+      "link": { "source": "apoc_en", "to": "CategoryIDN" },
+      "tree": { "id": "CategoryIDN", "parent": "ParentCategoryIDN", "name": "CategoryText", "root": "empty", "drop": true, "label": true },
+      "fields": { "sku": "CategoryIDN" }
     }
   ]
 }

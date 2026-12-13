@@ -1,7 +1,8 @@
 <?php
 /**
  * Tab Mapiranje: the supplier's field mapping in the wizard's component (partials/field-map.php).
- * The feed keys come from a sample ("Osvježi uzorak", the wizard's probe; under the supplier's
+ * The feed keys come from a sample ("Osvježi uzorak", the wizard's probe in the shared connecting
+ * progress, the last valid sample kept until a new one is done; under the supplier's
  * limit it reuses the kept download); without one the tables show only the keys that are saved. A saved change makes
  * the next cycle write every product's content again. "Vrati na predložak" brings the template's
  * mapping back; "Uvezi samo artikle na zalihi" creates only products in stock.
@@ -21,15 +22,23 @@ defined( 'ABSPATH' ) || exit;
 
 [ $cbc_map, $cbc_sample, $cbc_draft ] = Supplier_Page::mapping( $cbc_profile );
 $cbc_examples                        = Wizard::example( $cbc_draft );
+$cbc_map_sources                     = Supplier_Page::url( $cbc_supplier_id, 'connection' );
 
 $cbc_status = $cbc_draft ? $cbc_draft['probe']['status'] : '';
 $cbc_text   = array(
-	'loading' => __( 'Dohvaćam uzorak…', 'connect-by-code' ),
+	'start'   => __( 'Preuzimamo i analiziramo podatke dobavljača…', 'connect-by-code' ),
+	'ready'   => __( 'Uzorak podataka je spreman', 'connect-by-code' ),
 	/* translators: %s: how long ago */
-	'loaded'  => __( 'Uzorak učitan prije %s. Vidiš sve ključeve iz feeda.', 'connect-by-code' ),
-	'fresh'   => __( 'Uzorak je učitan. Vidiš sve ključeve iz feeda.', 'connect-by-code' ),
-	'none'    => __( 'Uzorak nije učitan: vidiš samo spremljene ključeve. Za sve ključeve iz feeda osvježi uzorak.', 'connect-by-code' ),
+	'loaded'  => __( 'Posljednje osvježavanje prije %s', 'connect-by-code' ),
+	'fresh'   => __( 'Uzorak uspješno osvježen', 'connect-by-code' ),
+	/* translators: %s: number of sources */
+	'now'     => sprintf( _n( '%s izvor analiziran', '%s izvora analizirana', count( $cbc_map ), 'connect-by-code' ), number_format_i18n( count( $cbc_map ) ) ) . ' · ' . __( 'Upravo sada', 'connect-by-code' ),
+	'failed'  => __( 'Osvježavanje uzorka nije uspjelo', 'connect-by-code' ),
+	'kept'    => __( 'Mapiranje i posljednji valjani uzorak su sačuvani.', 'connect-by-code' ),
+	'idle'    => __( 'Uzorak nije učitan', 'connect-by-code' ),
+	'none'    => __( 'Vidiš samo spremljene ključeve. Za sve ključeve iz feeda osvježi uzorak.', 'connect-by-code' ),
 );
+$cbc_state  = 'done' === $cbc_status ? 'is-done' : 'is-none';
 ?>
 <form class="supplier__mapping" method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" data-supplier-mapping data-supplier="<?php echo esc_attr( $cbc_supplier_id ); ?>" data-token="<?php echo esc_attr( $cbc_sample ); ?>">
 	<?php $cbc_hidden( 'mapping' ); ?>
@@ -44,18 +53,19 @@ $cbc_text   = array(
 		</div>
 	</div>
 
-	<div class="supplier__sample">
-		<p data-supplier-sample-status>
-			<?php
-			echo esc_html(
-				'done' === $cbc_status
-					? sprintf( $cbc_text['loaded'], human_time_diff( (int) $cbc_draft['at'] ) )
-					: ( in_array( $cbc_status, array( 'queued', 'running' ), true ) ? $cbc_text['loading'] : $cbc_text['none'] . ( 'failed' === $cbc_status ? ' ' . $cbc_draft['probe']['message'] : '' ) )
-			);
-			?>
-		</p>
+	<div class="supplier__sample <?php echo esc_attr( $cbc_state ); ?>" data-supplier-sample-box>
+		<span class="supplier__sample-icon" aria-hidden="true"></span>
+		<strong data-supplier-sample-title><?php echo esc_html( 'done' === $cbc_status ? $cbc_text['ready'] : $cbc_text['idle'] ); ?></strong>
+		<span class="supplier__sample-meta" data-supplier-sample-status>
+			<?php echo esc_html( 'done' === $cbc_status ? sprintf( $cbc_text['loaded'], human_time_diff( (int) $cbc_draft['at'] ) ) : $cbc_text['none'] ); ?>
+		</span>
 		<button type="button" class="btn btn--ghost btn--update" data-supplier-sample><?php echo esc_html__( 'Osvježi uzorak', 'connect-by-code' ); ?></button>
 	</div>
+	<?php
+	$cbc_connecting_title = __( 'Osvježavanje uzorka', 'connect-by-code' );
+	include CBC_PATH . 'templates/partials/connecting.php';
+	unset( $cbc_connecting_title );
+	?>
 
 	<div class="alert alert--error" role="alert" data-supplier-mapping-error hidden>
 		<span class="alert__icon" aria-hidden="true"></span>

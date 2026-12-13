@@ -47,8 +47,11 @@ class Profile {
 	/** @var array<string, array{secret: bool, label: string, type: string}> type: '' or certificate (the value is a stored file's name). */
 	public array $vars;
 
-	/** @var array<int, array> Sources, catalog first. */
+	/** @var array<int, array> Sources, catalog first (those of a group that is off are not among them: settle()). */
 	public array $sources;
+
+	/** @var array<string, array{label: string, hint: string, optional: bool, enabled: bool}> Groups of sources (settle()). */
+	public array $groups;
 
 	/** @var string[] Sources a row must have come from before step 3 may create a product. */
 	public array $require_sources;
@@ -70,6 +73,7 @@ class Profile {
 	 * @throws \InvalidArgumentException When the profile is not usable.
 	 */
 	public static function from_array( array $data, array $values = array() ): self {
+		$data          = self::settle( $data );
 		$profile       = new self();
 		$profile->id   = sanitize_key( (string) ( $data['id'] ?? '' ) );
 		$profile->name = sanitize_text_field( (string) ( $data['name'] ?? $profile->id ) );
@@ -94,7 +98,27 @@ class Profile {
 				'default'  => sanitize_text_field( (string) ( $var['default'] ?? '' ) ),
 				// May stay empty (e.g. the password of an unencrypted key).
 				'optional' => ! empty( $var['optional'] ),
+				// Asked for only while its group is on (settle()).
+				'group'    => sanitize_key( (string) ( $var['group'] ?? '' ) ),
 			);
+		}
+
+		$profile->groups = array();
+
+		foreach ( (array) ( $data['groups'] ?? array() ) as $name => $group ) {
+			$profile->groups[ sanitize_key( (string) $name ) ] = array(
+				'label'    => sanitize_text_field( (string) ( $group['label'] ?? $name ) ),
+				'hint'     => sanitize_text_field( (string) ( $group['hint'] ?? '' ) ),
+				'optional' => ! empty( $group['optional'] ),
+				'enabled'  => self::on( $group ),
+			);
+		}
+
+		foreach ( $profile->vars as $name => $var ) {
+			if ( '' !== $var['group'] && ! isset( $profile->groups[ $var['group'] ] ) ) {
+				/* translators: 1: variable name, 2: group id */
+				self::fail( sprintf( __( 'Varijabla %1$s navodi nepostojeću cjelinu "%2$s".', 'connect-by-code' ), $name, $var['group'] ) );
+			}
 		}
 
 		$profile->values = array();
@@ -120,6 +144,38 @@ class Profile {
 			self::fail( __( 'Profil nema nijedan izvor.', 'connect-by-code' ) );
 		}
 
+		// The sources a group that is off holds: checked as sources (a mapping waits for the group: no
+		// identifier yet is no error), never read; nothing that is on may need one.
+		$parked = array();
+
+		foreach ( $data['groups'] ?? array() as $group ) {
+			foreach ( (array) ( $group['sources'] ?? array() ) as $source ) {
+				$source           = is_array( $source ) ? $source : array();
+				$source['fields'] = (array) ( $source['fields'] ?? array() ) + array( 'sku' => '-' );
+				$parked[]         = self::source( $source, $profile );
+			}
+		}
+
+		foreach ( array_merge( $sources, $parked ) as $source ) {
+			if ( '' !== $source['group'] && ! isset( $profile->groups[ $source['group'] ] ) ) {
+				/* translators: 1: source id, 2: group id */
+				self::fail( sprintf( __( 'Izvor "%1$s" navodi nepostojeću cjelinu "%2$s".', 'connect-by-code' ), $source['id'], $source['group'] ) );
+			}
+		}
+
+		$off = array_column( $parked, 'id' );
+
+		if ( array_intersect( $off, array_column( $sources, 'id' ) ) || count( array_unique( $off ) ) !== count( $off ) ) {
+			self::fail( __( 'Izvori u profilu moraju imati različite id-eve.', 'connect-by-code' ) );
+		}
+
+		foreach ( $sources as $source ) {
+			if ( in_array( $source['link']['source'] ?? '', $off, true ) ) {
+				/* translators: 1: source id, 2: source id */
+				self::fail( sprintf( __( 'Izvor "%1$s" povezan je s izvorom "%2$s" iz isključene cjeline: uključi tu cjelinu ili ukloni vezu.', 'connect-by-code' ), $source['id'], $source['link']['source'] ) );
+			}
+		}
+
 		if ( count( array_unique( array_column( $sources, 'id' ) ) ) !== count( $sources ) ) {
 			self::fail( __( 'Izvori u profilu moraju imati različite id-eve.', 'connect-by-code' ) );
 		}
@@ -143,13 +199,21 @@ class Profile {
 		}
 
 		$profile->sources         = $sources;
+
+		// The products come from the main source: it never belongs to a group that may be off.
+		$main = (string) ( $profile->source_by_id( self::main( $sources ) )['group'] ?? '' );
+
+		if ( '' !== $main && $profile->groups[ $main ]['optional'] ) {
+			self::fail( __( 'Glavni izvor ne može biti u opcionalnoj cjelini.', 'connect-by-code' ) );
+		}
 		$profile->require_sources = array_values( array_map( 'sanitize_key', (array) ( $data['require_sources'] ?? array() ) ) );
 
-		$unknown = array_diff( $profile->require_sources, array_column( $sources, 'id' ) );
+		$optional = array_column( array_filter( $sources, static fn( $s ) => '' !== $s['group'] && $profile->groups[ $s['group'] ]['optional'] ), 'id' );
+		$unknown  = array_diff( $profile->require_sources, array_diff( array_column( $sources, 'id' ), $optional ) );
 
 		if ( $unknown ) {
 			/* translators: %s: source ids */
-			self::fail( sprintf( __( 'require_sources navodi nepostojeće izvore: %s.', 'connect-by-code' ), implode( ', ', $unknown ) ) );
+			self::fail( sprintf( __( 'require_sources navodi nepostojeće izvore ili izvore opcionalne cjeline: %s.', 'connect-by-code' ), implode( ', ', $unknown ) ) );
 		}
 
 		return $profile;
@@ -169,6 +233,8 @@ class Profile {
 			'id'           => $id,
 			// Only shown; the id stays the same when the name or the order changes.
 			'name'         => sanitize_text_field( (string) ( $s['name'] ?? '' ) ),
+			// The group (groups) the source belongs to; '' none.
+			'group'        => sanitize_key( (string) ( $s['group'] ?? '' ) ),
 			'role'         => (string) ( $s['role'] ?? 'catalog' ),
 			'transport'    => (string) ( $s['transport'] ?? 'http' ),
 			'url'          => (string) ( $s['url'] ?? '' ),
@@ -193,6 +259,8 @@ class Profile {
 			// Where a relative URL of the feed starts: literal, or a path of the feed (/items/@baseURLForPictures).
 			'url_base'     => (string) ( $s['url_base'] ?? '' ),
 			'fields'       => is_array( $s['fields'] ?? null ) ? $s['fields'] : array(),
+			// Text put in place in a key's values whatever field it is mapped to: {"DatasheetUrl": {"<SCI>": "{sci}"}}.
+			'replace'      => is_array( $s['replace'] ?? null ) ? $s['replace'] : array(),
 			// Another source than the main one whose identifier (sku spec) is a value of another
 			// source's key, not a sku of the main one: {source, to}. Empty: joined by the main sku.
 			// to: one key, or a list of keys in order whose values make a path (a composite key, only for a tree's full path).
@@ -221,7 +289,8 @@ class Profile {
 		$url    = $profile->expand( $source['url'] );
 		$scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
 
-		if ( isset( self::SCHEMES[ $source['transport'] ] ) && '' !== $url && ! str_contains( $url, '{' ) && ! in_array( $scheme, self::SCHEMES[ $source['transport'] ], true ) ) {
+		// A variable without a value yet (missing_vars(), a group that is off) leaves the address unchecked.
+		if ( isset( self::SCHEMES[ $source['transport'] ] ) && '' !== $url && $profile->filled( $source['url'] ) && ! str_contains( $url, '{' ) && ! in_array( $scheme, self::SCHEMES[ $source['transport'] ], true ) ) {
 			/* translators: 1: source label, 2: allowed schemes, e.g. ftp:// ili ftps:// */
 			self::fail( sprintf( __( '%1$s: adresa mora počinjati s %2$s.', 'connect-by-code' ), $label, implode( ' ili ', array_map( static fn( $x ) => $x . '://', self::SCHEMES[ $source['transport'] ] ) ) ) );
 		}
@@ -303,7 +372,39 @@ class Profile {
 			}
 		}
 
-		preg_match_all( '/\{([a-z0-9_-]+)\}/', $source['url'] . wp_json_encode( $source['auth'] ) . wp_json_encode( $source['cert'] ), $used );
+		// Text of the values put in their place (replace: {"<SCI>": "{sci}"}): literal text, or the profile's variables.
+		$replace = array();
+		$walk    = static function ( $spec ) use ( &$walk, &$replace, $label ): void {
+			if ( ! is_array( $spec ) ) {
+				return;
+			}
+
+			if ( isset( $spec['replace'] ) ) {
+				$map = $spec['replace'];
+
+				if ( ! is_array( $map ) || ! $map || array_is_list( $map ) || array_filter( $map, static fn( $to, $from ) => ! is_string( $to ) || '' === (string) $from, ARRAY_FILTER_USE_BOTH ) ) {
+					/* translators: %s: source label */
+					self::fail( sprintf( __( '%s: zamjena vrijednosti (replace) mora biti popis tekst → tekst ili varijabla, npr. {"<SCI>": "{sci}"}.', 'connect-by-code' ), $label ) );
+				}
+
+				array_push( $replace, ...array_values( $map ) );
+			}
+
+			array_map( $walk, array_is_list( $spec ) ? $spec : array_filter( $spec, 'is_array' ) );
+		};
+
+		array_map( $walk, $source['fields'] );
+
+		foreach ( $source['replace'] as $key => $map ) {
+			if ( '' === trim( (string) $key ) ) {
+				/* translators: %s: source label */
+				self::fail( sprintf( __( '%s: zamjena vrijednosti (replace) navodi ključ feeda.', 'connect-by-code' ), $label ) );
+			}
+
+			$walk( array( 'replace' => $map ) );
+		}
+
+		preg_match_all( '/\{([a-z0-9_-]+)\}/', $source['url'] . wp_json_encode( $source['auth'] ) . wp_json_encode( $source['cert'] ) . implode( '', $replace ), $used );
 
 		foreach ( array_unique( $used[1] ) as $name ) {
 			if ( ! isset( $profile->vars[ $name ] ) ) {
@@ -503,6 +604,13 @@ class Profile {
 		);
 	}
 
+	/** Whether every variable of a template has a value (an optional one left empty has none). */
+	public function filled( string $template ): bool {
+		preg_match_all( '/\{([a-z0-9_-]+)\}/', $template, $used );
+
+		return ! array_filter( $used[1], fn( $name ) => '' === ( $this->values[ $name ] ?? '' ) );
+	}
+
 	/**
 	 * Whether step 3 may create a product from a staged row: it has a sku and a name, and came from
 	 * every source in require_sources (a price list alone never creates products).
@@ -696,10 +804,59 @@ class Profile {
 	}
 
 	/**
-	 * @return string[] Names of variables that have no value yet.
+	 * @return string[] Names of variables that have no value yet (those of a group that is off are not asked for).
 	 */
 	public function missing_vars(): array {
-		return array_keys( array_filter( $this->values, fn( $v, $name ) => '' === $v && ! $this->vars[ $name ]['optional'], ARRAY_FILTER_USE_BOTH ) );
+		return array_keys( array_filter( $this->values, fn( $v, $name ) => '' === $v && ! $this->vars[ $name ]['optional'] && ( '' === $this->vars[ $name ]['group'] || ! empty( $this->groups[ $this->vars[ $name ]['group'] ]['enabled'] ) ), ARRAY_FILTER_USE_BOTH ) );
+	}
+
+	/**
+	 * Groups of sources (groups: id => {label, hint, optional, enabled}), the same for a template and a
+	 * supplier's own profile: a source or a variable names its group (group). A group that is not
+	 * optional is always on; an optional one is on while enabled (a template says how it starts). The
+	 * sources of a group that is off wait in it (groups.id.sources), out of the profile: nothing reads,
+	 * maps, joins or fetches them, and turned on again they come back as they were.
+	 *
+	 * @param array                $data A profile.
+	 * @param array<string, mixed> $on   Optional groups turned on or off (truthy or not); others stay as they are.
+	 */
+	public static function settle( array $data, array $on = array() ): array {
+		if ( empty( $data['groups'] ) || ! is_array( $data['groups'] ) ) {
+			return $data;
+		}
+
+		$sources = array_values( (array) ( $data['sources'] ?? array() ) );
+
+		foreach ( $data['groups'] as $name => &$group ) {
+			$group = (array) $group;
+
+			if ( ! empty( $group['optional'] ) && array_key_exists( $name, $on ) ) {
+				$group['enabled'] = (bool) $on[ $name ];
+			}
+
+			array_push( $sources, ...array_values( (array) ( $group['sources'] ?? array() ) ) );
+			unset( $group['sources'] );
+		}
+		unset( $group );
+
+		$data['sources'] = array();
+
+		foreach ( $sources as $source ) {
+			$name = (string) ( $source['group'] ?? '' );
+
+			if ( isset( $data['groups'][ $name ] ) && ! self::on( $data['groups'][ $name ] ) ) {
+				$data['groups'][ $name ]['sources'][] = $source;
+			} else {
+				$data['sources'][] = $source;
+			}
+		}
+
+		return $data;
+	}
+
+	/** Whether a group is on: one that is not optional always is. */
+	public static function on( array $group ): bool {
+		return empty( $group['optional'] ) || ! array_key_exists( 'enabled', $group ) || ! empty( $group['enabled'] );
 	}
 
 	/**

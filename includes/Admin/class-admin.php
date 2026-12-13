@@ -88,15 +88,16 @@ class Admin {
 		if ( str_contains( $hook, self::NEW_PAGE ) || str_contains( $hook, self::SUPPLIER_PAGE ) ) {
 			$js( 'cbc-category-tree', 'assets/js/category-tree.js', array( 'cbc-admin' ) );
 			$js( 'cbc-field-map', 'assets/js/field-map.js', array( 'cbc-admin' ) );
+			$js( 'cbc-category-settings', 'assets/js/category-settings.js', array( 'cbc-admin' ) );
 			$js( 'cbc-sources', 'assets/js/sources.js', array( 'cbc-admin', 'cbc-confirm' ) );
 		}
 
 		if ( str_contains( $hook, self::NEW_PAGE ) ) {
-			$js( 'cbc-wizard', 'assets/js/wizard.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-field-map', 'cbc-sources' ) );
+			$js( 'cbc-wizard', 'assets/js/wizard.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-category-settings', 'cbc-field-map', 'cbc-sources' ) );
 		}
 
 		if ( str_contains( $hook, self::SUPPLIER_PAGE ) ) {
-			$js( 'cbc-supplier', 'assets/js/supplier.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-field-map', 'cbc-sources' ) );
+			$js( 'cbc-supplier', 'assets/js/supplier.js', array( 'cbc-admin', 'cbc-category-tree', 'cbc-category-settings', 'cbc-field-map', 'cbc-sources' ) );
 		}
 
 		wp_localize_script(
@@ -237,16 +238,23 @@ class Admin {
 		return ! empty( $_POST['cbc_keep'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
 	}
 
+	/** The part of a request fail() is about (one of several sources sent at once, within()); '' for the whole. */
+	private static string $within = '';
+
+	public static function within( string $part ): void {
+		self::$within = $part;
+	}
+
 	/**
 	 * AJAX error: the message for the screen and the HTTP status, also in the body; with $field the
-	 * form's field to correct (the source form marks it).
+	 * form's field to correct (the source form marks it), and the part it is in (within()).
 	 */
 	public static function fail( string $message, int $status, string $field = '' ): void {
 		wp_send_json_error(
 			array(
 				'message' => $message,
 				'status'  => $status,
-			) + ( '' !== $field ? array( 'field' => $field ) : array() ),
+			) + ( '' !== $field ? array( 'field' => $field ) : array() ) + ( '' !== self::$within ? array( 'within' => self::$within ) : array() ),
 			$status
 		);
 	}

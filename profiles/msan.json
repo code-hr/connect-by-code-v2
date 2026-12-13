@@ -1,20 +1,25 @@
 {
   "id": "msan",
   "name": "MSAN",
+  "description": "B2B servis s klijentskim certifikatom: katalog proizvoda te cijene i zalihe.",
   "vars": {
-    "base_url": {
-      "label": "Adresa MSAN servisa",
-      "default": "https://b2b.msan.hr/B2BService/HTTP/Product"
+    "catalog_url": {
+      "label": "URL kataloga",
+      "default": "https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsList.aspx"
+    },
+    "price_url": {
+      "label": "URL cijena i zaliha",
+      "default": "https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsPriceList.aspx"
     },
     "cert": {
       "secret": true,
       "type": "certificate",
-      "label": "Klijentski certifikat od MSAN-a (.p12 ili PEM datoteke)"
+      "label": "Certifikat"
     },
     "cert_pin": {
       "secret": true,
       "optional": true,
-      "label": "PIN certifikata ili zaporka ključa"
+      "label": "PIN"
     }
   },
   "require_sources": [
@@ -25,7 +30,7 @@
       "id": "catalog",
       "role": "catalog",
       "transport": "cert",
-      "url": "{base_url}/GetProductsList.aspx",
+      "url": "{catalog_url}",
       "cert": {
         "file": "{cert}",
         "pin": "{cert_pin}"
@@ -55,7 +60,7 @@
       "id": "prices",
       "role": "price_stock",
       "transport": "cert",
-      "url": "{base_url}/GetProductsPriceList.aspx",
+      "url": "{price_url}",
       "cert": {
         "file": "{cert}",
         "pin": "{cert_pin}"

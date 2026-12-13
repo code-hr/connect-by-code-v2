@@ -15,6 +15,7 @@ namespace ConnectByCode\Admin;
 
 use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Record_Rules;
+use ConnectByCode\Import\Stock;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
@@ -33,7 +34,7 @@ defined( 'ABSPATH' ) || exit;
 class Wizard {
 
 	public static function register(): void {
-		foreach ( array( 'start', 'poll', 'preview', 'join', 'link', 'rules', 'save' ) as $action ) {
+		foreach ( array( 'start', 'poll', 'preview', 'categories', 'join', 'link', 'rules', 'stock', 'save' ) as $action ) {
 			add_action( "wp_ajax_cbc_wizard_{$action}", array( self::class, $action ) );
 		}
 	}
@@ -50,15 +51,17 @@ class Wizard {
 	}
 
 	/**
-	 * The steps in order, name => title: the stepper, the panels (templates/wizard/step-<name>.php)
-	 * and wizard.js follow it. Margins per brand only when the licence includes them.
+	 * The steps in order, name => title: the panels (templates/wizard/step-<name>.php) and wizard.js
+	 * follow it. Margins per brand only when the licence includes them. connect (the probe's progress,
+	 * and the sources when one needs a choice or the user opens them) is a part of Povezivanje: the
+	 * stepper does not show it.
 	 *
 	 * @return array<string, string>
 	 */
 	public static function steps(): array {
 		$steps = array(
-			'source'     => __( 'Izvor', 'connect-by-code' ),
-			'connect'    => __( 'Povezivanje', 'connect-by-code' ),
+			'source'     => __( 'Povezivanje', 'connect-by-code' ),
+			'connect'    => __( 'Izvori podataka', 'connect-by-code' ),
 			'mapping'    => __( 'Mapiranje polja', 'connect-by-code' ),
 			'categories' => __( 'Kategorije i marže', 'connect-by-code' ),
 			'brands'     => __( 'Marže po brendu', 'connect-by-code' ),
@@ -83,7 +86,10 @@ class Wizard {
 		return $out;
 	}
 
-	/** Step 1 → 2: builds the draft (a custom source: one, or one per file chosen on the server) and queues the probe. */
+	/**
+	 * Step 1 → 2: builds the draft and queues the probe. A custom supplier: its first source (one, or
+	 * one per file chosen on the server), then each other source set before the test (more()).
+	 */
 	public static function start(): void {
 		Admin::ajax_guard();
 
@@ -91,6 +97,8 @@ class Wizard {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
 		$pick   = sanitize_key( wp_unslash( $_POST['template'] ?? '' ) );
 		$posted = isset( $_POST['values'] ) && is_array( $_POST['values'] ) ? array_map( static fn( $v ) => trim( wp_strip_all_tags( (string) $v ) ), wp_unslash( $_POST['values'] ) ) : array();
+		// Optional groups of sources the user turned on or off (Profile::settle()).
+		$groups = isset( $_POST['groups'] ) && is_array( $_POST['groups'] ) ? array_map( static fn( $v ) => '1' === (string) $v, wp_unslash( $_POST['groups'] ) ) : array();
 		// phpcs:enable
 
 		if ( '' !== $blocked ) {
@@ -111,13 +119,39 @@ class Wizard {
 			$first                    = $paths ? array( 'path' => $paths[0], 'name' => count( $paths ) > 1 ? Browse::name( $paths[0] ) : '' ) : array( 'name' => '' );
 			[ $data, $values ]        = Source_Edit::build( array( 'id' => self::new_id( $name ), 'name' => $name ) + array_filter( array( 'logo' => Logo::posted( $posted['logo'] ?? '' ) ) ) + array( 'vars' => array(), 'sources' => array() ), array(), 'feed', $first + $posted );
 			[ $data, $values, $more ] = Source_Edit::add_files( $data, $values, 'feed', array_slice( $paths, 1 ) );
+			// The others in order, any transport; same names a source above (its key in the form), whose access data it uses, never a copy.
+			$keys = array( 'feed' => 'feed' );
+
+			foreach ( self::more() as $item ) {
+				$id    = Source_Edit::new_id( array_column( $data['sources'], 'id' ) );
+				$typed = $item['values'];
+				$files = $item['paths'];
+
+				if ( '' !== (string) ( $typed['same'] ?? '' ) ) {
+					$typed['same'] = $keys[ $typed['same'] ] ?? '-';
+				}
+
+				if ( $files ) {
+					$typed = array( 'path' => $files[0] ) + array_filter( $typed, 'strlen' ) + array( 'name' => Browse::name( $files[0] ) );
+				}
+
+				Admin::within( $item['key'] );
+				[ $data, $values ]       = Source_Edit::build( $data, $values, $id, $typed );
+				[ $data, $values, $ids ] = Source_Edit::add_files( $data, $values, $id, array_slice( $files, 1 ) );
+				$keys[ $item['key'] ]    = $id;
+				$more                    = array_merge( $more, array( $id ), $ids );
+			}
+
+			Admin::within( '' );
 		} elseif ( null === $data ) {
 			Admin::fail( __( 'Odaberi dobavljača ili vlastiti izvor.', 'connect-by-code' ), 400 );
 		} elseif ( isset( Profiles::all()[ $pick ] ) || isset( Withdrawal::pending()[ $pick ] ) ) {
 			Admin::fail( __( 'Ovaj dobavljač je već dodan ili se još uklanja.', 'connect-by-code' ), 409 );
 		} else {
+			$data   = Profile::settle( $data, array_combine( array_map( 'sanitize_key', array_keys( $groups ) ), $groups ) );
 			$values = array_filter( array_intersect_key( $posted, (array) ( $data['vars'] ?? array() ) ), 'strlen' );
-			$needed = array_filter( (array) ( $data['vars'] ?? array() ), static fn( $v ) => '' === (string) ( $v['default'] ?? '' ) && empty( $v['optional'] ) );
+			// A variable of a group that is off is not asked for.
+			$needed = array_filter( (array) ( $data['vars'] ?? array() ), static fn( $v ) => '' === (string) ( $v['default'] ?? '' ) && empty( $v['optional'] ) && ( ! isset( $data['groups'][ $v['group'] ?? '' ] ) || Profile::on( (array) $data['groups'][ $v['group'] ] ) ) );
 
 			if ( array_diff_key( $needed, $values ) ) {
 				Admin::fail( __( 'Upiši sve pristupne podatke.', 'connect-by-code' ), 400 );
@@ -127,6 +161,29 @@ class Wizard {
 		$values = Source_Edit::certificates( $data, $values );
 
 		wp_send_json_success( array( 'token' => Probe::start( $data, $values, 'custom' === $pick, array( 'built' => 'custom' === $pick ? array_merge( array( 'feed' ), $more ) : array() ) ) ) );
+	}
+
+	/**
+	 * The other sources of a custom supplier set in step 1, in order: { key (the form's), values
+	 * (as the source form sends them), paths (files chosen on the server) }.
+	 *
+	 * @return array[]
+	 */
+	private static function more(): array {
+		$items = json_decode( (string) wp_unslash( $_POST['more'] ?? '' ), true ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- checked in ajax_guard(); read as data, cleaned below.
+		$out   = array();
+
+		foreach ( is_array( $items ) ? $items : array() as $item ) {
+			if ( is_array( $item ) && is_array( $item['values'] ?? null ) && '' !== sanitize_key( (string) ( $item['key'] ?? '' ) ) ) {
+				$out[] = array(
+					'key'    => sanitize_key( (string) $item['key'] ),
+					'values' => array_map( static fn( $v ) => trim( wp_strip_all_tags( (string) $v ) ), array_filter( $item['values'], 'is_scalar' ) ),
+					'paths'  => Source_Edit::paths( array_filter( (array) ( $item['paths'] ?? array() ), 'is_string' ) ),
+				);
+			}
+		}
+
+		return $out;
 	}
 
 	/** A free id from the name: not a profile, a template or a supplier being removed. */
@@ -158,12 +215,15 @@ class Wizard {
 
 		Probe::watch( $token, $draft );
 
-		$done = 'done' === $draft['probe']['status'];
-		$map  = $done ? Field_Map::html( self::views( $draft, self::sources( $draft ) ), self::example( $draft ) ) : '';
-		// Per source the keys its categories may come from (the step Kategorije i marže corrects them).
+		$done  = 'done' === $draft['probe']['status'];
+		$views = $done ? self::views( $draft, self::sources( $draft ) ) : array();
+		// A supplier's sample: its sources are edited on the tab Povezivanje; the wizard's in its own panel.
+		$map = $done ? Field_Map::html( $views, self::example( $draft ), isset( $draft['supplier'] ) ? Supplier_Page::url( (string) $draft['supplier'], 'connection' ) : '' ) : '';
+		// Per source the keys its categories may come from ("Postavke kategorija" corrects them).
+		$set  = $done ? Field_Map::category_html( $views, self::sources( $draft ), (array) $draft['probe']['sources'], true ) : '';
 		$cats = $done ? array_map( static fn( $s ) => array( 'id' => $s['id'], 'name' => Progress::label( $s ) ) + Field_Map::category( $s, $draft['probe']['sources'][ $s['id'] ] ?? array() ), self::sources( $draft ) ) : array();
 
-		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Probe::view( $token, $draft ), 'map' => $map, 'category' => $cats, 'list' => Source_Edit::list_html( $draft ) ) + array_diff_key( $draft['probe'], array_flip( array( 'ask', 'joined', 'at', 'revived' ) ) ) );
+		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Probe::view( $token, $draft ), 'map' => $map, 'catset' => $set, 'category' => $cats, 'list' => Source_Edit::list_html( $draft ), 'skipped' => array_values( array_map( array( self::class, 'skipped' ), (array) ( $draft['probe']['skipped'] ?? array() ) ) ) ) + array_diff_key( $draft['probe'], array_flip( array( 'ask', 'joined', 'at', 'revived', 'skipped' ) ) ) );
 	}
 
 	/**
@@ -207,7 +267,53 @@ class Wizard {
 			wp_send_json_success( array( 'pending' => true ) );
 		}
 
-		wp_send_json_success( array( 'sources' => $out ) );
+		wp_send_json_success( array( 'sources' => $out, 'setup' => Field_Map::category_setup( $data['sources'] ) ) );
+	}
+
+	/**
+	 * "Postavke kategorija" (partials/category-settings.php): the sources with the settings posted
+	 * (Field_Map::settle(), over the wizard's mapping when it sends one, else the supplier's saved
+	 * sources) and the categories the sample gives then, read from its local files (pending as
+	 * preview()). Nothing is saved: the wizard keeps them in its state, the tab saves them itself
+	 * (Supplier_Page::categories()).
+	 */
+	public static function categories(): void {
+		[ $token, $draft ] = self::draft();
+
+		self::wait( $draft );
+
+		if ( 'done' !== $draft['probe']['status'] ) {
+			Admin::fail( __( 'Izvori se još analiziraju. Pričekaj da završi.', 'connect-by-code' ), 409 );
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- checked in ajax_guard(); read as data, checked in Field_Map::settle().
+		$posted = json_decode( (string) wp_unslash( $_POST['categories'] ?? '' ), true );
+		$base   = isset( $_POST['mapping'] ) ? self::mapped( $draft ) : self::sources( $draft ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+
+		try {
+			$found = Probe::scans( $draft );
+			$data  = array_merge( $draft['profile'], array( 'sources' => Field_Map::settle( $base, array_map( static fn( $s ) => $s['fields'] ?? array(), $found ), is_array( $posted ) ? $posted : array() ) ) );
+			$out   = Probe::scanned_with( $draft, $data );
+		} catch ( \InvalidArgumentException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
+		} catch ( \RuntimeException $e ) {
+			Admin::fail( $e->getMessage(), 410 );
+		}
+
+		if ( null === $out ) {
+			Probe::queue( $token, $draft, array( 'scan' => $data['sources'] ) );
+			wp_send_json_success( array( 'pending' => true ) );
+		}
+
+		$cats = array();
+
+		foreach ( $out as $scan ) {
+			$cats += (array) ( $scan['categories'] ?? array() );
+		}
+
+		ksort( $cats );
+
+		wp_send_json_success( array( 'sources' => $out, 'categories' => $cats, 'setup' => Field_Map::category_setup( $data['sources'] ) ) );
 	}
 
 	/**
@@ -370,6 +476,33 @@ class Wizard {
 		}
 	}
 
+	/**
+	 * AJAX (wizard and the supplier page's mapping): what the stock key's records give by the mode
+	 * and the rules on screen (Stock::outcome()), from the analysis of the draft's source; rules
+	 * still without a status are left out. Nothing is read, stored or fetched.
+	 */
+	public static function stock(): void {
+		[ , $draft ] = self::draft();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$id     = sanitize_key( wp_unslash( $_POST['id'] ?? '' ) );
+		$path   = (string) wp_unslash( $_POST['key'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- a key of the analysis.
+		$posted = json_decode( (string) wp_unslash( $_POST['stock'] ?? '' ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read as data, kept to known operators and statuses.
+		// phpcs:enable
+
+		$by      = array_column( self::sources( $draft ), null, 'id' );
+		$summary = $draft['probe']['sources'][ $id ]['values'][ $path ] ?? null;
+
+		if ( 'done' !== $draft['probe']['status'] || ! isset( $by[ $id ] ) || ! is_array( $summary ) || ! is_array( $posted ) ) {
+			Admin::fail( __( 'Statistika zalihe: izvor ili ključ nije analiziran.', 'connect-by-code' ), 400 );
+		}
+
+		$rules = array_values( array_filter( (array) ( $posted['rules'] ?? array() ), static fn( $r ) => is_array( $r ) && in_array( $r['op'] ?? '', Stock::OPS, true ) && isset( Stock::statuses()[ $r['status'] ?? '' ] ) ) );
+		$spec  = Stock::spec( array( 'path' => $path, 'mode' => 'status' === ( $posted['mode'] ?? '' ) ? 'status' : 'quantity', 'rules' => $rules ) );
+
+		wp_send_json_success( Stock::outcome( $spec, $summary, (string) ( $by[ $id ]['decimal'] ?? 'auto' ) ) );
+	}
+
 	/** Summary: profile, rules (margins per brand when the licence includes them), schedule on, first import; the draft goes. */
 	public static function save(): void {
 		[ $token, $draft ] = self::draft();
@@ -458,6 +591,10 @@ class Wizard {
 			)
 		);
 		Log::info( $profile->id, 'created', __( 'Dobavljač je dodan kroz čarobnjak.', 'connect-by-code' ) );
+
+		foreach ( (array) ( $draft['probe']['skipped'] ?? array() ) as $group => $why ) {
+			Log::warning( $profile->id, 'settings', self::skipped( $why ), array( 'group' => $group ) );
+		}
 		Probe::forget( $token, $draft );
 
 		if ( $run ) {
@@ -465,6 +602,12 @@ class Wizard {
 		}
 
 		wp_send_json_success( array( 'redirect' => Admin::url( Admin::PAGE, array( 'cbc_done' => 'added', 'cbc_count' => 1 ) ) ) );
+	}
+
+	/** The warning of an optional group the probe turned off (Probe::skip()): what is not connected, why, and that it can be turned on later. */
+	public static function skipped( array $why ): string {
+		/* translators: 1: group label, 2: source name, 3: reason */
+		return sprintf( __( '%1$s nisu povezani: izvor %2$s nije dostupan (%3$s). Dobavljač se povezuje s ostalim podacima; cjelinu možeš uključiti kasnije kad izvor bude dostupan.', 'connect-by-code' ), $why['label'], $why['source'], $why['reason'] );
 	}
 
 	/** While the probe reads, a request is asked again once it is done (pending). */

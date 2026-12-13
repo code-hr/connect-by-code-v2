@@ -1,8 +1,14 @@
 /**
  * Field mapping (templates/partials/field-map.php) for the wizard's step Mapiranje and the supplier
- * page's tab Mapiranje. The tables come from the server (partials/field-map-sources.php): per source
- * one row per feed key with "Uvozi kao", and rows added under it ("Dodaj još jedno polje",
- * data-fieldmap-more) that map any key to one more field. A field of one value goes to one key of
+ * page's tab Mapiranje. The table comes from the server (partials/field-map-sources.php): one row per
+ * key of every source (data-fieldmap-of) with "Uvezi kao" ("Ne uvozi" lets a mapping go, the key
+ * stays), and rows added at its end ("Dodaj mapiranje", data-fieldmap-more: source, key, field,
+ * remove) that map a key to one more field. Over it one status (needs(): ready, or each missing
+ * required field as a button that adds its row; how many keys are mapped); Svi / Mapirani /
+ * Nemapirani (counted), Svi izvori and the search only hide rows (filter()). A source only for the
+ * categories' hierarchy or names (data-fieldmap-reference) is left out of the table, the counts and
+ * Svi izvori until its toggle in Napredne postavke asks for its keys; its rows are still sent. The sources' links are in Napredne postavke, opened by themselves only for a source that
+ * still needs one (open()). One key goes into one field once, a list too (taker(), dupe()). A field of one value goes to one key of
  * the whole supplier; only the lists take more (data.multi in a source, data.gather across sources).
  * A taken field stays in the other rows' menus, disabled, with the tag "Zauzeto" and the key (and
  * source) in its tooltip; a target the licence does not include stays disabled with its own text
@@ -17,18 +23,22 @@
  * chosen (none: why); a key the product lacks shows "—", never a value of another record. A new
  * main sku brings the product's records again.
  * The source whose key is "Količina" shows its stock under the table (data-fieldmap-stock): the
- * mode, what the sample holds of that key (data-fieldmap-values) and the rules. Another key or mode
+ * source's statistics by the rules on screen (stats(), options.stock), the mode, the rules, and
+ * what the sample holds of that key (data-fieldmap-values, closed). Another key or mode
  * starts the rules again: a status from what the key's values suggest (data-fieldmap-suggest), a
  * quantity without rules. A rule without a status is said before sending (read() throws, its row
  * focused); the server checks them all (Stock::check(), Field_Map::apply()).
  * A row whose field takes rules (data.ruled) has a gear (data-fieldmap-gear): it opens the mapping's
- * rules under the row (partials/field-map-rules.php: filter, grouping, sorting, selection, unique),
- * filled from what the row keeps (data-fieldmap-records) and read back into it when it closes; only
- * what the choices need is shown and sent (a hidden field is disabled). "Pregledaj rezultat" asks the
+ * settings in one dialog (data-fieldmap-dialog): key → field, the example, what the mapping does
+ * in words (describe()), and closed "Napredna obrada zapisa" with the rules' panel
+ * (partials/field-map-rules.php: filter, grouping, sorting, selection, unique) filled from what the
+ * row keeps (data-fieldmap-records). "Primijeni postavke" keeps the checked rules in the row (the
+ * form is saved later); Odustani, the cross and Escape change nothing. Only what the choices need
+ * is shown and sent (a hidden field is disabled). "Pregledaj rezultat" asks the
  * screen (options.rules) what the rules give the example product; nothing is saved. read() sends a
  * row's rules with it and says what is missing on its field (Record_Rules::check() on the server).
  *
- *     const map = window.cbcFieldMap( root, { join: ( key, links ) => post( 'cbc_wizard_join', … ), rules: ( id, target, key, rules ) => post( 'cbc_wizard_rules', … ) } );
+ *     const map = window.cbcFieldMap( root, { join: ( key, links ) => post( 'cbc_wizard_join', … ), rules: ( id, target, key, rules ) => post( 'cbc_wizard_rules', … ), stock: ( id, key, stock ) => post( 'cbc_wizard_stock', … ) } );
  *     map.load( html ); // the tables from cbc_wizard_poll
  *     map.read();       // { id: { keys: { index: { key, as, rules? } }, more: [ { i, key, as, rules? } ], join, stock: { mode, rules } } }; throws one sentence of what is missing (a stock rule without a status, a mapping's rules)
  *
@@ -41,14 +51,20 @@
 		const data = JSON.parse( root.querySelector( '[data-fieldmap-data]' ).textContent );
 		const target = ( choice ) => ( choice.startsWith( 'keep:' ) ? choice.slice( 5 ) : data.choices[ choice ] );
 		const live = '[data-fieldmap-key], [data-fieldmap-more]:not([data-fieldmap-template])';
-		const rows = ( section ) => [ ...section.querySelectorAll( live ) ];
+		// Rows, their rules, templates and stock name their source (data-fieldmap-of); the source's own block is in Napredne postavke.
+		const of = ( section ) => '[data-fieldmap-of="' + section.dataset.fieldmapSource + '"]';
+		const rows = ( section ) => [ ...root.querySelectorAll( of( section ) ) ].filter( ( tr ) => tr.matches( live ) );
 		const every = () => [ ...root.querySelectorAll( live ) ];
 		const choice = ( tr ) => tr.querySelector( '[data-fieldmap-as]' ).value;
-		const source = ( tr ) => tr.closest( '[data-fieldmap-source]' );
+		const sectionOf = ( id ) => root.querySelector( '[data-fieldmap-source="' + id + '"]' );
+		const source = ( node ) => sectionOf( node.closest( '[data-fieldmap-of]' ).dataset.fieldmapOf );
+		const own = ( section, selector ) => root.querySelector( selector + of( section ) );
 		const label = ( section ) => section.querySelector( 'h3' ).textContent.trim();
+		// A source only for the categories' hierarchy or names is in the table only when its toggle in Napredne postavke asks.
+		const listed = ( section ) => ! section.hasAttribute( 'data-fieldmap-reference' ) || section.querySelector( '[data-fieldmap-reference-show]' ).checked;
 		// The key of a row: its own, or the one picked in an added row.
 		const key = ( tr ) => tr.querySelector( '[data-fieldmap-more-key]' ).selectedOptions[ 0 ];
-		const name = ( tr ) => ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr.cells[ 0 ] : key( tr ) ).textContent.trim();
+		const name = ( tr ) => ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr.querySelector( '.fieldmap__key' ) : key( tr ) ).textContent.trim();
 		// A template stays a plain select: its clone is enhanced when added.
 		const enhance = ( box ) => {
 			if ( window.cbcAdmin && window.cbcAdmin.select ) {
@@ -63,7 +79,10 @@
 
 		/* ---- A mapping's rules (Record_Rules) ---- */
 
-		const panelOf = ( tr ) => ( tr.nextElementSibling && tr.nextElementSibling.matches( '[data-fieldmap-panel]:not([data-fieldmap-template])' ) ? tr.nextElementSibling : null );
+		// The row whose settings the dialog shows, and its panel of rules there (one at a time).
+		let editing = null;
+		const panelOf = ( tr ) => ( editing && editing.tr === tr ? editing.panel : null );
+		const rowOf = () => editing.tr;
 		const ruled = ( tr ) => data.ruled.includes( choice( tr ) );
 		const keyPath = ( tr ) => ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr.dataset.fieldmapPath : key( tr ).dataset.fieldmapPath );
 		const repaint = ( select ) => select.dispatchEvent( new Event( 'cbc-paint' ) );
@@ -103,7 +122,8 @@
 
 		/* What the panel's choices need is shown: the value of a condition, grouping, N, the second key of a product, unique for a list. */
 		function refresh( panel ) {
-			const tr = panel.previousElementSibling;
+			const tr = rowOf();
+			const has = ( kind ) => !! panel.querySelector( '[data-rules-' + kind + ']:not([data-fieldmap-template])' );
 			const grouped = panel.querySelector( '[data-rules-group]' ).checked;
 			const mode = panel.querySelector( '[data-rules-mode]' );
 
@@ -131,23 +151,35 @@
 			repaint( mode );
 			shown( panel.querySelector( '[data-rules-n-box]' ), mode.value.endsWith( '_n' ) );
 			shown( panel.querySelector( '[data-rules-unique-box]' ), data.lists.includes( choice( tr ) ) );
+			// Step by step: a table once it has a row, all or any once there are two conditions.
+			shown( panel.querySelector( '[data-rules-match-box]' ), panel.querySelectorAll( '[data-rules-when]:not([data-fieldmap-template])' ).length > 1 );
+			[ 'when', 'by', 'sort' ].forEach( ( kind ) => ( panel.querySelector( '[data-rules-' + kind + '][data-fieldmap-template]' ).closest( 'table' ).hidden = ! has( kind ) ) );
+			panel.querySelector( '[data-rules-sort-note]' ).hidden = ! has( 'sort' );
+			describe();
 		}
 
-		/* The panel under a row, filled from the rules it keeps. */
+		/* The settings of a row's mapping in the dialog: what it maps, its example, its rules' panel filled from what the row keeps. */
 		function openPanel( tr ) {
-			const template = source( tr ).querySelector( '[data-fieldmap-panel][data-fieldmap-template]' );
+			const dialog = root.querySelector( '[data-fieldmap-dialog]' );
+			const template = own( source( tr ), '[data-fieldmap-panel][data-fieldmap-template]' );
 			const panel = template.cloneNode( true );
 			const rules = JSON.parse( tr.dataset.fieldmapRecords || '{}' );
 			const filter = rules.filter || {};
 			const group = rules.group || {};
 			const select = rules.select || {};
+			const as = tr.querySelector( '[data-fieldmap-as]' );
+			const example = tr.querySelector( '.fieldmap__example .fieldmap__value' );
 
 			panel.removeAttribute( 'data-fieldmap-template' );
 			panel.hidden = false;
 			panel.querySelectorAll( 'select, input' ).forEach( ( field ) => {
 				field.disabled = !! field.closest( '[data-fieldmap-template]' );
 			} );
-			tr.after( panel );
+			editing = { tr: tr, panel: panel };
+			dialog.querySelector( '[data-fieldmap-dialog-slot]' ).replaceChildren( panel );
+			dialog.querySelector( '[data-fieldmap-dialog-more]' ).open = false;
+			dialog.querySelector( '[data-fieldmap-dialog-what]' ).textContent = data.rules.what.replace( '%1$s', name( tr ) ).replace( '%2$s', as.selectedOptions[ 0 ] ? as.selectedOptions[ 0 ].textContent : '' );
+			dialog.querySelector( '[data-fieldmap-dialog-example]' ).textContent = example ? ( example.dataset.tooltip || example.textContent ).trim() : '—';
 			panel.querySelector( '[data-rules-match]' ).value = filter.match || 'all';
 			panel.querySelector( '[data-rules-group]' ).checked = !! ( group.keys && group.keys.length );
 			panel.querySelector( '[data-rules-empty]' ).value = group.empty || 'keep';
@@ -159,14 +191,104 @@
 			( rules.sort || [] ).forEach( ( c ) => ruleRow( panel, 'sort', { key: c.key, type: c.type, times: c.by, dir: c.dir } ) );
 			enhance( panel );
 			refresh( panel );
-			tr.querySelector( '[data-fieldmap-gear]' ).setAttribute( 'aria-expanded', 'true' );
+
+			if ( dialog.showModal ) {
+				dialog.showModal();
+			} else {
+				dialog.setAttribute( 'open', '' );
+			}
 
 			return panel;
 		}
 
+		/* The dialog closes; only "Primijeni postavke" has kept its rules in the row before. */
+		function closePanel() {
+			const dialog = root.querySelector( '[data-fieldmap-dialog]' );
+			const tr = editing ? editing.tr : null;
+
+			editing = null;
+
+			if ( dialog ) {
+				dialog.querySelector( '[data-fieldmap-dialog-slot]' ).replaceChildren();
+
+				if ( dialog.open ) {
+					dialog.close ? dialog.close() : dialog.removeAttribute( 'open' );
+				}
+			}
+
+			if ( tr && tr.isConnected ) {
+				tr.querySelector( '[data-fieldmap-gear]' ).focus( { preventScroll: true } );
+			}
+		}
+
+		/* "Primijeni postavke": the panel's rules, checked, into the row (the form is saved later); a missing part is said in the panel. */
+		function apply() {
+			const panel = editing.panel;
+
+			try {
+				keep( editing.tr, checkPanel( panel ) );
+			} catch ( e ) {
+				root.querySelector( '[data-fieldmap-dialog-more]' ).open = true;
+				say( panel, 'error', [ e.message ] );
+				return;
+			}
+
+			closePanel();
+			gears();
+		}
+
+		/*
+		 * What the mapping does, in words: the field's own way (a list gathers, one value is not
+		 * written when records differ, a unit's key), then the panel's rules as they stand
+		 * (conditions, grouping, sorting, selection, duplicates), from the panel's own labels.
+		 */
+		function describe() {
+			const dialog = root.querySelector( '[data-fieldmap-dialog]' );
+			const tr = rowOf();
+			const panel = editing.panel;
+			const rules = readPanel( panel );
+			const list = data.lists.includes( choice( tr ) );
+			const text = ( selector, value ) => {
+				const option = panel.querySelector( selector + ' option[value="' + value + '"]' );
+
+				return option ? option.textContent.trim() : String( value );
+			};
+			const lines = [ list ? data.rules.gathers : data.rules.single ];
+
+			if ( tr.dataset.fieldmapUnit ) {
+				lines.push( data.rules.unit.replace( '%s', tr.dataset.fieldmapUnit ) );
+			}
+
+			if ( rules.filter ) {
+				lines.push( data.rules.filter.replace( '%s', rules.filter.when.map( ( c ) => [ text( '[data-rules-key]', c.key ), text( '[data-rules-op]', c.op ), [].concat( undefined === c.value ? [] : c.value ).join( ', ' ) ].join( ' ' ).trim() ).join( 'any' === rules.filter.match ? data.rules.or : data.rules.and ) ) );
+			}
+
+			if ( rules.group ) {
+				lines.push( data.rules.grouped.replace( '%s', rules.group.keys.map( ( k ) => text( '[data-rules-key]', k ) ).join( ', ' ) ) );
+			}
+
+			if ( rules.sort ) {
+				lines.push( data.rules.sorted.replace( '%s', rules.sort.map( ( c ) => text( '[data-rules-key]', c.key ) + ( c.by ? ' × ' + text( '[data-rules-times]', c.by ) : '' ) + ' (' + text( '[data-rules-type]', c.type ) + ', ' + text( '[data-rules-dir]', c.dir ) + ')' ).join( ', ' ) ) );
+			}
+
+			if ( rules.select ) {
+				lines.push( data.rules.pick.replace( '%s', text( '[data-rules-mode]', rules.select.mode ) + ( rules.select.n ? ' (N = ' + rules.select.n + ')' : '' ) ) );
+			}
+
+			if ( list ) {
+				lines.push( false === rules.unique ? data.rules.repeat : data.rules.unique );
+			}
+
+			const custom = !! ( rules.filter || rules.group || rules.sort || rules.select );
+
+			dialog.querySelector( '[data-fieldmap-dialog-mode]' ).classList.toggle( 'is-custom', custom );
+			dialog.querySelector( '[data-fieldmap-dialog-title]' ).textContent = custom ? data.rules.custom : data.rules.plain;
+			dialog.querySelector( '[data-fieldmap-dialog-lines]' ).replaceChildren( ...( custom ? [] : [ cfg( 'li', {}, data.rules.normal ) ] ), ...lines.map( ( line ) => cfg( 'li', {}, line ) ) );
+		}
+
 		/* The rules as the panel says them, in the form Record_Rules::check() takes; {} for none. */
 		function readPanel( panel ) {
-			const tr = panel.previousElementSibling;
+			const tr = rowOf();
 			const live = ( kind ) => [ ...panel.querySelectorAll( '[data-rules-' + kind + ']:not([data-fieldmap-template])' ) ];
 			const out = {};
 			const when = live( 'when' ).map( ( row ) => {
@@ -221,26 +343,8 @@
 			return out;
 		}
 
-		/* A row's rules: its open panel's, else what it keeps; none for a field without rules. */
-		const rulesOf = ( tr ) => {
-			if ( ! ruled( tr ) ) {
-				return {};
-			}
-
-			return panelOf( tr ) ? readPanel( panelOf( tr ) ) : JSON.parse( tr.dataset.fieldmapRecords || '{}' );
-		};
-
-		/* The panel goes, its rules stay in the row. */
-		function closePanel( tr ) {
-			const panel = panelOf( tr );
-
-			if ( panel ) {
-				keep( tr, readPanel( panel ) );
-				panel.remove();
-			}
-
-			tr.querySelector( '[data-fieldmap-gear]' ).setAttribute( 'aria-expanded', 'false' );
-		}
+		/* A row's rules: what it keeps (the dialog's only once applied); none for a field without rules. */
+		const rulesOf = ( tr ) => ( ruled( tr ) ? JSON.parse( tr.dataset.fieldmapRecords || '{}' ) : {} );
 
 		const keep = ( tr, rules ) => {
 			if ( Object.keys( rules ).length ) {
@@ -257,13 +361,10 @@
 
 				if ( ! ruled( tr ) ) {
 					if ( panelOf( tr ) ) {
-						panelOf( tr ).remove();
+						closePanel();
 					}
 
 					delete tr.dataset.fieldmapRecords;
-					gear.setAttribute( 'aria-expanded', 'false' );
-				} else if ( panelOf( tr ) ) {
-					refresh( panelOf( tr ) );
 				}
 
 				const set = ruled( tr ) && Object.keys( rulesOf( tr ) ).length > 0;
@@ -311,18 +412,21 @@
 		}
 
 		/* "Pregledaj rezultat": the example product's counts and values (options.rules), in an alert. */
-		function preview( panel, button ) {
-			const tr = panel.previousElementSibling;
+		/* An alert of the panel (the preview, or what "Primijeni postavke" misses). */
+		function say( panel, type, lines, values ) {
 			const slot = panel.querySelector( '[data-rules-result]' );
-			const show = ( type, lines, values ) => {
-				const list = values && values.length ? [ cfg( 'p', {}, data.rules.values ), cfg( 'ul', { class: 'fieldmap__values' }, values.map( ( v ) => cfg( 'li', {}, v ) ) ) ] : [];
+			const list = values && values.length ? [ cfg( 'p', {}, data.rules.values ), cfg( 'ul', { class: 'fieldmap__values' }, values.map( ( v ) => cfg( 'li', {}, v ) ) ) ] : [];
 
-				slot.replaceChildren( cfg( 'div', { class: 'alert' + ( 'info' === type ? '' : ' alert--' + type ), role: 'info' === type ? 'status' : 'alert' }, [
-					cfg( 'span', { class: 'alert__icon', 'aria-hidden': 'true' } ),
-					cfg( 'div', { class: 'fieldmap__lines' }, lines.map( ( line ) => cfg( 'p', {}, line ) ).concat( list ) ),
-				] ) );
-				slot.hidden = false;
-			};
+			slot.replaceChildren( cfg( 'div', { class: 'alert' + ( 'info' === type ? '' : ' alert--' + type ), role: 'info' === type ? 'status' : 'alert' }, [
+				cfg( 'span', { class: 'alert__icon', 'aria-hidden': 'true' } ),
+				cfg( 'div', { class: 'fieldmap__lines' }, lines.map( ( line ) => cfg( 'p', {}, line ) ).concat( list ) ),
+			] ) );
+			slot.hidden = false;
+		}
+
+		function preview( panel, button ) {
+			const tr = rowOf();
+			const show = ( type, lines, values ) => say( panel, type, lines, values );
 			let rules;
 
 			try {
@@ -416,8 +520,7 @@
 
 				note.textContent = state ? examples.text[ state ] : '';
 				note.hidden = ! state;
-				section.querySelectorAll( '[data-fieldmap-key]' ).forEach( ( tr ) => cell( tr.querySelector( '.fieldmap__example' ), valueOf( found.values, tr.dataset.fieldmapPath, tr.dataset.fieldmapUnit ), clashes( found.values, tr.dataset.fieldmapPath ) ) );
-				section.querySelectorAll( '[data-fieldmap-more]:not([data-fieldmap-template])' ).forEach( example );
+				rows( section ).forEach( ( tr ) => ( tr.hasAttribute( 'data-fieldmap-key' ) ? cell( tr.querySelector( '.fieldmap__example' ), valueOf( found.values, tr.dataset.fieldmapPath, tr.dataset.fieldmapUnit ), clashes( found.values, tr.dataset.fieldmapPath ) ) : example( tr ) ) );
 			} );
 		}
 
@@ -434,6 +537,11 @@
 					return false;
 				}
 
+				// One key into one field once (a list too): never written twice.
+				if ( pick.source === mine && pick.value === value && keyPath( pick.tr ) === keyPath( tr ) ) {
+					return true;
+				}
+
 				return value.startsWith( 'keep:' ) || pick.value.startsWith( 'keep:' ) || ! ( pick.source === mine ? data.multi.includes( value ) : data.gather.includes( field ) );
 			} );
 		}
@@ -441,10 +549,14 @@
 		/* The sentence for a field of one value chosen on two keys of a source or in more than one source, or ''. */
 		function dupe( all ) {
 			const by = {};
-			const twice = all.find( ( pick ) => pick.value && ! data.multi.includes( pick.value ) && all.some( ( other ) => other !== pick && other.source === pick.source && other.value === pick.value ) );
+			const twice = all.find( ( pick ) => pick.value && all.some( ( other ) => other !== pick && other.source === pick.source && other.value === pick.value && ( ! data.multi.includes( pick.value ) || keyPath( other.tr ) === keyPath( pick.tr ) ) ) );
 
 			if ( twice ) {
-				const pair = all.filter( ( pick ) => pick.source === twice.source && pick.value === twice.value );
+				const pair = all.filter( ( pick ) => pick.source === twice.source && pick.value === twice.value && ( ! data.multi.includes( pick.value ) || keyPath( pick.tr ) === keyPath( twice.tr ) ) );
+
+				if ( keyPath( pair[ 0 ].tr ) === keyPath( pair[ 1 ].tr ) ) {
+					return data.parts.again.replace( '%1$s', data.labels[ twice.field ] || twice.field ).replace( '%2$s', name( pair[ 0 ].tr ) );
+				}
 
 				return data.parts.twice.replace( '%1$s', data.labels[ twice.field ] || twice.field ).replace( '%2$s', name( pair[ 0 ].tr ) ).replace( '%3$s', name( pair[ 1 ].tr ) );
 			}
@@ -490,12 +602,128 @@
 			root.querySelectorAll( '[data-fieldmap-as]' ).forEach( ( select ) => select.dispatchEvent( new Event( 'cbc-paint' ) ) );
 			stock();
 			gears();
+			needs( all );
+			filter();
+		}
+
+		/* Over the table: the required fields (one missing adds its row), how many are mapped; with none, the empty table says what to do. */
+		/* One status over the table: ready, or the required fields still missing (each a button to its mapping), and how many keys are mapped. */
+		function needs( all ) {
+			const box = root.querySelector( '[data-fieldmap-needs]' );
+
+			if ( ! box ) {
+				return;
+			}
+
+			const filled = new Set( all.filter( ( pick ) => pick.value ).map( ( pick ) => pick.field ) );
+			const missing = [ 'sku', ...data.required ].filter( ( field ) => ! filled.has( field ) );
+			const keys = [ ...root.querySelectorAll( '[data-fieldmap-key]' ) ].filter( ( tr ) => listed( source( tr ) ) );
+			const text = box.querySelector( '[data-fieldmap-status-text]' );
+
+			box.classList.toggle( 'is-ready', ! missing.length );
+			box.classList.toggle( 'is-missing', !! missing.length );
+			box.querySelector( '[data-fieldmap-status-title]' ).textContent = missing.length ? data.texts.missing : data.texts.ready;
+			box.querySelector( '[data-fieldmap-status-count]' ).textContent = data.texts.count.replace( '%1$s', keys.filter( ( tr ) => tr.querySelector( '[data-fieldmap-as]' ).value ).length ).replace( '%2$s', keys.length );
+			text.replaceChildren( ...( missing.length ? [ data.texts.pick + ' ', ...missing.flatMap( ( field, i ) => {
+				const item = cfg( 'button', { type: 'button', class: 'fieldmap__need', 'data-fieldmap-need': field }, data.labels[ field ] || field );
+
+				item.setAttribute( 'aria-label', data.texts.add.replace( '%s', item.textContent ) );
+
+				return i ? [ ', ', item ] : [ item ];
+			} ) ] : [ data.texts.done ] ) );
+		}
+
+		/*
+		 * Svi ključevi / Mapirani / Nemapirani, Svi izvori and the search (key, source, field) together:
+		 * they only hide rows (every row is still read and sent); each filter counts what the source and
+		 * the search leave. A row's rules follow it; nothing shown says why.
+		 */
+		function filter() {
+			const search = root.querySelector( '[data-fieldmap-search]' );
+			const term = search ? search.value.trim().toLowerCase() : '';
+			const on = root.querySelector( '[data-fieldmap-filter][aria-pressed="true"]' );
+			const mode = on ? on.dataset.fieldmapFilter : 'all';
+			const from = root.querySelector( '[data-fieldmap-filter-source]' );
+			const counts = { all: 0, mapped: 0, unmapped: 0 };
+			let shown = 0;
+
+			// Svi izvori offers the sources the table shows.
+			if ( from ) {
+				[ ...from.options ].forEach( ( option ) => ( option.hidden = !! option.value && ! listed( sectionOf( option.value ) ) ) );
+
+				if ( from.selectedOptions[ 0 ] && from.selectedOptions[ 0 ].hidden ) {
+					from.value = '';
+				}
+
+				repaint( from );
+			}
+
+			const only = from ? from.value : '';
+
+			every().forEach( ( tr ) => {
+				const as = tr.querySelector( '[data-fieldmap-as]' );
+				const mapped = !! as.value;
+				const text = [ name( tr ), label( source( tr ) ), as.selectedOptions[ 0 ] ? as.selectedOptions[ 0 ].textContent : '' ].join( ' ' ).toLowerCase();
+				const kept = listed( source( tr ) ) && ( ! only || tr.dataset.fieldmapOf === only ) && ( ! term || text.includes( term ) );
+
+				if ( kept ) {
+					counts.all++;
+					counts[ mapped ? 'mapped' : 'unmapped' ]++;
+				}
+
+				tr.hidden = ! kept || ( 'mapped' === mode && ! mapped ) || ( 'unmapped' === mode && mapped );
+				shown += tr.hidden ? 0 : 1;
+			} );
+
+			root.querySelectorAll( '[data-fieldmap-filter]' ).forEach( ( button ) => {
+				button.querySelector( '[data-fieldmap-filter-count]' ).textContent = counts[ button.dataset.fieldmapFilter ];
+			} );
+
+			const empty = root.querySelector( '[data-fieldmap-empty]' );
+
+			if ( empty ) {
+				empty.hidden = shown > 0;
+				empty.querySelector( '[data-fieldmap-empty-text]' ).textContent = 'mapped' === mode && ! counts.mapped && ! term && ! only ? data.texts.none : data.texts.empty;
+			}
+		}
+
+		/* A new row is shown whatever the filters said: they start again. */
+		function unfilter() {
+			const from = root.querySelector( '[data-fieldmap-filter-source]' );
+			const search = root.querySelector( '[data-fieldmap-search]' );
+
+			root.querySelectorAll( '[data-fieldmap-filter]' ).forEach( ( button ) => button.setAttribute( 'aria-pressed', 'all' === button.dataset.fieldmapFilter ? 'true' : 'false' ) );
+
+			if ( from && from.value ) {
+				from.value = '';
+				repaint( from );
+			}
+
+			if ( search ) {
+				search.value = '';
+			}
+		}
+
+		/* A link or an identifier still to choose: Napredne postavke and that source open by themselves. */
+		function open() {
+			const advanced = root.querySelector( '[data-fieldmap-advanced]' );
+
+			root.querySelectorAll( '[data-fieldmap-source]' ).forEach( ( section ) => {
+				const joined = section.querySelector( '[data-fieldmap-join-select]' );
+				const link = section.querySelector( '[data-link]' );
+				const linked = link && link.cbcLink ? link.cbcLink() : null;
+
+				if ( ( joined && ! joined.value ) || ( linked && linked.source && ! [].concat( linked.to ).length ) ) {
+					section.open = true;
+					advanced.open = true;
+				}
+			} );
 		}
 
 		/* The stock block of each source: shown with "Količina", the chosen key's values, the mode's lines. */
 		function stock() {
 			root.querySelectorAll( '[data-fieldmap-source]' ).forEach( ( section ) => {
-				const box = section.querySelector( '[data-fieldmap-stock]' );
+				const box = own( section, '[data-fieldmap-stock]' );
 				const tr = rows( section ).find( ( row ) => 'stock' === choice( row ) );
 
 				box.hidden = ! tr;
@@ -522,7 +750,56 @@
 				}
 
 				box.dataset.fieldmapStockKey = path;
+				box.querySelector( '[data-fieldmap-stock-key]' ).textContent = name( tr );
+				stats( box );
 			} );
+		}
+
+		/*
+		 * The source's statistics of the stock key by the mode and the rules on screen (options.stock,
+		 * Stock::outcome() of the analysis): records, in stock, out of stock, and on backorder and
+		 * unknown when there are any; a rule still without a status does not count yet. A later
+		 * change wins over an answer still on its way. Without an analysis of the key: none.
+		 */
+		function stats( box ) {
+			const panel = box.querySelector( '[data-fieldmap-stock-stats]' );
+			const values = [ ...box.querySelectorAll( '[data-fieldmap-values]' ) ].some( ( v ) => ! v.hidden );
+			const asked = ( box.cbcStats || 0 ) + 1;
+
+			box.cbcStats = asked;
+
+			if ( ! values || ! options || ! options.stock ) {
+				panel.hidden = true;
+				return;
+			}
+
+			const sent = stockRead( source( box ) );
+
+			sent.rules = sent.rules.filter( ( rule ) => rule.status );
+			window.clearTimeout( box.cbcStatsWait );
+			box.cbcStatsWait = window.setTimeout( () => options.stock( box.dataset.fieldmapOf, box.dataset.fieldmapStockKey, JSON.stringify( sent ) )
+				.then( ( result ) => {
+					if ( box.cbcStats !== asked ) {
+						return;
+					}
+
+					const note = panel.querySelector( '[data-fieldmap-stats-note]' );
+
+					panel.querySelectorAll( '[data-fieldmap-stat]' ).forEach( ( stat ) => {
+						const kind = stat.dataset.fieldmapStat;
+						const count = Number( result[ kind ] || 0 );
+
+						stat.hidden = ( 'onbackorder' === kind || 'unknown' === kind ) && ! count;
+						stat.querySelector( 'strong' ).textContent = 'records' === kind || result.exact ? count.toLocaleString( document.documentElement.lang || undefined ) : '—';
+					} );
+					note.textContent = result.exact ? note.dataset.exact : note.dataset.inexact;
+					panel.hidden = false;
+				} )
+				.catch( () => {
+					if ( box.cbcStats === asked ) {
+						panel.hidden = true;
+					}
+				} ), 250 );
 		}
 
 		/* The rules again: a status's from the values of its key, a quantity's none. */
@@ -555,7 +832,7 @@
 
 		/* What a source's stock block sends, or undefined without "Količina". */
 		function stockRead( section ) {
-			const box = section.querySelector( '[data-fieldmap-stock]' );
+			const box = own( section, '[data-fieldmap-stock]' );
 
 			if ( ! box || box.hidden ) {
 				return undefined;
@@ -614,23 +891,47 @@
 						join( section, result.joins[ id ], check && 'ok' !== check.status ? check.note : '' );
 					}
 				} );
+				open();
 				paint();
 			} ).catch( () => {} );
 		}
 
-		/* A row at the end of a source's table: its template, cloned. */
-		function add( section ) {
-			const template = section.querySelector( '[data-fieldmap-more][data-fieldmap-template]' );
+		/*
+		 * A row at the end of the table: the source's template, cloned; in place of another row when its
+		 * source changed (its choice kept when this source takes it), or with a field chosen (as).
+		 */
+		function add( section, instead, as ) {
+			const template = own( section, '[data-fieldmap-more][data-fieldmap-template]' );
 			const tr = template.cloneNode( true );
+			const keep = instead ? choice( instead ) : as || '';
 
 			tr.removeAttribute( 'data-fieldmap-template' );
 			tr.hidden = false;
-			tr.querySelector( '[data-fieldmap-more-key]' ).disabled = false;
-			template.before( tr );
+			tr.querySelectorAll( '[data-fieldmap-more-key], [data-fieldmap-more-source]' ).forEach( ( select ) => {
+				select.disabled = false;
+			} );
+
+			if ( instead ) {
+				if ( panelOf( instead ) ) {
+					closePanel();
+				}
+
+				instead.replaceWith( tr );
+			} else {
+				template.before( tr );
+			}
+
+			if ( keep && tr.querySelector( '[data-fieldmap-as] option[value="' + keep + '"]' ) ) {
+				tr.querySelector( '[data-fieldmap-as]' ).value = keep;
+			}
+
 			example( tr );
 			enhance( tr );
+			unfilter();
 			sync();
-			tr.querySelector( '[data-fieldmap-more-key]' ).focus();
+			( tr.querySelector( '[data-cbc-select] .dropdown__trigger' ) || tr.querySelector( 'select' ) ).focus();
+
+			return tr;
 		}
 
 		/* An added row's key changed: its example follows (the shown product's, when there is one). */
@@ -642,12 +943,13 @@
 		}
 
 		function load( html ) {
-			root.querySelectorAll( '[data-fieldmap-source], [data-fieldmap-dupes], [data-fieldmap-examples]' ).forEach( ( node ) => node.remove() );
-			root.insertAdjacentHTML( 'beforeend', html );
+			closePanel();
+			root.querySelector( '[data-fieldmap-body]' ).innerHTML = html;
 			readExamples();
 			sync();
 			enhance( root );
 			paint();
+			open();
 		}
 
 		function read() {
@@ -667,7 +969,7 @@
 						return;
 					}
 
-					const rules = panelOf( tr ) ? checkPanel( panelOf( tr ) ) : rulesOf( tr );
+					const rules = rulesOf( tr );
 					const row = Object.keys( rules ).length ? { as: as, rules: rules } : { as: as };
 
 					if ( tr.hasAttribute( 'data-fieldmap-key' ) ) {
@@ -705,6 +1007,8 @@
 			missing.splice( 'sku' === missing[ 0 ] ? 1 : 0, 0, ...absent );
 
 			if ( ! root.querySelector( '[data-fieldmap-source]' ) || missing.length ) {
+				open();
+
 				const names = missing.map( ( m ) => ( /^(join|link):/.test( m ) ? data.parts[ m.split( ':' )[ 0 ] ].replace( '%s', m.slice( 5 ) ) : data.parts[ m ] ) );
 
 				throw new Error( data.parts.sentence.replace( '%s', names.join( ', ' ) ) );
@@ -735,6 +1039,24 @@
 			const pick = event.target.closest( '[data-fieldmap-join-select]' );
 			const mode = event.target.closest( '[data-fieldmap-stock-mode]' );
 			const panel = event.target.closest( '[data-fieldmap-panel]' );
+			const from = event.target.closest( '[data-fieldmap-more-source]' );
+
+			if ( event.target.closest( '[data-fieldmap-filter-source]' ) ) {
+				filter();
+				return;
+			}
+
+			// A reference source's keys asked for in the table, or let go again: the counts and filters follow.
+			if ( event.target.closest( '[data-fieldmap-reference-show]' ) ) {
+				sync();
+				return;
+			}
+
+			// Another source for an added row: that source's row in its place.
+			if ( from ) {
+				add( sectionOf( from.value ), from.closest( '[data-fieldmap-more]' ) );
+				return;
+			}
 
 			// A rules panel: what its choices need is shown, an earlier preview no longer holds.
 			if ( panel ) {
@@ -750,12 +1072,17 @@
 				fill( mode.closest( '[data-fieldmap-stock]' ) );
 			}
 
+			// A rule changed: the statistics follow.
+			if ( event.target.closest( '[data-fieldmap-rule]' ) || mode ) {
+				stats( event.target.closest( '[data-fieldmap-stock]' ) );
+			}
+
 			if ( moved ) {
 				example( moved.closest( '[data-fieldmap-more]' ) );
 			}
 
 			if ( as || moved ) {
-				const section = event.target.closest( '[data-fieldmap-source]' );
+				const section = source( event.target );
 
 				// Fields go across sources: every table is synced.
 				sync();
@@ -779,6 +1106,14 @@
 			}
 		} );
 
+		// Escape closes the dialog as Odustani does ("cancel" does not bubble: caught on its way down).
+		root.addEventListener( 'cancel', ( event ) => {
+			if ( event.target.matches( '[data-fieldmap-dialog]' ) ) {
+				event.preventDefault();
+				closePanel();
+			}
+		}, true );
+
 		root.addEventListener( 'click', ( event ) => {
 			const plus = event.target.closest( '[data-fieldmap-more-add]' );
 			const remove = event.target.closest( '[data-fieldmap-more-remove]' );
@@ -788,17 +1123,30 @@
 			const more = event.target.closest( '[data-rules-add]' );
 			const less = event.target.closest( '[data-rules-remove]' );
 			const look = event.target.closest( '[data-rules-preview]' );
+			const need = event.target.closest( '[data-fieldmap-need]' );
+			const show = event.target.closest( '[data-fieldmap-filter]' );
+
+			if ( show ) {
+				root.querySelectorAll( '[data-fieldmap-filter]' ).forEach( ( button ) => button.setAttribute( 'aria-pressed', button === show ? 'true' : 'false' ) );
+				filter();
+			}
+
+			// A required field not mapped yet: a row of the main source with that field, its key to choose.
+			if ( need ) {
+				add( root.querySelector( '[data-fieldmap-main]' ), null, Object.keys( data.choices ).find( ( c ) => data.choices[ c ] === need.dataset.fieldmapNeed ) );
+			}
 
 			if ( gear ) {
-				const tr = gear.closest( live );
+				openPanel( gear.closest( live ) );
+			}
 
-				if ( panelOf( tr ) ) {
-					closePanel( tr );
-				} else {
-					openPanel( tr );
-				}
+			// The dialog: "Primijeni postavke" keeps its rules in the row; Odustani and the cross change nothing.
+			if ( event.target.closest( '[data-fieldmap-dialog-apply]' ) ) {
+				apply();
+			}
 
-				gears();
+			if ( event.target.closest( '[data-fieldmap-dialog-cancel]' ) ) {
+				closePanel();
 			}
 
 			if ( more ) {
@@ -837,42 +1185,35 @@
 
 				drop.closest( '[data-fieldmap-rule]' ).remove();
 				box.querySelector( '[data-fieldmap-rule-add]' ).focus();
+				stats( box );
 			}
 
+			// A new row of the main source (another source is chosen in the row).
 			if ( plus ) {
-				add( plus.closest( '[data-fieldmap-source]' ) );
+				add( root.querySelector( '[data-fieldmap-main]' ) );
 			}
 
 			// An added row goes; the focus returns to the button.
 			if ( remove ) {
-				const section = source( remove );
-
 				const row = remove.closest( '[data-fieldmap-more]' );
 
 				if ( panelOf( row ) ) {
-					panelOf( row ).remove();
+					closePanel();
 				}
 
 				row.remove();
 				sync();
-				section.querySelector( '[data-fieldmap-more-add]' ).focus();
+				root.querySelector( '[data-fieldmap-more-add]' ).focus();
 			}
 		} );
 
-		// The search hides keys of its table; added rows stay.
 		root.addEventListener( 'input', ( event ) => {
-			const search = event.target.closest( '[data-fieldmap-search]' );
+			if ( event.target.closest( '[data-fieldmap-search]' ) ) {
+				filter();
+			}
 
-			if ( search ) {
-				const term = search.value.trim().toLowerCase();
-
-				[ ...source( search ).querySelectorAll( '[data-fieldmap-key]' ) ].forEach( ( tr ) => {
-					tr.hidden = !! term && ! ( tr.cells[ 0 ].textContent + ' ' + tr.cells[ 1 ].textContent ).toLowerCase().includes( term );
-
-					if ( panelOf( tr ) ) {
-						panelOf( tr ).hidden = tr.hidden;
-					}
-				} );
+			if ( event.target.closest( '[data-fieldmap-rule-value]' ) ) {
+				stats( event.target.closest( '[data-fieldmap-stock]' ) );
 			}
 		} );
 
@@ -880,6 +1221,7 @@
 		sync();
 		enhance( root );
 		paint();
+		open();
 
 		return { load: load, read: read };
 	};

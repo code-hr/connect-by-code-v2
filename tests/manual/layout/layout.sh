@@ -304,7 +304,7 @@ if ( wanted.includes( 'supplier' ) ) {
 	}
 	await state( 'supplier settings dijalog', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=settings` ), async () => page.click( '[data-cbc-confirm-title]' ) );
 	await state( 'supplier connection spremljeno', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection&cbc_saved=1` ) );
-	await state( 'supplier connection prikaz', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection` ), async () => page.locator( '[data-supplier-reveal]' ).first().click() );
+	await state( 'supplier connection prikaz', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection` ), async () => page.locator( '[data-unit-open]' ).first().click() );
 	await state( 'supplier categories prazna pretraga', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=categories` ), async () => page.fill( 'input[type="search"]', 'zzzz-nema' ) );
 	await state( 'supplier categories pretraga', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=categories` ), async () => page.fill( 'input[type="search"]', 'mon' ) );
 }

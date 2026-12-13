@@ -146,7 +146,7 @@ class Field_Map {
 	 * @param array $source Source as in the profile JSON.
 	 * @param array $scan   Its probe: detected fields, records, join_check.
 	 * @param bool  $main   The main source: it picks the sku; another one is joined by its identifier.
-	 * @return array{id: string, label: string, note: string, format: string, records: int, main: bool, keys: array[], more: array[], join: ?int, rules: string[], mapped: string[], stock: array, values: array}
+	 * @return array{id: string, label: string, note: string, format: string, records: int, main: bool, reference: bool, keys: array[], more: array[], join: ?int, rules: string[], mapped: string[], stock: array, values: array}
 	 *         keys: label (the path, which the form sends back), name (shown), example, pairs, unit (a unit's row), with (its unit's label), as, keep (the label of a kept choice).
 	 *         more: a key's further choices, each with i (the key) and what a key's row has.
 	 *         rules: what the mapping has that is more than a key (field and its keys).
@@ -234,13 +234,16 @@ class Field_Map {
 			'id'      => (string) $source['id'],
 			'label'   => Progress::label( $source ),
 			// Why the identifier is asked for: the samples share too few values, or none (and the link the values suggest).
-			'note'    => trim( ( $check && 'ok' !== $check['status'] ? Probe::join_text( $check ) : '' ) . ( empty( $source['link'] ) && isset( $scan['link_check'] ) ? ' ' . $scan['link_check']['text'] : '' ) ),
+			// A source linked to another (a reference, a tree's full path) is not joined to the main sku: a check of
+			// that from before its link (Probe::needs() makes none for it) says nothing about it.
+			'note'    => empty( $source['link'] ) ? trim( ( $check && 'ok' !== $check['status'] ? Probe::join_text( $check ) : '' ) . ( isset( $scan['link_check'] ) ? ' ' . $scan['link_check']['text'] : '' ) ) : '',
 			// Its link to another source (Profile::links()) and the probe's counts of every pair of keys.
 			'link'    => array(
 				'source' => (string) ( $source['link']['source'] ?? '' ),
 				'to'     => $source['link']['to'] ?? '',
 			),
 			'tree'    => (array) ( $source['tree'] ?? array() ),
+			'reference' => ! $main && self::reference( $source ),
 			'path'    => Profile::PATH === ( $source['fields']['sku'] ?? null ),
 			'pairs'   => (array) ( $scan['link_pairs'] ?? array() ),
 			'format'  => (string) ( $source['format'] ?? '' ),
@@ -254,6 +257,48 @@ class Field_Map {
 			'values'  => self::values( $keys, (array) ( $scan['values'] ?? array() ) ),
 			'mapped'  => array_values( array_filter( array_map( 'strval', array_keys( $fields ) ), static fn( $f ) => ! in_array( $f, array( 'sku', 'category_path' ), true ) && empty( Profile::targets( true )[ $f ]['gather'] ) ) ),
 		);
+	}
+
+	/**
+	 * What the categories come from, in short (tab Kategorije i marže, the wizard's step): the
+	 * source and its levels, and the sources of their hierarchy and display names (reference()).
+	 *
+	 * @param array[] $sources Sources as in the profile JSON.
+	 * @return array{ok: bool, from: string, refs: string}
+	 */
+	public static function category_setup( array $sources ): array {
+		$from = array();
+		$refs = array();
+
+		foreach ( $sources as $source ) {
+			if ( isset( $source['fields']['category_path'] ) ) {
+				$cat    = self::category( $source, array() );
+				$from[] = Progress::label( $source ) . ' · ' . ( null === $cat['levels'] ? $cat['rule'] : implode( ' › ', array_map( array( self::class, 'bare' ), $cat['levels'] ) ) );
+			}
+
+			if ( self::reference( $source ) ) {
+				/* translators: %s: source name */
+				$refs[] = sprintf( empty( $source['tree']['label'] ) ? __( 'Hijerarhija: %s', 'connect-by-code' ) : __( 'Prikazni nazivi: %s', 'connect-by-code' ), Progress::label( $source ) );
+			}
+		}
+
+		return array(
+			'ok'   => (bool) $from,
+			/* translators: %s: source and its levels */
+			'from' => $from ? sprintf( __( 'Izvor: %s', 'connect-by-code' ), implode( '; ', $from ) ) : __( 'Kategorije još nisu mapirane: odaberi ključ kategorije u mapiranju.', 'connect-by-code' ),
+			'refs' => $refs ? implode( ' · ', $refs ) : __( 'Bez zasebnih izvora hijerarhije i prikaznih naziva.', 'connect-by-code' ),
+		);
+	}
+
+	/**
+	 * A source only for the categories' hierarchy or display names: it has a tree and maps nothing
+	 * of the products but its identifier. Told by its configuration only (never by name, supplier
+	 * or format); a source that maps anything more is a mixed one.
+	 *
+	 * @param array $source Source as in the profile JSON.
+	 */
+	public static function reference( array $source ): bool {
+		return ! empty( $source['tree'] ) && ! array_diff( array_keys( (array) ( $source['fields'] ?? array() ) ), array( 'sku' ) );
 	}
 
 	/**
@@ -399,42 +444,12 @@ class Field_Map {
 			// The link as chosen (partials/source-link.php): another source and one of its keys (or, for a
 			// tree's full path, several in order), or the main sku; a tree with its keys.
 			if ( $id !== $main && isset( $posted[ $id ]['link'] ) ) {
-				$parents = array();
-
-				foreach ( $sources as $other ) {
-					if ( $other['id'] !== $id ) {
-						$parents[ (string) $other['id'] ] = array_column( self::keys( (array) $other['fields'], $found[ $other['id'] ] ?? array() ), 'path' );
-					}
-				}
-
-				$link = self::link( (array) $posted[ $id ]['link'], array_column( $keys, 'path' ), $parents, $names[ $id ] );
-
-				unset( $source['link'], $source['tree'] );
-
-				if ( null === $link ) {
-					$missing[] = 'link:' . $names[ $id ];
-				} else {
-					$source = array_merge( $source, array_filter( array( 'link' => $link['link'], 'tree' => $link['tree'] ) ) );
-
-					if ( Profile::PATH === $link['key'] ) {
-						$source['fields'] = array( 'sku' => Profile::PATH ) + $source['fields'];
-						$missing          = array_values( array_diff( $missing, array( 'join:' . $names[ $id ] ) ) );
-					}
-				}
+				self::relink( $source, $sources, $found, (array) $posted[ $id ]['link'], $names[ $id ], $missing );
 			}
 		}
 		unset( $source );
 
-		// Every chain of links ends at the main source, or one joined by its sku, within the bound.
-		$links = array_column( array_map( static fn( $s ) => array( 'id' => $s['id'], 'to' => $s['link']['source'] ?? '' ), $sources ), 'to', 'id' );
-
-		foreach ( array_keys( $links ) as $id ) {
-			for ( $at = $id, $steps = 0; '' !== ( $links[ $at ] ?? '' ); $at = $links[ $at ], ++$steps ) {
-				if ( $steps >= Profile::MAX_DEPTH || $links[ $at ] === $id ) {
-					throw new \InvalidArgumentException( sprintf( self::parts()['cycle'], $names[ $id ], Profile::MAX_DEPTH ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
-				}
-			}
-		}
+		self::cycles( $sources, $names );
 
 		// The main sku first, then the fields no source fills, then the identifiers.
 		$missing = array_merge( array_intersect( array( 'sku' ), $missing ), array_diff( self::required(), array_keys( $all ) ), array_diff( $missing, array( 'sku' ) ) );
@@ -444,6 +459,124 @@ class Field_Map {
 		}
 
 		return $sources;
+	}
+
+	/**
+	 * The categories' settings (partials/category-settings.php, one modal for the wizard and the tab
+	 * Kategorije i marže) on the sources: only the category levels and the links and trees of the
+	 * sources posted, checked as Field_Map::apply() checks them (categories(), link(), cycles());
+	 * every other field stays as it is.
+	 *
+	 * @param array[] $sources Sources as in the profile JSON.
+	 * @param array[] $found   Detected fields by source id (none: only the saved keys).
+	 * @param array   $posted  By source id: category (levels, split; absent: kept), link (as apply()).
+	 * @return array[] The sources with their new settings.
+	 * @throws \InvalidArgumentException When a choice is not one the profile can have.
+	 */
+	public static function settle( array $sources, array $found, array $posted ): array {
+		$main    = Profile::main( $sources );
+		$names   = array_combine( array_map( 'strval', array_column( $sources, 'id' ) ), array_map( array( Progress::class, 'label' ), $sources ) );
+		$missing = array();
+
+		foreach ( $sources as &$source ) {
+			$id   = (string) $source['id'];
+			$old  = (array) $source['fields'];
+			$keys = self::keys( $old, $found[ $id ] ?? array() );
+
+			if ( isset( $posted[ $id ]['category'] ) ) {
+				$new              = array_diff_key( $old, array( 'category_path' => 1 ) ) + self::categories( $old, $posted[ $id ]['category'], $keys );
+				$source['fields'] = array_replace( array_intersect_key( $old, $new ), $new );
+			}
+
+			if ( $id !== $main && isset( $posted[ $id ]['link'] ) ) {
+				$key = self::relink( $source, $sources, $found, (array) $posted[ $id ]['link'], $names[ $id ], $missing );
+
+				// Its identifier as the link names it (a tree's record id); none left: it is asked for.
+				if ( '' !== $key ) {
+					$source['fields'] = array( 'sku' => $key ) + $source['fields'];
+				} elseif ( ! isset( $source['fields']['sku'] ) ) {
+					$missing[] = 'join:' . $names[ $id ];
+				}
+			}
+		}
+		unset( $source );
+
+		self::cycles( $sources, $names );
+
+		if ( $missing ) {
+			throw new \InvalidArgumentException( self::missing( array_values( array_unique( $missing ) ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		return $sources;
+	}
+
+	/**
+	 * One source's link as posted (link()) on the source: the other sources' keys are the parents',
+	 * a tree's full path becomes its identifier.
+	 *
+	 * @param array    $source  The source, changed.
+	 * @param array[]  $sources All sources.
+	 * @param array[]  $found   Detected fields by source id.
+	 * @param array    $posted  The link as the component sends it.
+	 * @param string   $name    The source's name.
+	 * @param string[] $missing What is missing, added to.
+	 * @return string The identifier the link names ('' none).
+	 */
+	private static function relink( array &$source, array $sources, array $found, array $posted, string $name, array &$missing ): string {
+		$parents = array();
+
+		foreach ( $sources as $other ) {
+			if ( $other['id'] !== $source['id'] ) {
+				$parents[ (string) $other['id'] ] = array_column( self::keys( (array) $other['fields'], $found[ $other['id'] ] ?? array() ), 'path' );
+			}
+		}
+
+		$link = self::link( $posted, array_column( self::keys( (array) $source['fields'], $found[ $source['id'] ] ?? array() ), 'path' ), $parents, $name );
+
+		$was = $source;
+
+		unset( $source['link'], $source['tree'] );
+
+		// A tree's full path is no identifier of a source that is no tree any more.
+		if ( Profile::PATH === ( $source['fields']['sku'] ?? null ) && empty( $link['tree'] ) ) {
+			unset( $source['fields']['sku'] );
+		}
+
+		if ( null === $link ) {
+			$missing[] = 'link:' . $name;
+
+			return '';
+		}
+
+		// The keys keep their place, so the same link is the same JSON.
+		$source = array_merge( $source, array_filter( array( 'link' => $link['link'], 'tree' => $link['tree'] ) ) );
+		$source = array_replace( array_intersect_key( $was, $source ), $source );
+
+		if ( Profile::PATH === $link['key'] ) {
+			$source['fields'] = array( 'sku' => Profile::PATH ) + $source['fields'];
+			$missing          = array_values( array_diff( $missing, array( 'join:' . $name ) ) );
+		}
+
+		return $link['key'];
+	}
+
+	/**
+	 * Every chain of links ends at the main source, or one joined by its sku, within the bound.
+	 *
+	 * @param array[]               $sources Sources.
+	 * @param array<string, string> $names   Their names by id.
+	 * @throws \InvalidArgumentException When a chain is a cycle or too long.
+	 */
+	private static function cycles( array $sources, array $names ): void {
+		$links = array_column( array_map( static fn( $s ) => array( 'id' => $s['id'], 'to' => $s['link']['source'] ?? '' ), $sources ), 'to', 'id' );
+
+		foreach ( array_keys( $links ) as $id ) {
+			for ( $at = $id, $steps = 0; '' !== ( $links[ $at ] ?? '' ); $at = $links[ $at ], ++$steps ) {
+				if ( $steps >= Profile::MAX_DEPTH || $links[ $at ] === $id ) {
+					throw new \InvalidArgumentException( sprintf( self::parts()['cycle'], $names[ $id ], Profile::MAX_DEPTH ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+				}
+			}
+		}
 	}
 
 	/**
@@ -557,6 +690,8 @@ class Field_Map {
 			'taken'    => __( '„%1$s” se već uvozi iz izvora %2$s. Svako polje proizvoda puni se iz jednog ključa.', 'connect-by-code' ),
 			/* translators: 1: a field of the shop, 2, 3: keys of the feed */
 			'twice'    => __( '„%1$s” je odabrano na dva ključa (%2$s i %3$s). Svako polje proizvoda puni se iz jednog ključa.', 'connect-by-code' ),
+			/* translators: 1: field name, 2: feed key */
+			'again'    => __( '„%1$s” je dvaput odabrano za ključ %2$s. Ključ se u isto polje upisuje samo jednom.', 'connect-by-code' ),
 			/* translators: 1: a field of the shop, 2: source names, comma-separated */
 			'dupe'     => __( '„%1$s” je odabrano u više izvora (%2$s). Svako polje proizvoda puni se iz jednog izvora: u ostalima odaberi „Ne uvozi”.', 'connect-by-code' ),
 			/* translators: %s: fields and their keys, comma-separated */
@@ -571,12 +706,70 @@ class Field_Map {
 	 * @param array[] $views    Field_Map::view() of each source.
 	 * @param array[] $examples The example products (Probe::examples()): one shown in every table.
 	 */
-	public static function html( array $views, array $examples = array() ): string {
-		$cbc_map      = $views;
-		$cbc_examples = $examples;
+	public static function html( array $views, array $examples = array(), string $sources = '' ): string {
+		$cbc_map         = $views;
+		$cbc_examples    = $examples;
+		$cbc_map_sources = $sources;
 
 		ob_start();
 		include CBC_PATH . 'templates/partials/field-map-sources.php';
+
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * The link component's data for a source (partials/source-link.php): in Napredne postavke of the
+	 * mapping and in the categories' settings (category_html()).
+	 *
+	 * @param array   $view  view() of the source.
+	 * @param array[] $views view() of every source.
+	 * @return array $cbc_link.
+	 */
+	public static function link_view( array $view, array $views ): array {
+		$keys = static fn( array $of ) => array_map( static fn( $k ) => array( 'name' => $k['name'], 'path' => $k['label'] ), array_filter( $of, static fn( $k ) => ! $k['unit'] && ! $k['pairs'] ) );
+		$link = array(
+			'own'     => $keys( $view['keys'] ),
+			'key'     => $view['join'],
+			'attr'    => 'data-fieldmap-join-select',
+			'parents' => array(),
+			'id'      => $view['id'],
+			'source'  => $view['link']['source'],
+			'to'      => $view['link']['to'],
+			'tree'    => $view['tree'],
+			'path'    => $view['path'],
+			'pairs'   => $view['pairs'],
+		);
+
+		foreach ( $views as $other ) {
+			if ( $other['id'] !== $view['id'] ) {
+				$link['parents'][ $other['id'] ] = array(
+					'label' => $other['label'],
+					'keys'  => $keys( $other['keys'] ),
+				);
+			}
+		}
+
+		return $link;
+	}
+
+	/**
+	 * The categories' settings (partials/category-settings.php): one modal for the wizard's step
+	 * Kategorije and the tab Kategorije i marže, from the same views and scans as the mapping.
+	 *
+	 * @param array[] $views   view() of each source.
+	 * @param array[] $sources Sources as in the profile JSON.
+	 * @param array[] $scans   The sample's scans by source id (none: only the saved keys).
+	 * @param bool    $sample  The sample can be read (the hierarchy's preview).
+	 */
+	public static function category_html( array $views, array $sources, array $scans, bool $sample ): string {
+		$cbc_catset = array(
+			'cats'   => array_map( static fn( $s ) => array( 'id' => $s['id'], 'name' => Progress::label( $s ) ) + self::category( $s, $scans[ $s['id'] ] ?? array() ), $sources ),
+			'links'  => array_map( static fn( $v ) => self::link_view( $v, $views ), array_filter( $views, static fn( $v ) => ! $v['main'] ) ),
+			'sample' => $sample,
+		);
+
+		ob_start();
+		include CBC_PATH . 'templates/partials/category-settings.php';
 
 		return (string) ob_get_clean();
 	}
@@ -732,7 +925,8 @@ class Field_Map {
 		}
 
 		$i    = self::find( $spec['path'], $keys );
-		$rest = array_diff_key( $spec, array( 'path' => 1, 'records' => 1 ) );
+		// The mapping's rules and a value's text put in its place (replace) stay with the key: the table shows the key.
+		$rest = array_diff_key( $spec, array( 'path' => 1, 'records' => 1, 'replace' => 1 ) );
 
 		if ( null === $i || ! $rest ) {
 			return $i;
@@ -802,14 +996,15 @@ class Field_Map {
 				continue;
 			}
 
-			// One key per choice, besides the gallery, tags and attributes (multi); refused, never dropped.
-			if ( ! self::choices()[ $as ]['multi'] ) {
-				if ( isset( $used[ $as ] ) ) {
-					throw new \InvalidArgumentException( sprintf( self::parts()['twice'], self::name( $target ), $used[ $as ], $choice['key'] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
-				}
+			// One key per choice, besides the gallery, tags and attributes (multi), and one key into one choice
+			// once (a list too: never written twice); refused, never dropped.
+			$once = self::choices()[ $as ]['multi'] ? $as . '#' . $i : $as;
 
-				$used[ $as ] = (string) $choice['key'];
+			if ( isset( $used[ $once ] ) ) {
+				throw new \InvalidArgumentException( $once === $as ? sprintf( self::parts()['twice'], self::name( $target ), $used[ $once ], $choice['key'] ) : sprintf( self::parts()['again'], self::name( $target ), $choice['key'] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 			}
+
+			$used[ $once ] = (string) $choice['key'];
 
 			if ( 'keep' !== ( $out[ $target ] ?? null ) ) {
 				$out[ $target ][] = array( (int) $i, $as );

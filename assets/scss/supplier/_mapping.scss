@@ -1,6 +1,7 @@
 // Dobavljač → Mapiranje (templates/single-supplier/mapping.php): the sample bar, the field mapping
 // (components/fieldmap) and the import switch.
 @use "../variables" as *;
+@use "../mixins" as *;
 
 :where(.cbc) {
     .supplier {
@@ -12,23 +13,80 @@
                     border: 1px solid $border;
                     border-radius: $radius;
 
+                    // The sample: a compact line (icon by state, title, when, the button); while it is
+                    // refreshed the shared connecting progress (components/connecting) in its place.
                     .supplier__sample {
-                        display: flex;
-                        flex-wrap: wrap;
+                        display: grid;
+                        grid-template-columns: auto minmax(0, 1fr) auto;
                         align-items: center;
-                        justify-content: space-between;
-                        gap: 12px;
+                        column-gap: 12px;
+                        row-gap: 2px;
                         margin-bottom: 16px;
-                        padding: 12px 16px;
+                        padding: 14px 16px;
                         border: 1px solid $border;
                         border-radius: $radius;
                         background: $white;
 
-                        p {
-                            margin: 0;
+                        &[hidden] {
+                            display: none;
+                        }
+
+                        .supplier__sample-icon {
+                            grid-row: 1 / span 2;
+                            color: $muted;
+
+                            &::before {
+                                @include glyph($glyph-info, 22px);
+                            }
+                        }
+
+                        &.is-done .supplier__sample-icon {
+                            color: $success;
+
+                            &::before {
+                                content: $glyph-yes-alt;
+                            }
+                        }
+
+                        &.is-warn .supplier__sample-icon {
+                            color: $danger;
+
+                            &::before {
+                                content: $glyph-warning;
+                            }
+                        }
+
+                        strong {
+                            grid-column: 2;
+                            color: $heading;
+                            font-size: 15px;
+                            font-weight: 600;
+                            line-height: 1.35;
+                        }
+
+                        .supplier__sample-meta {
+                            grid-column: 2;
                             color: $text;
                             font-size: 13px;
                         }
+
+                        .btn {
+                            grid-row: 1 / span 2;
+                            grid-column: 3;
+                        }
+
+                        @media (max-width: 600px) {
+                            .btn {
+                                grid-row: auto;
+                                grid-column: 2;
+                                justify-self: start;
+                                margin-top: 8px;
+                            }
+                        }
+                    }
+
+                    .connecting {
+                        margin-bottom: 16px;
                     }
                 }
             }

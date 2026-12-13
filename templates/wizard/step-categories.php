@@ -1,10 +1,10 @@
 <?php
 /**
- * Step categories: the default margin, the rule for unmapped categories and the category tree (which go into
- * the shop, shop category, margin), open for a template too. Under it, closed, the one source the
- * categories come from and its keys (detected or the template's): wizard.js fills the source's select
- * and a select per level (any depth); "Primijeni" reads the kept samples again and keeps everything
- * as it was when that fails.
+ * Step categories: what the categories come from (partials/category-setup.php; "Postavke" opens
+ * "Postavke kategorija", the same modal as on the tab Kategorije i marže: partials/category-settings.php,
+ * which cbc_wizard_poll sends into data-wizard-catset), the default margin, the rule for unmapped
+ * categories and the category tree (which go into the shop, shop category, margin), open for a
+ * template too.
  *
  * The default margin starts from Postavke → Cijene (empty when none is set there).
  *
@@ -22,6 +22,10 @@ $cbc_start_margin = Settings::all()['margin'];
 <section class="wizard__panel wizard__panel--aside" data-step="categories" data-wizard-panel>
 	<div class="wizard__main">
 		<div class="wizard__box">
+			<?php
+			$cbc_cat_setup = array();
+			include CBC_PATH . 'templates/partials/category-setup.php';
+			?>
 			<div class="panel panel--chart">
 				<div class="panel__head">
 					<div>
@@ -55,24 +59,7 @@ $cbc_start_margin = Settings::all()['margin'];
 			include CBC_PATH . 'templates/partials/category-tree.php';
 			?>
 
-			<details class="wizard__catsource" data-wizard-catsource>
-				<summary><?php echo esc_html__( 'Izvor kategorija (neobavezno)', 'connect-by-code' ); ?></summary>
-				<p><?php echo esc_html__( 'Kategorije su prepoznate automatski i uvoze se iz jednog izvora. Ovdje ih možeš ispraviti: odaberi izvor, zatim ključeve iz feeda po razinama, od najviše prema najnižoj, ili jedan ključ s cijelom putanjom i znak koji razdvaja razine. Odabir drugog izvora zamjenjuje dosadašnji.', 'connect-by-code' ); ?></p>
-				<p class="wizard__catsource-now" data-wizard-catsource-now></p>
-				<div class="wizard__catsource-source">
-					<label for="cbc-catsource"><?php echo esc_html__( 'Izvor', 'connect-by-code' ); ?></label>
-					<select id="cbc-catsource" aria-label="<?php echo esc_attr__( 'Izvor kategorija', 'connect-by-code' ); ?>" data-wizard-catsource-source></select>
-				</div>
-				<p class="wizard__catsource-rule" data-wizard-catsource-rule hidden></p>
-				<div class="wizard__catsource-levels" data-levels></div>
-				<div class="wizard__catsource-more">
-					<button type="button" class="btn btn--ghost btn--plus" data-level-add><?php echo esc_html__( 'Dodaj razinu', 'connect-by-code' ); ?></button>
-					<label><span><?php echo esc_html__( 'Razine u jednoj vrijednosti razdvaja znak', 'connect-by-code' ); ?></span><input type="text" placeholder="<?php echo esc_attr__( 'npr. > ili /', 'connect-by-code' ); ?>" data-split></label>
-				</div>
-				<div class="wizard__catsource-actions">
-					<button type="button" class="btn btn--ghost" data-wizard-catsource-apply><?php echo esc_html__( 'Primijeni', 'connect-by-code' ); ?></button>
-				</div>
-			</details>
+			<div data-wizard-catset></div>
 		</div>
 
 		<div class="wizard__footer">

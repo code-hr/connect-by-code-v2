@@ -1,11 +1,12 @@
 <?php
 /**
  * Field mapping of a profile's sources (čarobnjak, korak Mapiranje; the supplier page's tab Mapiranje): the
- * tables come from partials/field-map-sources.php, here or later through cbc_wizard_poll;
- * field-map.js keeps them in step and reads them.
+ * table and the sources come from partials/field-map-sources.php, here or later through cbc_wizard_poll
+ * (data-fieldmap-body); field-map.js keeps them in step and reads them.
  *
  * @var array[] $cbc_map      Field_Map::view() of each source; empty while the wizard waits for its probe.
  * @var array[] $cbc_examples The example products of the sample (Wizard::example()), or none.
+ * @var string  $cbc_map_sources The supplier's tab Povezivanje, or '' in the wizard.
  *
  * @package ConnectByCode
  */
@@ -26,14 +27,47 @@ $cbc_map_data    = array(
 	'required' => Field_Map::required(),
 	'parts'    => Field_Map::parts(),
 	'labels'   => array_map( static fn( $t ) => $t['label'], Profile::targets( true ) ),
+	'texts'    => array(
+		'ready'   => __( 'Mapiranje je spremno', 'connect-by-code' ),
+		'done'    => __( 'Sva obavezna polja su mapirana.', 'connect-by-code' ),
+		'missing' => __( 'Nedostaju obavezna polja', 'connect-by-code' ),
+		'pick'    => __( 'Odaberi ključ za:', 'connect-by-code' ),
+		/* translators: 1: mapped keys, 2: all keys */
+		'count'   => __( '%1$s od %2$s ključeva mapirano', 'connect-by-code' ),
+		'none'    => __( 'Još nema mapiranih polja. Odaberi polje uz ključ (filtar Svi) ili klikni obavezno polje iznad.', 'connect-by-code' ),
+		'empty' => __( 'Nijedan ključ ne odgovara pretrazi ili filtru.', 'connect-by-code' ),
+		/* translators: %s: a field of the product */
+		'add'   => __( 'Mapiraj: %s', 'connect-by-code' ),
+	),
 	// Fields more sources may fill (lists).
 	'gather'   => array_keys( array_filter( Profile::targets( true ), static fn( $t ) => ! empty( $t['gather'] ) ) ),
 	// Choices whose mapping takes rules (Record_Rules), those of a list (unique), and the rules' texts.
 	'ruled'    => array_keys( array_filter( $cbc_map_choices, static fn( $t ) => ! in_array( $t['field'], Record_Rules::NOT, true ) ) ),
 	'lists'    => array_keys( array_filter( $cbc_map_choices, static fn( $t ) => Record_Rules::multi( Profile::targets( true )[ $t['field'] ] ?? array() ) ) ),
 	'rules'    => array(
-		'open'    => __( 'Pravila obrade', 'connect-by-code' ),
-		'set'     => __( 'Pravila obrade (postavljena)', 'connect-by-code' ),
+		'open'    => __( 'Postavke mapiranja', 'connect-by-code' ),
+		'set'     => __( 'Postavke mapiranja (napredna obrada zapisa)', 'connect-by-code' ),
+		/* translators: 1: feed key, 2: field of the product */
+		'what'    => __( '%1$s → %2$s', 'connect-by-code' ),
+		'plain'   => __( 'Koristi izvornu vrijednost', 'connect-by-code' ),
+		'normal'  => __( 'Standardni uvoz izvorne vrijednosti, bez dodatnih pravila.', 'connect-by-code' ),
+		'custom'  => __( 'Napredna obrada zapisa', 'connect-by-code' ),
+		/* translators: %s: the conditions */
+		'filter'  => __( 'Koriste se zapisi u kojima je %s.', 'connect-by-code' ),
+		'and'     => __( ' i ', 'connect-by-code' ),
+		'or'      => __( ' ili ', 'connect-by-code' ),
+		/* translators: %s: keys */
+		'grouped' => __( 'Zapisi se grupiraju po: %s.', 'connect-by-code' ),
+		/* translators: %s: sort criteria */
+		'sorted'  => __( 'Sortiranje: %s.', 'connect-by-code' ),
+		/* translators: %s: which records */
+		'pick'    => __( 'Odabir: %s.', 'connect-by-code' ),
+		'unique'  => __( 'Identične vrijednosti se uklanjaju.', 'connect-by-code' ),
+		'repeat'  => __( 'Identične vrijednosti ostaju.', 'connect-by-code' ),
+		'gathers' => __( 'Popis: skupljaju se vrijednosti svih zapisa proizvoda.', 'connect-by-code' ),
+		'single'  => __( 'Jedna vrijednost: kad zapisi proizvoda daju različite vrijednosti, polje se ne upisuje.', 'connect-by-code' ),
+		/* translators: %s: the unit's key */
+		'unit'    => __( 'Jedinica iz ključa: %s.', 'connect-by-code' ),
 		'list'    => __( 'vrijednosti odvojene zarezom', 'connect-by-code' ),
 		'sort'    => __( 'Odabir prvog, posljednjeg ili prvih N zapisa treba barem jedan kriterij sortiranja.', 'connect-by-code' ),
 		'group'   => __( 'Odabir iz svake grupe treba barem jedan ključ grupiranja.', 'connect-by-code' ),
@@ -53,5 +87,5 @@ $cbc_map_data    = array(
 ?>
 <div class="fieldmap" data-fieldmap>
 	<script type="application/json" data-fieldmap-data><?php echo wp_json_encode( $cbc_map_data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE ); ?></script>
-	<?php include CBC_PATH . 'templates/partials/field-map-sources.php'; ?>
+	<div class="fieldmap__body" data-fieldmap-body><?php include CBC_PATH . 'templates/partials/field-map-sources.php'; ?></div>
 </div>

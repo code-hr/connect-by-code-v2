@@ -54,6 +54,7 @@ class Supplier_Page {
 	public static function register(): void {
 		add_action( 'admin_post_cbc_supplier_save', array( self::class, 'save' ) );
 		add_action( 'wp_ajax_cbc_supplier_sample', array( self::class, 'sample' ) );
+		add_action( 'wp_ajax_cbc_supplier_categories', array( self::class, 'categories' ) );
 	}
 
 	public static function url( string $id, string $tab = 'summary', array $args = array() ): string {
@@ -149,6 +150,23 @@ class Supplier_Page {
 		$token = (string) get_transient( self::SAMPLE . get_current_user_id() . '_' . $id );
 		$draft = Probe::load( $token );
 
+		$kept = self::SAMPLE . 'kept_' . get_current_user_id() . '_' . $id;
+		$last = (string) get_transient( $kept );
+
+		// "Osvježi uzorak" keeps the last valid sample until the new one is done: a failed one gives it back, a done one lets it go.
+		if ( '' !== $last && $last !== $token && ( ! $draft || 'failed' === $draft['probe']['status'] || 'done' === $draft['probe']['status'] ) ) {
+			$back = Probe::load( $last );
+			delete_transient( $kept );
+
+			if ( $draft && 'done' === $draft['probe']['status'] ) {
+				$back && Probe::forget( $last, $back );
+			} elseif ( $back ) {
+				$draft && Probe::forget( $token, $draft );
+				$token = $last;
+				$draft = $back;
+			}
+		}
+
 		if ( ! $draft || $id !== ( $draft['supplier'] ?? '' ) ) {
 			return array( '', null );
 		}
@@ -173,6 +191,8 @@ class Supplier_Page {
 	 */
 	public static function new_sample( string $id, array $data, array $values, array $extra = array() ): string {
 		[ $old, $draft ] = self::sample_draft( $id );
+		$keep            = ! $extra && $draft && 'done' === $draft['probe']['status'];
+		$kept            = self::SAMPLE . 'kept_' . get_current_user_id() . '_' . $id;
 
 		if ( $draft ) {
 			if ( ! $extra && ! empty( $draft['pending'] ) ) {
@@ -185,7 +205,18 @@ class Supplier_Page {
 				);
 			}
 
-			Probe::forget( $old, $draft );
+			if ( $keep ) {
+				set_transient( $kept, $old, DAY_IN_SECONDS );
+			} else {
+				Probe::forget( $old, $draft );
+			}
+		}
+
+		// A sample with sources the user is adding is never swapped for an older one.
+		if ( ! $keep && get_transient( $kept ) ) {
+			$back = Probe::load( (string) get_transient( $kept ) );
+			$back && Probe::forget( (string) get_transient( $kept ), $back );
+			delete_transient( $kept );
 		}
 
 		$token = Probe::start( $data, $values, false, $extra + array( 'supplier' => $id, 'at' => time() ) );
@@ -235,6 +266,55 @@ class Supplier_Page {
 		}
 
 		wp_send_json_success( array( 'token' => self::new_sample( $id, Profiles::all()[ $id ], Profiles::values( $id ) ) ) );
+	}
+
+	/**
+	 * AJAX (tab Kategorije i marže): saves "Postavke kategorija" (Field_Map::settle(), the sample's
+	 * keys when it is done, else the saved ones). Only the category levels and the posted links and
+	 * trees change; rules, margins, exclusions and shop categories stay stored by their keys. The
+	 * kept downloads are read again locally (Cycle::refresh()), with no fetch.
+	 */
+	public static function categories(): void {
+		Admin::ajax_guard();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$id     = sanitize_key( wp_unslash( $_POST['supplier'] ?? '' ) );
+		$posted = json_decode( (string) wp_unslash( $_POST['categories'] ?? '' ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read as data, checked in Field_Map::settle().
+		// phpcs:enable
+
+		if ( ! self::profile( $id ) ) {
+			Admin::fail( __( 'Dobavljač ne postoji ili je obrisan.', 'connect-by-code' ), 400 );
+		}
+
+		if ( Lock::until( $id ) ) {
+			Admin::fail( __( 'Uvoz ovog dobavljača je u tijeku. Postavke promijeni kad završi.', 'connect-by-code' ), 409 );
+		}
+
+		[ , $draft ] = self::sample_draft( $id );
+		$data        = Profiles::all()[ $id ];
+		$old         = $data['sources'];
+
+		try {
+			$found           = $draft && 'done' === $draft['probe']['status'] ? Probe::scans( $draft ) : array();
+			$data['sources'] = Field_Map::settle( $data['sources'], array_map( static fn( $s ) => $s['fields'] ?? array(), $found ), is_array( $posted ) ? $posted : array() );
+
+			if ( $data['sources'] !== $old ) {
+				Profiles::save( $data );
+			}
+		} catch ( \InvalidArgumentException | \RuntimeException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
+		}
+
+		// Nothing changed: the modal only closes.
+		if ( $data['sources'] === $old ) {
+			wp_send_json_success( array( 'redirect' => '' ) );
+		}
+
+		Cycle::refresh( $id );
+		self::rewrite( $id );
+		Log::info( $id, 'settings', __( 'Postavke kategorija su promijenjene u sučelju.', 'connect-by-code' ) );
+
+		wp_send_json_success( array( 'redirect' => self::url( $id, 'categories', array( 'cbc_saved' => 'categories_setup' ) ) ) );
 	}
 
 	/** Where a stored certificate stands: valid until when, or why it cannot be read. */
@@ -506,6 +586,22 @@ class Supplier_Page {
 		$stored = Profiles::values( $profile->id );
 		$values = array();
 		$raw    = array();
+		$posted = (array) ( $post['values'] ?? array() );
+
+		// A group of sources turned on or off (the unit's dialog, Connection::switch()): its sources and variables with it.
+		if ( isset( $post['groups'] ) && is_array( $post['groups'] ) ) {
+			$on      = array_map( static fn( $v ) => '1' === (string) $v, array_combine( array_map( 'sanitize_key', array_keys( $post['groups'] ) ), $post['groups'] ) );
+			$data    = Connection::switch( $profile->id, $data, $on );
+			$profile = Profile::from_array( $data, $stored );
+		}
+
+		// A template's address an older profile builds otherwise, changed in the dialog: the source takes the template's variable.
+		$moved = Connection::readdress( $profile, $data, $posted );
+
+		if ( $moved !== $data ) {
+			$data    = $moved;
+			$profile = Profile::from_array( $data, $stored );
+		}
 
 		foreach ( $profile->vars as $name => $def ) {
 			if ( 'certificate' === $def['type'] ) {
@@ -515,7 +611,12 @@ class Supplier_Page {
 				continue;
 			}
 
-			$value   = trim( (string) ( $post['values'][ $name ] ?? '' ) );
+			// Only the fields the form has: a unit's dialog sends its own access data, the others stay as they are.
+			if ( ! array_key_exists( $name, $posted ) ) {
+				continue;
+			}
+
+			$value   = trim( (string) $posted[ $name ] );
 			$schemes = self::schemes( $profile, $name );
 
 			if ( '' === $value ) {
@@ -545,9 +646,18 @@ class Supplier_Page {
 
 		$values = Certs::accept( $data, $values, $raw, $stored );
 
+		// A group turned on needs its access data: refused before anything is saved, the field marked.
+		foreach ( isset( $on ) ? Profile::from_array( $data, array_merge( $stored, $values ) )->missing_vars() : array() as $name ) {
+			if ( ! empty( $on[ $profile->vars[ $name ]['group'] ] ) ) {
+				/* translators: %s: field label */
+				throw new Invalid_Field( esc_html( sprintf( __( 'Upiši: %s.', 'connect-by-code' ), $profile->vars[ $name ]['label'] ) ), 'values[' . $name . ']' );
+			}
+		}
+
 		Profiles::save( $data, $values );
 		Cycle::refresh( $profile->id );
 
+		// Sources read otherwise, or come and gone with a group: the next cycle writes the products' content again.
 		$changed = $read !== array_map( static fn( $s ) => array( $s['format'] ?? '', $s['record'] ?? '', $s['decimal'] ?? 'auto' ), $data['sources'] );
 
 		if ( $changed ) {

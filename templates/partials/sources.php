@@ -24,7 +24,7 @@ $cbc_sources_text  = array(
 	'keep'       => __( 'Upiši samo ako mijenjaš', 'connect-by-code' ),
 	'needUrl'    => __( 'Upiši valjan URL izvora (http:// ili https://).', 'connect-by-code' ),
 	'needHost'   => __( 'Upiši adresu poslužitelja (npr. ftp.dobavljac.hr) i, ako treba, port.', 'connect-by-code' ),
-	'needPath'   => __( 'Poveži se i odaberi datoteke ili upiši putanju datoteke.', 'connect-by-code' ),
+	'needPath'   => __( 'Odaberi datoteke na poslužitelju ili upiši putanju datoteke.', 'connect-by-code' ),
 	'needKey'    => __( 'Odaberi datoteku privatnog ključa.', 'connect-by-code' ),
 	'needCert'   => __( 'Odaberi datoteku klijentskog certifikata.', 'connect-by-code' ),
 	'needJoin'   => __( 'Odaberi ključ po kojem se ovaj izvor spaja s glavnim.', 'connect-by-code' ),
@@ -49,7 +49,7 @@ $cbc_sources_text  = array(
 		<span class="alert__icon" aria-hidden="true"></span>
 		<p></p>
 	</div>
-	<button type="button" class="btn btn--ghost" data-source-add><?php echo esc_html__( 'Dodaj izvor', 'connect-by-code' ); ?></button>
+	<button type="button" class="btn btn--ghost btn--plus" data-source-add><?php echo esc_html__( 'Dodaj izvor', 'connect-by-code' ); ?></button>
 	<fieldset class="connect sources__form" data-source-form hidden disabled>
 		<h3 data-source-title></h3>
 		<p class="sources__status" data-source-shared hidden></p>

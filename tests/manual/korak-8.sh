@@ -291,7 +291,7 @@ switch ( $phase ) {
 		}
 
 		echo "== Certifikat: dohvat (MSAN predložak, lokalni HTTPS koji traži certifikat, CA samo u klijentskoj datoteci)\n";
-		$profile = $msan( 'test-k8-msan', array( 'base_url' => $base, 'cert' => $name, 'cert_pin' => $pin ) );
+		$profile = $msan( 'test-k8-msan', array( 'catalog_url' => "{$base}/GetProductsList.aspx", 'price_url' => "{$base}/GetProductsPriceList.aspx", 'cert' => $name, 'cert_pin' => $pin ) );
 		$result  = ( new Fetcher() )->run( $profile, '', true );
 		$check( 'katalog i cjenik: status i broj zapisa', 'ok:30/ok:30', implode( '/', array_map( static fn( $r ) => $r['status'] . ':' . ( $r['records'] ?? 0 ), $result ) ) );
 		$row = (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$feed} WHERE supplier = %s AND sku = %s", 'test-k8-msan', 'TST-0001' ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -422,10 +422,10 @@ switch ( $phase ) {
 			}
 		};
 		$before = $files();
-		$check( 'predložak MSAN: pretplatnik', 403, $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert' => $b64, 'cert_pin' => $pin ) ), (int) $sub )['status'] );
-		$r = $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert' => $b64, 'cert_pin' => 'krivi' ) ), $admin );
+		$check( 'predložak MSAN: pretplatnik', 403, $start( array( 'template' => 'msan', 'values' => array( 'catalog_url' => "{$base}/GetProductsList.aspx", 'price_url' => "{$base}/GetProductsPriceList.aspx", 'cert' => $b64, 'cert_pin' => $pin ) ), (int) $sub )['status'] );
+		$r = $start( array( 'template' => 'msan', 'values' => array( 'catalog_url' => "{$base}/GetProductsList.aspx", 'price_url' => "{$base}/GetProductsPriceList.aspx", 'cert' => $b64, 'cert_pin' => 'krivi' ) ), $admin );
 		$check( 'predložak MSAN: pogrešan PIN', '400/PIN ne odgovara', $r['status'] . '/' . ( str_contains( (string) ( $r['json']['data']['message'] ?? '' ), 'PIN ne odgovara' ) ? 'PIN ne odgovara' : ( $r['json']['data']['message'] ?? '' ) ) );
-		$check( 'predložak MSAN: bez certifikata', 400, $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert_pin' => $pin ) ), $admin )['status'] );
+		$check( 'predložak MSAN: bez certifikata', 400, $start( array( 'template' => 'msan', 'values' => array( 'catalog_url' => "{$base}/GetProductsList.aspx", 'price_url' => "{$base}/GetProductsPriceList.aspx", 'cert_pin' => $pin ) ), $admin )['status'] );
 		$check( 'odbijeni pokušaji ne ostavljaju certifikat', 0, count( array_diff( $files(), $before ) ) );
 
 		// The template's own address: never called from here. Every request to it is refused and counted.
@@ -445,7 +445,7 @@ switch ( $phase ) {
 			return implode( ' ', array_map( static fn( $s ) => $p->expand( $s['url'], true ), $p->sources ) );
 		};
 		$check( 'MSAN: bez upisane adrese vrijedi zadana (katalog i cjenik)', "{$default}/GetProductsList.aspx {$default}/GetProductsPriceList.aspx", $urls( array() ) );
-		$check( 'MSAN: završni / u adresi se ne udvostručuje', $urls( array() ), $urls( array( 'base_url' => $default . '/' ) ) );
+		$check( 'MSAN: upisane adrese vrijede umjesto zadanih', 'https://a.test/k https://a.test/c', $urls( array( 'catalog_url' => 'https://a.test/k', 'price_url' => 'https://a.test/c' ) ) );
 		set_current_screen( 'admin_page_connect-by-code-new' );
 		wp_set_current_user( $admin );
 		ob_start();
@@ -453,11 +453,10 @@ switch ( $phase ) {
 		$html = (string) ob_get_clean();
 		preg_match( '#data-wizard-form="msan".*?</fieldset>#s', $html, $form );
 		$form = $form[0] ?? '';
-		$check( 'čarobnjak MSAN: certifikat (više datoteka), PIN/zaporka nije obavezna, adresa pod Napredno', 'cert/pin/napredno/zadana', implode( '/', array(
+		$check( 'čarobnjak MSAN: certifikat (više datoteka), PIN nije obavezan, adrese upisane zadanima', 'cert/pin/zadana', implode( '/', array(
 			preg_match( '#name="values\[cert\]" type="file"[^>]* multiple[^>]* required#', $form ) ? 'cert' : '-',
 			preg_match( '#name="values\[cert_pin\]"(?![^>]*required)#', $form ) ? 'pin' : '-',
-			preg_match( '#<details class="wizard__advanced">\s*<summary>[^<]*</summary>.*name="values\[base_url\]"(?![^>]*required)#s', $form ) ? 'napredno' : '-',
-			str_contains( $form, 'placeholder="' . $default . '"' ) ? 'zadana' : '-',
+			str_contains( $form, 'value="' . $default . '/GetProductsList.aspx"' ) && str_contains( $form, 'value="' . $default . '/GetProductsPriceList.aspx"' ) ? 'zadana' : '-',
 		) ) );
 		$check( 'predložak MSAN: "Treba" bez adrese servisa', 'da', str_contains( $html, 'Treba: klijentski certifikat (.p12 ili PEM) i PIN ili zaporku' ) ? 'da' : 'ne' );
 		if ( isset( Profiles::all()['msan'] ) ) {
@@ -467,13 +466,13 @@ switch ( $phase ) {
 			$token = (string) ( $r['json']['data']['token'] ?? '' );
 			as_unschedule_all_actions( Probe::HOOK, array( $token ) );
 			$draft = (array) get_transient( Probe::DRAFT . $token );
-			$check( 'čarobnjak MSAN samo s certifikatom i PIN-om: prihvaćeno, zadana adresa', '200/zadana', $r['status'] . '/' . ( '' === Crypto::decrypt( (string) ( $draft['values']['base_url'] ?? '' ) ) && $token ? 'zadana' : '-' ) );
+			$check( 'čarobnjak MSAN samo s certifikatom i PIN-om: prihvaćeno, zadana adresa', '200/zadana', $r['status'] . '/' . ( '' === Crypto::decrypt( (string) ( $draft['values']['catalog_url'] ?? '' ) ) && $token ? 'zadana' : '-' ) );
 			$done( $token );
 		}
 		remove_filter( 'pre_http_request', $guard, 1 );
 		$check( 'nijedan poziv prema MSAN-u', 0, $blocked );
 		if ( $ports[0] && is_file( "{$work}/www/GetProductsList.aspx" ) ) {
-			[ $token, $data ] = $probe( $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert' => $b64, 'cert_pin' => $pin ) ), $admin ) );
+			[ $token, $data ] = $probe( $start( array( 'template' => 'msan', 'values' => array( 'catalog_url' => "{$base}/GetProductsList.aspx", 'price_url' => "{$base}/GetProductsPriceList.aspx", 'cert' => $b64, 'cert_pin' => $pin ) ), $admin ) );
 			$check( 'predložak MSAN (.p12): proba katalog i cjenik', 'done 30/30', ( $data['status'] ?? '' ) . ( $data['message'] ?? '' ) . ' ' . implode( '/', array_map( static fn( $s ) => $s['records'] ?? 0, (array) ( $data['sources'] ?? array() ) ) ) );
 			// Step 3 of the template: both sources as tables of their keys with the template's choices; the samples are read again without a call.
 			$map = cbc_test_field_map( (string) ( $data['map'] ?? '' ) );
@@ -502,7 +501,7 @@ switch ( $phase ) {
 			$check( 'u nacrtu samo ime datoteke certifikata, šifrirano', 'da', Certs::is_name( Crypto::decrypt( (string) ( $draft['values']['cert'] ?? '' ) ) ) && ! str_contains( wp_json_encode( $draft ), $pin ) ? 'da' : 'ne' );
 			$done( $token );
 			$pems = implode( ',', array_map( static fn( $f ) => base64_encode( $raw( $f ) ), array( 'ca.pem', 'client.pem', 'client.key' ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
-			[ $token, $data ] = $probe( $start( array( 'template' => 'msan', 'values' => array( 'base_url' => $base, 'cert' => $pems ) ), $admin ) );
+			[ $token, $data ] = $probe( $start( array( 'template' => 'msan', 'values' => array( 'catalog_url' => "{$base}/GetProductsList.aspx", 'price_url' => "{$base}/GetProductsPriceList.aspx", 'cert' => $pems ) ), $admin ) );
 			$check( 'predložak MSAN (tri PEM, bez zaporke): proba', 'done 30/30', ( $data['status'] ?? '' ) . ( $data['message'] ?? '' ) . ' ' . implode( '/', array_map( static fn( $s ) => $s['records'] ?? 0, (array) ( $data['sources'] ?? array() ) ) ) );
 			$done( $token );
 			[ $token, $data ] = $probe( $start( array( 'template' => 'custom', 'values' => array( 'name' => 'test-k8-wizard', 'transport' => 'cert', 'url' => $base . '/GetProductsList.aspx', 'cert' => $b64, 'cert_pin' => $pin ) ), $admin ) );
@@ -528,7 +527,7 @@ switch ( $phase ) {
 	case 'supplier':
 		echo "== Kartica Povezivanje\n";
 		$name    = Certs::store( array( $raw( 'client.p12' ) ), $pin );
-		$profile = $msan( 'test-k8-msan', array( 'base_url' => $base, 'cert' => $name, 'cert_pin' => $pin ) );
+		$profile = $msan( 'test-k8-msan', array( 'catalog_url' => "{$base}/GetProductsList.aspx", 'price_url' => "{$base}/GetProductsPriceList.aspx", 'cert' => $name, 'cert_pin' => $pin ) );
 		wp_set_current_user( $admin );
 		set_current_screen( 'admin_page_connect-by-code-supplier' );
 		$_GET = array( 'supplier' => 'test-k8-msan', 'tab' => 'connection' );
@@ -544,15 +543,14 @@ switch ( $phase ) {
 		$form( array( 'cert_pin' => 'Novi-PIN-1' ) );
 		$check( 'novi PIN bez novog certifikata', 'Uz novi PIN', str_contains( $error(), 'Uz novi PIN' ) ? 'Uz novi PIN' : $error() );
 		delete_transient( 'cbc_supplier_error_' . $admin );
-		$form( array( 'base_url' => 'ftp://localhost' ) );
+		$form( array( 'catalog_url' => 'ftp://localhost' ) );
 		$check( 'adresa s pogrešnim protokolom', 'mora počinjati s https://', str_contains( $error(), 'https://' ) ? 'mora počinjati s https://' : $error() );
 		delete_transient( 'cbc_supplier_error_' . $admin );
-		$r      = $form( array( 'base_url' => $base . '/' ) );
+		$r      = $form( array( 'catalog_url' => "{$base}/GetProductsList.aspx" ) );
 		$values = Profiles::values( 'test-k8-msan' );
-		$check( 'adresa sa završnim /: izvori bez //', 'da', ! str_contains( Profiles::get( 'test-k8-msan' )->expand( '{base_url}/GetProductsList.aspx', true ), '//Get' ) ? 'da' : 'ne' );
 		$check( 'ispravna adresa spremljena, certifikat i PIN ostaju', 'spremljeno/' . $name . '/da', ( str_contains( (string) $r['redirect'], 'cbc_saved=' ) ? 'spremljeno' : $error() ) . '/' . ( $values['cert'] ?? '' ) . '/' . ( $pin === ( $values['cert_pin'] ?? '' ) ? 'da' : 'ne' ) );
-		$form( array( 'base_url' => '' ) );
-		$check( 'prazna adresa vraća zadanu iz predloška', 'https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsList.aspx', Profiles::get( 'test-k8-msan' )->expand( '{base_url}/GetProductsList.aspx', true ) );
+		$form( array( 'catalog_url' => '' ) );
+		$check( 'prazna adresa vraća zadanu iz predloška', 'https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsList.aspx', Profiles::get( 'test-k8-msan' )->expand( '{catalog_url}', true ) );
 		break;
 
 	case 'limit':
@@ -607,7 +605,7 @@ switch ( $phase ) {
 		if ( $ports[0] && is_file( "{$work}/www/GetProductsList.aspx" ) ) {
 			$data       = json_decode( (string) file_get_contents( $plugin . '/profiles/msan.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 			$data['id'] = 'test-k8-limit';
-			$values     = array( 'base_url' => $base, 'cert' => Certs::store( array( $raw( 'client.p12' ) ), $pin ), 'cert_pin' => $pin );
+			$values     = array( 'catalog_url' => "{$base}/GetProductsList.aspx", 'price_url' => "{$base}/GetProductsPriceList.aspx", 'cert' => Certs::store( array( $raw( 'client.p12' ) ), $pin ), 'cert_pin' => $pin );
 			$before     = $hits( 'https' );
 			$kept       = static fn() => count( (array) glob( Certs::dir() . '/feed-*.bin' ) );
 			$kept0      = $kept();

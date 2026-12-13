@@ -184,7 +184,19 @@ switch ( $phase ) {
 			}
 			return $out;
 		};
+		// "Postavke kategorija": the samples read again with one level only (pending until the probe's task ran).
+		$catcall = static fn( string $set ) => cbc_test_call( array( Wizard::class, 'categories' ), array( 'token' => $token, 'mapping' => cbc_test_field_map_post( $map ), 'categories' => $set ), $admin, true )['json'] ?? array();
+		$catset  = $catcall( '{"catalog":{"category":{"levels":["grupa"],"split":""}}}' );
+		if ( ! empty( $catset['data']['pending'] ) ) {
+			as_unschedule_all_actions( Probe::HOOK, array( $token ) );
+			Probe::handle( $token );
+			$catset = $catcall( '{"catalog":{"category":{"levels":["grupa"],"split":""}}}' );
+		}
+		$catbad = $catcall( '{"catalog":{"category":{"levels":["nema"],"split":""}}}' );
+		// The picker as in a shop without these suppliers (a connected one is shown disabled, no form).
+		$alone   = cbc_test_isolate_suppliers();
 		$wizard  = $render( 'admin_page_connect-by-code-new', array( Wizard::class, 'render' ) );
+		$alone();
 
 		// The connecting screen as a running probe shows it (Probe::view() of the same draft, its
 		// state set in place): the catalog downloading with a known size, the price list waiting;
@@ -257,6 +269,8 @@ switch ( $phase ) {
 					'wizard'  => $wizard,
 					'poll'    => $poll,
 					'preview' => $preview,
+					'catset'  => $catset['data'] ?? array(),
+					'catbad'  => $catbad['data']['message'] ?? '',
 					'joins'   => array( (string) ( $map['catalog']['by']['sifra'] ?? '' ) => $join( 'sifra' ), (string) ( $map['catalog']['by']['opis'] ?? '' ) => $join( 'opis' ) ),
 					'token'   => $token,
 					'running' => $running,
@@ -309,9 +323,25 @@ switch ( $phase ) {
 		$check( 'izmjene: Zaliha na količini (broj), dostupnost više ne, slika ostaje', '@kolicina/-/slika', is_array( $changed ) ? ( $changed[1]['fields']['stock'] ?? '-' ) . '/' . ( $changed[1]['fields']['in_stock'] ?? '-' ) . '/' . ( $changed[0]['fields']['image'] ?? '-' ) : '-' );
 		$check( 'pravila obrade iz zupčanika spremljena uz polje i provjerena (Record_Rules)', 'brend/grupa:starts:Rač/naziv:text:desc/first', is_array( $changed ) ? ( $changed[0]['fields']['brand']['path'] ?? '-' ) . '/' . implode( ':', (array) ( $changed[0]['fields']['brand']['records']['filter']['when'][0] ?? array() ) ) . '/' . implode( ':', (array) ( $changed[0]['fields']['brand']['records']['sort'][0] ?? array() ) ) . '/' . ( $changed[0]['fields']['brand']['records']['select']['mode'] ?? '-' ) : (string) $changed );
 		$check( 'isti ključ na još jedno polje (dodani redak): naziv i kao kratki opis, naziv ostaje naziv', 'naziv/naziv', is_array( $changed ) ? ( $changed[0]['fields']['short_description'] ?? '-' ) . '/' . ( $changed[0]['fields']['name'] ?? '-' ) : '-' );
-		// Saving sends the last mapping with the category source corrected on the categories' step.
+		// 8.9.4: one key into more fields (its own and a list such as an attribute), never twice into the same one.
+		$multi = (string) array_key_first( array_filter( Field_Map::choices(), static fn( $t ) => $t['multi'] ) );
+		$base  = (array) json_decode( (string) ( $sent['unchanged'] ?? '' ), true );
+		$sid   = (string) array_key_first( $base );
+		$mapped = array_filter( (array) ( $base[ $sid ]['keys'] ?? array() ), static fn( $k ) => '' !== (string) ( $k['as'] ?? '' ) );
+		$ki    = (int) array_key_first( $mapped );
+		$kk    = (string) ( $mapped[ $ki ]['key'] ?? '' );
+		$plus  = static function ( int $n ) use ( $base, $sid, $ki, $kk, $multi ) {
+			$post = $base;
+			for ( $j = 0; $j < $n; $j++ ) {
+				$post[ $sid ]['more'][] = array( 'i' => $ki, 'key' => $kk, 'as' => $multi );
+			}
+			return (string) wp_json_encode( $post );
+		};
+		$both  = $apply( $plus( 1 ) );
+		$again = $apply( $plus( 2 ) );
+		$check( "isti ključ u svoje polje i u {$multi}: spremljeno; dvaput u isto polje: odbijeno s razlogom", 'spremljeno/odbijeno', ( is_array( $both ) ? 'spremljeno' : (string) $both ) . '/' . ( is_string( $again ) && str_contains( $again, 'dvaput' ) ? 'odbijeno' : wp_json_encode( $again ) ) );
 		$saved = $apply( (string) ( $sent['saved'] ?? '' ) );
-		$check( 'spremanje: mapiranje koraka Mapiranje i ispravljen izvor kategorija (razine, razdvajač s razmacima)', 'isto/[{"path":"grupa","split":" / "},{"path":"podgrupa","split":" / "}]', ( is_array( $saved ) && is_array( $changed ) && array_diff_key( $saved[0]['fields'], array( 'category_path' => 1 ) ) === array_diff_key( $changed[0]['fields'], array( 'category_path' => 1 ) ) && $saved[1] === $changed[1] ? 'isto' : 'različito' ) . '/' . wp_json_encode( is_array( $saved ) ? $saved[0]['fields']['category_path'] ?? null : $saved, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+		$check( 'spremanje: mapiranje koraka Mapiranje i ispravljen izvor kategorija (jedna razina, razdvajač s razmacima)', 'isto/{"path":"grupa","split":" / "}', ( is_array( $saved ) && is_array( $changed ) && array_diff_key( $saved[0]['fields'], array( 'category_path' => 1 ) ) === array_diff_key( $changed[0]['fields'], array( 'category_path' => 1 ) ) && $saved[1] === $changed[1] ? 'isto' : 'različito' ) . '/' . wp_json_encode( is_array( $saved ) ? $saved[0]['fields']['category_path'] ?? null : $saved, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
 		$check( 'spremanje: marže stabla brendova (cijeli brend 15, brend u kategoriji eksplicitno 0)', '[{"key":"acme","margin":"15"},{"key":"acme > racunala","margin":"0"}]', (string) ( $sent['brands'] ?? '' ) );
 		$r = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => (string) ( $sent['saved'] ?? '' ) ), $admin, true );
 		$check( 'server prihvaća izmijenjeno mapiranje (ponovno čitanje uzoraka): zapisi, kategorije iz ispravljenog izvora', '200/12/Računala', $r['status'] . '/' . ( $r['json']['data']['sources']['catalog']['records'] ?? 0 ) . '/' . ( current( $r['json']['data']['sources']['catalog']['categories'] ?? array() )['path'][0] ?? '' ) );
@@ -368,6 +398,8 @@ function page( html, scripts, respond, url ) {
 	const dom = new JSDOM( '<!DOCTYPE html><html><body>' + html + '</body></html>', { runScripts: 'outside-only', url: url || 'http://shop.local/wp-admin/admin.php', virtualConsole: console, pretendToBeVisual: true } );
 	const w = dom.window;
 	const calls = [];
+	// The stock statistics are asked in the background (field-map.js stats()): apart, so "the last call" stays the user's.
+	const stock = [];
 
 	w.cbcAdmin = { ajax: 'http://shop.local/wp-admin/admin-ajax.php', nonce: 'nonce', error: 'Zahtjev nije uspio.', removeText: 'Ukloni: %s' };
 	w.cbcConfirm = {};
@@ -378,14 +410,14 @@ function page( html, scripts, respond, url ) {
 		const body = Object.fromEntries( new w.URLSearchParams( String( options.body ) ) );
 		const data = respond( body.action, body );
 
-		calls.push( body );
+		( 'cbc_wizard_stock' === body.action ? stock : calls ).push( body );
 
 		return Promise.resolve( { json: () => Promise.resolve( undefined === data ? { success: false, data: { message: 'nepoznata akcija ' + body.action } } : { success: true, data: data } ) } );
 	};
 
 	scripts.forEach( ( file ) => w.eval( fs.readFileSync( path.join( PLUGIN, 'assets/js', file ), 'utf8' ) ) );
 
-	return { w: w, d: w.document, calls: calls, errors: errors };
+	return { w: w, d: w.document, calls: calls, stock: stock, errors: errors };
 }
 
 const settle = async () => {
@@ -400,12 +432,14 @@ const settle = async () => {
 
 	// failPreview: the server refuses the next readings (a category source it does not take).
 	let failPreview = false;
-	const wiz = page( fx.wizard, [ 'admin.js', 'category-tree.js', 'field-map.js', 'sources.js', 'wizard.js' ], ( action, body ) => ( {
+	const wiz = page( fx.wizard, [ 'admin.js', 'category-tree.js', 'category-settings.js', 'field-map.js', 'sources.js', 'wizard.js' ], ( action, body ) => ( {
 		cbc_wizard_start: { token: fx.token },
 		cbc_wizard_poll: fx.poll,
 		cbc_wizard_preview: failPreview ? undefined : fx.preview,
+		cbc_wizard_categories: fx.catset,
 		cbc_wizard_join: fx.joins[ body.key ],
 		cbc_wizard_rules: { lines: [ 'Pregled za primjer proizvoda (šifra CBC-TEST-JS-1): samo zapisi tog proizvoda u ovom izvoru, ne cijeli katalog.' ], values: [ 'Acme' ], warn: false },
+		cbc_wizard_stock: { records: 12, instock: 10, outofstock: 1, onbackorder: 0, unknown: 1, exact: true },
 		cbc_wizard_save: { redirect: 'http://shop.local/wp-admin/admin.php?page=connect-by-code&cbc_done=added' },
 		cbc_source_put: { token: fx.token, id: 'src_test' },
 		cbc_source_name: { sources: fx.poll.list },
@@ -429,13 +463,13 @@ const settle = async () => {
 	// A template's card: its access form drawn, then scrolled to (smoothly); nothing on load.
 	await settle();
 	const onLoad = w.scrolls.length;
-	const card = q( 'input[name="template"]:not([value="custom"])' );
+	const card = q( 'input[name="template"]:not([value="custom"]):not(:disabled)' );
 	card.checked = true;
 	fire( card, 'change' );
 	await new Promise( ( resolve ) => w.requestAnimationFrame( () => setTimeout( resolve, 0 ) ) );
 	check( 'predložak: pomak do obrasca pristupnih podataka (glatko), ne pri učitavanju', '0/1/smooth/' + card.value, onLoad + '/' + w.scrolls.length + '/' + ( w.scrolls[ 0 ]?.behavior ?? '-' ) + '/' + ( q( '[data-wizard-form="' + card.value + '"]' ) ? card.value : '-' ) );
 
-	const mode = q( 'input[name="cbc_source_mode"][value="custom"]' );
+	const mode = q( 'input[name="template"][value="custom"]' );
 	mode.checked = true;
 	fire( mode, 'change' );
 	q( '[data-wizard-form="custom"] [name="values[name]"]' ).value = 'Test JS';
@@ -443,10 +477,43 @@ const settle = async () => {
 	fire( q( '[data-wizard-form="custom"] [name="values[url]"]' ), 'input' );
 	check( 'korak 1: vlastiti izvor s nazivom i adresom omogućuje test', 'ne', q( '[data-wizard="start"]' ).disabled ? 'da' : 'ne' );
 
+	// Dodaj izvor before the test: an FTPS source, then one signing in with its access data (same), the first removed again.
+	const addSource = () => {
+		q( '[data-wizard-source-add]' ).click();
+		return qa( '[data-wizard-source]' ).at( -1 );
+	};
+	const ftps = addSource();
+	q( '[data-source-mode="ftps"]', ftps ).click();
+	check( 'Dodaj izvor: drugi izvor (FTPS), test čeka adresu poslužitelja', 'Izvor 2/ftp/ftps/da', q( '[data-wizard-source-title]', ftps ).textContent + '/' + q( '[data-source-transport]', ftps ).value + '/' + q( '[data-source-part="tls"]', ftps ).value + '/' + ( q( '[data-wizard="start"]' ).disabled ? 'da' : 'ne' ) );
+	q( '[data-source-field="name"]', ftps ).value = 'Cjenik';
+	fire( q( '[data-source-field="name"]', ftps ), 'change' );
+	q( '[data-source-part="host"]', ftps ).value = 'ftp.example.invalid';
+	q( '[data-source-field="user"]', ftps ).value = 'kupac';
+	q( '[data-source-part="manual"]', ftps ).checked = true;
+	fire( q( '[data-source-part="manual"]', ftps ), 'change' );
+	q( '[data-source-part="path"]', ftps ).value = '/izvoz/cjenik.csv';
+	fire( q( '[data-source-part="path"]', ftps ), 'input' );
+	const same = addSource();
+	q( '[data-source-mode="ftp"]', same ).click();
+	check( 'treći izvor iste vrste: prijava drugog izvora ponuđena po nazivu', 'Kao izvor: Cjenik', qa( '[data-source-same] option', same ).map( ( o ) => o.textContent ).filter( Boolean ).slice( 1 ).join( ',' ) );
+	q( '[data-source-same]', same ).value = 'more2';
+	fire( q( '[data-source-same]', same ), 'change' );
+	q( '[data-source-part="manual"]', same ).checked = true;
+	fire( q( '[data-source-part="manual"]', same ), 'change' );
+	q( '[data-source-part="path"]', same ).value = '/izvoz/zaliha.csv';
+	fire( q( '[data-source-part="path"]', same ), 'input' );
+	const extra = addSource();
+	q( '[data-wizard-source-drop]', extra ).click();
+	check( 'isti pristupni podaci: korisnik se ne traži; uklonjen izvor nestaje; test omogućen', 'skriven/3/ne', ( q( '[data-source-field="user"]', same ).closest( '[hidden]' ) ? 'skriven' : 'vidljiv' ) + '/' + qa( '[data-wizard-source]' ).length + '/' + ( q( '[data-wizard="start"]' ).disabled ? 'da' : 'ne' ) );
+
 	q( '[data-wizard="start"]' ).click();
 	await settle();
-	check( 'povezivanje: start i poll, bez prikaza uzorka (tablica proizvoda, zapisi po izvoru)', 'connect/start,poll/0/0', active() + '/' + actions() + '/' + qa( '[data-wizard-result], .sample__count' ).length + '/' + qa( '[data-step="connect"] .sample tbody tr' ).length );
-	check( 'povezivanje: koraci po zajedničkoj definiciji, numerirani redom', 'source,connect,mapping,categories,brands,summary/1,2,3,4,5,6', qa( '[data-wizard-step]' ).map( ( li ) => li.dataset.step ).join( ',' ) + '/' + qa( '.wizard__step-num' ).map( ( n ) => n.textContent ).join( ',' ) );
+	const sentMore = JSON.parse( wiz.calls.find( ( c ) => 'cbc_wizard_start' === c.action )?.more || '[]' );
+	check( 'Testiraj vezu šalje sve izvore zajedno: dodatni s ključem, adresom poslužitelja, putanjom i prijavom (same)', 'more2:Cjenik:ftp:ftps://ftp.example.invalid:/izvoz/cjenik.csv:kupac:|more3::ftp::/izvoz/zaliha.csv:-:more2', sentMore.map( ( m ) => [ m.key, m.values.name || '', m.values.transport, m.values.url || '', m.values.path, m.values.user ?? '-', m.values.same || '' ].join( ':' ) ).join( '|' ) );
+	check( 'Testiraj vezu: start i poll, nakon analize izravno na mapiranje, bez prikaza uzorka', 'mapping/start,poll/0/0', active() + '/' + actions().replace( /,preview$/, '' ) + '/' + qa( '[data-wizard-result], .sample__count' ).length + '/' + qa( '[data-step="connect"] .sample tbody tr' ).length );
+	check( 'koraci po zajedničkoj definiciji, bez tehničkog koraka izvora, numerirani redom', 'source,mapping,categories,brands,summary/1,2,3,4,5', qa( '[data-wizard-step]' ).map( ( li ) => li.dataset.step ).join( ',' ) + '/' + qa( '.wizard__step-num' ).map( ( n ) => n.textContent ).join( ',' ) );
+	q( '[data-step="mapping"] [data-wizard="sources"]' ).click();
+	check( 'mapiranje: Izvori podataka otvara popis izvora', 'connect', active() );
 
 	// Step 2: the sources (sources.js): the list from the poll, "Dodaj izvor" and its form.
 	const sources = q( '[data-sources]' );
@@ -513,7 +580,12 @@ const settle = async () => {
 	q( '[data-step="connect"] [data-wizard="next"]' ).click();
 	await settle();
 	const map = q( '[data-fieldmap]' );
-	const section = ( id ) => q( '[data-fieldmap-source="' + id + '"]', map );
+	// A source's part of the mapping (8.9.4): its rows, rules and stock in the one table (data-fieldmap-of) and its block in Napredne postavke.
+	const section = ( id ) => {
+		const all = ( selector ) => [ ...new Set( [ ...map.querySelectorAll( '[data-fieldmap-of="' + id + '"], [data-fieldmap-source="' + id + '"]' ) ].flatMap( ( node ) => [ ...( node.matches( selector ) ? [ node ] : [] ), ...node.querySelectorAll( selector ) ] ) ) ];
+
+		return { querySelectorAll: all, querySelector: ( selector ) => all( selector )[ 0 ] || null };
+	};
 	const tr = ( id, path ) => qa( '[data-fieldmap-key]', section( id ) ).find( ( row ) => row.dataset.fieldmapPath === path );
 	const as = ( id, label ) => q( '[data-fieldmap-as]', tr( id, label ) );
 	const pick = ( id, label, value ) => {
@@ -526,7 +598,7 @@ const settle = async () => {
 
 	check( 'mapiranje: tablice obaju izvora iz polla, bez pregleda proizvoda', 'mapping/catalog,prices/0', active() + '/' + qa( '[data-fieldmap-source]', map ).map( ( s ) => s.dataset.fieldmapSource ).join( ',' ) + '/' + qa( '[data-wizard-preview]' ).length );
 	// 8.8.3: a gear per row, shown only for a mapped field that takes rules (not the sku), its rules closed.
-	check( 'svaki ključ kataloga u svom retku, povezani na vrhu; tri stupca; zupčanik samo uz polje s pravilima, zatvoren; bez naprednih postavki i napomena', '17/sifra/3/da/0/0/0', qa( '[data-fieldmap-key]', section( 'catalog' ) ).length + '/' + qa( '[data-fieldmap-key]', section( 'catalog' ) )[ 0 ].cells[ 0 ].textContent.trim() + '/' + qa( '.fieldmap__table > thead th', section( 'catalog' ) ).length + '/' + ( qa( '[data-fieldmap-key]', section( 'catalog' ) ).every( ( row ) => q( '[data-fieldmap-gear]', row ).hidden === ( ! q( '[data-fieldmap-as]', row ).value || 'sku' === q( '[data-fieldmap-as]', row ).value ) ) ? 'da' : 'ne' ) + '/' + qa( '[data-fieldmap-panel]:not([data-fieldmap-template])', map ).length + '/' + qa( 'details, [data-fieldmap-advanced], [data-fieldmap-extra]', map ).length + '/' + qa( '.fieldmap__note', map ).length );
+	check( 'svaki ključ kataloga ima redak (nemapirani skriveni), povezani na vrhu; tri stupca; zupčanik samo uz polje s pravilima, zatvoren; napredne postavke s dva izvora zatvorene; bez napomena', '17/sifra/3/da/0/3/0', qa( '[data-fieldmap-key]', section( 'catalog' ) ).length + '/' + qa( '[data-fieldmap-key]', section( 'catalog' ) )[ 0 ].cells[ 0 ].firstElementChild.textContent.trim() + '/' + qa( '.fieldmap__table > thead th', map ).length + '/' + ( qa( '[data-fieldmap-key]', section( 'catalog' ) ).every( ( row ) => q( '[data-fieldmap-gear]', row ).hidden === ( ! q( '[data-fieldmap-as]', row ).value || 'sku' === q( '[data-fieldmap-as]', row ).value ) ) ? 'da' : 'ne' ) + '/' + qa( '[data-fieldmap-panel]:not([data-fieldmap-template])', map ).length + '/' + qa( '[data-fieldmap-advanced], [data-fieldmap-source]', map ).filter( ( d ) => ! d.open ).length + '/' + qa( '.fieldmap__note', map ).length );
 	check( 'dodatni izvor: Identifikator proizvoda sifra, bez pitanja, bez opcije Šifra; bez „prema predlošku”', 'sifra/bez pitanja/0/ne', joinState() + '/' + qa( '[data-fieldmap-as] option[value="sku"]', section( 'prices' ) ).length + '/' + ( map.textContent.includes( 'prema predlošku' ) ? 'da' : 'ne' ) );
 	{
 		// The link component (partials/source-link.php, cbcAdmin.link): the main sku by default; another source shows only its keys and the probe's result.
@@ -587,7 +659,7 @@ const settle = async () => {
 		from.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
 		own.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
 	}
-	check( 'ključevi bez "@" (stanje, cijena), šalje se putanja', 'stanje/cijena/@stanje/0', tr( 'prices', '@stanje' ).cells[ 0 ].textContent.trim() + '/' + tr( 'prices', '@cijena' ).cells[ 0 ].textContent.trim() + '/' + tr( 'prices', '@stanje' ).dataset.fieldmapPath + '/' + qa( '[data-fieldmap-key] th', map ).filter( ( th ) => th.textContent.trim().startsWith( '@' ) ).length );
+	check( 'ključevi bez "@" (stanje, cijena), šalje se putanja', 'stanje/cijena/@stanje/0', tr( 'prices', '@stanje' ).cells[ 0 ].firstElementChild.textContent.trim() + '/' + tr( 'prices', '@cijena' ).cells[ 0 ].firstElementChild.textContent.trim() + '/' + tr( 'prices', '@stanje' ).dataset.fieldmapPath + '/' + qa( '[data-fieldmap-key] th', map ).filter( ( th ) => th.textContent.trim().startsWith( '@' ) ).length );
 	check( 'jedinica u retku roditelja: masa "9,1 kg", bez retka masa/@uom', '9,1 kg/ne', tr( 'catalog', 'masa' ).cells[ 1 ].textContent.trim() + '/' + ( tr( 'catalog', 'masa/@uom' ) ? 'da' : 'ne' ) );
 	check( 'čisti nazivi izbora: Slika proizvoda bez tehničkog teksta', 'image/' + fx.labels.image, as( 'catalog', 'slika' ).value + '/' + as( 'catalog', 'slika' ).selectedOptions[ 0 ].textContent.trim() );
 
@@ -619,18 +691,140 @@ const settle = async () => {
 		q( '[data-fieldmap-rule-add]', box ).click();
 		const added = qa( '[data-fieldmap-rule]:not([data-fieldmap-template])', box ).length;
 		q( '[data-fieldmap-rule]:not([data-fieldmap-template]):nth-last-child(2) [data-fieldmap-rule-remove]', box ).click();
-		check( 'Dodaj vrijednost dodaje redak, ukloni ga uklanja', '4/3', added + '/' + qa( '[data-fieldmap-rule]:not([data-fieldmap-template])', box ).length );
+		check( 'Dodaj pravilo dodaje redak, ukloni ga uklanja', '4/3', added + '/' + qa( '[data-fieldmap-rule]:not([data-fieldmap-template])', box ).length );
+		// The source's statistics by the rules on screen: a rule without a status is not sent; on backorder only when there is any.
+		q( '[data-fieldmap-rule-add]', box ).click();
+		await new Promise( ( r ) => setTimeout( r, 300 ) );
+		await settle();
+		const askedStock = wiz.stock.at( -1 ) || {};
+		const stat = ( kind ) => q( '[data-fieldmap-stat="' + kind + '"]', box );
+		check( 'statistika izvora: izvor, ključ, način i pravila sa statusom; ukupno, na zalihi, nema, nepoznato; na narudžbu skriveno; ključ u zaglavlju; analiza vrijednosti zatvorena', 'prices/@stanje/status/3/12,10,1,1/skriveno/stanje/zatvoreno', [ askedStock.id, askedStock.key, JSON.parse( askedStock.stock || '{}' ).mode, ( JSON.parse( askedStock.stock || '{}' ).rules || [] ).length, [ 'records', 'instock', 'outofstock', 'unknown' ].map( ( k ) => stat( k ).hidden ? '-' : q( 'strong', stat( k ) ).textContent ).join( ',' ), stat( 'onbackorder' ).hidden ? 'skriveno' : 'vidljivo', q( '[data-fieldmap-stock-key]', box ).textContent, q( '.fieldmap__detail', box ).open ? 'otvoreno' : 'zatvoreno' ].join( '/' ) );
+		q( '[data-fieldmap-rule]:not([data-fieldmap-template]):nth-last-child(2) [data-fieldmap-rule-remove]', box ).click();
 	}
 	check( 'Preporučena cijena se ne nudi', '0/', qa( '[data-fieldmap-as] option[value="msrp"]', map ).length + '/' + as( 'prices', '@mpc' ).value );
 
-	// Search over 15 keys.
-	const search = q( '[data-fieldmap-search]', section( 'catalog' ) );
+	// 8.9.4: one search over every key of every source: key, source, field.
+	const search = q( '[data-fieldmap-search]', map );
+	const liveRows = () => qa( '[data-fieldmap-key], [data-fieldmap-more]:not([data-fieldmap-template])', map );
 	search.value = 'brend';
 	fire( search, 'input' );
-	const visible = qa( '[data-fieldmap-key]:not([hidden])', section( 'catalog' ) ).map( ( row ) => row.cells[ 0 ].textContent.trim() ).join( ',' );
+	const visible = qa( '[data-fieldmap-key]:not([hidden])', map ).map( ( row ) => row.cells[ 0 ].firstElementChild.textContent.trim() ).join( ',' );
+	search.value = 'cjenik';
+	fire( search, 'input' );
+	const bySource = qa( '[data-fieldmap-key]:not([hidden])', map ).every( ( row ) => 'prices' === row.dataset.fieldmapOf ) && qa( '[data-fieldmap-key]:not([hidden])', map ).length > 0;
 	search.value = '';
 	fire( search, 'input' );
-	check( 'pretraživanje iznad tablice s više od 15 ključeva (cjenik ga nema)', 'brend/0/17', visible + '/' + qa( '[data-fieldmap-search]', section( 'prices' ) ).length + '/' + qa( '[data-fieldmap-key]:not([hidden])', section( 'catalog' ) ).length );
+	check( 'jedna pretraga: ključ, izvor; bez pretrage svi ključevi svih izvora (i nemapirani)', 'brend/da/' + liveRows().length + '/da', visible + '/' + ( bySource ? 'da' : 'ne' ) + '/' + liveRows().filter( ( row ) => ! row.hidden ).length + '/' + ( liveRows().some( ( row ) => ! q( '[data-fieldmap-as]', row ).value && ! row.hidden ) ? 'da' : 'ne' ) );
+
+	// 8.9.4: required fields, the filters with their counts, Ne uvozi, a required field from its chip, another source in an added row, one key into one field once.
+	{
+		const live = () => qa( '[data-fieldmap-key], [data-fieldmap-more]:not([data-fieldmap-template])', map );
+		// The status: ready, or the missing required fields as buttons.
+		const missingNow = () => qa( '[data-fieldmap-needs] [data-fieldmap-need]', map ).map( ( n ) => n.dataset.fieldmapNeed ).join( ',' );
+		const ready = () => q( '[data-fieldmap-needs]', map ).classList.contains( 'is-ready' ) && q( '[data-fieldmap-status-title]', map ).textContent === 'Mapiranje je spremno';
+		const counts = () => qa( '[data-fieldmap-filter]', map ).map( ( b ) => b.dataset.fieldmapFilter + ':' + q( '[data-fieldmap-filter-count]', b ).textContent ).join( ',' );
+		const mappedNow = () => live().filter( ( row ) => q( '[data-fieldmap-as]', row ).value ).length;
+		const shown = () => live().filter( ( row ) => ! row.hidden );
+		const filterBy = ( mode ) => q( '[data-fieldmap-filter="' + mode + '"]', map ).click();
+		const advanced = q( '[data-fieldmap-advanced]', map );
+		const keyRows = qa( '[data-fieldmap-key]', map );
+		check( 'status „Mapiranje je spremno” s brojem mapiranih ključeva, bez gumba obaveznih polja; filteri s brojem ključeva; bez kante na običnom retku; napredne postavke zatvorene', 'da/' + keyRows.filter( ( row ) => q( '[data-fieldmap-as]', row ).value ).length + ' od ' + keyRows.length + ' ključeva mapirano/0/all:' + live().length + ',mapped:' + mappedNow() + ',unmapped:' + ( live().length - mappedNow() ) + '/0/zatvoreno', ( ready() ? 'da' : 'ne' ) + '/' + q( '[data-fieldmap-status-count]', map ).textContent + '/' + qa( '[data-fieldmap-needs] [data-fieldmap-need]', map ).length + '/' + counts() + '/' + qa( '[data-fieldmap-key] .btn--trash', map ).length + '/' + ( advanced.open ? 'otvoreno' : 'zatvoreno' ) );
+		const named = live().find( ( row ) => 'name' === q( '[data-fieldmap-as]', row ).value );
+		const nameAs = q( '[data-fieldmap-as]', named );
+		nameAs.value = '';
+		fire( nameAs, 'change' );
+		check( 'Ne uvozi: ključ ostaje u tablici, upozorenje „Nedostaju obavezna polja” s gumbom Naziv, brojevi se mijenjaju', 'vidljiv/is-missing/name/mapped:' + mappedNow(), ( named.hidden ? 'skriven' : 'vidljiv' ) + '/' + ( q( '[data-fieldmap-needs]', map ).classList.contains( 'is-missing' ) ? 'is-missing' : '-' ) + '/' + missingNow() + '/' + counts().split( ',' )[ 1 ] );
+		filterBy( 'mapped' );
+		const inMapped = named.hidden && shown().every( ( row ) => q( '[data-fieldmap-as]', row ).value );
+		filterBy( 'unmapped' );
+		const inUnmapped = ! named.hidden && shown().every( ( row ) => ! q( '[data-fieldmap-as]', row ).value );
+		const fromFilter = q( '[data-fieldmap-filter-source]', map );
+		fromFilter.value = 'prices';
+		fire( fromFilter, 'change' );
+		const onlyPrices = shown().length > 0 && shown().every( ( row ) => 'prices' === row.dataset.fieldmapOf );
+		const searchBox = q( '[data-fieldmap-search]', map );
+		searchBox.value = 'zzz-nema';
+		fire( searchBox, 'input' );
+		const nothing = 0 === shown().length && ! q( '[data-fieldmap-empty]', map ).hidden;
+		searchBox.value = '';
+		fire( searchBox, 'input' );
+		fromFilter.value = '';
+		fire( fromFilter, 'change' );
+		filterBy( 'all' );
+		check( 'filteri zajedno: Mapirani, Nemapirani, izvor, pretraga bez pogodaka (poruka); svi ponovno', 'da/da/da/da/' + live().length, [ inMapped, inUnmapped, onlyPrices, nothing ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) + '/' + shown().length );
+		filterBy( 'mapped' );
+		q( '[data-fieldmap-need="name"]', map ).click();
+		const fresh = qa( '[data-fieldmap-more]:not([data-fieldmap-template])', map ).at( -1 );
+		check( 'klik na obavezno polje: novi redak glavnog izvora s tim poljem, vidljiv (filteri ponovno Svi)', 'catalog/name/vidljiv/all', fresh.dataset.fieldmapOf + '/' + q( '[data-fieldmap-as]', fresh ).value + '/' + ( fresh.hidden ? 'skriven' : 'vidljiv' ) + '/' + q( '[data-fieldmap-filter][aria-pressed="true"]', map ).dataset.fieldmapFilter );
+		const from = q( '[data-fieldmap-more-source]', fresh );
+		from.value = 'prices';
+		fire( from, 'change' );
+		const moved = qa( '[data-fieldmap-more]:not([data-fieldmap-template])', map ).at( -1 );
+		check( 'drugi izvor u retku: redak tog izvora na istom mjestu, ključevi tog izvora, polje ostaje', 'prices/da/name/1', moved.dataset.fieldmapOf + '/' + ( [ ...q( '[data-fieldmap-more-key]', moved ).options ].some( ( o ) => '@stanje' === o.dataset.fieldmapPath ) ? 'da' : 'ne' ) + '/' + q( '[data-fieldmap-as]', moved ).value + '/' + qa( '[data-fieldmap-more]:not([data-fieldmap-template])', map ).length );
+		q( '[data-fieldmap-more-remove]', moved ).click();
+		nameAs.value = 'name';
+		fire( nameAs, 'change' );
+		check( 'vraćeno: Naziv na svom ključu, mapiranje ponovno spremno', 'da', ready() && ! missingNow() ? 'da' : 'ne' );
+
+		// A source only for the categories' hierarchy or names (Field_Map::reference(): the server marks it): out of the table, the counts and Svi izvori until its toggle asks.
+		{
+			const prices = q( '[data-fieldmap-source="prices"]', map );
+			const toggle = map.ownerDocument.createElement( 'input' );
+			const priceRows = live().filter( ( row ) => 'prices' === row.dataset.fieldmapOf );
+			const option = q( '[data-fieldmap-filter-source] option[value="prices"]', map );
+			const allBefore = live().length;
+			toggle.type = 'checkbox';
+			toggle.setAttribute( 'data-fieldmap-reference-show', '' );
+			prices.setAttribute( 'data-fieldmap-reference', '' );
+			q( '.fieldmap__source-body', prices ).append( toggle );
+			fire( toggle, 'change' );
+			const out = priceRows.every( ( row ) => row.hidden ) && option.hidden && counts().startsWith( 'all:' + ( allBefore - priceRows.length ) + ',' ) && q( '[data-fieldmap-status-count]', map ).textContent.endsWith( ' od ' + qa( '[data-fieldmap-key]', map ).filter( ( row ) => 'prices' !== row.dataset.fieldmapOf ).length + ' ključeva mapirano' );
+			const sentStill = !! q( '[data-fieldmap-as]', priceRows[ 0 ] );
+			toggle.checked = true;
+			fire( toggle, 'change' );
+			const back = priceRows.every( ( row ) => ! row.hidden ) && ! option.hidden && counts().startsWith( 'all:' + allBefore + ',' );
+			toggle.remove();
+			prices.removeAttribute( 'data-fieldmap-reference' );
+			fire( q( '[data-fieldmap-filter-source]', map ), 'change' );
+			check( 'referentni izvor kategorija: ključevi izvan tablice, brojača i filtra izvora; prekidač ih namjerno prikazuje', 'da/da/da', [ out, sentStill, back ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) );
+		}
+
+		// The same key into more fields (e.g. a brand into Brand and an attribute), never twice into the same one.
+		const multi = JSON.parse( q( '[data-fieldmap-data]', map ).textContent ).multi.find( ( c ) => q( '[data-fieldmap-as] option[value="' + c + '"]', tr( 'catalog', 'brend' ) ) );
+		const withKey = ( row, path ) => {
+			const k = q( '[data-fieldmap-more-key]', row );
+			k.value = [ ...k.options ].find( ( o ) => path === o.dataset.fieldmapPath ).value;
+			fire( k, 'change' );
+		};
+		q( '[data-fieldmap-more-add]', map ).click();
+		const first = qa( '[data-fieldmap-more]:not([data-fieldmap-template])', map ).at( -1 );
+		withKey( first, 'brend' );
+		q( '[data-fieldmap-as]', first ).value = multi;
+		fire( q( '[data-fieldmap-as]', first ), 'change' );
+		q( '[data-fieldmap-more-add]', map ).click();
+		const second = qa( '[data-fieldmap-more]:not([data-fieldmap-template])', map ).at( -1 );
+		withKey( second, 'brend' );
+		const blocked = q( '[data-fieldmap-as] option[value="' + multi + '"]', second ).disabled;
+		withKey( second, 'naziv' );
+		const freeOther = ! q( '[data-fieldmap-as] option[value="' + multi + '"]', second ).disabled;
+		check( 'isti ključ u još jedno polje (' + multi + '): dopušteno; drugi put u isto polje onemogućeno, drugi ključ smije', 'brand/' + multi + '/da/da', q( '[data-fieldmap-as]', tr( 'catalog', 'brend' ) ).value + '/' + q( '[data-fieldmap-as]', first ).value + '/' + ( blocked ? 'da' : 'ne' ) + '/' + ( freeOther ? 'da' : 'ne' ) );
+		q( '[data-fieldmap-more-remove]', second ).click();
+		q( '[data-fieldmap-more-remove]', first ).click();
+
+		// An identifier still to choose: Nastavi says so and Napredne postavke open at that source.
+		const pickJoin = q( '[data-fieldmap-join-select]', section( 'prices' ) );
+		const had = pickJoin.value;
+		const callsBefore = wiz.calls.length;
+		pickJoin.value = '';
+		fire( pickJoin, 'change' );
+		q( '[data-step="mapping"] [data-wizard="next"]' ).click();
+		await settle();
+		check( 'nedostaje identifikator: bez slanja, napredne postavke i izvor Cjenik otvoreni', '0/otvoreno/otvoreno', ( wiz.calls.length - callsBefore ) + '/' + ( advanced.open ? 'otvoreno' : 'zatvoreno' ) + '/' + ( q( '[data-fieldmap-source="prices"]', map ).open ? 'otvoreno' : 'zatvoreno' ) );
+		pickJoin.value = had;
+		fire( pickJoin, 'change' );
+		advanced.open = false;
+		q( '[data-fieldmap-source="prices"]', map ).open = false;
+	}
 
 	// A target the licence does not include (data-fieldmap-locked, as the server renders it) stays disabled after any sync.
 	const lockedOpt = q( '[data-fieldmap-as] option[value="brand"]', tr( 'catalog', 'model' ) );
@@ -722,8 +916,8 @@ const settle = async () => {
 
 	// "Dodaj još jedno polje": a row at the end of the source's table, any key (also a mapped one), its example, one more field.
 	const rowsBefore = qa( 'tbody tr', section( 'catalog' ) ).filter( ( row ) => ! row.hidden ).length;
-	q( '[data-fieldmap-more-add]', section( 'catalog' ) ).click();
-	q( '[data-fieldmap-more-add]', section( 'catalog' ) ).click();
+	q( '[data-fieldmap-more-add]', map ).click();
+	q( '[data-fieldmap-more-add]', map ).click();
 	const added = qa( '[data-fieldmap-more]:not([data-fieldmap-template])', section( 'catalog' ) );
 	const moreKey = q( '[data-fieldmap-more-key]', added[ 0 ] );
 	moreKey.value = [ ...moreKey.options ].find( ( o ) => 'naziv' === o.dataset.fieldmapPath ).value;
@@ -736,14 +930,15 @@ const settle = async () => {
 	q( '[data-fieldmap-more-remove]', added[ 1 ] ).click();
 	check( 'uklanjanje dodanog retka', '1', qa( '[data-fieldmap-more]:not([data-fieldmap-template])', section( 'catalog' ) ).length );
 
-	// 8.8.3: a mapping's rules (Record_Rules) under its row: the gear opens them, read() and the preview send them.
+	// 8.8.3: a mapping's rules (Record_Rules) in the mapping's settings (the dialog the gear opens): read() and the preview send them.
 	{
 		const brand = tr( 'catalog', 'brend' );
 		const gear = q( '[data-fieldmap-gear]', brand );
+		const dialog = q( '[data-fieldmap-dialog]', map );
+		const inDialog = () => q( '[data-fieldmap-dialog-slot] [data-fieldmap-panel]', map );
 		gear.click();
-		const panel = brand.nextElementSibling;
-		const opened = panel && panel.matches( '[data-fieldmap-panel]:not([data-fieldmap-template])' );
-		check( 'zupčanik otvara pravila ispod retka (aria-expanded), polja predložaka redaka onemogućena, vrijednost N skrivena', 'da/true/0/skriven', ( opened ? 'da' : 'ne' ) + '/' + gear.getAttribute( 'aria-expanded' ) + '/' + qa( '[data-fieldmap-template] select:not(:disabled)', panel ).length + '/' + ( q( '[data-rules-n-box]', panel ).hidden ? 'skriven' : 'vidljiv' ) );
+		const panel = inDialog();
+		check( 'zupčanik otvara modal: ključ → polje, primjer, standardni uvoz; napredna obrada zatvorena; bez praznih tablica; polja predložaka onemogućena; N skriven', 'otvoren/brend → ' + q( '[data-fieldmap-as]', brand ).selectedOptions[ 0 ].textContent + '/Acme/Koristi izvornu vrijednost/zatvoreno/0/0/skriven', ( dialog.open ? 'otvoren' : 'zatvoren' ) + '/' + q( '[data-fieldmap-dialog-what]', map ).textContent + '/' + q( '[data-fieldmap-dialog-example]', map ).textContent + '/' + q( '[data-fieldmap-dialog-title]', map ).textContent + '/' + ( q( '[data-fieldmap-dialog-more]', map ).open ? 'otvoreno' : 'zatvoreno' ) + '/' + qa( 'table', panel ).filter( ( t ) => ! t.hidden ).length + '/' + qa( '[data-fieldmap-template] select:not(:disabled)', panel ).length + '/' + ( q( '[data-rules-n-box]', panel ).hidden ? 'skriven' : 'vidljiv' ) );
 		q( '[data-rules-add="when"]', panel ).click();
 		const cond = qa( '[data-rules-when]:not([data-fieldmap-template])', panel )[ 0 ];
 		q( '[data-rules-key]', cond ).value = 'grupa';
@@ -775,11 +970,20 @@ const settle = async () => {
 		const asked = wiz.calls.slice( before ).find( ( c ) => 'cbc_wizard_rules' === c.action );
 		const askedRules = JSON.parse( asked?.rules || '{}' );
 		check( 'Pregledaj rezultat: šalje izvor, polje, ključ i pravila; prikazuje primjer i vrijednosti', 'catalog/brand/brend/starts:Rač/first/naziv:text:desc/Acme', [ asked?.id, asked?.target, asked?.key, ( askedRules.filter?.when?.[ 0 ]?.op || '-' ) + ':' + ( askedRules.filter?.when?.[ 0 ]?.value || '-' ), askedRules.select?.mode, ( askedRules.sort?.[ 0 ]?.key || '-' ) + ':' + ( askedRules.sort?.[ 0 ]?.type || '-' ) + ':' + ( askedRules.sort?.[ 0 ]?.dir || '-' ), qa( '[data-rules-result] .fieldmap__values li', panel ).map( ( li ) => li.textContent ).join( ',' ) ].join( '/' ) );
-		gear.click();
+		const summary = () => qa( '[data-fieldmap-dialog-lines] li', map ).map( ( li ) => li.textContent );
+		check( 'sažetak u modalu prati pravila: napredna obrada, uvjet, sortiranje, odabir', 'Napredna obrada zapisa/da/da/da', q( '[data-fieldmap-dialog-title]', map ).textContent + '/' + ( summary().some( ( l ) => l.startsWith( 'Koriste se zapisi u kojima je' ) && l.includes( 'Rač' ) ) ? 'da' : 'ne' ) + '/' + ( summary().some( ( l ) => l.startsWith( 'Sortiranje:' ) ) ? 'da' : 'ne' ) + '/' + ( summary().some( ( l ) => l.startsWith( 'Odabir:' ) ) ? 'da' : 'ne' ) );
+		q( '[data-fieldmap-dialog-apply]', map ).click();
 		const kept = JSON.parse( brand.dataset.fieldmapRecords || '{}' );
-		check( 'zatvaranje: pravila ostaju u retku, zupčanik aktivan', 'zatvoreno/da/first', ( brand.nextElementSibling?.matches( '[data-fieldmap-panel]' ) ? 'otvoreno' : 'zatvoreno' ) + '/' + ( gear.classList.contains( 'is-active' ) ? 'da' : 'ne' ) + '/' + ( kept.select?.mode || '-' ) );
+		check( 'Primijeni postavke: modal zatvoren, pravila u retku (nespremljeno stanje), zupčanik aktivan', 'zatvoren/da/first', ( dialog.open ? 'otvoren' : 'zatvoren' ) + '/' + ( gear.classList.contains( 'is-active' ) ? 'da' : 'ne' ) + '/' + ( kept.select?.mode || '-' ) );
 		gear.click();
-		check( 'ponovno otvaranje: uvjet i kriterij vraćeni', 'grupa:starts:Rač/naziv', qa( '[data-rules-when]:not([data-fieldmap-template])', brand.nextElementSibling ).map( ( row ) => q( '[data-rules-key]', row ).value + ':' + q( '[data-rules-op]', row ).value + ':' + q( '[data-rules-value]', row ).value ).join( ',' ) + '/' + qa( '[data-rules-sort]:not([data-fieldmap-template])', brand.nextElementSibling ).map( ( row ) => q( '[data-rules-key]', row ).value ).join( ',' ) );
+		q( '[data-rules-add="when"]', inDialog() ).click();
+		q( '[data-rules-mode]', inDialog() ).value = 'last';
+		fire( q( '[data-rules-mode]', inDialog() ), 'change' );
+		q( '[data-fieldmap-dialog-cancel]', map ).click();
+		check( 'Odustani: modal zatvoren, pravila retka nepromijenjena', 'zatvoren/' + JSON.stringify( kept ), ( dialog.open ? 'otvoren' : 'zatvoren' ) + '/' + ( brand.dataset.fieldmapRecords || '' ) );
+		gear.click();
+		check( 'ponovno otvaranje: uvjet i kriterij vraćeni', 'grupa:starts:Rač/naziv', qa( '[data-rules-when]:not([data-fieldmap-template])', inDialog() ).map( ( row ) => q( '[data-rules-key]', row ).value + ':' + q( '[data-rules-op]', row ).value + ':' + q( '[data-rules-value]', row ).value ).join( ',' ) + '/' + qa( '[data-rules-sort]:not([data-fieldmap-template])', inDialog() ).map( ( row ) => q( '[data-rules-key]', row ).value ).join( ',' ) );
+		q( '[data-fieldmap-dialog-cancel]', map ).click();
 	}
 
 
@@ -805,54 +1009,66 @@ const settle = async () => {
 		copy.remove();
 	}
 
-	// The category source (closed): one source (the one giving the categories) and its levels; Primijeni reads the samples again.
-	const catsource = q( '[data-wizard-catsource]' );
-	const srcSelect = q( '[data-wizard-catsource-source]', catsource );
-	const levelValues = () => qa( '[data-levels] [data-level]', catsource ).map( ( l ) => l.value ).join( ',' );
+	// "Postavke kategorija": the modal (the tab's too), its source and levels; Odustani changes nothing, Primijeni reads the samples again.
+	check( 'Postavke kategorija (server): jedna razina daje kategorije iz lokalnih datoteka; nepostojeći ključ odbijen', 'da/da/da', ( Object.keys( fx.catset.categories || {} ).length ? 'da' : 'ne' ) + '/' + ( Object.values( fx.catset.categories || {} ).every( ( c ) => 1 === c.path.length ) ? 'da' : 'ne' ) + '/' + ( fx.catbad.includes( 'Kategorije' ) ? 'da' : 'ne' ) );
+	const catDialog = q( '[data-wizard-catset] [data-catset]' );
+	const srcSelect = q( '[data-catset-source]', catDialog );
+	const levelValues = () => qa( '[data-catset-level]', catDialog ).map( ( l ) => l.value ).join( ',' );
 	const treeKeys = () => qa( '[data-step="categories"] [data-cattree] tr[data-key]' ).map( ( tr ) => tr.dataset.key ).join( ',' );
+	const catError = () => q( '[data-catset-error]', catDialog ).textContent;
 	const pickSource = ( id ) => {
 		srcSelect.value = id;
 		fire( srcSelect, 'change' );
 	};
-	check( 'izvor kategorija: zatvoreno, jedan izbornik izvora (dropdown plugina), odabran katalog s razinama prema mapiranju', 'zatvoreno/catalog,prices/da/catalog/grupa,podgrupa/' + 'da', [ catsource.open ? 'otvoreno' : 'zatvoreno', [ ...srcSelect.options ].map( ( o ) => o.value ).join( ',' ), srcSelect.closest( '[data-cbc-select]' ) ? 'da' : 'ne', srcSelect.value, levelValues(), q( '[data-wizard-catsource-now]', catsource ).textContent.includes( q( 'option[value="catalog"]', srcSelect ).textContent ) ? 'da' : 'ne' ].join( '/' ) );
+	check( 'Postavke na kartici Izvor kategorija: gumb, ne poveznica na Mapiranje; bez starog bloka', 'button/0/0', q( '[data-category-setup] [data-catset-open]' ).tagName.toLowerCase() + '/' + qa( '[data-category-setup] a' ).length + '/' + qa( '[data-wizard-catsource], [data-wizard-catrefs]' ).length );
+	q( '[data-catset-open]' ).click();
+	check( 'modal otvoren: izvori u izborniku plugina, odabran katalog s razinama prema mapiranju, korak ostaje', 'otvoren/catalog,prices/da/catalog/grupa,podgrupa/categories', [ catDialog.open ? 'otvoren' : 'zatvoren', [ ...srcSelect.options ].map( ( o ) => o.value ).join( ',' ), srcSelect.closest( '[data-cbc-select]' ) ? 'da' : 'ne', srcSelect.value, levelValues(), active() ].join( '/' ) );
 
-	// Another source without a level: refused with a sentence, nothing sent, nothing changed.
+	// Another source without a level: refused with a sentence, nothing sent.
 	const keysBefore = treeKeys();
 	pickSource( 'prices' );
-	check( 'drugi izvor: njegove razine (jedna prazna) i napomena da sada ne daje kategorije', '/vidljiva', levelValues() + '/' + ( q( '[data-wizard-catsource-rule]', catsource ).hidden ? 'skrivena' : 'vidljiva' ) );
+	check( 'drugi izvor: jedna prazna razina i napomena da sada ne daje kategorije', '/vidljiva', levelValues() + '/' + ( q( '[data-catset-rule]', catDialog ).hidden ? 'skrivena' : 'vidljiva' ) );
 	before = wiz.calls.length;
-	q( '[data-wizard-catsource-apply]' ).click();
+	q( '[data-catset-apply]', catDialog ).click();
 	await settle();
-	check( 'Primijeni bez ključa: poruka, bez zahtjeva', 'da/0', ( error().includes( 'barem jedan ključ' ) ? 'da' : 'ne' ) + '/' + ( wiz.calls.length - before ) );
+	check( 'Primijeni bez ključa: poruka u modalu, bez zahtjeva, modal ostaje otvoren', 'da/0/otvoren', ( catError().includes( 'barem jedan ključ' ) ? 'da' : 'ne' ) + '/' + ( wiz.calls.length - before ) + '/' + ( catDialog.open ? 'otvoren' : 'zatvoren' ) );
 
-	// The server refuses the reading: the error shown, the tree and the corrections as they were.
-	const priceKey = [ ...qa( '[data-levels] [data-level]', catsource )[ 0 ].options ].map( ( o ) => o.value ).find( Boolean );
-	qa( '[data-levels] [data-level]', catsource )[ 0 ].value = priceKey;
+	// Odustani: nothing sent, nothing changed; the next open starts from the configuration again.
+	q( '[data-catset-cancel]', catDialog ).click();
+	q( '[data-catset-open]' ).click();
+	check( 'Odustani: zatvoreno, ponovno otvaranje vraća katalog i njegove razine', 'catalog/grupa,podgrupa/' + keysBefore, srcSelect.value + '/' + levelValues() + '/' + treeKeys() );
+
+	// Pregledaj: the hierarchy from the local files (cbc_wizard_categories), nothing applied.
+	q( '[data-catset-level-add]', catDialog ).click();
+	const third = qa( '[data-catset-level]', catDialog );
+	q( '[data-catset-level-remove]', third[ 2 ].closest( '.catset__level' ) ).click();
+	q( '[data-catset-level-remove]', qa( '[data-catset-level]', catDialog )[ 1 ].closest( '.catset__level' ) ).click();
+	before = wiz.calls.length;
+	q( '[data-catset-preview-run]', catDialog ).click();
+	await settle();
+	const previewed = JSON.parse( wiz.calls.at( -1 ).categories || '{}' );
+	check( 'Pregledaj: razina dodana i uklonjene dvije, šalje samo katalog s jednom razinom i mapiranje; prikazuje hijerarhiju', '3/1/categories/grupa/da/da/' + keysBefore, third.length + '/' + ( wiz.calls.length - before ) + '/' + wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + ( previewed.catalog?.category?.levels || [] ).join( ',' ) + '/' + ( wiz.calls.at( -1 ).mapping ? 'da' : 'ne' ) + '/' + ( qa( '[data-catset-paths] li', catDialog ).length ? 'da' : 'ne' ) + '/' + treeKeys() );
+
+	// The server refuses: the reason in the modal, the tree and its choices as they were.
 	const firstRow = qa( '[data-step="categories"] [data-cattree] tr[data-key]' )[ 0 ];
 	q( '[data-cattree-margin]', firstRow ).value = '12';
 	fire( q( '[data-cattree-margin]', firstRow ), 'input' );
 	failPreview = true;
-	before = wiz.calls.length;
-	q( '[data-wizard-catsource-apply]' ).click();
+	q( '[data-catset-apply]', catDialog ).click();
 	await settle();
 	failPreview = false;
-	const refused = JSON.parse( wiz.calls.at( -1 ).mapping || '{}' );
-	check( 'zamjena izvora: upozorenje o promjeni kategorija, zahtjev s cjenikom i katalogom bez kategorija', '1/1/' + priceKey + '/0', confirms.length + '/' + ( wiz.calls.length - before ) + '/' + ( refused.prices?.category?.levels || [] ).join( ',' ) + '/' + ( refused.catalog?.category?.levels?.length ?? '-' ) );
-	check( 'odbijeno: poruka, stablo, marža i trenutačni izvor ostaju', 'da/' + keysBefore + '/12/da', ( error() ? 'da' : 'ne' ) + '/' + treeKeys() + '/' + q( '[data-cattree-margin]', qa( '[data-step="categories"] [data-cattree] tr[data-key]' )[ 0 ] ).value + '/' + ( q( '[data-wizard-catsource-now]', catsource ).textContent.includes( q( 'option[value="catalog"]', srcSelect ).textContent ) ? 'da' : 'ne' ) );
-	q( '[data-cattree-margin]', firstRow ).value = '';
-	fire( q( '[data-cattree-margin]', firstRow ), 'input' );
+	check( 'odbijeno: poruka u modalu, otvoren, stablo i marža ostaju, bez potvrde brisanja odabira', 'da/otvoren/' + keysBefore + '/12/0', ( catError() ? 'da' : 'ne' ) + '/' + ( catDialog.open ? 'otvoren' : 'zatvoren' ) + '/' + treeKeys() + '/' + q( '[data-cattree-margin]', qa( '[data-step="categories"] [data-cattree] tr[data-key]' )[ 0 ] ).value + '/' + confirms.length );
 
-	// Back to the catalog: a level added and removed, a separator; only the catalog's correction is sent.
-	pickSource( 'catalog' );
-	q( '[data-level-add]', catsource ).click();
-	const third = qa( '[data-levels] [data-level]', catsource );
-	q( '[data-level-remove]', third[ 2 ].closest( '.wizard__catsource-level' ) ).click();
-	q( '[data-split]', catsource ).value = ' / ';
+	// Applied: the samples read again with the correction; the margin of a category that is still there stays.
+	q( '[data-catset-split]', catDialog ).value = ' / ';
 	before = wiz.calls.length;
-	q( '[data-wizard-catsource-apply]' ).click();
+	q( '[data-catset-apply]', catDialog ).click();
 	await settle();
 	const applied = JSON.parse( wiz.calls.at( -1 ).mapping || '{}' );
-	check( 'izvor kategorija: razina dodana i uklonjena, Primijeni ponovno čita uzorke s ispravkom; neuspjeli cjenik nije poslan', '3/1/preview/grupa,podgrupa/ / /-', third.length + '/' + ( wiz.calls.length - before ) + '/' + wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + ( applied.catalog?.category?.levels || [] ).join( ',' ) + '/' + ( applied.catalog?.category?.split ?? '-' ) + '/' + ( applied.prices?.category ? 'poslan' : '-' ) );
+	check( 'Primijeni postavke: zatvoreno, uzorci ponovno pročitani s ispravkom, cjenik bez promjene', 'zatvoren/preview/grupa/ / /-', ( catDialog.open ? 'otvoren' : 'zatvoren' ) + '/' + wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + ( applied.catalog?.category?.levels || [] ).join( ',' ) + '/' + ( applied.catalog?.category?.split ?? '-' ) + '/' + ( applied.prices?.category ? 'poslan' : '-' ) );
+	check( 'marža kategorije koja je i dalje u stablu ostaje', '12', q( '[data-cattree-margin]', qa( '[data-step="categories"] [data-cattree] tr[data-key]' )[ 0 ] ).value );
+	q( '[data-cattree-margin]', qa( '[data-step="categories"] [data-cattree] tr[data-key]' )[ 0 ] ).value = '';
+	fire( q( '[data-cattree-margin]', qa( '[data-step="categories"] [data-cattree] tr[data-key]' )[ 0 ] ), 'input' );
 
 	q( '[data-wizard-margin]' ).value = '';
 	q( '[data-step="categories"] [data-wizard="next"]' ).click();
@@ -901,7 +1117,7 @@ const settle = async () => {
 		const polls = [ ...fx.running, fx.poll ];
 		const previews = [ { pending: true }, fx.preview ];
 		const next = ( list ) => ( list.length > 1 ? list.shift() : list[ 0 ] );
-		const again = page( fx.wizard, [ 'admin.js', 'category-tree.js', 'field-map.js', 'sources.js', 'wizard.js' ], ( action ) => ( {
+		const again = page( fx.wizard, [ 'admin.js', 'category-tree.js', 'category-settings.js', 'field-map.js', 'sources.js', 'wizard.js' ], ( action ) => ( {
 			cbc_wizard_poll: () => next( polls ),
 			cbc_wizard_preview: () => next( previews ),
 		} )[ action ]?.(), 'http://shop.local/wp-admin/admin.php?page=connect-by-code-new&cbc_draft=' + fx.token );
@@ -925,7 +1141,7 @@ const settle = async () => {
 		check( 'analiza bez poznatog broja: neodređena traka, broj zapisa, katalog završen', rd.detail + '/da/Katalog:done:Završeno,Cjenik:read:Analiza…', card.querySelector( '[data-cbc-connecting-detail]' ).textContent + '/' + ( bar().classList.contains( 'is-busy' ) ? 'da' : 'ne' ) + '/' + rows() );
 		await new Promise( ( resolve ) => setTimeout( resolve, 1600 ) );
 		await settle();
-		check( 'završeno: kartica skrivena, tablica izvora vidljiva, Nastavi omogućen', 'skriven/popis vidljiv/Nastavi omogućen/2', shown() + '/' + nextOff() + '/' + ad.querySelectorAll( '[data-source-row]' ).length );
+		check( 'završeno: kartica skrivena, tablica izvora vidljiva, Nastavi omogućen, nastavak na mapiranje', 'skriven/popis vidljiv/Nastavi omogućen/2/mapping', shown() + '/' + nextOff() + '/' + ad.querySelectorAll( '[data-source-row]' ).length + '/' + ad.querySelector( '[data-wizard-panel].is-active' )?.dataset.step );
 		check( 'adresa i dalje nosi token nacrta (ponovno osvježavanje nastavlja)', fx.token, new again.w.URL( again.w.location.href ).searchParams.get( 'cbc_draft' ) );
 
 		// Mapping → categories: the server asks to wait (pending), the draft is followed, then asked again.
@@ -942,9 +1158,10 @@ const settle = async () => {
 	/* ---------- Tab Mapiranje ---------- */
 	console.log( '== Tab Mapiranje (jsdom)' );
 
-	const sup = page( fx.page, [ 'admin.js', 'category-tree.js', 'field-map.js', 'sources.js', 'supplier.js' ], ( action ) => ( {
+	let spoll = fx.spoll;
+	const sup = page( fx.page, [ 'admin.js', 'category-tree.js', 'category-settings.js', 'field-map.js', 'sources.js', 'supplier.js' ], ( action ) => ( {
 		cbc_supplier_sample: { token: fx.sample },
-		cbc_wizard_poll: fx.spoll,
+		cbc_wizard_poll: spoll,
 	} )[ action ] );
 	const s = ( selector ) => sup.d.querySelector( selector );
 	const sa = ( selector ) => [ ...sup.d.querySelectorAll( selector ) ];
@@ -963,7 +1180,22 @@ const settle = async () => {
 	s( '[data-supplier-sample]' ).click();
 	await settle();
 	check( 'Osvježi uzorak: uzorak, poll, svi ključevi feeda', 'cbc_supplier_sample,cbc_wizard_poll/5/da', sup.calls.map( ( c ) => c.action ).join( ',' ) + '/' + sa( '[data-fieldmap-key]' ).length + '/' + ( srow( 'brend' ) ? 'da' : 'ne' ) );
-	check( 'status i token uzorka u formi', 'da/' + fx.sample, ( s( '[data-supplier-sample-status]' ).textContent.includes( 'Uzorak je učitan' ) ? 'da' : 'ne' ) + '/' + s( '[data-supplier-mapping-sample]' ).value );
+	check( 'nakon osvježavanja: kompaktna potvrda, napredak skriven, gumb ponovno dostupan, token u formi', 'is-done/Uzorak uspješno osvježen/skriven/da/' + fx.sample, ( s( '[data-supplier-sample-box]' ).classList.contains( 'is-done' ) ? 'is-done' : s( '[data-supplier-sample-box]' ).className ) + '/' + s( '[data-supplier-sample-title]' ).textContent + '/' + ( s( '[data-cbc-connecting]' ).hidden ? 'skriven' : 'vidljiv' ) + '/' + ( s( '[data-supplier-sample]' ).disabled ? 'ne' : 'da' ) + '/' + s( '[data-supplier-mapping-sample]' ).value );
+
+	// A refresh that fails: the progress while it runs, one request however often it is clicked, then a warning; the mapping and the last valid sample stay.
+	spoll = { status: 'running', progress: { busy: true, phase: 'Preuzimanje…', sources: [ { label: 'Katalog', state: 'download', text: 'Preuzimanje…' } ] } };
+	const asked = sup.calls.length;
+	spick( 'naziv', 'short_description' );
+	s( '[data-supplier-sample]' ).click();
+	s( '[data-supplier-sample]' ).click();
+	await settle();
+	check( 'tijekom osvježavanja: zajednički napredak sa statusom izvora, redak skriven, gumb onemogućen, jedan zahtjev', 'vidljiv/Osvježavanje uzorka/Katalog/skriven/da/1', ( s( '[data-cbc-connecting]' ).hidden ? 'skriven' : 'vidljiv' ) + '/' + s( '[data-cbc-connecting] h2' ).textContent + '/' + sa( '[data-cbc-connecting-sources] li strong' ).map( ( n ) => n.textContent ).join( ',' ) + '/' + ( s( '[data-supplier-sample-box]' ).hidden ? 'skriven' : 'vidljiv' ) + '/' + ( s( '[data-supplier-sample]' ).disabled ? 'da' : 'ne' ) + '/' + sup.calls.slice( asked ).filter( ( c ) => 'cbc_supplier_sample' === c.action ).length );
+	spoll = { status: 'failed', message: 'Veza nije uspjela.' };
+	await new Promise( ( r ) => setTimeout( r, 1600 ) );
+	await settle();
+	check( 'neuspjelo osvježavanje: upozorenje s razlogom, nespremljeno mapiranje i zadnji valjani uzorak ostaju', 'is-warn/da/short_description/5/' + fx.sample, ( s( '[data-supplier-sample-box]' ).classList.contains( 'is-warn' ) ? 'is-warn' : s( '[data-supplier-sample-box]' ).className ) + '/' + ( s( '[data-supplier-sample-status]' ).textContent.includes( 'Veza nije uspjela.' ) && ! s( '[data-supplier-sample]' ).disabled && s( '[data-cbc-connecting]' ).hidden ? 'da' : 'ne' ) + '/' + srow( 'naziv' ).querySelector( '[data-fieldmap-as]' ).value + '/' + sa( '[data-fieldmap-key]' ).length + '/' + s( '[data-supplier-mapping-sample]' ).value );
+	spick( 'naziv', 'name' );
+	spoll = fx.spoll;
 
 	spick( 'naziv', '' );
 	spick( 'brend', 'name' );
