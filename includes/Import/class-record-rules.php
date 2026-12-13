@@ -50,7 +50,7 @@ class Record_Rules {
 	 * Fields whose mapping takes no rules: the identity (the sku is never filtered), the stock (its
 	 * own block), the categories (their step), attribute pairs and fields no longer offered.
 	 */
-	public const NOT = array( 'sku', 'stock', 'in_stock', 'category_path', 'category_label', 'attributes', 'images', 'msrp' );
+	public const NOT = array( 'sku', 'stock', 'in_stock', 'category_path', 'category_label', 'attributes', 'images', 'msrp', 'currency' );
 
 	/** Bounds of a mapping's rules (a safety limit, not a design one). */
 	public const MAX_CONDITIONS = 20;

@@ -12,6 +12,7 @@ namespace ConnectByCode\Profile;
 use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Record_Rules;
 use ConnectByCode\Import\Stock;
+use ConnectByCode\Source\Per_Item;
 use ConnectByCode\Source\Sftp;
 use ConnectByCode\Support\Log;
 
@@ -31,6 +32,9 @@ class Profile {
 	);
 	public const FORMATS    = array( '', 'xml', 'csv', 'json' );
 	public const DECIMALS   = array( 'auto', 'comma', 'dot' );
+	/** CSV separators and encodings the user may set (Csv detects them without). */
+	public const DELIMITERS = array( ';', ',', '\t', '|' );
+	public const ENCODINGS  = array( 'UTF-8', 'Windows-1250', 'ISO-8859-2', 'Windows-1252', 'ISO-8859-1' );
 
 	/** Links one after another from a source to one joined by the main sku (a safety bound, not a design limit). */
 	public const MAX_DEPTH = 5;
@@ -45,7 +49,7 @@ class Profile {
 	 * Fields that never take other values in their place (prefer, fallback): the identity (sku),
 	 * prices and stock (an offer is what the supplier says now), and the category's identity.
 	 */
-	public const FIXED = array( 'sku', 'cost', 'msrp', 'stock', 'in_stock', 'stock_status', 'category_path', 'category_label' );
+	public const FIXED = array( 'sku', 'cost', 'msrp', 'currency', 'stock', 'in_stock', 'stock_status', 'category_path', 'category_label' );
 
 	/** A candidate of a field's chain is staged as the field, "~" and its place (description~1): Staging::fallback(). */
 	public const CHAIN = '~';
@@ -264,7 +268,8 @@ class Profile {
 			'decimal'      => (string) ( $s['decimal'] ?? 'auto' ),
 			// No default: until the profile says whether msrp includes VAT, msrp is not stored.
 			'msrp_vat'     => isset( $s['msrp_vat_included'] ) ? (bool) $s['msrp_vat_included'] : null,
-			'vat_rate'     => $s['vat_rate'] ?? 25,
+			// Without one a cost or a recommended price that includes VAT is not read (never the shop's rate).
+			'vat_rate'     => $s['vat_rate'] ?? null,
 			// Where a relative URL of the feed starts: literal, or a path of the feed (/items/@baseURLForPictures).
 			'url_base'     => (string) ( $s['url_base'] ?? '' ),
 			'fields'       => is_array( $s['fields'] ?? null ) ? $s['fields'] : array(),
@@ -281,7 +286,30 @@ class Profile {
 			// records without a parent (empty) or that name themselves (self); drop: the root is not part of the path;
 			// label: the path's names are the display names of the products' categories.
 			'tree'         => self::tree( is_array( $s['tree'] ?? null ) ? $s['tree'] : array(), $id ),
+			// Read one product at a time (Per_Item): the address with the product's sku in its query.
+			'per_item'     => null,
 		);
+
+		try {
+			$source['per_item'] = Per_Item::spec( $s['per_item'] ?? null );
+		} catch ( \InvalidArgumentException $e ) {
+			self::fail( $label . ': ' . $e->getMessage() );
+		}
+
+		// Its answers make one file read by the sku asked for (Per_Item::local()): record and identifier are that file's.
+		// Without it the source is as before (its mapping's hash too, Fetcher::mapping()).
+		if ( null === $source['per_item'] ) {
+			unset( $source['per_item'] );
+		} else {
+			if ( ! in_array( $source['transport'], array( 'http', 'cert' ), true ) || ! in_array( $source['format'], array( '', 'xml', 'json' ), true ) ) {
+				/* translators: %s: source label */
+				self::fail( sprintf( __( '%s: dohvat po proizvodu moguć je samo preko HTTP(S) adrese ili certifikata, za XML ili JSON.', 'connect-by-code' ), $label ) );
+			}
+
+			$source['format']        = '' === $source['format'] ? 'xml' : $source['format'];
+			$source['record']        = Per_Item::RECORD[ $source['format'] ];
+			$source['fields']['sku'] = Per_Item::SKU[ $source['format'] ];
+		}
 
 		foreach ( array( 'role' => self::ROLES, 'transport' => self::TRANSPORTS, 'format' => self::FORMATS, 'decimal' => self::DECIMALS ) as $key => $allowed ) {
 			if ( ! in_array( $source[ $key ], $allowed, true ) ) {
@@ -445,9 +473,11 @@ class Profile {
 			if ( ( isset( $spec['spaces'] ) && 'remove' !== $spec['spaces'] )
 				|| ( isset( $spec['decimal'] ) && ! in_array( $spec['decimal'], self::DECIMALS, true ) )
 				|| ( isset( $spec['source_unit'] ) && ! in_array( strtolower( (string) $spec['source_unit'] ), array_merge( array( '', 'value' ), $units ), true ) )
-				|| array_filter( array_intersect_key( $spec, array( 'before' => 1, 'after' => 1 ) ), static fn( $v ) => ! is_string( $v ) ) ) {
+				|| array_filter( array_intersect_key( $spec, array( 'before' => 1, 'after' => 1 ) ), static fn( $v ) => ! is_string( $v ) )
+				|| ( isset( $spec['vat_included'] ) && ! is_bool( $spec['vat_included'] ) )
+				|| ( isset( $spec['vat_rate'] ) && ! ( is_numeric( $spec['vat_rate'] ) ? (float) $spec['vat_rate'] >= 0 && (float) $spec['vat_rate'] < 100 : is_string( $spec['vat_rate'] ) && '' !== $spec['vat_rate'] ) ) ) {
 				/* translators: %s: source label */
-				self::fail( sprintf( __( '%s: obrada vrijednosti nije ispravna (razmaci, tekst prije i poslije, decimalni separator ili mjerna jedinica).', 'connect-by-code' ), $label ) );
+				self::fail( sprintf( __( '%s: obrada vrijednosti nije ispravna (razmaci, tekst prije i poslije, decimalni separator, mjerna jedinica ili PDV).', 'connect-by-code' ), $label ) );
 			}
 
 			if ( isset( $spec['replace'] ) ) {
@@ -465,6 +495,27 @@ class Profile {
 		};
 
 		array_map( $walk, $source['fields'] );
+
+		// The properties (attributes): where they go (to), names left out (skip) and names that go to a
+		// global attribute the shop has (global: name => attr:ID, never made; not also a mapping of its own).
+		$attrs = $source['fields']['attributes'] ?? array();
+
+		foreach ( is_array( $attrs ) && array_is_list( $attrs ) ? $attrs : array( $attrs ) as $item ) {
+			$skip   = is_array( $item ) ? ( $item['skip'] ?? array() ) : array();
+			$global = is_array( $item ) ? ( $item['global'] ?? array() ) : array();
+
+			if ( ! is_array( $item ) ) {
+				continue;
+			}
+
+			if ( ( isset( $item['to'] ) && ! in_array( $item['to'], Normalizer::SPECS_TO, true ) )
+				|| ! is_array( $skip ) || ! array_is_list( $skip ) || array_filter( $skip, static fn( $n ) => ! is_string( $n ) || '' === trim( $n ) )
+				|| ! is_array( $global ) || ( $global && array_is_list( $global ) )
+				|| array_filter( $global, static fn( $to, $name ) => ! is_string( $to ) || ! str_starts_with( $to, 'attr:' ) || '' === trim( (string) $name ) || isset( $source['fields'][ $to ] ), ARRAY_FILTER_USE_BOTH ) ) {
+				/* translators: %s: source label */
+				self::fail( sprintf( __( '%s: postavke svojstava nisu ispravne (odredište, isključena svojstva ili globalni atributi; globalni atribut ne smije biti i zasebno mapiran).', 'connect-by-code' ), $label ) );
+			}
+		}
 
 		foreach ( $source['replace'] as $key => $map ) {
 			if ( '' === trim( (string) $key ) ) {
@@ -878,8 +929,10 @@ class Profile {
 			'category_label' => $field( __( 'Prikazni nazivi kategorija', 'connect-by-code' ), $product, 'levels', array(), array(), array(), array( 'note' => __( 'nazivi razina iz stabla kategorija; identitet kategorije ostaje putanja', 'connect-by-code' ) ) ),
 			'tags'          => $field( $tags, $product, 'tags', array( 'tag' => array( $tags, true ) ), array( 'tags', 'tag', 'oznake', 'oznaka', 'keywords', 'kljucnerijeci' ), array( 'text' ), array( 'gather' => true ) ),
 			'cost'          => $field( __( 'Nabavna cijena', 'connect-by-code' ), $offer, 'price', array( 'cost' => array( __( 'Nabavna cijena', 'connect-by-code' ), false ) ), array( 'nabavnacena', 'nabavnacijena', 'cost', 'myprice', 'dc', 'nabavna', 'purchaseprice', 'netprice', 'dealerprice', 'vpc', 'sp', 'price', 'cijena', 'cena', 'unitprice', 'baseprice' ), $number, array( 'part' => 'offer', 'required' => __( 'nabavnu cijenu', 'connect-by-code' ) ) ),
-			// Stored as before, but not written to the shop: no longer offered.
-			'msrp'          => $field( __( 'Preporučena cijena', 'connect-by-code' ), $offer, 'price', array(), array(), $number, array( 'part' => 'offer', 'note' => __( 'ne utječe na prodajnu cijenu u trgovini', 'connect-by-code' ) ) ),
+			// Stored without VAT once the mapping says whether it includes VAT; what it does is the supplier's pricing (Pricing).
+			'msrp'          => $field( __( 'Preporučena prodajna cijena', 'connect-by-code' ), $offer, 'price', array( 'msrp' => array( __( 'Preporučena prodajna cijena', 'connect-by-code' ), false ) ), array( 'msrp', 'rrp', 'retailprice', 'recommendedretailprice', 'preporucenacijena', 'mpc', 'ppc' ), $number, array( 'part' => 'offer', 'note' => __( 'koristi se prema pravilima cijene na kartici Ponuda', 'connect-by-code' ) ) ),
+			// The currency of the record's prices (ISO code): checked against the shop's, converted only by a typed rate.
+			'currency'      => $field( __( 'Valuta cijena', 'connect-by-code' ), $offer, 'currency', array( 'currency' => array( __( 'Valuta cijena', 'connect-by-code' ), false ) ), array( 'currency', 'currencycode', 'valuta', 'curr' ), array( 'text' ), array( 'part' => 'offer', 'note' => __( 'troslovna oznaka (EUR, USD); druga valuta od valute trgovine traži tečaj', 'connect-by-code' ) ) ),
 			'stock'         => $field( $label['stock'], $stock, 'quantity', array( 'stock' => array( $label['stock'], false ) ), array( 'zaloga', 'zaliha', 'stock', 'kolicina', 'quantity', 'qty', 'avail', 'quantityavailable', 'stanje', 'onhand' ), array( 'int' ), array( 'part' => 'offer', 'required' => __( 'količinu', 'connect-by-code' ) ) ),
 			'in_stock'      => $field( __( 'Stock status', 'woocommerce' ), $stock, 'availability', array(), array( 'availability', 'availabilitystatus', 'dostupnost', 'raspolozivost', 'instock', 'available' ), array( 'text', 'bool' ), array( 'part' => 'offer' ) ),
 			'weight'        => $field( $label['weight'], $size, 'weight', array( 'weight' => array( $label['weight'], false ) ) ),

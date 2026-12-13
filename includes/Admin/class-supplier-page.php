@@ -16,6 +16,7 @@ namespace ConnectByCode\Admin;
 use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Links;
 use ConnectByCode\Import\Offers;
+use ConnectByCode\Import\Pricing;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Import\Staging;
 use ConnectByCode\Import\Stock;
@@ -839,13 +840,58 @@ class Supplier_Page {
 		}
 	}
 
-	/** Which offer goes on a product shared with other suppliers; priority needs the plan. */
+	/** Which offer goes on a product shared with other suppliers; priority needs the plan. Or the pricing (its own form). */
 	private static function save_offer( Profile $profile, array $post ): void {
+		if ( isset( $post['round_step'] ) ) {
+			self::save_pricing( $profile, $post );
+
+			return;
+		}
+
 		$rules = Rules::for( $profile );
 		$rule  = sanitize_key( $post['winner_rule'] ?? 'price' );
 
 		$rules->data['winner_rule'] = in_array( $rule, Rules::WINNER_RULES, true ) && ( 'price' === $rule || Offers::licensed( License::allows_offers() ) ) ? $rule : 'price';
 		$rules->data['priority']    = Offers::licensed( License::allows_offers() ) ? max( -100, min( 100, (int) ( $post['priority'] ?? 0 ) ) ) : $rules->data['priority'];
+		$rules->save();
+	}
+
+	/**
+	 * The supplier's pricing (Pricing): its currency (the profile's; '' is the shop's), the rates of
+	 * its currencies and the pricing rules, all checked before anything is saved. The products get
+	 * the new prices in the next offer run (Repricer: the rules' hash changed).
+	 *
+	 * @throws \InvalidArgumentException When a value is not valid (Invalid_Field: its field).
+	 */
+	private static function save_pricing( Profile $profile, array $post ): void {
+		$currency = strtoupper( trim( (string) ( $post['currency'] ?? '' ) ) );
+
+		if ( '' !== $currency && ! preg_match( '/^[A-Z]{3}$/', $currency ) ) {
+			throw new Invalid_Field( esc_html__( 'Valuta mora biti troslovna oznaka (npr. EUR, USD).', 'connect-by-code' ), 'currency' );
+		}
+
+		$rules           = Rules::for( $profile );
+		$pricing         = Pricing::clean( $post );
+		$number          = static fn( $v ) => str_replace( array( ' ', ',' ), array( '', '.' ), trim( is_scalar( $v ) ? (string) $v : '' ) );
+		$rules->data['pricing'] = $pricing;
+
+		foreach ( (array) ( $post['rates'] ?? array() ) as $code => $rate ) {
+			$code = strtoupper( (string) $code );
+			$rate = $number( $rate );
+
+			if ( '' !== $rate && ! is_numeric( $rate ) ) {
+				throw new Invalid_Field( esc_html__( 'Tečaj mora biti broj veći od 0.', 'connect-by-code' ), 'rates[' . $code . ']' );
+			}
+
+			$rules->set_rate( $code, '' === $rate ? null : (float) $rate, 'rates[' . $code . ']' );
+		}
+
+		if ( $currency !== $profile->currency ) {
+			$data             = Profiles::all()[ $profile->id ];
+			$data['currency'] = $currency;
+			Profiles::save( $data );
+		}
+
 		$rules->save();
 	}
 

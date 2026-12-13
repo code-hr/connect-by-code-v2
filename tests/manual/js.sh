@@ -702,7 +702,8 @@ const settle = async () => {
 		check( 'statistika izvora: izvor, ključ, način i pravila sa statusom; ukupno, na zalihi, nema, nepoznato; na narudžbu skriveno; ključ u zaglavlju; analiza vrijednosti zatvorena', 'prices/@stanje/status/3/12,10,1,1/skriveno/stanje/zatvoreno', [ askedStock.id, askedStock.key, JSON.parse( askedStock.stock || '{}' ).mode, ( JSON.parse( askedStock.stock || '{}' ).rules || [] ).length, [ 'records', 'instock', 'outofstock', 'unknown' ].map( ( k ) => stat( k ).hidden ? '-' : q( 'strong', stat( k ) ).textContent ).join( ',' ), stat( 'onbackorder' ).hidden ? 'skriveno' : 'vidljivo', q( '[data-fieldmap-stock-key]', box ).textContent, q( '.fieldmap__detail', box ).open ? 'otvoreno' : 'zatvoreno' ].join( '/' ) );
 		q( '[data-fieldmap-rule]:not([data-fieldmap-template]):nth-last-child(2) [data-fieldmap-rule-remove]', box ).click();
 	}
-	check( 'Preporučena cijena se ne nudi', '0/', qa( '[data-fieldmap-as] option[value="msrp"]', map ).length + '/' + as( 'prices', '@mpc' ).value );
+	// 8.8.6: offered (used by the pricing rules on tab Ponuda); a saved mapping without it stays as it is.
+	check( 'Preporučena prodajna cijena se nudi u svakom retku, spremljeno mapiranje bez nje ostaje', 'da/', ( qa( '[data-fieldmap-as] option[value="msrp"]', map ).length === qa( '[data-fieldmap-as]', map ).length ? 'da' : 'ne' ) + '/' + as( 'prices', '@mpc' ).value );
 
 	// 8.9.4: one search over every key of every source: key, source, field.
 	const search = q( '[data-fieldmap-search]', map );

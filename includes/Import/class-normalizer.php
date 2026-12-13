@@ -38,8 +38,10 @@
  *   before, after  literal text put before and after each value that is not empty (text fields)
  *   decimal        numbers: the field's decimal separator (auto, comma, dot) over the source's
  *   split          separator for category levels, e.g. " - "
- *   vat_included   cost includes VAT; vat_rate is a number or a path (also per source), the shop's
- *                  standard rate without one (Pricing::vat()). Only here is VAT taken off a cost.
+ *   vat_included   cost or msrp includes VAT (true) or not (false); vat_rate is a number or a path (also
+ *                  per source). The supplier's VAT is never assumed and never the shop's: without a
+ *                  rate the value is left out (counted as vat_rate). Only here is VAT taken off a
+ *                  price: staging keeps prices without VAT, Pricing adds the shop's tax once.
  *
  * stock is a path or {path, mode, rules} (Stock): stock, in_stock, stock_status (instock, outofstock,
  * onbackorder, unknown; null for a quantity) and stock_raw (the value as the feed has it, so a
@@ -47,7 +49,9 @@
  * quantity covers is unknown (never available) and counted in $unknown by why. An older stock spec
  * (a value map) is read as before: -1 and text say nothing, another negative is 0.
  *
- * msrp follows the source's msrp_vat_included (true or false). Without it msrp is not stored.
+ * msrp follows its vat_included, else the source's msrp_vat_included (true or false). Without either
+ * msrp is not stored (counted in $msrp_vat_unknown). currency is an ISO code (EUR); another value is
+ * left out and counted, so the profile's currency counts (Rules::currency()).
  *   suffix         sku only: a spec whose value is appended, e.g. {"path": "@isKit", "map": {"true": "#kit", "*": ""}}
  *   name, value    attributes only: paths to the pair inside the repeated element
  *   unit           attributes {path, label, unit} and sizes {path, unit}: the key of the value's unit;
@@ -188,6 +192,11 @@ class Normalizer {
 	public function mapped(): array {
 		$fields = array_keys( $this->fields );
 
+		// The properties: the fields they go to (local attributes, the description's table, global attributes).
+		if ( isset( $this->fields['attributes'] ) ) {
+			$fields = array_merge( array_diff( $fields, array( 'attributes' ) ), self::outputs( $this->fields['attributes'] ) );
+		}
+
 		if ( in_array( 'stock', $fields, true ) && ! in_array( 'in_stock', $fields, true ) ) {
 			$fields[] = 'in_stock';
 		}
@@ -254,6 +263,15 @@ class Normalizer {
 		switch ( $this->types[ $field ] ?? 'text' ) {
 			case 'id':
 				break;
+			case 'currency':
+				$code = strtoupper( $this->text( $node, $field ) );
+
+				if ( preg_match( '/^[A-Z]{3}$/', $code ) ) {
+					$out[ $field ] = $code;
+				} elseif ( '' !== $code ) {
+					$this->skip( $field, 'currency', $code );
+				}
+				break;
 			case 'gtin':
 				$ean           = preg_replace( '/\D/', '', $this->text( $node, $field ) );
 				$out[ $field ] = in_array( strlen( $ean ), array( 8, 12, 13, 14 ), true ) ? $ean : '';
@@ -290,7 +308,8 @@ class Normalizer {
 				$out[ $field ] = array_values( array_filter( array_map( array( self::class, 'plain' ), $this->raw( $node, $spec, true ) ) ) );
 				break;
 			case 'pairs':
-				$out[ $field ] = $this->attributes( $node, $spec );
+				// Every field the spec writes is set, so a property gone from the feed is gone from the product.
+				$out = array_merge( $out, array_fill_keys( self::outputs( $spec ), array() ), $this->attributes( $node, $spec ) );
 				break;
 			case 'tags':
 				$tags = $this->tags( $node, $field );
@@ -520,16 +539,21 @@ class Normalizer {
 		$number = is_string( $value ) ? $this->decimal( $value, $field ) : ( is_numeric( $value ) ? (float) $value : null );
 
 		if ( 'msrp' === $field ) {
-			if ( null === $this->msrp_vat ) {
+			$vat = is_array( $spec ) && isset( $spec['vat_included'] ) ? (bool) $spec['vat_included'] : $this->msrp_vat;
+
+			if ( null === $vat ) {
 				$this->msrp_vat_unknown = true;
 
 				return null;
 			}
 
-			// The recommended price as before 8.3 (its role is decided later).
-			$rate = (float) $this->rate( is_array( $spec ) && isset( $spec['vat_rate'] ) ? $spec['vat_rate'] : ( $this->vat_rate ?? 25 ), $node );
+			if ( null === $number ) {
+				return is_string( $value ) && '' !== trim( $value ) ? $this->skip( $field, 'number', $value ) : null;
+			}
 
-			return null === $number ? null : round( $this->msrp_vat ? $number / ( 1 + $rate / 100 ) : $number, 4 );
+			$rate = $vat ? $this->rate( is_array( $spec ) && isset( $spec['vat_rate'] ) ? $spec['vat_rate'] : $this->vat_rate, $node ) : 0.0;
+
+			return null === $rate ? $this->skip( $field, 'vat_rate', $value ) : round( $number / ( 1 + $rate / 100 ), 4 );
 		}
 
 		if ( null === $number ) {
@@ -537,7 +561,7 @@ class Normalizer {
 		}
 
 		if ( is_array( $spec ) && ! empty( $spec['vat_included'] ) ) {
-			$rate = $this->rate( $spec['vat_rate'] ?? $this->vat_rate ?? Pricing::vat(), $node );
+			$rate = $this->rate( $spec['vat_rate'] ?? $this->vat_rate, $node );
 
 			if ( null === $rate ) {
 				return $this->skip( $field, 'vat_rate', $value );
@@ -550,11 +574,11 @@ class Normalizer {
 	}
 
 	/**
-	 * @param float|int|string $rate A rate in percent, or the path of one.
-	 * @return float|null Null when the path gives no number.
+	 * @param float|int|string|null $rate A rate in percent, or the path of one; none is not known (never the shop's).
+	 * @return float|null Null when the rate is not known or the path gives no number.
 	 */
 	private function rate( $rate, Node_Interface $node ): ?float {
-		return is_string( $rate ) && ! is_numeric( $rate ) ? $this->decimal( (string) ( $node->values( $rate )[0] ?? '' ) ) : (float) $rate;
+		return null === $rate ? null : ( is_string( $rate ) && ! is_numeric( $rate ) ? $this->decimal( (string) ( $node->values( $rate )[0] ?? '' ) ) : (float) $rate );
 	}
 
 	/** Counts a value left out of the record, for the log. */
@@ -742,31 +766,84 @@ class Normalizer {
 		return array_keys( $urls );
 	}
 
+	/** Where the properties of an attributes spec go (to): local attributes, a table in the description, or both. */
+	public const SPECS_TO = array( 'attributes', 'description', 'both' );
+
 	/**
-	 * @param mixed $spec {path, name, value}, {path, label} (one field under a fixed name), or a list of them.
+	 * The record's properties by where they go: attributes (the product's local attributes), specs
+	 * (the table in its description, Product_Writer) and each global attribute some are mapped to
+	 * (global: property name => attr:ID, its terms). skip leaves properties out by name. A name
+	 * repeated or with more than one value keeps them all in order (one value stays text); an empty
+	 * value or name is left out.
+	 *
+	 * @param mixed $spec {path, name, value}, {path, label} (one field under a fixed name), or a list
+	 *                    of them; each may say to, skip and global.
+	 * @return array<string, array> attributes, specs and the global ids.
 	 */
 	private function attributes( Node_Interface $node, $spec ): array {
 		$specs = is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
-		$pairs = array();
+		$out   = array();
 
 		foreach ( $specs as $item ) {
 			$item  = is_string( $item ) ? array( 'path' => $item ) : (array) $item;
 			$value = trim( (string) ( $node->values( (string) ( $item['path'] ?? '' ) )[0] ?? '' ) );
 			$unit  = '' !== $value && isset( $item['unit'] ) ? trim( (string) ( $node->values( (string) $item['unit'] )[0] ?? '' ) ) : '';
 			$found = isset( $item['label'] )
-				? array( (string) $item['label'] => trim( $value . ' ' . $unit ) )
+				? array( (string) $item['label'] => array( trim( $value . ' ' . $unit ) ) )
 				: $node->pairs( (string) ( $item['path'] ?? '' ), (string) ( $item['name'] ?? '@name' ), (string) ( $item['value'] ?? '.' ) );
+			$to    = self::specs_to( $item );
+			$skip  = array_map( array( self::class, 'plain' ), (array) ( $item['skip'] ?? array() ) );
+			$names = array_combine( array_map( array( self::class, 'plain' ), array_keys( (array) ( $item['global'] ?? array() ) ) ), array_values( (array) ( $item['global'] ?? array() ) ) );
 
-			foreach ( $found as $name => $value ) {
-				$name = self::plain( (string) $name );
+			foreach ( $found as $name => $values ) {
+				$name   = self::plain( (string) $name );
+				$values = array_values( array_filter( array_map( 'trim', array_map( 'strval', (array) $values ) ), 'strlen' ) );
 
-				if ( '' !== $name && '' !== trim( $value ) ) {
-					$pairs[ $name ] = trim( $value );
+				if ( '' === $name || ! $values || in_array( $name, $skip, true ) ) {
+					continue;
+				}
+
+				$into = isset( $names[ $name ] ) ? array( (string) $names[ $name ] ) : array_intersect_key( array( 'attributes' => 'attributes', 'description' => 'specs' ), array_flip( 'both' === $to ? array( 'attributes', 'description' ) : array( $to ) ) );
+
+				foreach ( $into as $key ) {
+					$out[ $key ][ $name ] = array_values( array_unique( array_merge( $out[ $key ][ $name ] ?? array(), $values ) ) );
 				}
 			}
 		}
 
-		return $pairs;
+		// A global attribute's terms are the values of its properties; a property of one value stays text.
+		foreach ( $out as $key => $pairs ) {
+			$out[ $key ] = 'attributes' === $key || 'specs' === $key
+				? array_map( static fn( $v ) => 1 === count( $v ) ? $v[0] : $v, $pairs )
+				: array_values( array_unique( array_merge( ...array_values( $pairs ) ) ) );
+		}
+
+		return $out;
+	}
+
+	/** @param array $item An attributes spec item. */
+	private static function specs_to( array $item ): string {
+		return in_array( $item['to'] ?? '', self::SPECS_TO, true ) ? $item['to'] : 'attributes';
+	}
+
+	/**
+	 * The fields an attributes spec writes (Normalizer::mapped(), Product_Writer): attributes and
+	 * specs as its items' to say, and the global attributes its properties are mapped to.
+	 *
+	 * @param mixed $spec The attributes spec.
+	 * @return string[]
+	 */
+	public static function outputs( $spec ): array {
+		$out = array();
+
+		foreach ( is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec ) as $item ) {
+			$item = is_string( $item ) ? array( 'path' => $item ) : (array) $item;
+			$to   = self::specs_to( $item );
+
+			array_push( $out, ...( 'both' === $to ? array( 'attributes', 'specs' ) : array( 'description' === $to ? 'specs' : 'attributes' ) ), ...array_map( 'strval', array_values( (array) ( $item['global'] ?? array() ) ) ) );
+		}
+
+		return array_values( array_unique( $out ) );
 	}
 
 	/**

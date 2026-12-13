@@ -23,7 +23,10 @@ class Offer_Writer {
 	/** Write prices that were changed in the shop since the plugin last wrote them. */
 	public bool $force = false;
 
-	/** @var array<int, array{price: ?float, stock: ?int, status: ?string, expected: ?float, keep_stock: bool}> Queued by product id. */
+	/** The plugin's own sale price on a product (Pricing: our price below the recommended regular one); '' when none. */
+	public const SALE = '_cbc_sale';
+
+	/** @var array<int, array{price: ?float, stock: ?int, status: ?string, expected: ?float, keep_stock: bool, sale: ?float}> Queued by product id. */
 	private array $queue = array();
 
 	/**
@@ -33,14 +36,17 @@ class Offer_Writer {
 	 * @param string|null $status     Without a quantity: instock, outofstock or onbackorder (status());
 	 *                                null leaves the status as it is.
 	 * @param float|null  $expected   The price the plugin wrote last; null when it never did.
+	 * @param float|null  $sale       The plugin's sale price with the regular price; null: none (a sale
+	 *                                the plugin set before is taken off, the shop's own stays).
 	 */
-	public function add( int $product_id, ?float $price, ?int $stock, ?string $status, ?float $expected = null ): void {
+	public function add( int $product_id, ?float $price, ?int $stock, ?string $status, ?float $expected = null, ?float $sale = null ): void {
 		$this->queue[ $product_id ] = array(
 			'price'      => $price,
 			'stock'      => $stock,
 			'status'     => $status,
 			'expected'   => $expected,
 			'keep_stock' => false,
+			'sale'       => $sale,
 		);
 	}
 
@@ -66,8 +72,8 @@ class Offer_Writer {
 	/**
 	 * Price only; stock stays as it is.
 	 */
-	public function price( int $product_id, float $price, ?float $expected ): void {
-		$this->add( $product_id, $price, null, null, $expected );
+	public function price( int $product_id, float $price, ?float $expected, ?float $sale = null ): void {
+		$this->add( $product_id, $price, null, null, $expected, $sale );
 
 		$this->queue[ $product_id ]['keep_stock'] = true;
 	}
@@ -130,7 +136,23 @@ class Offer_Writer {
 				}
 			}
 
+			$set = array();
+
+			// The plugin's sale price: only where the shop has no sale of its own (an adopted product's,
+			// a scheduled one); taken off again when the pricing no longer gives one.
 			if ( null !== $offer['price'] ) {
+				$ours = '' !== ( $was['_sale_price'] ?? '' ) && '' !== ( $was[ self::SALE ] ?? '' ) && self::same( $was['_sale_price'], $was[ self::SALE ] );
+				$free = '' === ( $was['_sale_price'] ?? '' ) || $ours;
+
+				if ( $free && null !== $offer['sale'] ) {
+					$set['_sale_price'] = wc_format_decimal( $offer['sale'] );
+					$set[ self::SALE ]  = $set['_sale_price'];
+					$set['_price']      = $set['_sale_price'];
+				} elseif ( $ours ) {
+					$set['_sale_price'] = '';
+					$set[ self::SALE ]  = '';
+				}
+
 				$result['prices'][ $id ] = $offer['price'];
 
 				if ( '' !== ( $was['_regular_price'] ?? '' ) && self::same( $was['_regular_price'], $offer['price'] ) ) {
@@ -140,18 +162,16 @@ class Offer_Writer {
 				}
 			}
 
-			$set = array();
-
 			if ( null !== $offer['price'] ) {
 				$price                  = wc_format_decimal( $offer['price'] );
 				$set['_regular_price'] = $price;
 
-				// A running sale on an adopted product keeps its sale price as the price.
-				if ( ! self::on_sale( $was ) ) {
-					$set['_price']               = $price;
-					$lookup['min_price'][ $id ] = $price;
-					$lookup['max_price'][ $id ] = $price;
+				// A running sale (the shop's, or the plugin's) keeps its sale price as the price.
+				if ( ! isset( $set['_price'] ) && ( isset( $set['_sale_price'] ) || ! self::on_sale( $was ) ) ) {
+					$set['_price'] = $price;
 				}
+			} elseif ( isset( $set['_sale_price'] ) && '' === $set['_sale_price'] ) {
+				$set['_price'] = wc_format_decimal( $was['_regular_price'] ?? '' );
 			}
 
 			if ( ! $offer['keep_stock'] ) {
@@ -182,7 +202,17 @@ class Offer_Writer {
 			}
 
 			// Values already in the shop are not written again.
-			$set = array_filter( $set, static fn( $value, $key ) => ! array_key_exists( $key, $was ) || ( '_price' === $key ? ! self::same( $was[ $key ], $value ) : $was[ $key ] !== $value ), ARRAY_FILTER_USE_BOTH );
+			$set = array_filter( $set, static fn( $value, $key ) => ! array_key_exists( $key, $was ) || ( in_array( $key, array( '_price', '_sale_price', self::SALE ), true ) && '' !== $value && '' !== $was[ $key ] ? ! self::same( $was[ $key ], $value ) : $was[ $key ] !== $value ), ARRAY_FILTER_USE_BOTH );
+
+			// The lookup table follows the price and the sale that change.
+			if ( isset( $set['_price'] ) ) {
+				$lookup['min_price'][ $id ] = $set['_price'];
+				$lookup['max_price'][ $id ] = $set['_price'];
+			}
+
+			if ( isset( $set['_sale_price'] ) ) {
+				$lookup['onsale'][ $id ] = '' === $set['_sale_price'] ? '0' : '1';
+			}
 
 			foreach ( $set as $key => $value ) {
 				$meta[ $key ][ $id ] = $value;
@@ -229,7 +259,7 @@ class Offer_Writer {
 	private function current( string $list ): array {
 		global $wpdb;
 
-		$keys = "'_regular_price','_price','_sale_price','_sale_price_dates_from','_sale_price_dates_to','_stock','_stock_status','_manage_stock','_backorders'";
+		$keys = "'_regular_price','_price','_sale_price','_sale_price_dates_from','_sale_price_dates_to','_stock','_stock_status','_manage_stock','_backorders','" . self::SALE . "'";
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- ids are integers.
 		$rows    = $wpdb->get_results( "SELECT post_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id IN ({$list}) AND meta_key IN ({$keys})", ARRAY_A );

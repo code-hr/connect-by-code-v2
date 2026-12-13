@@ -6,6 +6,16 @@
     "catalog_url": { "secret": true, "label": "URL kataloga", "hint": "Adresa ItemListAndData.ashx s parametrima customerKey i password, kako ju je dao MICROLINE." },
     "price_url": { "secret": true, "label": "URL cijena i zaliha", "hint": "Adresa PriceList.ashx s parametrima customerKey i password, kako ju je dao MICROLINE." }
   },
+  "groups": {
+    "items": {
+      "label": "Dodatni podaci o proizvodima",
+      "toggle": "Dodatni podaci o proizvodima",
+      "hint": "Tehničke specifikacije (svojstva) svakog povezanog proizvoda iz MICROLINE ItemData, s istim pristupnim podacima kao katalog. Svaki proizvod je zaseban poziv dobavljaču: dopušteni broj poziva MICROLINE nije potvrdio, pa vrijedi interval izvora (zadano 1 h); promijeni ga u naprednim postavkama tek kad ga MICROLINE potvrdi.",
+      "optional": true,
+      "enabled": false
+    }
+  },
+  "currency": "EUR",
   "require_sources": ["catalog"],
   "sources": [
     {
@@ -45,6 +55,21 @@
         "category_path": ["@group", "@subType"],
         "cost": "@sp",
         "stock": { "path": "@quantityAvailable", "mode": "quantity", "rules": [ { "op": "<", "value": "0", "status": "outofstock" } ] }
+      }
+    },
+    {
+      "id": "items",
+      "name": "Dodatni podaci o proizvodima",
+      "group": "items",
+      "role": "price_stock",
+      "transport": "http",
+      "url": "{catalog_url}",
+      "format": "xml",
+      "min_interval": 3600,
+      "timeout": 60,
+      "per_item": { "file": "ItemData.ashx", "query": { "itemKey": "{sku}", "extraInfo": "true" }, "except": ["#kit"] },
+      "fields": {
+        "attributes": { "path": "description/property", "name": "name", "value": "value" }
       }
     }
   ]

@@ -42,6 +42,7 @@
         "sku": "WIC",
         "ean": "EAN",
         "cost": "MY_PRICE",
+        "currency": "CURRENCY_CODE",
         "stock": "AVAIL"
       }
     }

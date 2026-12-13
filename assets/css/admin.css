@@ -3294,7 +3294,13 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-wide {
   grid-column: 1/-1;
 }
-:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-check .toggle {
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-check .toggle,
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-checks .toggle {
   gap: 8px;
   color: #333;
   font-size: 13px;
@@ -3333,6 +3339,11 @@ body.post-type-product .tablenav .actions {
   width: 100%;
   min-height: 36px;
   margin: 0;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-field textarea {
+  width: 100%;
+  margin: 0;
+  resize: vertical;
 }
 :where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-field .dropdown--select {
   width: 100%;
@@ -7358,13 +7369,33 @@ body.post-type-product .tablenav .actions {
   flex-wrap: wrap;
   gap: 10px;
 }
+:where(.cbc) .supplier .container .supplier__inner .supplier__pricing {
+  margin-top: 20px;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__pricing .supplier__example-title {
+  margin: 8px 0 0;
+  color: #333;
+  font-size: 14px;
+  font-weight: 600;
+}
+:where(.cbc) .supplier .container .supplier__inner .settings__example caption {
+  margin-bottom: 6px;
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
 :where(.cbc) .supplier .container .supplier__inner .supplier__effect .panel__body .supplier__counts tbody tr th,
-:where(.cbc) .supplier .container .supplier__inner .supplier__adopt .panel__body .supplier__counts tbody tr th {
+:where(.cbc) .supplier .container .supplier__inner .supplier__adopt .panel__body .supplier__counts tbody tr th,
+:where(.cbc) .supplier .container .supplier__inner .supplier__pricing .panel__body .supplier__counts tbody tr th,
+:where(.cbc) .supplier .container .supplier__inner .settings--prices .panel__body .supplier__counts tbody tr th {
   text-align: left;
   font-weight: 500;
 }
 :where(.cbc) .supplier .container .supplier__inner .supplier__effect .panel__body .supplier__counts tbody tr td,
-:where(.cbc) .supplier .container .supplier__inner .supplier__adopt .panel__body .supplier__counts tbody tr td {
+:where(.cbc) .supplier .container .supplier__inner .supplier__adopt .panel__body .supplier__counts tbody tr td,
+:where(.cbc) .supplier .container .supplier__inner .supplier__pricing .panel__body .supplier__counts tbody tr td,
+:where(.cbc) .supplier .container .supplier__inner .settings--prices .panel__body .supplier__counts tbody tr td {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

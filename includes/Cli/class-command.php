@@ -339,6 +339,7 @@ class Command {
 			'require_sources' => __( 'nije u svim obaveznim izvorima (require_sources)', 'connect-by-code' ),
 			'no_cost'         => __( 'bez nabavne cijene (cost > 0)', 'connect-by-code' ),
 			'no_margin'       => __( 'bez marže', 'connect-by-code' ),
+			'no_rate'         => __( 'cijena u valuti bez upisanog tečaja', 'connect-by-code' ),
 			'out_of_stock'    => __( 'nije na zalihi (pravilo: preskoči proizvode bez zalihe)', 'connect-by-code' ),
 			'backorder'       => __( 'po narudžbi (pravilo: ne uvozi proizvode po narudžbi)', 'connect-by-code' ),
 			'create_off'      => __( 'novi proizvodi se ne stvaraju (pravilo proizvoda)', 'connect-by-code' ),

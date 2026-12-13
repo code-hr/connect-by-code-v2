@@ -97,7 +97,7 @@
 		const shown = ( node, on ) => {
 			// Hidden is disabled: it is neither sent nor checked.
 			node.hidden = ! on;
-			[ ...node.querySelectorAll( 'select, input' ) ].filter( ( field ) => ! field.closest( '[data-fieldmap-template]' ) ).forEach( ( field ) => {
+			[ ...node.querySelectorAll( 'select, input, textarea' ) ].filter( ( field ) => ! field.closest( '[data-fieldmap-template]' ) ).forEach( ( field ) => {
 				field.disabled = ! on;
 				if ( 'SELECT' === field.tagName ) {
 					repaint( field );
@@ -110,7 +110,7 @@
 		const shaped = ( tr ) => data.shaped[ choice( tr ) ] || [];
 		const valueBox = () => root.querySelector( '[data-value-box]' );
 		// The keys a row keeps of each part (Field_Map::value_of()).
-		const valueKeys = { spaces: [ 'spaces' ], replace: [ 'replace' ], affix: [ 'before', 'after' ], decimal: [ 'decimal' ], unit: [ 'unit', 'unit_key' ], base: [ 'base_mode', 'base' ] };
+		const valueKeys = { spaces: [ 'spaces' ], replace: [ 'replace' ], affix: [ 'before', 'after' ], decimal: [ 'decimal' ], unit: [ 'unit', 'unit_key' ], base: [ 'base_mode', 'base' ], tax: [ 'tax', 'vat_rate' ], split: [ 'split' ], taxonomies: [ 'taxonomies' ], specs: [ 'to', 'skip', 'global' ] };
 		// What a row keeps of its field's parts (another field's are left).
 		const processing = ( tr ) => {
 			const kept = JSON.parse( tr.dataset.fieldmapValue || '{}' );
@@ -119,7 +119,17 @@
 			return Object.fromEntries( Object.entries( kept ).filter( ( [ k ] ) => keys.includes( k ) ) );
 		};
 		// Set: something other than the defaults (no unit key and full addresses are no processing).
-		const processed = ( value ) => Object.entries( value ).some( ( [ k, v ] ) => ( 'base_mode' === k ? 'full' !== v : '' !== v && false !== v ) );
+		const processed = ( value ) => Object.entries( value ).some( ( [ k, v ] ) => {
+			if ( 'taxonomies' === k ) {
+				return 'product_brand' !== v.join( ',' );
+			}
+
+			if ( Array.isArray( v ) ) {
+				return v.length > 0;
+			}
+
+			return 'base_mode' === k ? 'full' !== v : '' !== v && false !== v;
+		} );
 		const keepValue = ( tr, value ) => {
 			if ( Object.keys( value ).length ) {
 				tr.dataset.fieldmapValue = JSON.stringify( value );
@@ -149,6 +159,26 @@
 			return row;
 		}
 
+		/* A property of a global attribute: its name and the shop's attribute (Field_Map::value()). */
+		function globalRow( pair ) {
+			const options = valueBox().querySelector( '[data-value-global-options]' );
+			const select = cfg( 'select', { 'aria-label': data.value.specs_global.replace( '%s', '' ), 'data-value-global-attr': '' } );
+
+			select.append( ...[ ...options.content.children ].map( ( o ) => o.cloneNode( true ) ) );
+
+			const row = cfg( 'div', { class: 'fieldmap__value-pair', 'data-value-global': '' }, [
+				cfg( 'input', { type: 'text', maxlength: '200', 'aria-label': data.value.property, placeholder: data.value.property, 'data-value-global-name': '' } ),
+				select,
+				cfg( 'button', { type: 'button', class: 'btn btn--ghost btn--icon btn--trash', 'aria-label': data.value.remove, 'data-tooltip': data.value.remove, 'data-value-global-remove': '' } ),
+			] );
+
+			row.querySelector( 'input' ).value = pair[ 0 ] || '';
+			select.value = pair[ 1 ] || '';
+			valueBox().querySelector( '[data-value-globals]' ).append( row );
+
+			return row;
+		}
+
 		/* A menu of keys (unit, base): the source's keys (the rules' menu of the row's source), then data of the whole feed, the chosen one kept. */
 		function keyMenu( select, tr, extra, chosen ) {
 			const first = select.hasAttribute( 'data-value-unit-key' ) ? [ select.options[ 0 ].cloneNode( true ) ] : [];
@@ -161,11 +191,13 @@
 			repaint( select );
 		}
 
-		/* What the base mode shows: the address typed in, or the key. */
+		/* What the base mode shows: the address typed in, or the key; a price's rate only with VAT. */
 		function baseShown() {
 			const mode = valueField( 'base-mode' );
+			const tax = valueField( 'tax' );
 
 			valueBox().querySelectorAll( '[data-value-base-for]' ).forEach( ( part ) => shown( part, !! mode && part.dataset.valueBaseFor === mode.value ) );
+			valueBox().querySelectorAll( '[data-value-tax-for]' ).forEach( ( part ) => shown( part, !! tax && part.dataset.valueTaxFor === tax.value ) );
 		}
 
 		/* The box for a row: only its field's parts, filled from what the row keeps. */
@@ -185,6 +217,19 @@
 			box.querySelector( '[data-value-before]' ).value = value.before || '';
 			box.querySelector( '[data-value-after]' ).value = value.after || '';
 			box.querySelector( '[data-value-decimal]' ).value = value.decimal || 'auto';
+			box.querySelector( '[data-value-tax]' ).value = value.tax || '';
+			box.querySelector( '[data-value-vat-rate]' ).value = value.vat_rate || '';
+			box.querySelector( '[data-value-split]' ).value = value.split || '';
+			box.querySelector( '[data-value-to]' ).value = value.to || 'attributes';
+			box.querySelector( '[data-value-skip]' ).value = ( value.skip || [] ).join( '\n' );
+
+			if ( box.querySelector( '[data-value-globals]' ) ) {
+				box.querySelector( '[data-value-globals]' ).replaceChildren();
+				( value.global || [] ).forEach( globalRow );
+				enhance( box.querySelector( '[data-value-globals]' ) );
+			}
+
+			box.querySelectorAll( '[data-value-taxonomy]' ).forEach( ( check ) => ( check.checked = ( value.taxonomies && value.taxonomies.length ? value.taxonomies : [ 'product_brand' ] ).includes( check.value ) ) );
 			box.querySelectorAll( '[data-value-unit]' ).forEach( ( select ) => ( select.value = value.unit || '' ) );
 			box.querySelector( '[data-value-base-mode]' ).value = value.base_mode || 'full';
 			box.querySelector( '[data-value-base]' ).value = 'manual' === value.base_mode ? value.base || '' : '';
@@ -228,6 +273,49 @@
 
 			if ( unit && unit.value ) {
 				out.unit = unit.value;
+			}
+
+			const tax = valueField( 'tax' );
+
+			if ( tax && tax.value ) {
+				out.tax = tax.value;
+
+				if ( 'gross' === tax.value && valueField( 'vat-rate' ) && '' !== valueField( 'vat-rate' ).value.trim() ) {
+					out.vat_rate = valueField( 'vat-rate' ).value.trim();
+				}
+			}
+
+			const split = valueField( 'split' );
+
+			if ( split && '' !== split.value ) {
+				out.split = split.value;
+			}
+
+			// Properties: where they go (attributes is the default), the names left out, those of a global attribute.
+			const to = valueField( 'to' );
+
+			if ( to ) {
+				if ( 'attributes' !== to.value ) {
+					out.to = to.value;
+				}
+
+				const skip = valueField( 'skip' ).value.split( '\n' ).map( ( n ) => n.trim() ).filter( Boolean );
+				const globals = [ ...valueBox().querySelectorAll( '[data-value-part="specs"]:not([hidden]) [data-value-global]' ) ].map( ( row ) => [ row.querySelector( '[data-value-global-name]' ).value.trim(), row.querySelector( '[data-value-global-attr]' ).value ] ).filter( ( pair ) => pair[ 0 ] || pair[ 1 ] );
+
+				if ( skip.length ) {
+					out.skip = skip;
+				}
+
+				if ( globals.length ) {
+					out.global = globals;
+				}
+			}
+
+			// Always sent while shown: the brand's taxonomies as ticked.
+			const ticked = valueBox().querySelector( '[data-value-part="taxonomies"]:not([hidden])' );
+
+			if ( ticked ) {
+				out.taxonomies = [ ...ticked.querySelectorAll( '[data-value-taxonomy]:checked' ) ].map( ( check ) => check.value );
 			}
 
 			// Always sent for a size: "" takes the key of the unit off.
@@ -278,6 +366,37 @@
 
 			if ( value.decimal ) {
 				say( data.value.decimal, optionText( valueField( 'decimal' ) ) );
+			}
+
+			if ( value.tax ) {
+				lines.push( 'gross' === value.tax ? data.value.gross : data.value.net );
+			}
+
+			if ( value.vat_rate ) {
+				say( data.value.rate, value.vat_rate );
+			}
+
+			if ( value.split ) {
+				say( data.value.split, value.split );
+			}
+
+			if ( value.to ) {
+				say( data.value.specs_to, optionText( valueField( 'to' ) ) );
+			}
+
+			if ( value.skip && value.skip.length ) {
+				say( data.value.specs_skip, value.skip.join( ', ' ) );
+			}
+
+			if ( value.global && value.global.length ) {
+				const names = valueBox().querySelector( '[data-value-global-options]' );
+				const label = ( id ) => ( names ? [ ...names.content.children ].find( ( o ) => o.value === id ) : null );
+
+				say( data.value.specs_global, value.global.map( ( pair ) => pair[ 0 ] + ' → ' + ( label( pair[ 1 ] ) ? label( pair[ 1 ] ).textContent.trim() : pair[ 1 ] ) ).join( ', ' ) );
+			}
+
+			if ( value.taxonomies && 'product_brand' !== value.taxonomies.join( ',' ) ) {
+				say( data.value.taxonomies, [ ...valueBox().querySelectorAll( '[data-value-taxonomy]' ) ].filter( ( check ) => value.taxonomies.includes( check.value ) ).map( ( check ) => check.parentNode.textContent.trim() ).join( ', ' ) );
 			}
 
 			if ( value.unit_key ) {
@@ -1682,6 +1801,20 @@
 
 			if ( pair ) {
 				pairRow( [] ).querySelector( 'input' ).focus();
+			}
+
+			if ( event.target.closest( '[data-value-global-add]' ) ) {
+				const row = globalRow( [] );
+
+				enhance( row );
+				row.querySelector( 'input' ).focus();
+			}
+
+			if ( event.target.closest( '[data-value-global-remove]' ) ) {
+				event.target.closest( '[data-value-global]' ).remove();
+				valueBox().querySelector( '[data-value-global-add]' ).focus();
+				valueShow();
+				describe();
 			}
 
 			if ( unpair ) {

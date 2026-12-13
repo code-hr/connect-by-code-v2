@@ -36,6 +36,7 @@ use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Source\Archive;
 use ConnectByCode\Source\Fetched;
 use ConnectByCode\Source\File;
+use ConnectByCode\Source\Per_Item;
 use ConnectByCode\Source\Recent;
 use ConnectByCode\Source\Sources;
 use ConnectByCode\Support\Alerts;
@@ -249,8 +250,31 @@ class Fetcher {
 				$fetched->archive = new Fetched( Fetched::OK, (string) $resume['archive'], (bool) $resume['archived'] );
 			}
 		} else {
+			$asked = 0;
+
 			if ( '' !== $file ) {
 				$fetched = File::open( $file );
+			} elseif ( Per_Item::is( $source ) ) {
+				// One product at a time: the products due are asked (not in a local pass), then every kept answer is read.
+				if ( ! $local ) {
+					$run   = Per_Item::fetch( $source, $profile, $this->budget );
+					$asked = $run['asked'];
+
+					if ( '' !== $run['error'] ) {
+						Log::warning( $profile->id, 'items_stopped', $source['id'] . ': ' . $run['error'] );
+					}
+				}
+
+				// No answer kept yet (no product linked, or none asked): nothing to read, nothing failed.
+				if ( ! Per_Item::counts( $profile->id, $source['id'] )[1] ) {
+					return array_merge( $result, array( 'status' => 'skipped', 'message' => '' !== ( $run['error'] ?? '' ) ? $run['error'] : __( 'Podaci po proizvodu još nisu dohvaćeni: dohvaćaju se za povezane proizvode u ciklusu sadržaja.', 'connect-by-code' ) ) );
+				}
+
+				if ( ! $stale && Per_Item::version( $profile->id, $source['id'] ) === ( $own['items'] ?? '' ) ) {
+					return array_merge( $result, $local || '' !== ( $run['error'] ?? '' ) ? array( 'status' => 'skipped', 'message' => (string) ( $run['error'] ?? '' ) ) : array( 'status' => 'not_modified', 'message' => __( 'Nema novih podataka proizvoda.', 'connect-by-code' ) ) );
+				}
+
+				$fetched = Per_Item::local( $source, $profile );
 			} elseif ( $local && 'file' !== $source['transport'] ) {
 				if ( ! $stale ) {
 					return array_merge( $result, array( 'status' => 'skipped' ) );
@@ -262,7 +286,7 @@ class Fetcher {
 			}
 
 			// The supplier may not be called (or did not change) but the mapping did: its last valid download is read again.
-			$again = $stale && '' === $file && in_array( $fetched->status, array( Fetched::WAIT, Fetched::NOT_MODIFIED ), true );
+			$again = $stale && '' === $file && ! Per_Item::is( $source ) && in_array( $fetched->status, array( Fetched::WAIT, Fetched::NOT_MODIFIED ), true );
 
 			if ( $again ) {
 				$fetched = Recent::kept( Recent::key( $source, $profile ), 0 ) ?? $this->unread( $profile->id, $source, $fetched );
@@ -274,6 +298,8 @@ class Fetcher {
 
 			// Reading the last download again moves no fetch time; a source new to the supplier gets its copy's real one.
 			$at = '' === $file && ( ! $again || empty( $own['fetched'] ) ) ? time() - $fetched->age : 0;
+			// A source read one product at a time is downloaded when its run asked for products; its kept answers are no download.
+			$at = Per_Item::is( $source ) && '' === $file ? ( $asked ? time() : 0 ) : $at;
 
 			// A ZIP: the source's file of it is read, the archive kept (a broken one fails the source, nothing replaced).
 			$fetched = Archive::open( $fetched, $source );
@@ -296,8 +322,12 @@ class Fetcher {
 				if ( 'ok' === $result['status'] ) {
 					$own['mapping'] = self::mapping( $source );
 
-					// The last valid download of a supplier's source, read again when the mapping changes.
-					if ( '' === $file && ! $fetched->age && 'file' !== $source['transport'] ) {
+					if ( Per_Item::is( $source ) ) {
+						$own['items'] = Per_Item::version( $profile->id, $source['id'] );
+					}
+
+					// The last valid download of a supplier's source, read again when the mapping changes (one read a product at a time keeps its answers).
+					if ( '' === $file && ! $fetched->age && 'file' !== $source['transport'] && ! Per_Item::is( $source ) ) {
 						Recent::keep( Recent::key( $source, $profile ), $fetched );
 					}
 
@@ -456,6 +486,7 @@ class Fetcher {
 			'unit'      => __( 'nepoznata jedinica', 'connect-by-code' ),
 			'no_unit'   => __( 'nema jedinice', 'connect-by-code' ),
 			'vat_rate'  => __( 'nema stope PDV-a', 'connect-by-code' ),
+			'currency'  => __( 'nije troslovna oznaka valute', 'connect-by-code' ),
 			'tag'       => __( 'nije valjana oznaka', 'connect-by-code' ),
 			'class'     => __( 'trgovina nema takvu klasu dostave', 'connect-by-code' ),
 			'ambiguous' => __( 'odgovara više klasa dostave', 'connect-by-code' ),

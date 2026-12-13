@@ -37,6 +37,7 @@ use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Source\Browse;
 use ConnectByCode\Source\Certs;
+use ConnectByCode\Source\Per_Item;
 use ConnectByCode\Source\Recent;
 use ConnectByCode\Source\Sftp;
 use ConnectByCode\Support\Crypto;
@@ -175,6 +176,72 @@ class Source_Edit {
 			'format'    => $format,
 			'record'    => $record,
 		) + $rest;
+
+		// CSV separator and encoding, the wait for data: as chosen, the default ('' or auto) is none.
+		foreach ( array( 'delimiter' => Profile::DELIMITERS, 'encoding' => Profile::ENCODINGS ) as $key => $allowed ) {
+			if ( isset( $posted[ $key ] ) ) {
+				$chosen = (string) $posted[ $key ];
+
+				if ( '' !== $chosen && ! in_array( $chosen, $allowed, true ) ) {
+					Admin::fail( __( 'Odabrana postavka CSV-a nije ponuđena.', 'connect-by-code' ), 400, $key );
+				}
+
+				unset( $source[ $key ] );
+				$source += '' === $chosen ? array() : array( $key => $chosen );
+			}
+		}
+
+		if ( isset( $posted['timeout'] ) ) {
+			$wait = trim( (string) $posted['timeout'] );
+
+			if ( '' !== $wait && ( ! ctype_digit( $wait ) || (int) $wait < 5 || (int) $wait > 600 ) ) {
+				Admin::fail( __( 'Vrijeme čekanja izvora je broj sekundi od 5 do 600.', 'connect-by-code' ), 400, 'timeout' );
+			}
+
+			unset( $source['timeout'] );
+			$source += '' === $wait || 120 === (int) $wait ? array() : array( 'timeout' => (int) $wait );
+		}
+
+		// One product at a time (Per_Item): the parameters as typed (name={sku}&…), checked like a profile's; only over HTTP(S).
+		if ( ! in_array( $transport, array( 'http', 'cert' ), true ) ) {
+			unset( $source['per_item'] );
+		} elseif ( isset( $posted['items'] ) ) {
+			parse_str( trim( (string) $posted['items'] ), $query );
+			unset( $source['per_item'] );
+
+			if ( $query ) {
+				$number = static function ( string $key, int $min, int $max, string $why ) use ( $posted ): ?int {
+					$value = trim( (string) ( $posted[ $key ] ?? '' ) );
+
+					if ( '' !== $value && ( ! ctype_digit( $value ) || (int) $value < $min || (int) $value > $max ) ) {
+						Admin::fail( $why, 400, $key );
+					}
+
+					return '' === $value ? null : (int) $value;
+				};
+				$days   = $number( 'items_refresh', 1, 365, __( 'Osvježavanje podataka proizvoda je broj dana od 1 do 365.', 'connect-by-code' ) );
+				$item   = array_filter(
+					array(
+						'query'   => $query,
+						'file'    => trim( (string) ( $posted['items_file'] ?? '' ) ),
+						'batch'   => $number( 'items_batch', 1, 5000, __( 'Broj proizvoda po ciklusu je od 1 do 5000.', 'connect-by-code' ) ),
+						'pause'   => $number( 'items_pause', 0, 60, __( 'Razmak između poziva je od 0 do 60 sekundi.', 'connect-by-code' ) ),
+						'refresh' => null === $days ? null : $days * DAY_IN_SECONDS,
+						'except'  => $old['per_item']['except'] ?? null,
+					),
+					static fn( $v ) => null !== $v && '' !== $v
+				);
+
+				try {
+					Per_Item::spec( $item );
+				} catch ( \InvalidArgumentException $e ) {
+					Admin::fail( $e->getMessage(), 400, 'items' );
+				}
+
+				$source['per_item'] = $item;
+			}
+		}
+
 		$user   = $same ? '' : trim( (string) ( $posted['user'] ?? '' ) );
 		$auth   = (array) ( $old['auth'] ?? array() );
 
@@ -306,6 +373,14 @@ class Source_Edit {
 			'format'    => (string) ( $source['format'] ?? '' ),
 			'record'    => (string) ( $source['record'] ?? '' ),
 			'entry'     => (string) ( $source['entry'] ?? '' ),
+			'delimiter' => (string) ( $source['delimiter'] ?? '' ),
+			'encoding'  => 'auto' === ( $source['encoding'] ?? '' ) ? '' : (string) ( $source['encoding'] ?? '' ),
+			'timeout'   => isset( $source['timeout'] ) && 120 !== (int) $source['timeout'] ? (string) (int) $source['timeout'] : '',
+			'items'         => empty( $source['per_item']['query'] ) ? '' : urldecode( http_build_query( (array) $source['per_item']['query'] ) ),
+			'items_file'    => (string) ( $source['per_item']['file'] ?? '' ),
+			'items_batch'   => isset( $source['per_item']['batch'] ) ? (string) (int) $source['per_item']['batch'] : '',
+			'items_pause'   => isset( $source['per_item']['pause'] ) ? (string) (int) $source['per_item']['pause'] : '',
+			'items_refresh' => isset( $source['per_item']['refresh'] ) ? (string) intdiv( (int) $source['per_item']['refresh'], DAY_IN_SECONDS ) : '',
 			'user'      => (string) $user,
 			'host_key'  => (string) ( $source['host_key'] ?? '' ),
 			// The server and port (already shown in the sources' table), never the path or an account in the address.

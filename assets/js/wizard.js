@@ -537,9 +537,35 @@
 		$( '[data-wizard-summary]' ).replaceChildren( ...lines.flatMap( ( line ) => [ el( 'dt', {}, line[ 0 ] ), el( 'dd', {}, line[ 1 ] ) ] ) );
 	}
 
+	/* The currencies other than the shop's the prices are in (the profile's, the mapped ones): a rate each, kept while going back and forth. */
+	function renderRates() {
+		const box = $( '[data-wizard-rates]' );
+		const shop = state.probe.shop_currency || '';
+		const kept = Object.fromEntries( [ ...box.querySelectorAll( '[data-wizard-rate]' ) ].map( ( input ) => [ input.dataset.wizardRate, input.value ] ) );
+		const codes = [ ...new Set( [ state.probe.currency || '' ].concat( ...Object.values( state.probe.sources ).map( ( scan ) => scan.currencies || [] ) ) ) ].filter( ( code ) => code && code !== shop ).sort();
+
+		box.replaceChildren( ...codes.map( ( code ) => {
+			const row = $( '[data-wizard-rate-row]' ).content.firstElementChild.cloneNode( true );
+			const input = row.querySelector( '[data-wizard-rate]' );
+
+			input.id = 'cbc-rate-' + code;
+			input.dataset.wizardRate = code;
+			input.name = 'rates[' + code + ']';
+			input.value = kept[ code ] || '';
+			row.querySelector( '[data-wizard-rate-label]' ).textContent = box.dataset.label.replace( '%s', code );
+			row.querySelector( '[data-wizard-rate-label]' ).htmlFor = input.id;
+			row.querySelector( '[data-wizard-rate-shop]' ).textContent = shop;
+
+			return row;
+		} ) );
+	}
+
+	const rates = () => Object.fromEntries( [ ...document.querySelectorAll( '[data-wizard-rate]' ) ].map( ( input ) => [ input.dataset.wizardRate, input.value.trim() ] ) );
+
 	function save( button ) {
 		busy( button, true );
 		post( 'cbc_wizard_save', {
+			rates: JSON.stringify( rates() ),
 			token: state.token,
 			margin: $( '[data-wizard-margin]' ).value,
 			unmapped: $( '[data-wizard-unmapped]' ).value,
@@ -560,6 +586,7 @@
 	const enter = {
 		mapping: renderFields,
 		categories: () => {
+			renderRates();
 			renderCategories();
 			renderSetup();
 			loadCatset();
@@ -571,7 +598,18 @@
 	/* Leaving a step forward checks it (a promise: the mapping reads the samples again). */
 	const leave = {
 		mapping: () => preview( $( '[data-step="mapping"] [data-wizard="next"]' ), true ),
-		categories: () => ( '' === $( '[data-wizard-margin]' ).value.trim() || Number( $( '[data-wizard-margin]' ).value ) < 0 ? Promise.reject( new Error( text.margin ) ) : Promise.resolve() ),
+		categories: () => {
+			const missing = [ ...document.querySelectorAll( '[data-wizard-rate]' ) ].find( ( input ) => ! ( parseFloat( input.value.replace( ',', '.' ) ) > 0 ) );
+
+			if ( missing ) {
+				missing.setAttribute( 'aria-invalid', 'true' );
+				missing.focus( { preventScroll: true } );
+
+				return Promise.reject( new Error( $( '[data-wizard-rates]' ).dataset.missing ) );
+			}
+
+			return '' === $( '[data-wizard-margin]' ).value.trim() || Number( $( '[data-wizard-margin]' ).value ) < 0 ? Promise.reject( new Error( text.margin ) ) : Promise.resolve();
+		},
 	};
 
 	function next() {

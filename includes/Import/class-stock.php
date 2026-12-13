@@ -246,7 +246,7 @@ final class Stock {
 	 */
 	public static function outcome( array $spec, array $summary, string $decimal = 'auto' ): array {
 		$out  = array( 'records' => (int) $summary['records'], 'instock' => 0, 'outofstock' => 0, 'onbackorder' => 0, 'unknown' => 0, 'exact' => true );
-		$seen = array( 'zero' => 0, 'positive' => 0 );
+		$seen = array( 'zero' => 0, 'positive' => 0, 'negative' => 0 );
 		$add  = static function ( ?string $value, int $count ) use ( &$out, $spec, $decimal ): void {
 			$read = self::read( $spec, $value, $decimal );
 
@@ -255,28 +255,34 @@ final class Stock {
 
 		$add( null, $summary['empty'] + $summary['missing'] );
 		$rest = $summary['records'] - $summary['empty'] - $summary['missing'];
+		$text = $rest - (int) $summary['numbers'];
 
 		foreach ( $summary['values'] as $value => $count ) {
 			$add( (string) $value, $count );
 			$rest  -= $count;
 			$number = self::number( (string) $value, $decimal );
 
-			if ( null !== $number && $number >= 0 ) {
-				$seen[ $number > 0 ? 'positive' : 'zero' ] += $count;
+			if ( null === $number ) {
+				$text -= $count;
+			} else {
+				$seen[ $number > 0 ? 'positive' : ( $number < 0 ? 'negative' : 'zero' ) ] += $count;
 			}
 		}
 
 		if ( $rest > 0 ) {
+			// The numbers left out of the list (more than DISTINCT values) by sign; text left out cannot be counted.
 			$zero     = isset( $summary['zero'] ) ? $summary['zero'] - $seen['zero'] : -1;
 			$positive = isset( $summary['positive'] ) ? $summary['positive'] - $seen['positive'] : -1;
-			// A rule on a number above 0 tells numbers above 0 apart: those left out cannot be counted.
-			$apart    = array_filter( $spec['rules'], static fn( $r ) => null !== $r['n'] && $r['n'] > 0 );
+			$negative = (int) ( $summary['negative'] ?? 0 ) - $seen['negative'];
+			// A rule on a number other than 0 tells the numbers of that sign apart: those left out cannot be counted.
+			$apart = static fn( int $sign ) => (bool) array_filter( $spec['rules'], static fn( $r ) => null !== $r['n'] && 0.0 !== (float) $r['n'] && ( $r['n'] > 0 ) === ( $sign > 0 ) );
 
-			if ( $zero < 0 || $positive < 0 || $zero + $positive !== $rest || $apart ) {
+			if ( $zero < 0 || $positive < 0 || $negative < 0 || $text > 0 || $zero + $positive + $negative !== $rest || ( $positive && $apart( 1 ) ) || ( $negative && $apart( -1 ) ) ) {
 				$out['exact'] = false;
 			} else {
 				$add( '0', $zero );
 				$add( '1', $positive );
+				$add( '-1', $negative );
 			}
 		}
 

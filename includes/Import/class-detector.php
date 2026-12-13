@@ -183,6 +183,23 @@ class Detector {
 			}
 		}
 
+		// property/name beside property/value, repeated alike: a set of pairs (technical specifications).
+		foreach ( $stats as $path => $s ) {
+			if ( $s['max'] < 2 || ! preg_match( '#^(.+)/(name|naziv|key|label|title)$#i', (string) $path, $m ) ) {
+				continue;
+			}
+
+			foreach ( array( 'value', 'vrijednost', 'val' ) as $value ) {
+				$other = $stats[ $m[1] . '/' . $value ] ?? null;
+
+				if ( null !== $other && $other['max'] === $s['max'] && $other['records'] === $s['records'] ) {
+					$fields   = array_values( array_filter( $fields, static fn( $f ) => ! in_array( $f['path'], array( $path, $m[1] . '/' . $value ), true ) ) );
+					$fields[] = $this->field( array( 'path' => $m[1], 'name' => $m[2], 'value' => $value ), $read ? (int) round( 100 * $s['records'] / $read ) : 0, array_map( static fn( $n, $v ) => $n . ': ' . $v, array_slice( $s['texts'], 0, 3 ), array_slice( $other['texts'], 0, 3 ) ), 'pairs' );
+					break;
+				}
+			}
+		}
+
 		return $fields;
 	}
 

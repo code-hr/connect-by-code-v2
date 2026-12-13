@@ -69,7 +69,8 @@ class Xml_Node implements Node_Interface {
 			$key  = $node->values( $name )[0] ?? '';
 
 			if ( '' !== $key ) {
-				$pairs[ $key ] = $node->values( $value )[0] ?? '';
+				$pairs[ $key ] ??= array();
+				array_push( $pairs[ $key ], ...$node->values( $value ) );
 			}
 		}
 

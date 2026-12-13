@@ -14,6 +14,7 @@
 namespace ConnectByCode\Admin;
 
 use ConnectByCode\Import\Offers;
+use ConnectByCode\Import\Pricing;
 use ConnectByCode\Import\Record_Rules;
 use ConnectByCode\Import\Stock;
 use ConnectByCode\Import\Rules;
@@ -26,6 +27,7 @@ use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Source\Browse;
 use ConnectByCode\Support\Crypto;
+use ConnectByCode\Support\Invalid_Field;
 use ConnectByCode\Support\Log;
 use ConnectByCode\Support\Settings;
 
@@ -223,7 +225,7 @@ class Wizard {
 		$set  = $done ? Field_Map::category_html( $views, self::sources( $draft ), (array) $draft['probe']['sources'], true ) : '';
 		$cats = $done ? array_map( static fn( $s ) => array( 'id' => $s['id'], 'name' => Progress::label( $s ) ) + Field_Map::category( $s, $draft['probe']['sources'][ $s['id'] ] ?? array() ), self::sources( $draft ) ) : array();
 
-		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'progress' => Probe::view( $token, $draft ), 'map' => $map, 'catset' => $set, 'category' => $cats, 'list' => Source_Edit::list_html( $draft ), 'skipped' => array_values( array_map( array( self::class, 'skipped' ), (array) ( $draft['probe']['skipped'] ?? array() ) ) ) ) + array_diff_key( $draft['probe'], array_flip( array( 'ask', 'joined', 'at', 'revived', 'skipped' ) ) ) );
+		wp_send_json_success( array( 'custom' => $draft['custom'], 'name' => $draft['profile']['name'] ?? '', 'currency' => (string) ( $draft['profile']['currency'] ?? '' ), 'shop_currency' => Rules::shop_currency(), 'progress' => Probe::view( $token, $draft ), 'map' => $map, 'catset' => $set, 'category' => $cats, 'list' => Source_Edit::list_html( $draft ), 'skipped' => array_values( array_map( array( self::class, 'skipped' ), (array) ( $draft['probe']['skipped'] ?? array() ) ) ) ) + array_diff_key( $draft['probe'], array_flip( array( 'ask', 'joined', 'at', 'revived', 'skipped' ) ) ) );
 	}
 
 	/**
@@ -595,6 +597,7 @@ class Wizard {
 		$run    = ! empty( $_POST['run'] );
 		$mode   = sanitize_key( wp_unslash( $_POST['unmapped'] ?? 'skip' ) );
 		$brands = json_decode( (string) wp_unslash( $_POST['brands'] ?? '[]' ), true );
+		$rates  = json_decode( (string) wp_unslash( $_POST['rates'] ?? '{}' ), true );
 		// phpcs:enable
 
 		if ( '' !== Profiles::can_add() || isset( Profiles::all()[ $draft['profile']['id'] ] ) ) {
@@ -640,12 +643,32 @@ class Wizard {
 				}
 			}
 
+			// Rates of the currencies other than the shop's the prices are in (typed, never assumed), checked before anything is saved.
+			$typed = array();
+
+			foreach ( is_array( $rates ) ? $rates : array() as $code => $rate ) {
+				$code = strtoupper( (string) $code );
+				$rate = str_replace( ',', '.', trim( (string) $rate ) );
+
+				if ( '' !== $rate ) {
+					if ( ! preg_match( '/^[A-Z]{3}$/', $code ) || ! is_numeric( $rate ) || (float) $rate <= 0 || (float) $rate >= 100000 ) {
+						throw new Invalid_Field( __( 'Tečaj mora biti broj veći od 0 (vrijednost 1 jedinice valute dobavljača u valuti trgovine).', 'connect-by-code' ), "rates[{$code}]" ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+					}
+
+					$typed[ $code ] = (float) $rate;
+				}
+			}
+
 			$profile = Profiles::save( $data, array_map( array( Crypto::class, 'decrypt' ), $draft['values'] ) );
 		} catch ( \InvalidArgumentException $e ) {
-			Admin::fail( $e->getMessage(), 400 );
+			Admin::fail( $e->getMessage(), 400, $e instanceof Invalid_Field ? $e->field : '' );
 		}
 
 		$rules = Rules::for( $profile );
+
+		foreach ( $typed as $code => $rate ) {
+			$rules->set_rate( $code, $rate );
+		}
 		$rules->set_default( $default );
 
 		foreach ( $changes as [ $path, $change ] ) {
@@ -662,6 +685,7 @@ class Wizard {
 		// The values a new supplier starts with (Postavke); the sources' own minimum still wins.
 		$start                      = Settings::all();
 		$rules->data['winner_rule'] = Offers::licensed( License::allows_offers() ) ? $start['winner_rule'] : 'price';
+		$rules->data['pricing']     = array_intersect_key( (array) $start['pricing'], Pricing::NONE );
 		$rules->save();
 		Scheduler::save_settings(
 			$profile,

@@ -13,6 +13,11 @@
  * categories (by category key, so two categories of one name under other parents stay apart):
  * brands[fold] = { name, margin: ?float, categories: { key: { path, margin } } }.
  *
+ * Pricing (Pricing): the minimum profit, what the recommended price does and the rounding
+ * (pricing, Pricing::clean()), and the exchange rates the shop typed for the supplier's currencies
+ * (rates: { "USD": 0.92 }: 1 unit of the supplier's currency in the shop's). None of them set: the
+ * price as before.
+ *
  * @package ConnectByCode
  */
 
@@ -35,13 +40,16 @@ class Rules {
 	/** Rules for the offer that goes on a product several suppliers share (Offers). */
 	public const WINNER_RULES = array( 'price', 'priority' );
 
-	/** @var array{unmapped: string, default_margin: ?float, categories: array, excluded: array, brands: array, skus: array, mirrored: array, winner_rule: string, priority: int, enabled: bool, offer_interval: int, content_interval: int} */
+	/** @var array{unmapped: string, default_margin: ?float, categories: array, excluded: array, brands: array, skus: array, mirrored: array, winner_rule: string, priority: int, enabled: bool, offer_interval: int, content_interval: int, pricing: array, rates: array} */
 	public array $data;
 
 	/** The unticked categories changed: save() sends the staged rows through the next offer run. */
 	private bool $reapply = false;
 
-	private function __construct( public string $supplier, private ?float $fallback, public bool $brand_level, public bool $article_level ) {
+	/**
+	 * @param string $currency The supplier's currency (Profile::$currency; '' is the shop's).
+	 */
+	private function __construct( public string $supplier, private ?float $fallback, public bool $brand_level, public bool $article_level, private string $currency = '' ) {
 		$stored     = get_option( self::OPTION . $supplier, array() );
 		$this->data = array_merge(
 			array(
@@ -59,6 +67,8 @@ class Rules {
 				'enabled'          => false,
 				'offer_interval'   => 3600,
 				'content_interval' => 86400,
+				'pricing'          => array(),
+				'rates'            => array(),
 			),
 			is_array( $stored ) ? $stored : array()
 		);
@@ -70,7 +80,51 @@ class Rules {
 	 * @param bool|null $article Article margins count; null asks the license.
 	 */
 	public static function for( Profile $profile, ?bool $brand = null, ?bool $article = null ): self {
-		return new self( $profile->id, $profile->default_margin, $brand ?? Offers::licensed( License::allows_brand_margin() ), $article ?? Offers::licensed( License::allows_article_margin() ) );
+		return new self( $profile->id, $profile->default_margin, $brand ?? Offers::licensed( License::allows_brand_margin() ), $article ?? Offers::licensed( License::allows_article_margin() ), $profile->currency );
+	}
+
+	public static function shop_currency(): string {
+		return function_exists( 'get_woocommerce_currency' ) ? (string) get_woocommerce_currency() : '';
+	}
+
+	/** The pricing rules, unset ones as before (Pricing::NONE). */
+	public function pricing(): array {
+		return array_merge( Pricing::NONE, array_intersect_key( (array) $this->data['pricing'], Pricing::NONE ) );
+	}
+
+	/** The currency of a staged row's prices: its own (a mapped currency), else the supplier's, else the shop's. */
+	public function currency( array $item ): string {
+		$own = strtoupper( (string) ( $item['currency'] ?? '' ) );
+
+		return '' !== $own ? $own : ( '' !== $this->currency ? $this->currency : self::shop_currency() );
+	}
+
+	/** 1 unit of the currency in the shop's: 1 for the shop's own, the typed rate, or null (none: no price). */
+	public function rate( string $currency ): ?float {
+		if ( '' === $currency || $currency === self::shop_currency() ) {
+			return 1.0;
+		}
+
+		$rate = $this->data['rates'][ $currency ] ?? null;
+
+		return is_numeric( $rate ) && (float) $rate > 0 ? (float) $rate : null;
+	}
+
+	/**
+	 * Sets or clears (null) the rate of a currency.
+	 *
+	 * @throws \ConnectByCode\Support\Invalid_Field When the code or the rate is not valid.
+	 */
+	public function set_rate( string $currency, ?float $rate, string $field = 'rate' ): void {
+		if ( ! preg_match( '/^[A-Z]{3}$/', $currency ) || ( null !== $rate && ( $rate <= 0 || $rate >= 100000 ) ) ) {
+			throw new \ConnectByCode\Support\Invalid_Field( __( 'Tečaj mora biti broj veći od 0 (vrijednost 1 jedinice valute dobavljača u valuti trgovine).', 'connect-by-code' ), $field ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		if ( null === $rate ) {
+			unset( $this->data['rates'][ $currency ] );
+		} else {
+			$this->data['rates'][ $currency ] = round( $rate, 6 );
+		}
 	}
 
 	public function save(): void {
@@ -320,7 +374,6 @@ class Rules {
 			$this->data['brands']
 		);
 		$skus       = $this->data['skus'];
-		$taxed      = 'yes' === get_option( 'woocommerce_prices_include_tax' );
 
 		ksort( $categories );
 		ksort( $brands );
@@ -332,12 +385,22 @@ class Rules {
 			$categories,
 			$this->brand_level ? $brands : null,
 			$this->article_level ? $skus : null,
-			$taxed ? Pricing::vat() : null,
+			Pricing::tax_key(),
 		);
 
 		// Only when set, so the hash of rules saved before step 5 stays the same.
 		if ( 'price' !== $this->data['winner_rule'] || 0 !== (int) $this->data['priority'] ) {
 			$parts[] = array( $this->data['winner_rule'], (int) $this->data['priority'] );
+		}
+
+		// Pricing and rates the same way: a supplier without them keeps its hash (no recalculation).
+		$rates = (array) $this->data['rates'];
+		ksort( $rates );
+
+		$foreign = '' !== $this->currency && self::shop_currency() !== $this->currency ? $this->currency : '';
+
+		if ( Pricing::NONE !== $this->pricing() || $rates || '' !== $foreign ) {
+			$parts[] = array( $this->pricing(), $rates, $foreign );
 		}
 
 		return md5( (string) wp_json_encode( $parts ) );

@@ -13,6 +13,7 @@ use ConnectByCode\License\License;
 use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Source\Certs;
+use ConnectByCode\Source\Per_Item;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Crypto;
 
@@ -88,6 +89,7 @@ class Profiles {
 
 	public static function delete( string $id ): void {
 		array_map( array( Certs::class, 'delete' ), self::values( $id ) );
+		Per_Item::forget( $id );
 
 		$profiles = self::all();
 		$vars     = get_option( self::VARS, array() );
@@ -187,17 +189,18 @@ class Profiles {
 	}
 
 	/**
-	 * Prices are never converted: a supplier in another currency than the shop's is not applied.
+	 * A supplier in another currency than the shop's is applied only with the exchange rate the shop
+	 * typed for it (tab Ponuda, Rules::rate()); a rate is never guessed or fetched.
 	 */
 	public static function currency( Profile $profile ): string {
-		$shop = function_exists( 'get_woocommerce_currency' ) ? get_woocommerce_currency() : '';
+		$shop = Rules::shop_currency();
 
-		if ( '' === $profile->currency || $profile->currency === $shop ) {
+		if ( '' === $profile->currency || $profile->currency === $shop || null !== Rules::for( $profile )->rate( $profile->currency ) ) {
 			return '';
 		}
 
 		/* translators: 1: supplier currency, 2: shop currency */
-		return sprintf( __( 'Dobavljač ima cijene u valuti %1$s, a trgovina u %2$s. Cijene se ne preračunavaju.', 'connect-by-code' ), $profile->currency, $shop );
+		return sprintf( __( 'Dobavljač ima cijene u valuti %1$s, a trgovina u %2$s. Upiši tečaj na kartici Ponuda; dotad se cijene ne upisuju.', 'connect-by-code' ), $profile->currency, $shop );
 	}
 
 	/** @return string[] Certificate files the profiles use. */

@@ -25,7 +25,9 @@ interface Node_Interface {
 	 * @param string $path  The repeated element.
 	 * @param string $name  Path to the name, relative to the element.
 	 * @param string $value Path to the value, relative to the element; "." for its text.
-	 * @return array<string, string>
+	 * A name repeated (or a value path that reaches more than one value) gives all its values in order.
+	 *
+	 * @return array<string, string[]>
 	 */
 	public function pairs( string $path, string $name, string $value = '.' ): array;
 

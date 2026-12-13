@@ -49,6 +49,7 @@ use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Source\Archive;
 use ConnectByCode\Source\Fetched;
 use ConnectByCode\Source\Http;
+use ConnectByCode\Source\Per_Item;
 use ConnectByCode\Source\Recent;
 use ConnectByCode\Source\Sources;
 use ConnectByCode\Support\Budget;
@@ -566,7 +567,11 @@ class Probe {
 		$shared = self::shared( $draft, $profile, $source );
 		$local  = (string) ( $draft['local'][ $id ] ?? '' );
 
-		if ( 'kept' === $local ) {
+		if ( Per_Item::is( $source ) ) {
+			// Read one product at a time: never a call in the wizard; the answers kept, and an uploaded answer as an example (sku "sample").
+			$fetched         = Per_Item::local( $source, $profile, '' !== $local && 'kept' !== $local ? $local : '' );
+			$fetched->called = false;
+		} elseif ( 'kept' === $local ) {
 			// The user's choice: the kept copy of this address and access whatever the wait, with its own age; no call.
 			$fetched = Recent::kept( Recent::key( $source, $profile ) ) ?? Fetched::refused( __( 'za ovu adresu i prijavu nema zadržane lokalne kopije (čuva se dan nakon zadnjeg potpuno pročitanog preuzimanja). Odaberi „Preuzmi od dobavljača” ili učitaj datoteku.', 'connect-by-code' ) );
 			$fetched->called = false;
@@ -855,7 +860,7 @@ class Probe {
 	 * brand, stock). Another name, description or image mapping reads nothing again.
 	 */
 	private static function scan_key( array $source ): string {
-		return md5( (string) wp_json_encode( array( array_intersect_key( $source, array_flip( array( 'format', 'record', 'encoding', 'delimiter', 'decimal' ) ) ), array_intersect_key( (array) $source['fields'], array_flip( array( 'sku', 'category_path', 'brand', 'stock', 'in_stock' ) ) ) ) ) );
+		return md5( (string) wp_json_encode( array( array_intersect_key( $source, array_flip( array( 'format', 'record', 'encoding', 'delimiter', 'decimal' ) ) ), array_intersect_key( (array) $source['fields'], array_flip( array( 'sku', 'category_path', 'brand', 'stock', 'in_stock', 'currency' ) ) ) ) ) );
 	}
 
 	/** A source with the format and record path its download was read with. */
@@ -883,7 +888,7 @@ class Probe {
 				return null;
 			}
 
-			$out[ $source['id'] ] = array_intersect_key( $found, array_flip( array( 'records', 'categories', 'brands', 'values' ) ) );
+			$out[ $source['id'] ] = array_intersect_key( $found, array_flip( array( 'records', 'categories', 'brands', 'currencies', 'values' ) ) );
 		}
 
 		return $out;
@@ -2158,7 +2163,7 @@ class Probe {
 
 		[ $source, $item, $file, $look ] = self::example_of( $draft, $sources, $id );
 
-		$keys    = array_map( static fn( $f ) => array( 'path' => $f['path'], 'label' => is_string( $f['path'] ) ? $f['path'] : '' ), (array) ( $draft['probe']['sources'][ $id ]['fields'] ?? array() ) );
+		$keys    = array_map( static fn( $f ) => array( 'path' => $f['path'], 'label' => is_string( $f['path'] ) ? $f['path'] : (string) ( $f['path']['path'] ?? '' ) ), (array) ( $draft['probe']['sources'][ $id ]['fields'] ?? array() ) );
 		$spec    = Field_Map::processed( $target, $path, $value, $keys, (string) ( $source['url_base'] ?? '' ) );
 		$type    = Profile::targets( true )[ $target ]['type'] ?? 'text';
 		$profile = self::profile( $draft );
@@ -2225,6 +2230,34 @@ class Probe {
 			};
 		} elseif ( isset( $norm->ambiguous[ $target ] ) ) {
 			$lines[] = __( 'Iz vrijednosti se ne vidi je li separator decimalni ili separator tisućica: odaberi decimalni separator.', 'connect-by-code' );
+		}
+
+		// The properties by where they go: local attributes, the description's table, global attributes.
+		if ( 'attributes' === $target ) {
+			$show   = static fn( array $pairs ) => implode( '; ', array_map( static fn( $n, $v ) => $n . ': ' . implode( ', ', (array) $v ), array_keys( $pairs ), $pairs ) );
+			$names  = array_map( static fn( $t ) => (string) ( $t['label'] ?? '' ), array_filter( Profile::targets( true ), static fn( $t, $id ) => str_starts_with( (string) $id, 'attr:' ), ARRAY_FILTER_USE_BOTH ) );
+			$values = array();
+
+			foreach ( array_filter( $out, static fn( $v, $k ) => in_array( $k, Normalizer::outputs( $spec ), true ) && array() !== $v, ARRAY_FILTER_USE_BOTH ) as $key => $got ) {
+				$values[] = match ( $key ) {
+					/* translators: %s: properties */
+					'attributes' => sprintf( __( 'Atributi proizvoda: %s', 'connect-by-code' ), $show( $got ) ),
+					/* translators: %s: properties */
+					'specs'      => sprintf( __( 'Tablica u opisu: %s', 'connect-by-code' ), $show( $got ) ),
+					/* translators: 1: global attribute, 2: its terms */
+					default      => sprintf( __( 'Globalni atribut %1$s: %2$s', 'connect-by-code' ), (string) ( $names[ $key ] ?? $key ), implode( ', ', (array) $got ) ),
+				};
+			}
+
+			$pairs = $node->pairs( (string) ( $item['path'] ?? '' ), (string) ( $item['name'] ?? '@name' ), (string) ( $item['value'] ?? '.' ) );
+
+			return array(
+				'raw'    => isset( $item['name'] ) ? $show( $pairs ) : $first( $path ),
+				'values' => $values,
+				'lines'  => array(),
+				'warn'   => false,
+				'keys'   => array(),
+			);
 		}
 
 		$unit   = in_array( $type, array( 'weight', 'dimension' ), true ) ? ' ' . ( $norm->units[ $target ][2] ?? '' ) : '';
@@ -2524,6 +2557,7 @@ class Probe {
 			'records'    => 0,
 			'categories' => array(),
 			'brands'     => array(),
+			'currencies' => array(),
 			'tally'      => array(),
 			'sku'        => array(),
 			'stocked'    => array(),
@@ -2550,6 +2584,11 @@ class Probe {
 		Categories::count( $acc['brands'], Categories::branded( $acc['brands'], (string) ( $row['brand'] ?? '' ), $path ), false );
 		Categories::count( $acc['categories'], $path, $available );
 
+		// The currencies its prices are in (a mapped currency): the wizard asks a rate for another one than the shop's.
+		if ( isset( $row['currency'] ) && count( $acc['currencies'] ) < 20 ) {
+			$acc['currencies'][ $row['currency'] ] = true;
+		}
+
 		if ( count( $acc['categories'] ) > self::MAX_CATEGORIES || count( $acc['brands'] ) > self::MAX_BRANDS ) {
 			/* translators: 1: source name, 2: categories, 3: rows of the brands' tree */
 			throw new \RuntimeException( sprintf( __( 'Izvor %1$s ima više od %2$d kategorija ili %3$d brendova po kategorijama. To nije stablo kategorija trgovine: provjeri ključeve odabrane za kategoriju i brend.', 'connect-by-code' ), Progress::label( $source ), self::MAX_CATEGORIES, self::MAX_BRANDS ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
@@ -2574,6 +2613,7 @@ class Probe {
 			'records'    => $acc['records'],
 			'categories' => $acc['categories'],
 			'brands'     => Categories::by_brand( $acc['brands'] ),
+			'currencies' => array_keys( $acc['currencies'] ),
 			'values'     => self::summaries( $acc['tally'], $acc['records'] ),
 		);
 

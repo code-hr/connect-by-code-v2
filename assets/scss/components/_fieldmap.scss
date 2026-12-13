@@ -627,7 +627,14 @@
                 grid-column: 1 / -1;
             }
 
-            .fieldmap__value-check .toggle {
+            .fieldmap__value-checks {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 8px 20px;
+            }
+
+            .fieldmap__value-check .toggle,
+            .fieldmap__value-checks .toggle {
                 gap: 8px;
                 color: $heading;
                 font-size: 13px;
@@ -673,6 +680,12 @@
                     width: 100%;
                     min-height: 36px;
                     margin: 0;
+                }
+
+                textarea {
+                    width: 100%;
+                    margin: 0;
+                    resize: vertical;
                 }
 
                 .dropdown--select {

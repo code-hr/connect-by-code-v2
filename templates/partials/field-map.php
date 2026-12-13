@@ -82,6 +82,17 @@ $cbc_map_data    = array(
 		'set'         => __( 'Postavke mapiranja (obrada vrijednosti)', 'connect-by-code' ),
 		// The processing in words (Način obrade).
 		'spaces'      => __( 'Uklanjaju se svi razmaci.', 'connect-by-code' ),
+		/* translators: %s: the separator */
+		'split'       => __( 'Oznake se razdvajaju znakom „%s”.', 'connect-by-code' ),
+		/* translators: %s: taxonomy names */
+		'taxonomies'  => __( 'Brend se upisuje u: %s.', 'connect-by-code' ),
+		/* translators: %s: where the properties go */
+		'specs_to'    => __( 'Svojstva se uvoze kao: %s.', 'connect-by-code' ),
+		/* translators: %s: property names */
+		'specs_skip'  => __( 'Ne uvoze se: %s.', 'connect-by-code' ),
+		/* translators: %s: property → global attribute */
+		'specs_global' => __( 'U globalne atribute: %s.', 'connect-by-code' ),
+		'property'    => __( 'Naziv svojstva', 'connect-by-code' ),
 		/* translators: %s: the replacements */
 		'replaced'    => __( 'Zamjena: %s.', 'connect-by-code' ),
 		'nothing'     => __( '(prazno)', 'connect-by-code' ),
@@ -103,6 +114,10 @@ $cbc_map_data    = array(
 		'base_manual' => __( 'Osnovna adresa: %s.', 'connect-by-code' ),
 		/* translators: %s: a key */
 		'base_key'    => __( 'Osnovna adresa iz ključa: %s.', 'connect-by-code' ),
+		'gross'       => __( 'Cijena u izvoru uključuje PDV: sprema se bez PDV-a, PDV dodaje trgovina jednom.', 'connect-by-code' ),
+		'net'         => __( 'Cijena u izvoru je bez PDV-a.', 'connect-by-code' ),
+		/* translators: %s: a rate or a key */
+		'rate'        => __( 'Stopa PDV-a: %s.', 'connect-by-code' ),
 	),
 	'rules'    => array(
 		'open'    => __( 'Postavke mapiranja', 'connect-by-code' ),

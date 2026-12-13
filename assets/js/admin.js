@@ -647,6 +647,35 @@
 	};
 	cfg.selects( document );
 
+	/* Postavke → Cijene: the example of the price (cost 100, the default margin) with the shop's tax or the markup typed in. */
+	document.querySelectorAll( '[data-tax-example]' ).forEach( ( box ) => {
+		const form = box.closest( 'form' );
+		const text = JSON.parse( box.querySelector( '[data-tax-text]' ).textContent );
+		const money = ( v ) => v.toLocaleString( document.documentElement.lang || undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 } ) + ' ' + box.dataset.taxCurrency;
+		const pct = ( v ) => v.toLocaleString( document.documentElement.lang || undefined, { maximumFractionDigits: 2 } );
+		const step = ( name, value ) => ( box.querySelector( '[data-tax-step="' + name + '"]' ).textContent = value );
+		const paint = () => {
+			const margin = parseFloat( ( form.querySelector( '[name="margin"]' ) || {} ).value );
+			const m = Number.isFinite( margin ) ? margin : 15;
+			const on = box.querySelector( '[data-tax-markup]' );
+			const markup = parseFloat( ( box.querySelector( '[data-tax-markup-rate]' ).value || '' ).replace( ',', '.' ) );
+			const mode = box.dataset.taxMode;
+			const rate = 'gross' === mode ? parseFloat( box.dataset.taxRate ) || 0 : ( 'off' === mode && on.checked && markup > 0 ? markup : 0 );
+			const net = 100 * ( 1 + m / 100 );
+
+			step( 'cost', money( 100 ) );
+			box.querySelector( '[data-tax-label="margin"]' ).textContent = text.margin.replace( '%s', pct( m ) );
+			step( 'net', money( net ) );
+			box.querySelector( '[data-tax-label="tax"]' ).textContent = rate > 0 ? text[ 'gross' === mode ? 'gross' : 'manual' ].replace( '%s', pct( rate ) ) : text.none;
+			step( 'tax', rate > 0 ? money( net * rate / 100 ) : '—' );
+			step( 'price', money( Math.round( net * ( 1 + rate / 100 ) * 100 ) / 100 ) );
+		};
+
+		form.addEventListener( 'input', paint );
+		form.addEventListener( 'change', paint );
+		paint();
+	} );
+
 	/* A form marked data-cbc-dirty shows its data-cbc-dirty-note once changed and asks before leaving unsaved. */
 	let dirty = null;
 

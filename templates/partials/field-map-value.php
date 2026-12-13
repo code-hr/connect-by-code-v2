@@ -6,7 +6,8 @@
  * of the unit beside the value, the unit of values without one: weight or dimension by
  * data.measure), how the source gives photo addresses (full, a base typed in, a base from a key of
  * the record or of the whole feed; the keys come from the source's, the feed's from the preview) and
- * replacements; a warning when an identifier's processing changes; then the example product's value
+ * replacements, whether a price includes VAT (and its rate: the shop's standard one, a number or a
+ * key); a warning when an identifier's processing changes; then the example product's value
  * before and after, read from the download as the import reads it (options.value,
  * Probe::value_preview(); nothing is saved). "Primijeni postavke" keeps them in the row
  * (data-fieldmap-value); saving the mapping writes them.
@@ -48,6 +49,53 @@ $cbc_shop_units = array(
 		?>
 	</div>
 	<div class="fieldmap__value-grid">
+		<?php $cbc_brand_taxonomies = \ConnectByCode\Admin\Field_Map::brand_taxonomies(); ?>
+		<?php if ( count( $cbc_brand_taxonomies ) > 1 ) : ?>
+		<div class="fieldmap__value-field fieldmap__value-wide" data-value-part="taxonomies">
+			<span><?php echo esc_html__( 'Upiši brend u', 'connect-by-code' ); ?></span>
+			<div class="fieldmap__value-checks">
+				<?php foreach ( $cbc_brand_taxonomies as $cbc_tax => $cbc_tax_label ) : ?>
+				<label class="toggle"><input type="checkbox" value="<?php echo esc_attr( $cbc_tax ); ?>" data-value-taxonomy><span></span><?php echo esc_html( $cbc_tax_label ); ?></label>
+				<?php endforeach; ?>
+			</div>
+			<p class="fieldmap__meta"><?php echo esc_html__( 'Taksonomije brenda koje trgovina ima (WooCommerce i drugi pluginovi). Zadano: brendovi WooCommercea.', 'connect-by-code' ); ?></p>
+		</div>
+		<?php endif; ?>
+		<?php
+		$cbc_globals = array_filter( \ConnectByCode\Profile\Profile::targets( true ), static fn( $t, $id ) => str_starts_with( (string) $id, 'attr:' ) && \ConnectByCode\Profile\Targets::allowed( $t ), ARRAY_FILTER_USE_BOTH );
+		?>
+		<label class="fieldmap__value-field" data-value-part="specs">
+			<span><?php echo esc_html__( 'Uvezi svojstva kao', 'connect-by-code' ); ?></span>
+			<select data-value-to>
+				<option value="attributes"><?php echo esc_html__( 'Atribute proizvoda', 'connect-by-code' ); ?></option>
+				<option value="description"><?php echo esc_html__( 'Tablicu u opisu proizvoda', 'connect-by-code' ); ?></option>
+				<option value="both"><?php echo esc_html__( 'Atribute i tablicu u opisu', 'connect-by-code' ); ?></option>
+			</select>
+		</label>
+		<label class="fieldmap__value-field" data-value-part="specs">
+			<span><?php echo esc_html__( 'Ne uvozi svojstva', 'connect-by-code' ); ?></span>
+			<textarea rows="3" placeholder="<?php echo esc_attr__( 'Jedan naziv po retku', 'connect-by-code' ); ?>" data-value-skip></textarea>
+		</label>
+		<p class="fieldmap__meta fieldmap__value-wide" data-value-part="specs"><?php echo esc_html__( 'Tablica se dodaje na kraj opisa i pri svakoj sinkronizaciji zamjenjuje, pa se ne ponavlja; mapirani opis ostaje. Isti naziv i više vrijednosti spajaju se u jedno svojstvo. Ručno dodani atributi trgovine ostaju.', 'connect-by-code' ); ?></p>
+		<?php if ( $cbc_globals ) : ?>
+		<div class="fieldmap__value-field fieldmap__value-wide" data-value-part="specs">
+			<span><?php echo esc_html__( 'Svojstva u globalne atribute', 'connect-by-code' ); ?></span>
+			<div class="fieldmap__value-pairs" data-value-globals></div>
+			<button type="button" class="btn btn--ghost btn--plus" data-value-global-add><?php echo esc_html__( 'Dodaj globalni atribut', 'connect-by-code' ); ?></button>
+			<template data-value-global-options>
+				<option value=""><?php echo esc_html__( 'Odaberi globalni atribut', 'connect-by-code' ); ?></option>
+				<?php foreach ( $cbc_globals as $cbc_id => $cbc_global ) : ?>
+				<option value="<?php echo esc_attr( $cbc_id ); ?>"><?php echo esc_html( (string) $cbc_global['label'] ); ?></option>
+				<?php endforeach; ?>
+			</template>
+			<p class="fieldmap__meta"><?php echo esc_html__( 'Samo postojeći globalni atributi (Proizvodi → Atributi); plugin ih ne stvara. Vrijednosti postaju pojmovi atributa.', 'connect-by-code' ); ?></p>
+		</div>
+		<?php endif; ?>
+		<label class="fieldmap__value-field" data-value-part="split">
+			<span><?php echo esc_html__( 'Razdvajač oznaka', 'connect-by-code' ); ?></span>
+			<input type="text" maxlength="10" placeholder="<?php echo esc_attr__( 'Npr. , ili ;', 'connect-by-code' ); ?>" data-value-split>
+		</label>
+		<p class="fieldmap__meta" data-value-part="split"><?php echo esc_html__( 'Kad jedna vrijednost sadrži više oznaka (npr. „gaming, RGB, bežično”). Prazno: cijela vrijednost je jedna oznaka.', 'connect-by-code' ); ?></p>
 		<div class="fieldmap__value-check" data-value-part="spaces">
 			<label class="toggle"><input type="checkbox" data-value-spaces><span></span><?php echo esc_html__( 'Ukloni sve razmake iz vrijednosti', 'connect-by-code' ); ?></label>
 		</div>
@@ -67,6 +115,19 @@ $cbc_shop_units = array(
 				<option value="dot"><?php echo esc_html__( 'Točka (1,234.56)', 'connect-by-code' ); ?></option>
 			</select>
 		</label>
+		<label class="fieldmap__value-field" data-value-part="tax">
+			<span><?php echo esc_html__( 'PDV u cijeni izvora', 'connect-by-code' ); ?></span>
+			<select data-value-tax>
+				<option value=""><?php echo esc_html__( 'Nije navedeno', 'connect-by-code' ); ?></option>
+				<option value="net"><?php echo esc_html__( 'Cijena je bez PDV-a', 'connect-by-code' ); ?></option>
+				<option value="gross"><?php echo esc_html__( 'Cijena uključuje PDV', 'connect-by-code' ); ?></option>
+			</select>
+		</label>
+		<label class="fieldmap__value-field" data-value-part="tax" data-value-tax-for="gross">
+			<span><?php echo esc_html__( 'Stopa PDV-a (%)', 'connect-by-code' ); ?></span>
+			<input type="text" inputmode="decimal" maxlength="60" placeholder="<?php echo esc_attr__( 'Npr. 25 ili ključ sa stopom', 'connect-by-code' ); ?>" data-value-vat-rate>
+		</label>
+		<p class="fieldmap__meta fieldmap__value-wide" data-value-part="tax"><?php echo esc_html__( 'PDV dobavljača nije porez trgovine: plugin ga skida prema stopi koju upišeš (ili ključu izvora sa stopom) i sprema cijene bez PDV-a; porez prodajne cijene dodaje se jednom, prema poreznim postavkama trgovine. Nabavna cijena bez odabira je bez PDV-a; preporučena cijena se bez odabira ne sprema.', 'connect-by-code' ); ?></p>
 		<label class="fieldmap__value-field" data-value-part="unit">
 			<span><?php echo esc_html__( 'Ključ mjerne jedinice', 'connect-by-code' ); ?></span>
 			<select data-value-unit-key data-value-keys>

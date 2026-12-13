@@ -362,7 +362,33 @@ $cbc_browse_text = array(
 					'csv'  => __( 'CSV ili TXT', 'connect-by-code' ),
 					'json' => 'JSON',
 				),
-				'hint'    => __( 'Razdjelnik i kodiranje CSV i TXT datoteka prepoznaju se sami.', 'connect-by-code' ),
+				'hint'    => __( 'Razdjelnik i kodiranje CSV i TXT datoteka prepoznaju se sami; za CSV ili TXT mogu se i odabrati.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'delimiter',
+			__( 'Separator CSV-a', 'connect-by-code' ),
+			array(
+				'type'    => 'select',
+				'format'  => 'csv',
+				'options' => array(
+					''   => __( 'Prepoznaj automatski', 'connect-by-code' ),
+					';'  => __( 'Točka-zarez (;)', 'connect-by-code' ),
+					','  => __( 'Zarez (,)', 'connect-by-code' ),
+					'\t' => __( 'Tabulator', 'connect-by-code' ),
+					'|'  => __( 'Okomita crta (|)', 'connect-by-code' ),
+				),
+				'hint'    => __( 'Samo ako stupci nisu dobro prepoznati.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'encoding',
+			__( 'Kodiranje znakova', 'connect-by-code' ),
+			array(
+				'type'    => 'select',
+				'format'  => 'csv',
+				'options' => array_merge( array( '' => __( 'Prepoznaj automatski', 'connect-by-code' ) ), array_combine( \ConnectByCode\Profile\Profile::ENCODINGS, \ConnectByCode\Profile\Profile::ENCODINGS ) ),
+				'hint'    => __( 'Samo ako su slova poput č, ć, ž ili š neispravna (stariji hrvatski feedovi često su Windows-1250).', 'connect-by-code' ),
 			)
 		);
 		$cbc_field(
@@ -380,6 +406,65 @@ $cbc_browse_text = array(
 			array(
 				'placeholder' => __( 'Jedina datoteka u arhivi', 'connect-by-code' ),
 				'hint'        => __( 'Samo kad dobavljač šalje ZIP s više datoteka, npr. katalog.txt. Prazno: jedina datoteka u arhivi; kod više datoteka test ih prikazuje za odabir.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'timeout',
+			__( 'Vrijeme čekanja izvora (s)', 'connect-by-code' ),
+			array(
+				'type'        => 'number',
+				'placeholder' => '120',
+				'hint'        => __( 'Koliko sekundi preuzimanje smije čekati bez ijednog podatka od poslužitelja dobavljača prije greške (5–600). Prazno: 120 s.', 'connect-by-code' ),
+			)
+		);
+		// One product at a time (Per_Item): the address's parameters with {sku}, its file, the plugin's policy.
+		$cbc_field(
+			'items',
+			__( 'Dohvat po proizvodu: parametri adrese', 'connect-by-code' ),
+			array(
+				'show'        => 'http cert',
+				'wide'        => true,
+				'placeholder' => 'itemKey={sku}&extraInfo=true',
+				'hint'        => __( 'Za izvore koji odgovaraju za jedan proizvod po pozivu: parametri dodani adresi, {sku} je šifra proizvoda. Dohvaćaju se samo povezani proizvodi, u pozadini, u ciklusu sadržaja. Prazno: izvor je cijela datoteka.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'items_file',
+			__( 'Datoteka po proizvodu', 'connect-by-code' ),
+			array(
+				'show'        => 'http cert',
+				'placeholder' => __( 'Ista kao u adresi', 'connect-by-code' ),
+				'hint'        => __( 'Zamjenjuje zadnji dio putanje adrese, npr. ItemData.ashx; ostali parametri adrese ostaju.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'items_batch',
+			__( 'Proizvoda po ciklusu', 'connect-by-code' ),
+			array(
+				'type'        => 'number',
+				'show'        => 'http cert',
+				'placeholder' => (string) \ConnectByCode\Source\Per_Item::BATCH,
+				'hint'        => __( 'Najviše poziva po proizvodu u jednom ciklusu sadržaja (1–5000); ostali se nastavljaju u sljedećem.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'items_pause',
+			__( 'Razmak između poziva (s)', 'connect-by-code' ),
+			array(
+				'type'        => 'number',
+				'show'        => 'http cert',
+				'placeholder' => (string) \ConnectByCode\Source\Per_Item::PAUSE,
+				'hint'        => __( 'Sekunde između dva poziva po proizvodu (0–60). Zahtjev dobavljača za pauzom (Retry-After) uvijek ima prednost.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'items_refresh',
+			__( 'Osvježi podatke proizvoda nakon (dana)', 'connect-by-code' ),
+			array(
+				'type'        => 'number',
+				'show'        => 'http cert',
+				'placeholder' => (string) ( \ConnectByCode\Source\Per_Item::REFRESH / DAY_IN_SECONDS ),
+				'hint'        => __( 'Proizvod se ponovno dohvaća tek nakon ovoliko dana (1–365); novi proizvodi uvijek prvi.', 'connect-by-code' ),
 			)
 		);
 		$cbc_field(

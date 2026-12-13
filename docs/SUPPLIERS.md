@@ -40,7 +40,7 @@ Microline nudi tri varijante: (1) SOAP, (2) gotov online izlog (nama beskoristan
 - **Kategorije:** iz cjenika, u dvije razine: `group` → `subType` (nazivi, npr. „Adapteri i kontroleri” → „USB-C”), profil `"category_path": ["@group", "@subType"]`. Artikli bez `subType` (u uzorku 36) ostaju u grupi. Razdjelnik se ne koristi jer i grupa može sadržavati „ - ” („TV - LED,OLED”). Katalog ima samo kodove (`type`, `subType`). U uzorku je 78 grupa i 533 podkategorije, od toga 116 s jednim artiklom; kod nekih grupa podtip je zapravo serija modela (Notebook: 44 podkategorije za 96 artikala, npr. „Consumer, Swift X (14" - 35.5cm)”). Takve grane trgovina sažima preslikavanjem na svoju kategoriju ili ih isključuje u stablu.
 - **Šifrarnici (lookup):** marka, vrsta i podvrsta stižu kao ključevi, a nazivi su u zasebnim popisima (`tradeMarkList`, `itemTypeList`, `itemSubTypeList`). Profil mora moći povezati polje s drugim izvorom kao tablicom ključ → naziv.
 - **Zamke:** ključevi imaju zaostale razmake (`key="amz-352-400w "`), pa trimati; kitovi su zasebna tablica i mogu imati isti ključ kao artikl (`isKit`), pa ključ mora uključiti `isKit`; decimalni zarez; cijene bez PDV-a.
-- **Opisi i svojstva** (tablica `property` naziv/vrijednost, HTML opis) postoje samo u `ItemData` (jedan artikl po pozivu, desetci tisuća poziva). Primjer tvrtke Silens traje oko sat vremena. To je opcionalna mogućnost "dohvat detalja po zapisu": samo za nove proizvode, u pozadini, ograničenom brzinom. Nije u koraku 2.
+- **Opisi i svojstva** (tablica `property` naziv/vrijednost, HTML opis) postoje samo u `ItemData` (jedan artikl po pozivu, desetci tisuća poziva). Primjer tvrtke Silens traje oko sat vremena. Lokalna kopija kataloga (`ItemListAndData`, 5.755 zapisa) potvrđeno nema `property`. Od 8.8.7 neobavezna cjelina predloška „Dodatni podaci o proizvodima” (dohvat po proizvodu, odjeljak „Dodatni podaci po proizvodu i tehničke specifikacije”).
 - **Marže i grupiranje kategorija** (primjer Silens: vrsta → nadgrupa, marža 1,1 / 1,2) su baš ono što naš wizard radi sam (korak 4: ciljne kategorije + marža po kategoriji). Nikad se ne piše u kod.
 
 ## MUK: stvaran uzorak (jedini pravi feed koji imamo)
@@ -272,7 +272,7 @@ EAN, zaliha, kategorije, svojstva, izbori, da/ne, e-pošta i klasa dostave nemaj
 - **Pregled** (`Probe::value_preview()`, `cbc_wizard_value`): prvi zapis primjera proizvoda (pravilo 2j) iz lokalne kopije izvora, isti `Normalizer` kao uvoz (postavke izvora, osnovna adresa iz ključa ili podataka feeda, jedinica iz ključa): izvorna i konačna vrijednost, jedinica izvora i njezino podrijetlo → WooCommerce jedinica, ili razlog (nepročitljivo, nema zapisa, nema lokalne kopije); do 20 s, ništa ne sprema ni dohvaća. Podaci feeda iznad zapisa (XML) nude se kao ključevi osnovne adrese.
 - **Šifra:** promjena obrade šifre u modalu prikazuje upozorenje da mijenja identitet proizvoda; postojeće šifre i veze ne mijenjaju se automatski.
 
-**Ograničenja:** pregled prikazuje prvi zapis primjera proizvoda u izvoru; podaci feeda iznad zapisa postoje samo u XML-u; obrada vrijedi po ključu (popis s više ključeva: svaki svoju); nema pretvorbi valuta, poreza, zamjenskih izvora ni preuzimanja slika.
+**Ograničenja:** pregled prikazuje prvi zapis primjera proizvoda u izvoru; podaci feeda iznad zapisa postoje samo u XML-u; obrada vrijedi po ključu (popis s više ključeva: svaki svoju); nema preuzimanja slika. PDV cijene (dio „PDV”) i valuta: od 8.8.6 (Cijene, PDV i valuta).
 
 Provjera: `tests/manual/korak-8-8-4.sh`, `tests/manual/js.sh`.
 
@@ -302,6 +302,48 @@ Polje proizvoda može imati lanac vrijednosti: `prefer` (kandidati prije vlastit
 | ALSO | zaliha | `Raspoloživo` → na zalihi; `Na upit` → nema na zalihi (konzervativno zadano, korisnik mijenja) | poslovno značenje „Na upit” (po narudžbi ili nema) nije potvrđeno |
 
 Nije u predlošcima jer stvarne alternative nema ili nije potvrđena: ASBIS slika iz cjenika (`SMALL_IMAGE` je sličica 60 × 60), ASBIS mjere i težina (samo kao nazivi svojstava u `AttrList`, ne zasebni ključevi), ASBIS opis (samo `MarketingInfo`), MSAN mjere (nema ih u feedu) i razine zalihe 0–4, MICROLINE `tradeMark` kataloga (kratica, ne naziv brenda). Naknadno uključena cjelina predloška (`Connection::switch()`) dodaje lance samo poljima ostalih izvora koja su još mapirana kao u predlošku; polje koje je korisnik promijenio ostaje, ništa se ne dodaje dvaput.
+
+## Cijene, PDV i valuta (od 8.8.6)
+
+Jedan izračun (`Pricing::quote()`), uvijek istim redom, za uvoz, ponovni izračun (`Repricer`), odabir pobjednika (`Offers`) i primjer na tabu Ponuda:
+
+1. **Nabavna** (`cost`): bez PDV-a, u valuti zapisa. PDV se skida samo u `Normalizer` i samo kad mapiranje kaže da ga cijena uključuje (`vat_included`, stopa `vat_rate`: postotak ili ključ zapisa; bez stope standardna stopa trgovine). Izvorni `vat_rate` više nema zadanih 25 %.
+2. **Valuta:** mapirano polje „Valuta cijena” (`currency`, ISO oznaka po zapisu; neispravna se preskače i broji), inače `currency` profila, inače valuta trgovine. **Tečaj nikad nije pretpostavljen ni dohvaćen:** korisnik ga upisuje po valuti na tabu Ponuda (`Rules` `rates`, 1 jedinica valute dobavljača u valuti trgovine). Dobavljač u stranoj valuti bez tečaja ne primjenjuje se (`Profiles::currency()`, upozorenje); zapis u stranoj valuti bez tečaja se preskače (`no_rate`). Pobjednik uspoređuje nabavne cijene u valuti trgovine.
+3. **Marža:** postojeća hijerarhija (`Rules::margin()`), nepromijenjena.
+4. **Minimalna zarada** (`min_profit`, iznos bez PDV-a u valuti trgovine): cijena bez PDV-a najmanje nabavna + minimalna zarada.
+5. **Preporučena prodajna cijena** (`msrp`, sprema se bez PDV-a, ista valuta i tečaj kao nabavna; 0 = nema): `off` (zadano, ne koristi se), `cap` (gornja granica; minimalna zarada ima prednost) ili `regular` (preporučena je redovna cijena, naša akcijska, samo kad je naša niža). Preporučena se sprema samo kad je poznato uključuje li PDV (polje ili izvor `msrp_vat`); inače se ne sprema (ne nagađa se).
+6. **Porez prodajne cijene** jednom, globalno za sve dobavljače (`Pricing::tax()`, `Pricing::vat()`): WooCommerce porezi uključeni i cijene s porezom → osnovna stopa porezne klase proizvoda (porezni status: neoporeziv i „samo dostava” bez poreza; nulta stopa 0); cijene bez poreza → neto (WooCommerce dodaje porez na narudžbi); porezi isključeni → neobavezno ručno uvećanje (Postavke → Cijene; dio cijene, nije zasebno evidentirani PDV na narudžbi), inače neto. PDV izvora se nikad ne izjednačava s porezom trgovine: „uključuje PDV” traži stopu (broj ili ključ izvora). Promjena poreznih postavki ponovno računa cijene iz izvornih nabavnih pri sljedećoj sinkronizaciji (hash), uz obavijest dok to ne završi.
+7. **Zaokruživanje** prikazane cijene (`round`: korak 0,1–100, završetak manji od koraka, gore / najbliže / dolje): nikad ispod minimalne zarade; gornja granica preporučene samo dok minimum to dopušta.
+
+Zarada = cijena bez PDV-a − nabavna u valuti trgovine (PDV nikad nije dio zarade). **Akcija:** plugin postavlja akcijsku cijenu samo kad je polje prazno ili ju je sam postavio (oznaka `_cbc_sale`); akcija trgovine se ne dira; kad pravilo više ne daje akciju, akcija plugina se uklanja (i `onsale` u lookup tablici). Postavke su po dobavljaču (`Rules` `pricing`, tab Ponuda) s početnim vrijednostima u Postavke → Cijene (kopiraju se jednom u čarobnjaku). **Bez novih postavki cijena je ista kao prije** i `Rules::hash()` se ne mijenja (nema ponovnog izračuna postojećih dobavljača). Nova polja i pravila ne uvode istek ponuda.
+
+**Predlošci (samo potvrđeno, pravilo 2k):** MICROLINE `currency` EUR (cjenik `currency="EUR"`), cijene bez PDV-a; ASBIS valuta po zapisu iz `CURRENCY_CODE` cjenika (EUR u uzorku); MSAN i ALSO bez valute (valuta trgovine). Preporučena cijena nije mapirana ni u jednom predlošku: ASBIS, MUK i MSAN (`RecommendedRetailPrice`, 0 = slobodna cijena) bez potvrde uključuje li PDV; ALSO `ListPrice`/`Rabat` značenje nije potvrđeno. Akcijska nabavna cijena dobavljača nije potvrđena ni za jednog dobavljača i ne postoji kao polje. Vlastiti dobavljač ima sve isto kroz sučelje (mapiranje, dio „PDV”, tab Ponuda).
+
+Provjera: `tests/manual/korak-8-8-6.sh`, `tests/manual/js.sh`.
+
+## Dodatni podaci po proizvodu i tehničke specifikacije (od 8.8.7)
+
+**Dohvat po proizvodu** (`per_item` izvora, `Per_Item`, generički, i za vlastite dobavljače: napredne postavke izvora „Dohvat po proizvodu”). Samo HTTP(S) ili certifikat, XML ili JSON.
+- Adresa je adresa izvora (s varijablama), u kojoj `file` zamjenjuje zadnji dio putanje (MICROLINE: `ItemData.ashx` uz `customerKey` i `password` iz URL-a kataloga, bez dodatnih podataka). Dodaju se parametri `query` (`{sku}` je šifra proizvoda), URL-kodirano (RFC 3986).
+- Traže se samo povezani proizvodi dobavljača (`cbc_links`): prvo nikad traženi, zatim najstariji stariji od `refresh`. Šifre koje završavaju s `except` se ne traže (MICROLINE `#kit` je sufiks plugina, ne ključ dobavljača).
+- **Svaki pojedinačni zahtjev je stvaran poziv dobavljaču:** `Recent` na adresi bez proizvoda, s duljim od `min_interval` izvora i `pause`, uz čekanje svih pozivatelja. Retry-After ili odbijanje (429, 503) zaustavlja ciklus i drži sve pozivatelje koliko dobavljač traži.
+- Najviše `batch` zahtjeva po ciklusu sadržaja, samo unutar jednog zadatka i najviše 30 s; čekanje dulje od 10 s završava ciklus. Ciklus nikad dugo ne drži dobavljača, pa ne blokira cijene i zalihe; ostatak čeka sljedeći ciklus. Zadano: 200 zahtjeva, 2 s, 30 dana.
+- MICROLINE: dopušteni broj poziva nije potvrđen. Zato je cjelina zadano isključena i ne pokreće se bez izričitog uključivanja korisnika, a vrijedi interval izvora od 1 h (jedan proizvod na sat). Korisnik ga mijenja u naprednim postavkama tek kad ga MICROLINE potvrdi.
+- Svaki valjan odgovor (ispravan XML bez mreže ili JSON objekt, do 16 MB, s elementima) čuva se lokalno (privatna mapa, `items-…`, jedna datoteka po šifri). Neuspio ili nevaljan ne mijenja zadnji valjani. Brišu se s dobavljačem.
+- Identitet je tražena šifra. Odgovor čija je vlastita šifra drugačija od tražene odbija se i čuva se posljednji valjani; usporedba je kao kod WooCommerce šifre. Vlastita šifra se čita s `per_item.key`, inače s putanje identifikatora glavnog izvora. Bez vlastite šifre vrijedi tražena: odgovori čine jednu datoteku (`/cbc-items/cbc-item[@cbc_sku]`, JSON `cbc_items[].cbc_sku`; omotači jednog elementa uklanjaju se), koja se čita kao svaki izvor. Profile sam postavlja zapis i identifikator.
+- Ciklus sadržaja (nikad ciklus cijena i zaliha), uloga `price_stock`, nikad identitet. Bez ijednog odgovora izvor je preskočen, ne neuspio. Promjena mapiranja i lokalna obrada čitaju lokalne odgovore bez poziva (`Fetcher`: izvor je zastario i kad se lokalni odgovori promijene, `Per_Item::version()`). Vrijeme dohvata pomiče se samo kad je ciklus stvarno tražio proizvode.
+- Čarobnjak nikad ne zove izvor po proizvodu: analiza čita lokalne odgovore i učitani primjer odgovora (šifra `sample`).
+
+**Tehničke specifikacije** su postojeći mehanizam svojstava (`attributes`, par ključeva `{path, name, value}`), bez zasebnog enginea, za XML, JSON i CSV (stupci kao `{path, label}`).
+- `to`: `attributes` (zadano: lokalni atributi proizvoda), `description` (HTML tablica u opisu) ili `both`. „Ne uvozi” je izbor tablice.
+- `skip`: nazivi koji se ne uvoze.
+- `global`: naziv → `attr:ID` postojećeg globalnog atributa trgovine (pojmovi atributa). Atribut se nikad ne stvara; isti atribut ne smije biti i zasebno mapiran.
+- Ponovljeni naziv i više vrijednosti spajaju se u jedno svojstvo (lokalni atribut s više opcija, u tablici „a, b”). Prazni nazivi i vrijednosti se izostavljaju, oznake iz naziva se uklanjaju, vrijednosti se pri upisu pretvaraju u tekst i escapaju.
+- Tablica je na kraju opisa između `<!-- cbc:specs -->` i `<!-- /cbc:specs -->` i pri svakom upisu se zamjenjuje (nikad dvaput). Mapirani opis ostaje, a bez mapiranog opisa ostaje postojeći tekst. Kad svojstva više ne idu u opis, tablica se uklanja.
+- Lokalni atributi: zamjenjuju se samo oni koje je plugin zadnji put upisao (`_cbc_attributes`) i oni istog naziva; ručni atributi trgovine ostaju. Proizvod bez zapisa ponaša se kao prije: zamjenjuju se svi lokalni atributi.
+- Detekcija predlaže par i za element s podelementima naziva i vrijednosti (`name`/`naziv`/`key`/`label`/`title` uz `value`/`vrijednost`/`val`).
+- Predlošci: MICROLINE `description/property` `name`/`value` u atribute (struktura iz dokumentacije ItemData), isključeno dok korisnik ne uključi cjelinu. ASBIS (`AttrList`), MUK i MSAN koriste isti mehanizam kao i prije. ALSO bez potvrđene strukture svojstava.
+- `basePrice` i `priceWithDiscount` iz ItemData se ne mapiraju.
 
 ## Engine predložaka: cjeline izvora (od 8.9.1)
 

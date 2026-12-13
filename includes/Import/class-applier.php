@@ -353,7 +353,7 @@ class Applier {
 
 			if ( $offer && $row['offer_hash'] !== $row['offer_applied'] ) {
 				if ( null === Pricing::price( $cost, $this->rules, $data ) && null !== $cost && $cost > 0 ) {
-					$this->skip( 'no_margin' );
+					$this->skip( 'rate' === Pricing::quote( $cost, $this->rules, $data )['why'] ? 'no_rate' : 'no_margin' );
 
 					return array( $done[0], $row['offer_applied'] );
 				}
@@ -423,11 +423,12 @@ class Applier {
 			return $done;
 		}
 
-		$price = Pricing::price( $cost, $this->rules, $data );
+		$quote = Pricing::quote( $cost, $this->rules, $data );
+		$price = $quote['regular'];
 		$term  = $this->categories->resolve( (array) ( $data['category_path'] ?? array() ), Categories::label( $data ) );
 
 		try {
-			$id = $writer->create( $data, $price, $term );
+			$id = $writer->create( $data, $price, $term, $quote['sale'] );
 		} catch ( Lock_Lost $e ) {
 			throw $e;
 		} catch ( \Exception $e ) {
@@ -463,8 +464,10 @@ class Applier {
 			return 'no_cost';
 		}
 
-		if ( null === Pricing::price( $cost, $this->rules, $data ) ) {
-			return 'no_margin';
+		$why = Pricing::quote( $cost, $this->rules, $data )['why'];
+
+		if ( '' !== $why ) {
+			return 'rate' === $why ? 'no_rate' : 'no_margin';
 		}
 
 		$backorder = 'onbackorder' === ( $data['stock_status'] ?? null );
@@ -492,11 +495,6 @@ class Applier {
 	private function summary( Profile $profile ): void {
 		$c = $this->counts;
 
-		if ( Pricing::$fallback_used && 'yes' === get_option( 'woocommerce_prices_include_tax' ) ) {
-			/* translators: %s: VAT rate */
-			Log::warning( $profile->id, 'vat_fallback', sprintf( __( 'Trgovina nema standardnu poreznu stopu; za cijene s PDV-om korišteno je %s %%.', 'connect-by-code' ), Pricing::FALLBACK_VAT ) );
-		}
-
 		if ( ! empty( $c['skipped']['adopt_pending'] ) ) {
 			/* translators: %d: number of products */
 			Alerts::set( $profile->id, 'adopt', sprintf( __( 'Postojećih proizvoda trgovine s istim SKU-om (šifrom proizvoda) koji čekaju povezivanje: %d. Povezuju se tek kad potvrdiš na tabu Postavke.', 'connect-by-code' ), $c['skipped']['adopt_pending'] ) );
@@ -509,6 +507,11 @@ class Applier {
 			Alerts::set( $profile->id, 'no_margin', $text );
 		} elseif ( $c['done'] && 'content' !== $this->mode ) {
 			Alerts::clear( $profile->id, 'no_margin' );
+		}
+
+		if ( ! empty( $c['skipped']['no_rate'] ) ) {
+			/* translators: %d: number of rows */
+			Log::warning( $profile->id, 'currency', sprintf( __( 'Cijena u valuti bez upisanog tečaja: %d zapisa preskočeno. Tečaj se upisuje na kartici Ponuda.', 'connect-by-code' ), $c['skipped']['no_rate'] ) );
 		}
 
 		Log::info(

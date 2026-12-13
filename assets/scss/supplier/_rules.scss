@@ -88,8 +88,33 @@
                     }
                 }
 
+                // Tab Ponuda: the selling price under the shared products, its example a table of steps.
+                .supplier__pricing {
+                    margin-top: 20px;
+
+                    .supplier__example-title {
+                        margin: 8px 0 0;
+                        color: $heading;
+                        font-size: 14px;
+                        font-weight: 600;
+                    }
+                }
+
+                // Postavke → Cijene: the example of the price under the shop's tax.
+                .settings__example {
+                    caption {
+                        margin-bottom: 6px;
+                        color: $heading;
+                        font-size: 13px;
+                        font-weight: 600;
+                        text-align: left;
+                    }
+                }
+
                 .supplier__effect,
-                .supplier__adopt {
+                .supplier__adopt,
+                .supplier__pricing,
+                .settings--prices {
                     .panel__body {
                         .supplier__counts {
                             tbody {

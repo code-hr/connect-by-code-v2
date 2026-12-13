@@ -29,6 +29,13 @@ class Product_Writer {
 
 	public const OWNER_META = '_cbc_supplier';
 
+	/** The local attributes the supplier's properties wrote last (their keys): only those are replaced. */
+	public const ATTRS_META = '_cbc_attributes';
+
+	/** The table of properties in the description sits between these (written again, never twice). */
+	public const SPECS_OPEN  = '<!-- cbc:specs -->';
+	public const SPECS_CLOSE = '<!-- /cbc:specs -->';
+
 	/** EAN kept here when the shop has no GTIN field or another product already uses it. */
 	public const EAN_META = '_cbc_ean';
 
@@ -37,6 +44,9 @@ class Product_Writer {
 
 	/** @var string[]|null Fields some source of the profile maps now. */
 	private ?array $mapped = null;
+
+	/** Whether some source maps the supplier's properties (mapped()). */
+	private bool $pairs = false;
 
 	/** Status of a new product (the supplier's product rules). */
 	private string $status;
@@ -83,10 +93,11 @@ class Product_Writer {
 	 * @param array      $data  Staged row.
 	 * @param float|null $price Regular price.
 	 * @param int        $term  Shop category; 0 leaves the shop's default.
+	 * @param float|null $sale  The plugin's sale price (Pricing), or none.
 	 * @return int The new product id.
 	 * @throws \Exception When WooCommerce refuses the product.
 	 */
-	public function create( array $data, ?float $price, int $term = 0 ): int {
+	public function create( array $data, ?float $price, int $term = 0, ?float $sale = null ): int {
 		$product = new \WC_Product_Simple();
 
 		$product->set_status( $this->status );
@@ -95,6 +106,11 @@ class Product_Writer {
 
 		if ( null !== $price ) {
 			$product->set_regular_price( (string) $price );
+		}
+
+		if ( null !== $price && null !== $sale ) {
+			$product->set_sale_price( (string) $sale );
+			$product->update_meta_data( Offer_Writer::SALE, wc_format_decimal( $sale ) );
 		}
 
 		self::stock( $product, $data['stock'] ?? null, Offer_Writer::status( $data['in_stock'] ?? null, $data['stock_status'] ?? null ) );
@@ -166,8 +182,12 @@ class Product_Writer {
 
 		$product->set_name( (string) ( $data['name'] ?? '' ) );
 
-		if ( $has( 'description' ) ) {
-			$product->set_description( self::html( (string) $data['description'] ) );
+		// The description as mapped (else the product's), with the table of properties in its place:
+		// the old table is taken out first; while the properties go to the description no longer, so is it.
+		if ( $has( 'description' ) || $has( 'specs' ) || ( $this->pairs && ! in_array( 'specs', $this->mapped(), true ) ) ) {
+			$text = $has( 'description' ) ? self::html( (string) $data['description'] ) : $product->get_description();
+
+			$product->set_description( self::with_specs( $text, $has( 'specs' ) ? (array) $data['specs'] : array() ) );
 		}
 
 		if ( $has( 'ean' ) ) {
@@ -187,12 +207,18 @@ class Product_Writer {
 		}
 
 		// The product's attributes stay, besides the global ones written now and, when the
-		// supplier's own attributes ("Svojstvo") are mapped, those (as before).
+		// supplier's own attributes ("Svojstvo") are mapped, those it wrote last (ATTRS_META; a
+		// product without the record: every local one, as before) and those of the same name.
 		$attributes = array();
 		$old        = $product->get_attributes();
+		$local      = $has( 'attributes' ) ? array_filter( (array) $data['attributes'], static fn( $v, $n ) => '' !== sanitize_title( self::plain( (string) $n ) ), ARRAY_FILTER_USE_BOTH ) : array();
+		$wrote      = $product->meta_exists( self::ATTRS_META ) ? (array) $product->get_meta( self::ATTRS_META ) : null;
+		$names      = array_map( static fn( $n ) => sanitize_title( self::plain( (string) $n ) ), array_keys( $local ) );
 
 		foreach ( $old as $key => $attribute ) {
-			if ( $attribute->is_taxonomy() ? ! isset( $global[ $attribute->get_name() ] ) : ! $has( 'attributes' ) ) {
+			$ours = $has( 'attributes' ) && ( null === $wrote || in_array( $key, $wrote, true ) || in_array( $key, $names, true ) );
+
+			if ( $attribute->is_taxonomy() ? ! isset( $global[ $attribute->get_name() ] ) : ! $ours ) {
 				$attributes[ $key ] = $attribute;
 			}
 		}
@@ -212,18 +238,21 @@ class Product_Writer {
 			$attributes[ $taxonomy ] = $attribute;
 		}
 
-		foreach ( $has( 'attributes' ) ? (array) $data['attributes'] : array() as $name => $value ) {
-			$value = self::plain( (string) $value );
+		$written = array();
+
+		foreach ( $local as $name => $value ) {
+			// WooCommerce separates values with |, so a | inside a value would split it; more values are more options.
+			$value = array_values( array_filter( array_map( static fn( $v ) => str_replace( '|', '/', self::plain( (string) $v ) ), (array) $value ), 'strlen' ) );
 			$name  = self::plain( (string) $name );
 
-			if ( '' === $name || '' === $value || '' === sanitize_title( $name ) ) {
+			if ( '' === $name || ! $value ) {
 				continue;
 			}
 
+			$written[] = sanitize_title( $name );
 			$attribute = new \WC_Product_Attribute();
 			$attribute->set_name( $name );
-			// WooCommerce separates values with |, so a | inside a value would split it.
-			$attribute->set_options( array( str_replace( '|', '/', $value ) ) );
+			$attribute->set_options( $value );
 			$attribute->set_position( $position++ );
 			$attribute->set_visible( true );
 			$attribute->set_variation( false );
@@ -232,6 +261,10 @@ class Product_Writer {
 		}
 
 		$product->set_attributes( $attributes );
+
+		if ( $has( 'attributes' ) ) {
+			$product->update_meta_data( self::ATTRS_META, $written );
+		}
 
 		foreach ( $shop as $id => $target ) {
 			if ( isset( $target['write']['meta'] ) && $has( $id ) ) {
@@ -265,11 +298,55 @@ class Product_Writer {
 		}
 	}
 
-	/** @return string[] Fields some source of the profile maps now. */
+	/**
+	 * Fields some source of the profile maps now; the properties as the fields they go to
+	 * (Normalizer::outputs()).
+	 *
+	 * @return string[]
+	 */
 	private function mapped(): array {
-		$this->mapped ??= array_values( array_unique( array_map( 'strval', array_merge( array(), ...array_map( static fn( $s ) => array_keys( (array) $s['fields'] ), $this->profile->sources ) ) ) ) );
+		if ( null === $this->mapped ) {
+			$fields = array();
+
+			foreach ( $this->profile->sources as $source ) {
+				$spec = $source['fields']['attributes'] ?? null;
+
+				array_push( $fields, ...array_map( 'strval', array_keys( (array) $source['fields'] ) ), ...( null === $spec ? array() : Normalizer::outputs( $spec ) ) );
+				$this->pairs = $this->pairs || null !== $spec;
+			}
+
+			$this->mapped = array_values( array_diff( array_unique( $fields ), $this->pairs && ! in_array( 'attributes', self::outputs_of( $this->profile ), true ) ? array( 'attributes' ) : array() ) );
+		}
 
 		return $this->mapped;
+	}
+
+	/** @return string[] The fields the profile's properties go to. */
+	private static function outputs_of( Profile $profile ): array {
+		return array_merge( array(), ...array_map( static fn( $s ) => isset( $s['fields']['attributes'] ) ? Normalizer::outputs( $s['fields']['attributes'] ) : array(), $profile->sources ) );
+	}
+
+	/**
+	 * A description with the table of properties at its end, in place of the one it had (SPECS_OPEN
+	 * … SPECS_CLOSE); without properties, without the table. Names and values are text (markup of
+	 * the feed is taken out and escaped); more values are joined.
+	 *
+	 * @param array<string, string|string[]> $specs Properties by name.
+	 */
+	public static function with_specs( string $text, array $specs ): string {
+		$text = trim( (string) preg_replace( '#\s*' . preg_quote( self::SPECS_OPEN, '#' ) . '.*?' . preg_quote( self::SPECS_CLOSE, '#' ) . '#s', '', $text ) );
+		$rows = '';
+
+		foreach ( $specs as $name => $value ) {
+			$name  = self::plain( (string) $name );
+			$value = implode( ', ', array_filter( array_map( static fn( $v ) => self::plain( (string) $v ), (array) $value ), 'strlen' ) );
+
+			if ( '' !== $name && '' !== $value ) {
+				$rows .= '<tr><th>' . esc_html( $name ) . '</th><td>' . esc_html( $value ) . '</td></tr>';
+			}
+		}
+
+		return '' === $rows ? $text : trim( $text . "\n\n" . self::SPECS_OPEN . '<table class="cbc-specs"><tbody>' . $rows . '</tbody></table>' . self::SPECS_CLOSE );
 	}
 
 	/**

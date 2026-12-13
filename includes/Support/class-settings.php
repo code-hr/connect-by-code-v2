@@ -6,8 +6,9 @@
  *                       every supplier that uses the global settings follows them as they are now
  *   custom rules        a supplier's own copy of the product rules (its tab Postavke); going back to
  *                       the global ones keeps the copy for later
- *   new supplier values default margin, winner rule and schedule: copied once when a supplier is
- *                       added (Wizard), never inherited afterwards
+ *   new supplier values default margin, winner rule, pricing (minimum profit, recommended price,
+ *                       rounding: Pricing) and schedule: copied once when a supplier is added
+ *                       (Wizard), never inherited afterwards
  *   plugin              uninstall erases the plugin's data or not
  *
  * Product rules say what happens to a product; the supplier's mapping says how its stock is read
@@ -18,6 +19,7 @@
 
 namespace ConnectByCode\Support;
 
+use ConnectByCode\Import\Pricing;
 use ConnectByCode\Schedule\Scheduler;
 
 defined( 'ABSPATH' ) || exit;
@@ -64,8 +66,18 @@ final class Settings {
 	public const NEW_SUPPLIER = array(
 		'margin'           => null,
 		'winner_rule'      => 'price',
+		'pricing'          => Pricing::NONE,
 		'offer_interval'   => 3600,
 		'content_interval' => 86400,
+	);
+
+	/**
+	 * The markup of every supplier's prices while WooCommerce taxes are off (Pricing::tax()): global,
+	 * for existing and new suppliers alike.
+	 */
+	public const TAX = array(
+		'tax_markup'      => false,
+		'tax_markup_rate' => null,
 	);
 
 	/** Which keys each tab saves; a tab never touches another's. */
@@ -83,7 +95,7 @@ final class Settings {
 	public static function all(): array {
 		$stored = get_option( self::OPTION, array() );
 
-		return array_merge( self::PRODUCT, self::NEW_SUPPLIER, array( 'erase' => false ), is_array( $stored ) ? $stored : array() );
+		return array_merge( self::PRODUCT, self::NEW_SUPPLIER, self::TAX, array( 'erase' => false ), is_array( $stored ) ? $stored : array() );
 	}
 
 	/**
@@ -97,6 +109,23 @@ final class Settings {
 
 		foreach ( $keys as $key ) {
 			$all[ $key ] = self::clean( $key, $posted[ $key ] ?? null );
+		}
+
+		if ( 'prices' === $tab ) {
+			$all['pricing'] = Pricing::clean( $posted );
+
+			// Not sent while WooCommerce calculates taxes (the fields are off): what was set stays.
+			if ( isset( $posted['tax_markup_rate'] ) ) {
+				$rate = str_replace( ',', '.', trim( (string) $posted['tax_markup_rate'] ) );
+				$on   = ! empty( $posted['tax_markup'] );
+
+				if ( ( $on || '' !== $rate ) && ( ! is_numeric( $rate ) || (float) $rate <= 0 || (float) $rate >= 100 ) ) {
+					throw new Invalid_Field( __( 'Uvećanje cijene je postotak veći od 0 i manji od 100 (npr. 25).', 'connect-by-code' ), 'tax_markup_rate' ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+				}
+
+				$all['tax_markup']      = $on;
+				$all['tax_markup_rate'] = '' === $rate ? null : round( (float) $rate, 4 );
+			}
 		}
 
 		update_option( self::OPTION, $all, false );

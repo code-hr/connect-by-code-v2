@@ -120,15 +120,18 @@ class Repricer {
 			foreach ( $rows as $row ) {
 				$cursor = (int) $row['id'];
 				$id     = (int) $row['product_id'];
-				$data   = (array) json_decode( (string) $row['data'], true );
+				$data   = (array) json_decode( (string) $row['data'], true ) + array( '_product' => $id );
 				$last   = null === $row['price'] ? null : (float) $row['price'];
-				$price  = Pricing::price( isset( $data['cost'] ) ? (float) $data['cost'] : null, $this->rules, $data );
+				$quote  = Pricing::quote( isset( $data['cost'] ) ? (float) $data['cost'] : null, $this->rules, $data );
+				$price  = $quote['regular'];
 
 				if ( (int) $row['shared'] > 1 ) {
 					// Several suppliers: the winner's price, with the winner's margins.
 					$this->winners->touch( $id );
-				} elseif ( null !== $price && ( $this->offers->force || null === $last || abs( $price - $last ) >= 0.005 ) ) {
-					$this->offers->price( $id, $price, $last );
+				} elseif ( null !== $price ) {
+					// Every price goes to the writer: a sale price may change or go while the regular
+					// price stays, and the writer writes only what differs.
+					$this->offers->price( $id, $price, $last, $quote['sale'] );
 				}
 
 				$this->category( $id, $row, $data );
@@ -152,6 +155,8 @@ class Repricer {
 
 		if ( $done ) {
 			$state['rules_hash'] = $this->rules->hash();
+			// The tax setup the prices now have: a later change is shown until it is applied (Pricing::tax_pending()).
+			$state['tax_key'] = Pricing::tax_key();
 		}
 
 		Profiles::save_state( $this->profile->id, $state );

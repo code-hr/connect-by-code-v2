@@ -85,7 +85,7 @@ $cbc_alerts        = array(
 						<div class="panel__head">
 							<div>
 								<strong><?php echo esc_html__( 'Početne vrijednosti novih dobavljača', 'connect-by-code' ); ?></strong>
-								<p><?php echo esc_html__( 'Predpopunjavaju čarobnjak novog dobavljača. Postojeći dobavljači zadržavaju svoje marže i pravilo; marže po kategoriji, brendu i artiklu su na stranici dobavljača.', 'connect-by-code' ); ?></p>
+								<p><?php echo esc_html__( 'Predpopunjavaju čarobnjak novog dobavljača. Postojeći dobavljači zadržavaju svoje marže, pravilo i pravila cijene (kartica Ponuda); marže po kategoriji, brendu i artiklu su na stranici dobavljača.', 'connect-by-code' ); ?></p>
 							</div>
 						</div>
 						<div class="panel__body">
@@ -110,30 +110,84 @@ $cbc_alerts        = array(
 									<small><?php echo esc_html( $cbc_offers ? __( 'Od ponuda na zalihi pobjeđuje dobavljač s višim prioritetom, pa niža cijena.', 'connect-by-code' ) : __( 'Dostupno u višem paketu licence.', 'connect-by-code' ) ); ?></small></span>
 								</label>
 							</fieldset>
+							<?php
+							$cbc_pricing = array_merge( Pricing::NONE, (array) $cbc_settings['pricing'] );
+							include CBC_PATH . 'templates/partials/price-rules.php';
+							?>
 						</div>
 					</div>
-					<div class="panel panel--chart">
+					<?php
+					$cbc_tax     = Pricing::tax();
+					$cbc_wc_tax  = 'yes' === get_option( 'woocommerce_calc_taxes' );
+					$cbc_classes = class_exists( 'WC_Tax' ) ? array_combine( \WC_Tax::get_tax_class_slugs(), \WC_Tax::get_tax_classes() ) : array();
+					$cbc_pending = Pricing::tax_pending();
+					?>
+					<div class="panel panel--chart" data-tax-example data-tax-mode="<?php echo esc_attr( $cbc_wc_tax ? $cbc_tax['mode'] : 'off' ); ?>" data-tax-rate="<?php echo esc_attr( (string) Pricing::rate( '' ) ); ?>" data-tax-currency="<?php echo esc_attr( html_entity_decode( get_woocommerce_currency_symbol() ) ); ?>">
 						<div class="panel__head">
 							<div>
 								<strong><?php echo esc_html__( 'Kako se računa cijena', 'connect-by-code' ); ?></strong>
-								<p><?php echo esc_html__( 'Nabavna cijena dobavljača je bez PDV-a. Cijena u trgovini = nabavna × (1 + marža), a uz cijene s PDV-om još × (1 + stopa PDV-a). Porezi se postavljaju u WooCommerceu.', 'connect-by-code' ); ?></p>
+								<p><?php echo esc_html__( 'Redom: nabavna cijena bez PDV-a dobavljača, preračunata tečajem kad je u drugoj valuti, × (1 + marža), najmanje nabavna + minimalna zarada, preporučena cijena prema pravilu, porez trgovine jednom i zaokruživanje (nikad ispod minimalne zarade). Zarada je cijena bez poreza umanjena za nabavnu. Vrijedi za sve postojeće i nove dobavljače; primjer iz stvarnih podataka je na kartici Ponuda svakog dobavljača.', 'connect-by-code' ); ?></p>
 							</div>
 						</div>
 						<div class="panel__body">
+							<?php
+							if ( $cbc_pending ) {
+								$cbc_alert_type    = 'warning';
+								$cbc_alert_title   = __( 'Porezne postavke su promijenjene.', 'connect-by-code' );
+								/* translators: %s: supplier names */
+								$cbc_alert_message = sprintf( __( 'Prodajne cijene ponovno se izračunavaju iz izvornih nabavnih cijena (nikad iz dosadašnjih prodajnih) pri sljedećoj sinkronizaciji dobavljača: %s. Sinkronizaciju možeš pokrenuti i sam na popisu dobavljača.', 'connect-by-code' ), implode( ', ', $cbc_pending ) );
+								include CBC_PATH . 'templates/partials/alert.php';
+								unset( $cbc_alert_title );
+							}
+							?>
 							<div class="panel__row">
 								<span><?php echo esc_html__( 'Valuta trgovine', 'connect-by-code' ); ?></span>
 								<strong><?php echo esc_html( get_woocommerce_currency() . ' (' . html_entity_decode( get_woocommerce_currency_symbol() ) . ')' ); ?></strong>
 							</div>
 							<div class="panel__row">
-								<span><?php echo esc_html__( 'Cijene se upisuju', 'connect-by-code' ); ?></span>
-								<strong><?php echo esc_html( 'yes' === get_option( 'woocommerce_prices_include_tax' ) ? __( 's PDV-om', 'connect-by-code' ) : __( 'bez PDV-a', 'connect-by-code' ) ); ?></strong>
+								<span><?php echo esc_html__( 'Porezi u WooCommerceu', 'connect-by-code' ); ?></span>
+								<strong><?php echo esc_html( $cbc_wc_tax ? ( 'gross' === $cbc_tax['mode'] ? __( 'uključeni, cijene se upisuju s porezom', 'connect-by-code' ) : __( 'uključeni, cijene se upisuju bez poreza', 'connect-by-code' ) ) : __( 'isključeni', 'connect-by-code' ) ); ?></strong>
+								<p><a href="<?php echo esc_url( admin_url( 'admin.php?page=wc-settings&tab=' . ( $cbc_wc_tax ? 'tax' : 'general' ) ) ); ?>"><?php echo esc_html__( 'Porezne postavke WooCommercea', 'connect-by-code' ); ?></a></p>
 							</div>
-							<?php if ( 'yes' === get_option( 'woocommerce_prices_include_tax' ) ) : ?>
+							<?php if ( 'gross' === $cbc_tax['mode'] ) : ?>
 							<div class="panel__row">
-								<span><?php echo esc_html__( 'Stopa PDV-a', 'connect-by-code' ); ?></span>
-								<strong><?php echo esc_html( number_format_i18n( Pricing::vat(), 2 ) . ' %' . ( Pricing::$fallback_used ? ' ' . __( '(trgovina nema standardnu stopu, koristi se zamjenska)', 'connect-by-code' ) : '' ) ); ?></strong>
+								<span><?php echo esc_html__( 'Porez u prodajnoj cijeni', 'connect-by-code' ); ?></span>
+								<strong>
+									<?php
+									/* translators: %s: rate */
+									echo esc_html( sprintf( __( 'Standardna stopa: %s %%', 'connect-by-code' ), number_format_i18n( Pricing::rate( '' ), 2 ) ) );
+									foreach ( $cbc_classes as $cbc_slug => $cbc_class_name ) {
+										echo '<br>' . esc_html( $cbc_class_name . ': ' . number_format_i18n( Pricing::rate( $cbc_slug ), 2 ) . ' %' );
+									}
+									?>
+								</strong>
+								<p><?php echo esc_html__( 'Dodaje se jednom, prema poreznoj klasi i poreznom statusu svakog proizvoda (osnovna lokacija trgovine). Neoporezivi proizvodi i nulta stopa ne dobivaju porez.', 'connect-by-code' ); ?></p>
+							</div>
+							<?php elseif ( 'net' === $cbc_tax['mode'] && $cbc_wc_tax ) : ?>
+							<div class="panel__row">
+								<span><?php echo esc_html__( 'Porez u prodajnoj cijeni', 'connect-by-code' ); ?></span>
+								<strong><?php echo esc_html__( 'ne upisuje se', 'connect-by-code' ); ?></strong>
+								<p><?php echo esc_html__( 'Plugin upisuje neto cijene; WooCommerce dodaje porez na narudžbi prema poreznoj klasi proizvoda.', 'connect-by-code' ); ?></p>
 							</div>
 							<?php endif; ?>
+							<div class="panel__row">
+								<label class="toggle"><input type="checkbox" name="tax_markup" value="1" data-tax-markup <?php checked( ! empty( $cbc_settings['tax_markup'] ) ); ?> <?php disabled( $cbc_wc_tax ); ?>><span></span><?php echo esc_html__( 'Uvećaj cijene za postotak', 'connect-by-code' ); ?></label>
+								<div class="suffix">
+									<input type="number" id="cbc-settings-tax_markup_rate" name="tax_markup_rate" min="0" max="99.99" step="any" placeholder="25" value="<?php echo esc_attr( null === $cbc_settings['tax_markup_rate'] ? '' : (string) $cbc_settings['tax_markup_rate'] ); ?>" aria-label="<?php echo esc_attr__( 'Uvećanje cijene u postotku', 'connect-by-code' ); ?>" data-tax-markup-rate <?php disabled( $cbc_wc_tax ); ?>>
+									<span>%</span>
+								</div>
+								<p><?php echo esc_html( $cbc_wc_tax ? __( 'Nije aktivno: porezima upravlja WooCommerce.', 'connect-by-code' ) : __( 'Samo dok su porezi WooCommercea isključeni, npr. za PDV uključen u cijenu. Uvećanje je dio cijene: nije zasebno evidentirani PDV na narudžbi ni računu.', 'connect-by-code' ) ); ?></p>
+							</div>
+							<table class="table supplier__counts supplier__example settings__example" aria-live="polite">
+								<caption><?php echo esc_html__( 'Primjer: nabavna 100, zadana marža (bez nje 15 %)', 'connect-by-code' ); ?></caption>
+								<tbody>
+									<tr><th><?php echo esc_html__( 'Nabavna cijena', 'connect-by-code' ); ?></th><td data-tax-step="cost"></td></tr>
+									<tr><th data-tax-label="margin"></th><td data-tax-step="net"></td></tr>
+									<tr data-tax-row><th data-tax-label="tax"></th><td data-tax-step="tax"></td></tr>
+									<tr><th><?php echo esc_html__( 'Prodajna cijena', 'connect-by-code' ); ?></th><td data-tax-step="price"></td></tr>
+								</tbody>
+							</table>
+							<script type="application/json" data-tax-text><?php echo wp_json_encode( array( 'margin' => __( 'Neto prodajna cijena (marža %s %%)', 'connect-by-code' ), 'gross' => __( 'Porez %s %% (standardna stopa)', 'connect-by-code' ), 'manual' => __( 'Uvećanje %s %% (nije PDV na narudžbi)', 'connect-by-code' ), 'none' => __( 'Porez se ne dodaje (neto cijena)', 'connect-by-code' ) ) ); ?></script>
 						</div>
 					</div>
 					<?php $cbc_foot(); ?>

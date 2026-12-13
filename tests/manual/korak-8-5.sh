@@ -525,7 +525,8 @@ try {
 	$old  = array_merge( $bf, array( 'brand' => array( 'path' => 'marka', 'taxonomies' => $bt ) ) );
 	$oldv = Field_Map::view( array_merge( $bsrc, array( 'fields' => $old ) ), array( 'fields' => $bscan ), true );
 	// 8.7.4: a saved rule stays while its key keeps the field (no longer dropped on save).
-	$check( 'spremljene druge taksonomije Brenda: navedene u upozorenju, u tablici Brend; ostaju dok je odabran isti ključ', \ConnectByCode\Profile\Profile::targets()['brand']['label'] . ' (marka)/brand/{"path":"marka","taxonomies":["yith_product_brand","cbc_k85_serija"]}', implode( ',', $oldv['rules'] ) . '/' . $bk( $old ) . '/' . wp_json_encode( $bsave( cbc_test_field_map( $bmap( $old ) ), array(), $old )['brand'] ?? null ) );
+	// 8.8.6: the brand's taxonomies are a part of the mapping's dialog (no longer a warning).
+	$check( 'spremljene druge taksonomije Brenda: u tablici Brend (taksonomije u modalu, bez upozorenja); ostaju dok je odabran isti ključ', '/brand/{"path":"marka","taxonomies":["yith_product_brand","cbc_k85_serija"]}', implode( ',', $oldv['rules'] ) . '/' . $bk( $old ) . '/' . wp_json_encode( $bsave( cbc_test_field_map( $bmap( $old ) ), array(), $old )['brand'] ?? null ) );
 
 	echo "== Taksonomija u Brendu i zasebno mapirana (spremljeni JSON)\n";
 	$cid = 'test-k85-clash';

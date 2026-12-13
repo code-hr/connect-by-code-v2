@@ -41,6 +41,7 @@ use ConnectByCode\Import\Stock;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Targets;
 use ConnectByCode\Schedule\Progress;
+use ConnectByCode\Source\Per_Item;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -56,15 +57,15 @@ class Field_Map {
 	/**
 	 * What a value may get in Postavke mapiranja (Normalizer), by the type of its field: spaces taken
 	 * out, text replaced, text before and after, the decimal separator, the unit of the source, the
-	 * base address of relative URLs. A type without one (EAN, stock, categories, attributes, choices)
+	 * base address of relative URLs, whether a price includes VAT (and its rate). A type without one (EAN, stock, categories, attributes, choices)
 	 * has none: its value is read as it is.
 	 */
 	private const SHAPES = array(
 		'id'        => array( 'spaces', 'replace' ),
 		'text'      => array( 'spaces', 'replace', 'affix' ),
 		'html'      => array( 'replace', 'affix' ),
-		'tags'      => array( 'replace', 'affix' ),
-		'price'     => array( 'decimal', 'replace' ),
+		'tags'      => array( 'split', 'replace', 'affix' ),
+		'price'     => array( 'decimal', 'tax', 'replace' ),
 		'number'    => array( 'decimal', 'replace' ),
 		'weight'    => array( 'decimal', 'unit', 'replace' ),
 		'dimension' => array( 'decimal', 'unit', 'replace' ),
@@ -80,6 +81,10 @@ class Field_Map {
 		'decimal' => array( 'decimal' ),
 		'unit'    => array( 'source_unit', 'unit' ),
 		'base'    => array( 'prefix' ),
+		'tax'        => array( 'vat_included', 'vat_rate' ),
+		'split'      => array( 'split' ),
+		'taxonomies' => array( 'taxonomies' ),
+		'specs'      => array( 'to', 'skip', 'global' ),
 	);
 
 	/**
@@ -469,7 +474,10 @@ class Field_Map {
 			// Fields the source had keep their place, so an unchanged mapping is the same JSON.
 			$fields = array_replace( array_intersect_key( $old, $fields ), $fields );
 
-			if ( ! isset( $fields['sku'] ) ) {
+			// A source read one product at a time is identified by the sku asked for (Profile sets it), never a key to choose.
+			if ( Per_Item::is( $source ) ) {
+				unset( $fields['sku'] );
+			} elseif ( ! isset( $fields['sku'] ) ) {
 				$missing[] = $id === $main ? 'sku' : 'join:' . $names[ $id ];
 			}
 
@@ -935,9 +943,10 @@ class Field_Map {
 
 			foreach ( $items as $item ) {
 				if ( is_array( $item ) && isset( $item['name'] ) ) {
-					$i       = array_search( $item, array_column( $keys, 'path' ), true );
+					// Where its properties go (specs) is the row's setting, not part of the key.
+					$i       = array_search( array_diff_key( $item, array_flip( self::PARTS['specs'] ) ), array_column( $keys, 'path' ), true );
 					$picks[] = array( false === $i ? null : $i, $choice );
-				} elseif ( is_array( $item ) && isset( $item['path'], $item['label'] ) && ! array_diff_key( $item, array( 'path' => 1, 'label' => 1, 'unit' => 1 ) ) ) {
+				} elseif ( is_array( $item ) && isset( $item['path'], $item['label'] ) && ! array_diff_key( $item, array( 'path' => 1, 'label' => 1, 'unit' => 1, 'to' => 1, 'skip' => 1, 'global' => 1 ) ) ) {
 					$i       = self::find( $item['path'], $keys );
 					$named   = null !== $i && in_array( $item['label'], array( $keys[ $i ]['name'], $keys[ $i ]['label'] ), true );
 					$unit    = ! isset( $item['unit'] ) || ( null !== $i && self::unit( $keys[ $i ], $keys ) === $item['unit'] );
@@ -986,6 +995,7 @@ class Field_Map {
 
 		$plain = match ( true ) {
 			'sku' === $target                          => array( 'suffix' ) === array_keys( $rest ),
+			// WooCommerce's brands alone, while the shop has no other brand taxonomy (the dialog then has none).
 			'brand' === $target                        => array( 'taxonomies' ) === array_keys( $rest ) && taxonomy_exists( 'product_brand' ) && array( 'product_brand' ) === $rest['taxonomies'],
 			default                                    => false,
 		};
@@ -1357,7 +1367,34 @@ class Field_Map {
 
 	/** @return string[] The parts of SHAPES a field takes (categories, attributes and stock have their own settings). */
 	private static function shape( string $target ): array {
-		return in_array( $target, array( 'category_path', 'category_label', 'attributes', 'stock', 'in_stock' ), true ) ? array() : self::SHAPES[ Profile::targets( true )[ $target ]['type'] ?? '' ] ?? array();
+		// The supplier's properties: where they go, those left out and those of a global attribute.
+		if ( 'attributes' === $target ) {
+			return array( 'specs' );
+		}
+
+		$parts = in_array( $target, array( 'category_path', 'category_label', 'attributes', 'stock', 'in_stock' ), true ) ? array() : self::SHAPES[ Profile::targets( true )[ $target ]['type'] ?? '' ] ?? array();
+
+		// The brand: the taxonomies it goes to (Product_Writer::shop()), when the shop has more than one.
+		return 'brand' === $target && count( self::brand_taxonomies() ) > 1 ? array_merge( array( 'taxonomies' ), $parts ) : $parts;
+	}
+
+	/**
+	 * The taxonomies a brand may go to: WooCommerce's brands and the product taxonomies other plugins
+	 * register (Targets, as the licence allows them), name => label.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function brand_taxonomies(): array {
+		$out = taxonomy_exists( 'product_brand' ) ? array( 'product_brand' => (string) get_taxonomy( 'product_brand' )->labels->name ) : array();
+
+		foreach ( Profile::targets( true ) as $id => $target ) {
+			if ( str_starts_with( (string) $id, 'tax:' ) && Targets::allowed( $target ) ) {
+				$taxonomy         = (string) $target['write']['taxonomy'];
+				$out[ $taxonomy ] = (string) ( get_taxonomy( $taxonomy )->labels->name ?? $taxonomy );
+			}
+		}
+
+		return $out;
 	}
 
 	/** @return string[] The spec keys of the parts a field takes. */
@@ -1381,7 +1418,7 @@ class Field_Map {
 	 */
 	public static function value_of( string $target, $spec, $path, string $url_base = '' ): array {
 		$items = is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
-		$item  = current( array_filter( $items, static fn( $s ) => ( is_array( $s ) ? ( $s['path'] ?? null ) : $s ) === $path ) );
+		$item  = current( array_filter( $items, static fn( $s ) => ( is_array( $s ) ? ( $s['path'] ?? null ) : $s ) === self::label( $path ) ) );
 		$parts = self::shape( $target );
 
 		if ( false === $item || ! $parts ) {
@@ -1400,6 +1437,15 @@ class Field_Map {
 				'unit'      => in_array( 'unit', $parts, true ) ? strtolower( (string) ( $item['source_unit'] ?? '' ) ) : '',
 				'base_mode' => in_array( 'base', $parts, true ) && '' !== $base ? ( self::base( $base ) ? 'manual' : 'key' ) : '',
 				'base'      => in_array( 'base', $parts, true ) ? $base : '',
+				'tax'       => in_array( 'tax', $parts, true ) && isset( $item['vat_included'] ) ? ( $item['vat_included'] ? 'gross' : 'net' ) : '',
+				'vat_rate'  => in_array( 'tax', $parts, true ) && isset( $item['vat_rate'] ) ? (string) $item['vat_rate'] : '',
+				'split'     => in_array( 'split', $parts, true ) ? (string) ( $item['split'] ?? '' ) : '',
+				// Without its own: WooCommerce's brands (as Product_Writer).
+				'taxonomies' => in_array( 'taxonomies', $parts, true ) && isset( $item['taxonomies'] ) ? array_values( (array) $item['taxonomies'] ) : array(),
+				// Properties: to (attributes, the default, is not kept), skip, global as [name, attr:ID] pairs.
+				'to'         => in_array( 'specs', $parts, true ) && 'attributes' !== ( $item['to'] ?? 'attributes' ) ? (string) $item['to'] : '',
+				'skip'       => in_array( 'specs', $parts, true ) ? array_values( (array) ( $item['skip'] ?? array() ) ) : array(),
+				'global'     => in_array( 'specs', $parts, true ) && isset( $item['global'] ) ? array_map( null, array_map( 'strval', array_keys( (array) $item['global'] ) ), array_values( (array) $item['global'] ) ) : array(),
 			)
 		);
 
@@ -1518,6 +1564,94 @@ class Field_Map {
 			}
 		}
 
+		// VAT of a price: said (with or without), or not (a cost is then without, a recommended price not stored).
+		if ( in_array( 'tax', $parts, true ) ) {
+			$tax  = (string) ( $value['tax'] ?? '' );
+			$rate = str_replace( ',', '.', trim( (string) ( $value['vat_rate'] ?? '' ) ) );
+
+			if ( ! in_array( $tax, array( '', 'net', 'gross' ), true ) ) {
+				$fail( __( 'odaberi uključuje li cijena PDV.', 'connect-by-code' ) );
+			}
+
+			if ( '' !== $tax ) {
+				$out['vat_included'] = 'gross' === $tax;
+			}
+
+			// The supplier's rate is never assumed (nor the shop's taken for it).
+			if ( 'gross' === $tax && '' === $rate ) {
+				$fail( __( 'upiši stopu PDV-a uključenog u cijenu izvora (postotak ili ključ izvora sa stopom).', 'connect-by-code' ) );
+			}
+
+			if ( 'gross' === $tax ) {
+				if ( is_numeric( $rate ) ? (float) $rate < 0 || (float) $rate >= 100 : ! in_array( $rate, $paths, true ) ) {
+					$fail( __( 'stopa PDV-a mora biti postotak (npr. 25) ili ključ izvora sa stopom.', 'connect-by-code' ) );
+				}
+
+				$out['vat_rate'] = is_numeric( $rate ) ? (float) $rate : $rate;
+			}
+		}
+
+		if ( in_array( 'split', $parts, true ) ) {
+			$split = mb_substr( (string) preg_replace( '/[\x00-\x1F<>]/', '', (string) ( $value['split'] ?? '' ) ), 0, 10 );
+
+			if ( '' !== $split ) {
+				$out['split'] = $split;
+			}
+		}
+
+		// WooCommerce's brands alone is as without (nothing kept); none is not a choice.
+		if ( in_array( 'taxonomies', $parts, true ) && isset( $value['taxonomies'] ) ) {
+			$chosen = array_values( array_unique( array_map( 'strval', (array) $value['taxonomies'] ) ) );
+
+			if ( ! $chosen || array_diff( $chosen, array_keys( self::brand_taxonomies() ) ) ) {
+				$fail( __( 'odaberi barem jednu ponuđenu taksonomiju brenda.', 'connect-by-code' ) );
+			}
+
+			if ( array( 'product_brand' ) !== $chosen ) {
+				$out['taxonomies'] = $chosen;
+			}
+		}
+
+		// Properties: where they go, names left out, names of a global attribute the shop has (never made).
+		if ( in_array( 'specs', $parts, true ) ) {
+			$to      = (string) ( $value['to'] ?? 'attributes' );
+			$name    = static fn( $n ) => mb_substr( Normalizer::plain( is_scalar( $n ) ? (string) $n : '' ), 0, 200 );
+			$skip    = array_values( array_unique( array_filter( array_map( $name, (array) ( $value['skip'] ?? array() ) ), 'strlen' ) ) );
+			$global  = array();
+			$targets = array_filter( Profile::targets( true ), static fn( $t, $id ) => str_starts_with( (string) $id, 'attr:' ) && Targets::allowed( $t ), ARRAY_FILTER_USE_BOTH );
+
+			if ( ! in_array( $to, Normalizer::SPECS_TO, true ) ) {
+				$fail( __( 'odredište svojstava nije poznato.', 'connect-by-code' ) );
+			}
+
+			foreach ( (array) ( $value['global'] ?? array() ) as $pair ) {
+				$property = $name( $pair[0] ?? '' );
+				$attr     = (string) ( $pair[1] ?? '' );
+
+				if ( '' === $property && '' === $attr ) {
+					continue;
+				}
+
+				if ( '' === $property || ! isset( $targets[ $attr ] ) ) {
+					$fail( __( 'za globalni atribut upiši naziv svojstva i odaberi postojeći globalni atribut trgovine.', 'connect-by-code' ) );
+				}
+
+				$global[ $property ] = $attr;
+			}
+
+			if ( 'attributes' !== $to ) {
+				$out['to'] = $to;
+			}
+
+			if ( $skip ) {
+				$out['skip'] = array_slice( $skip, 0, 500 );
+			}
+
+			if ( $global ) {
+				$out['global'] = $global;
+			}
+		}
+
 		if ( in_array( 'base', $parts, true ) ) {
 			$mode = (string) ( $value['base_mode'] ?? ( empty( $value['base'] ) ? 'full' : 'manual' ) );
 			$base = 'full' === $mode ? '' : trim( (string) ( $value['base'] ?? '' ) );
@@ -1551,7 +1685,10 @@ class Field_Map {
 	 * @throws \InvalidArgumentException When a part is not valid.
 	 */
 	public static function processed( string $target, string $path, array $value, array $keys, string $url_base ) {
-		return self::with_value( $target, $path, array( (int) self::find( $path, $keys ) => $value ), $keys, $url_base );
+		$i = (int) self::find( $path, $keys );
+
+		// A pairs key is its detected spec (the element, the name and the value), not its label.
+		return self::with_value( $target, is_array( $keys[ $i ]['path'] ?? null ) ? $keys[ $i ]['path'] : $path, array( $i => $value ), $keys, $url_base );
 	}
 
 	/** The rules of a spec (Record_Rules), or none. */

@@ -217,12 +217,16 @@ class Resolver {
 
 	/** The fields a linked source gives: what it maps besides its identifier, and a tree's display names. */
 	public static function fields( array $source ): array {
-		return array_values( array_unique( array_merge( array_diff( array_map( 'strval', array_keys( Profile::own( $source ) ) ), array( 'sku' ) ), ! empty( $source['tree']['label'] ) ? array( 'category_label' ) : array() ) ) );
+		$own = Profile::own( $source );
+		// The properties: the fields they go to (Normalizer::outputs()).
+		$out = isset( $own['attributes'] ) ? Normalizer::outputs( $own['attributes'] ) : array();
+
+		return array_values( array_unique( array_merge( array_diff( array_map( 'strval', array_keys( $own ) ), array( 'sku', 'attributes' ) ), $out, ! empty( $source['tree']['label'] ) ? array( 'category_label' ) : array() ) ) );
 	}
 
 	/** Whether a field gathers values (a list), or has one value, even if that value is a list of levels. */
 	public static function gathers( string $field ): bool {
-		return in_array( $field, Profile::fields( 'gather' ), true ) || str_contains( $field, ':' );
+		return in_array( $field, Profile::fields( 'gather' ), true ) || 'specs' === $field || str_contains( $field, ':' );
 	}
 
 	/**
