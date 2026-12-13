@@ -748,7 +748,8 @@ class Probe {
 
 			$detected = $acc['detector']->result( $format, $record );
 
-			if ( ! $detected['records'] ) {
+			// A source read one product at a time has no answers before its first content cycle: its mapping stands as set.
+			if ( ! $detected['records'] && ! Per_Item::is( $source ) ) {
 				throw new \RuntimeException( Readers::nothing( $file, $format, $record ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 			}
 		} catch ( \Throwable $e ) {

@@ -121,6 +121,20 @@ class Field_Map {
 	}
 
 	/**
+	 * Whether a choice takes a key of name–value pairs whole (a supplier's properties): the properties
+	 * (Svojstva proizvoda), or a text the properties become (Normalizer: a table in an HTML field, lines in
+	 * a text field of the shop's: ACF, meta). A single value (sku, price, quantity…) never does.
+	 *
+	 * @param string $as A choice, or a target the licence does not include (locked()).
+	 */
+	public static function takes_pairs( string $as ): bool {
+		$field  = self::choices()[ $as ]['field'] ?? $as;
+		$target = Profile::targets( true )[ $field ] ?? null;
+
+		return null !== $target && ( 'attributes' === $field || 'html' === $target['type'] || ( 'text' === $target['type'] && in_array( strtok( $field, ':' ), array( 'acf', 'meta' ), true ) ) );
+	}
+
+	/**
 	 * The shop's targets the licence does not include: id => label, group. The menu shows them
 	 * disabled with the reason; apply() refuses them.
 	 *
@@ -283,6 +297,8 @@ class Field_Map {
 			),
 			'tree'    => (array) ( $source['tree'] ?? array() ),
 			'reference' => ! $main && self::reference( $source ),
+			// Read one product at a time: joined by the sku asked for (Per_Item), never a key to choose; that key is no row.
+			'auto'    => Per_Item::is( $source ) ? ( Per_Item::SKU[ $source['format'] ?? '' ] ?? Per_Item::SKU['xml'] ) : '',
 			'path'    => Profile::PATH === ( $source['fields']['sku'] ?? null ),
 			'pairs'   => (array) ( $scan['link_pairs'] ?? array() ),
 			'format'  => (string) ( $source['format'] ?? '' ),
@@ -822,7 +838,7 @@ class Field_Map {
 	public static function category_html( array $views, array $sources, array $scans, bool $sample ): string {
 		$cbc_catset = array(
 			'cats'   => array_map( static fn( $s ) => array( 'id' => $s['id'], 'name' => Progress::label( $s ) ) + self::category( $s, $scans[ $s['id'] ] ?? array() ), $sources ),
-			'links'  => array_map( static fn( $v ) => self::link_view( $v, $views ), array_filter( $views, static fn( $v ) => ! $v['main'] ) ),
+			'links'  => array_map( static fn( $v ) => self::link_view( $v, $views ), array_filter( $views, static fn( $v ) => ! $v['main'] && '' === $v['auto'] ) ),
 			'sample' => $sample,
 		);
 
@@ -842,9 +858,13 @@ class Field_Map {
 	private static function keys( array $fields, array $found ): array {
 		$keys = array_map( static fn( $f ) => array( 'path' => $f['path'], 'label' => self::label( $f['path'] ), 'examples' => (array) $f['examples'], 'kind' => (string) ( $f['kind'] ?? '' ) ), array_values( $found ) );
 
-		// Attribute pairs the sample lacks stay pairs, as detected ones are.
-		$attrs = $fields['attributes'] ?? array();
-		$pairs = array_filter( is_array( $attrs ) && array_is_list( $attrs ) ? $attrs : array( $attrs ), static fn( $s ) => is_array( $s ) && isset( $s['name'] ) );
+		// Pairs the sample lacks (properties, or a text they become) stay pairs, as detected ones are.
+		$pairs = array();
+
+		foreach ( $fields as $field => $spec ) {
+			$items = is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
+			$pairs = array_merge( $pairs, array_map( static fn( $s ) => 'attributes' === $field ? array_diff_key( $s, array_flip( self::PARTS['specs'] ) ) : $s, array_filter( $items, static fn( $s ) => is_array( $s ) && isset( $s['name'] ) ) ) );
+		}
 
 		// A tree's full path (Profile::PATH) is no key of the feed: the link component offers it.
 		foreach ( array_merge( $pairs, array_diff( self::paths( $fields ), array( Profile::PATH ) ) ) as $path ) {
@@ -983,6 +1003,13 @@ class Field_Map {
 			return null;
 		}
 
+		// A pairs key taken whole into a text (takes_pairs()): the key is the spec itself.
+		if ( isset( $spec['name'] ) ) {
+			$i = array_search( $spec, array_column( $keys, 'path' ), true );
+
+			return false === $i ? null : (int) $i;
+		}
+
 		$i    = self::find( $spec['path'], $keys );
 		// The mapping's rules, a value's text put in its place (replace) and the value's processing its field takes
 		// (SHAPES: the dialog shows it) stay with the key: the table shows the key.
@@ -1054,8 +1081,8 @@ class Field_Map {
 
 			$target = self::choices()[ $as ]['field'] ?? null;
 
-			// A pairs field is only an attribute; the sku only in the main source.
-			if ( null === $target || ( is_array( $keys[ $i ]['path'] ) && 'attribute' !== $as ) || ( 'sku' === $as && ! $main ) ) {
+			// A pairs key only where it is taken whole (takes_pairs()); the sku only in the main source.
+			if ( null === $target || ( is_array( $keys[ $i ]['path'] ) && ! self::takes_pairs( $as ) ) || ( 'sku' === $as && ! $main ) ) {
 				continue;
 			}
 

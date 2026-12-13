@@ -260,7 +260,19 @@ class Normalizer {
 	 * @param mixed $spec The field's spec.
 	 */
 	private function read( Node_Interface $node, string $field, $spec, array $out ): array {
-		switch ( $this->types[ $field ] ?? 'text' ) {
+		$type = $this->types[ $field ] ?? 'text';
+
+		// A pairs key taken whole into a text (Field_Map::takes_pairs()): its properties as the
+		// properties read them, a table in an HTML field (Product_Writer), "name: value" parts in a line of text.
+		if ( 'pairs' !== $type && is_array( $spec ) && isset( $spec['path'], $spec['name'] ) ) {
+			$props = $this->attributes( $node, array_intersect_key( $spec, array_flip( array( 'path', 'name', 'value', 'skip' ) ) ) )['attributes'] ?? array();
+
+			$out[ $field ] = 'html' === $type ? Product_Writer::specs_table( $props ) : implode( '; ', array_map( static fn( $n, $v ) => $n . ': ' . implode( ', ', (array) $v ), array_keys( $props ), $props ) );
+
+			return $out;
+		}
+
+		switch ( $type ) {
 			case 'id':
 				break;
 			case 'currency':

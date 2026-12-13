@@ -334,7 +334,19 @@ class Product_Writer {
 	 * @param array<string, string|string[]> $specs Properties by name.
 	 */
 	public static function with_specs( string $text, array $specs ): string {
-		$text = trim( (string) preg_replace( '#\s*' . preg_quote( self::SPECS_OPEN, '#' ) . '.*?' . preg_quote( self::SPECS_CLOSE, '#' ) . '#s', '', $text ) );
+		$text  = trim( (string) preg_replace( '#\s*' . preg_quote( self::SPECS_OPEN, '#' ) . '.*?' . preg_quote( self::SPECS_CLOSE, '#' ) . '#s', '', $text ) );
+		$table = self::specs_table( $specs );
+
+		return '' === $table ? $text : trim( $text . "\n\n" . self::SPECS_OPEN . $table . self::SPECS_CLOSE );
+	}
+
+	/**
+	 * The table of properties (with_specs(); a pairs key mapped whole to an HTML field, Normalizer), or
+	 * "" without any.
+	 *
+	 * @param array<string, string|string[]> $specs Properties by name.
+	 */
+	public static function specs_table( array $specs ): string {
 		$rows = '';
 
 		foreach ( $specs as $name => $value ) {
@@ -346,7 +358,7 @@ class Product_Writer {
 			}
 		}
 
-		return '' === $rows ? $text : trim( $text . "\n\n" . self::SPECS_OPEN . '<table class="cbc-specs"><tbody>' . $rows . '</tbody></table>' . self::SPECS_CLOSE );
+		return '' === $rows ? '' : '<table class="cbc-specs"><tbody>' . $rows . '</tbody></table>';
 	}
 
 	/**

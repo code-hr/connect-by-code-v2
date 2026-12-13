@@ -2712,6 +2712,43 @@ body.post-type-product .tablenav .actions {
   border-radius: 8px;
   background: #fff;
 }
+:where(.cbc) .fieldmap .fieldmap__auto {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  -moz-column-gap: 10px;
+       column-gap: 10px;
+  row-gap: 2px;
+}
+:where(.cbc) .fieldmap .fieldmap__auto .fieldmap__auto-icon {
+  grid-row: 1/span 2;
+  color: #1fa855;
+}
+:where(.cbc) .fieldmap .fieldmap__auto .fieldmap__auto-icon::before {
+  content: "\f12a";
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  font-family: dashicons;
+  font-size: 20px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  text-decoration: inherit;
+  text-transform: none;
+  vertical-align: top;
+  color: currentColor;
+  speak: never;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: color 0.1s ease-in;
+}
+:where(.cbc) .fieldmap .fieldmap__auto strong {
+  color: #333;
+  font-size: 14px;
+  font-weight: 600;
+}
 :where(.cbc) .fieldmap .fieldmap__status {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

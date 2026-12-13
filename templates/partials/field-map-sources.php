@@ -85,7 +85,7 @@ echo wp_json_encode(
 <?php
 
 // One menu "Uvozi kao" for a row: a saved choice the shop or the licence does not take now first,
-// then the groups; a pairs field is only an attribute, the sku only in the main source.
+// then the groups; a pairs key only where it is taken whole (Field_Map::takes_pairs()), the sku only in the main source.
 $cbc_select = static function ( array $src, array $key, string $label ) use ( $cbc_map_groups, $cbc_locked ): void {
 	?>
 	<select data-fieldmap-as aria-label="<?php echo esc_attr( $label ); ?>">
@@ -95,7 +95,7 @@ $cbc_select = static function ( array $src, array $key, string $label ) use ( $c
 		<?php endif; ?>
 		<?php
 		foreach ( $cbc_map_groups as $cbc_group => $cbc_labels ) :
-			$cbc_labels = array_filter( $cbc_labels, static fn( $c ) => ( 'sku' !== $c || $src['main'] ) && ( ! $key['pairs'] || 'attribute' === $c ), ARRAY_FILTER_USE_KEY );
+			$cbc_labels = array_filter( $cbc_labels, static fn( $c ) => ( 'sku' !== $c || $src['main'] ) && ( ! $key['pairs'] || Field_Map::takes_pairs( $c ) ), ARRAY_FILTER_USE_KEY );
 
 			if ( ! $cbc_labels ) {
 				continue;
@@ -230,7 +230,7 @@ $cbc_more_row = static function ( array $src, ?array $key ) use ( $cbc_plains, $
 				<?php endif; ?>
 				<select data-fieldmap-more-key aria-label="<?php echo esc_attr__( 'Ključ izvora', 'connect-by-code' ); ?>"<?php echo $new ? ' disabled' : ''; ?>>
 					<?php foreach ( $plain as $cbc_i => $cbc_k ) : ?>
-					<option value="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_k['label'] ); ?>" data-fieldmap-unit="<?php echo esc_attr( $cbc_k['with'] ); ?>" data-fieldmap-example="<?php echo esc_attr( $cbc_k['example'] ); ?>"<?php selected( (string) $key['i'], (string) $cbc_i ); ?>><?php echo esc_html( $cbc_k['name'] ); ?></option>
+					<option value="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_k['label'] ); ?>" data-fieldmap-unit="<?php echo esc_attr( $cbc_k['with'] ); ?>" data-fieldmap-example="<?php echo esc_attr( $cbc_k['example'] ); ?>"<?php echo $cbc_k['pairs'] ? ' data-fieldmap-pairs' : ''; ?><?php selected( (string) $key['i'], (string) $cbc_i ); ?>><?php echo esc_html( $cbc_k['name'] ); ?></option>
 					<?php endforeach; ?>
 				</select>
 			</div>
@@ -301,8 +301,11 @@ $cbc_saved_rules = array_filter( $cbc_map, static fn( $src ) => ! empty( $src['r
 		<?php
 		foreach ( $cbc_map as $cbc_src ) :
 			foreach ( $cbc_src['keys'] as $cbc_i => $cbc_key ) :
+				if ( '' !== $cbc_src['auto'] && $cbc_key['label'] === $cbc_src['auto'] ) {
+					continue;
+				}
 				?>
-		<tr data-fieldmap-key="<?php echo (int) $cbc_i; ?>" data-fieldmap-of="<?php echo esc_attr( $cbc_src['id'] ); ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>"<?php echo '' !== $cbc_key['with'] ? ' data-fieldmap-unit="' . esc_attr( $cbc_key['with'] ) . '"' : ''; ?><?php echo $cbc_rules_attr( $cbc_key ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_rules_attr. ?>>
+		<tr data-fieldmap-key="<?php echo (int) $cbc_i; ?>" data-fieldmap-of="<?php echo esc_attr( $cbc_src['id'] ); ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>"<?php echo '' !== $cbc_key['with'] ? ' data-fieldmap-unit="' . esc_attr( $cbc_key['with'] ) . '"' : ''; ?><?php echo $cbc_key['pairs'] ? ' data-fieldmap-pairs' : ''; ?><?php echo $cbc_rules_attr( $cbc_key ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_rules_attr. ?>>
 			<th>
 				<span class="fieldmap__key"><?php echo esc_html( $cbc_key['name'] ); ?></span>
 				<?php if ( $cbc_many ) : ?>
@@ -501,6 +504,12 @@ foreach ( $cbc_map as $cbc_src ) :
 			<?php endif; ?>
 			<?php if ( $cbc_src['main'] ) : ?>
 			<p class="fieldmap__meta"><?php echo esc_html__( 'Šifra glavnog izvora određuje proizvode; ostali izvori povezuju se s njim ili međusobno.', 'connect-by-code' ); ?></p>
+			<?php elseif ( '' !== $cbc_src['auto'] ) : ?>
+			<div class="fieldmap__auto">
+				<span class="fieldmap__auto-icon" aria-hidden="true"></span>
+				<strong><?php echo esc_html__( 'Automatski povezano', 'connect-by-code' ); ?></strong>
+				<span class="fieldmap__meta"><?php echo esc_html__( 'Podaci se dohvaćaju za svaki proizvod po njegovoj šifri, pa se povezuju sami. Odgovor sa šifrom drugog proizvoda se odbija.', 'connect-by-code' ); ?></span>
+			</div>
 			<?php else : ?>
 			<div class="fieldmap__join" data-fieldmap-join>
 				<?php

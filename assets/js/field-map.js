@@ -73,6 +73,9 @@
 		// The key of a row: its own, or the one picked in an added row.
 		const key = ( tr ) => tr.querySelector( '[data-fieldmap-more-key]' ).selectedOptions[ 0 ];
 		const name = ( tr ) => ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr.querySelector( '.fieldmap__key' ) : key( tr ) ).textContent.trim();
+		// A key of name–value pairs (properties): taken whole by the choices of data.pairs only; into a text it has no settings of its own.
+		const pairs = ( tr ) => ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr : key( tr ) || tr ).hasAttribute( 'data-fieldmap-pairs' );
+		const whole = ( tr ) => pairs( tr ) && 'attribute' !== choice( tr );
 		// A template stays a plain select: its clone is enhanced when added.
 		const enhance = ( box ) => {
 			if ( window.cbcAdmin && window.cbcAdmin.select ) {
@@ -91,7 +94,7 @@
 		let editing = null;
 		const panelOf = ( tr ) => ( editing && editing.tr === tr ? editing.panel : null );
 		const rowOf = () => editing.tr;
-		const ruled = ( tr ) => data.ruled.includes( choice( tr ) );
+		const ruled = ( tr ) => ! whole( tr ) && data.ruled.includes( choice( tr ) );
 		const keyPath = ( tr ) => ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr.dataset.fieldmapPath : key( tr ).dataset.fieldmapPath );
 		const repaint = ( select ) => select.dispatchEvent( new Event( 'cbc-paint' ) );
 		const shown = ( node, on ) => {
@@ -107,7 +110,7 @@
 
 		/* ---- A mapping's value processing (Field_Map::shapes()) ---- */
 
-		const shaped = ( tr ) => data.shaped[ choice( tr ) ] || [];
+		const shaped = ( tr ) => ( whole( tr ) ? [] : data.shaped[ choice( tr ) ] || [] );
 		const valueBox = () => root.querySelector( '[data-value-box]' );
 		// The keys a row keeps of each part (Field_Map::value_of()).
 		const valueKeys = { spaces: [ 'spaces' ], replace: [ 'replace' ], affix: [ 'before', 'after' ], decimal: [ 'decimal' ], unit: [ 'unit', 'unit_key' ], base: [ 'base_mode', 'base' ], tax: [ 'tax', 'vat_rate' ], split: [ 'split' ], taxonomies: [ 'taxonomies' ], specs: [ 'to', 'skip', 'global' ] };
@@ -541,7 +544,7 @@
 		/* The settings of a row's mapping in the dialog: what it maps, its example, its rules' panel filled from what the row keeps. */
 		/* ---- Values in a field's place, in order (Profile::chains(), Postavke mapiranja) ---- */
 
-		const chained = ( tr ) => data.chained.includes( choice( tr ) );
+		const chained = ( tr ) => ! whole( tr ) && data.chained.includes( choice( tr ) );
 		const chainBox = () => root.querySelector( '[data-chain-box]' );
 		const chainOf = ( tr ) => JSON.parse( tr.dataset.fieldmapChain || '[]' );
 		const chainSet = ( chain ) => chain.some( ( c ) => ! c.self );
@@ -1116,7 +1119,14 @@
 				return { values: item.main, state: '' };
 			}
 
-			const option = section.querySelector( '[data-fieldmap-join-select]' ).selectedOptions[ 0 ];
+			const select = section.querySelector( '[data-fieldmap-join-select]' );
+
+			// Joined by itself (a source read one product at a time): no key to choose.
+			if ( ! select ) {
+				return { values: null, state: 'none' };
+			}
+
+			const option = select.selectedOptions[ 0 ];
 			const path = option && '' !== option.value ? option.dataset.fieldmapPath : '';
 			const values = path ? ( item.found[ section.dataset.fieldmapSource ] || {} )[ path ] : null;
 
@@ -1218,6 +1228,24 @@
 
 		/* Options other rows took are disabled, tagged "Zauzeto", with who took them in the tooltip. */
 		function sync() {
+			// An added row's key of pairs offers only what takes it whole (a table row's menu is drawn so).
+			every().filter( ( tr ) => tr.hasAttribute( 'data-fieldmap-more' ) ).forEach( ( tr ) => {
+				const select = tr.querySelector( 'select[data-fieldmap-as]' );
+
+				if ( ! select ) {
+					return;
+				}
+
+				select.querySelectorAll( 'optgroup' ).forEach( ( group ) => {
+					[ ...group.children ].forEach( ( option ) => ( option.hidden = pairs( tr ) && ! data.pairs.includes( option.value ) ) );
+					group.hidden = ! [ ...group.children ].some( ( option ) => ! option.hidden );
+				} );
+
+				if ( select.selectedOptions[ 0 ] && select.selectedOptions[ 0 ].hidden ) {
+					select.value = '';
+				}
+			} );
+
 			const all = picks();
 			const warn = root.querySelector( '[data-fieldmap-dupes]' );
 
@@ -1497,6 +1525,11 @@
 		/* An identifier: chosen, or asked for with why. */
 		function join( section, value, note ) {
 			const box = section.querySelector( '[data-fieldmap-join]' );
+
+			if ( ! box ) {
+				return;
+			}
+
 			const select = box.querySelector( '[data-fieldmap-join-select]' );
 			const found = null !== value && undefined !== value && select.querySelector( 'option[value="' + value + '"]' );
 

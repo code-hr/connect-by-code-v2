@@ -46,6 +46,30 @@
             background: $white;
         }
 
+        // A source joined by itself (Per_Item): a green tick, its name and why.
+        .fieldmap__auto {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            align-items: center;
+            column-gap: 10px;
+            row-gap: 2px;
+
+            .fieldmap__auto-icon {
+                grid-row: 1 / span 2;
+                color: $success;
+
+                &::before {
+                    @include glyph($glyph-yes-alt, 20px);
+                }
+            }
+
+            strong {
+                color: $heading;
+                font-size: 14px;
+                font-weight: 600;
+            }
+        }
+
         // Ready (a tick) or what is missing (a warning, each field a link to its mapping); the count on the right.
         .fieldmap__status {
             display: grid;

@@ -249,6 +249,29 @@ try {
 	$check( 'modal: zadano odredište se ne sprema (isti JSON kao prije)', $json( $spec ), $json( Field_Map::processed( 'attributes', 'description/property', array( 'to' => 'attributes' ), $keys, '' ) ) );
 	$check( 'modal: globalni atribut koji trgovina nema se odbija (plugin ga ne stvara)', 'da', $has( $throws( static fn() => Field_Map::processed( 'attributes', 'description/property', array( 'global' => array( array( 'Boja', 'attr:999999' ) ) ), $keys, '' ) ), 'postojeći globalni atribut' ) );
 
+	// A pairs key taken whole into a text field: the same properties, a table in HTML, "name: value" in text.
+	$whole = static function ( array $fields ) use ( $xml ): array {
+		$src = array( 'id' => 'a', 'transport' => 'file', 'format' => 'xml', 'record' => '/r/p', 'fields' => array( 'sku' => 'sku' ) + $fields );
+		$p   = Profile::from_array( array( 'id' => 'test-k887-x', 'sources' => array( $src ) ) );
+		$n   = new Normalizer( $p->sources[0], $p );
+		foreach ( Readers::make( 'xml' )->records( $xml, $p->sources[0] ) as $node ) {
+			return $n->normalize( $node );
+		}
+		return array();
+	};
+	$r = $whole( array( 'description' => $spec, 'short_description' => $spec + array( 'skip' => array( 'Interno' ) ) ) );
+	$check( 'skup svojstava izravno u Opis i Kratki opis: tablica (bez oznaka cbc:specs), isključeno izostavljeno, bez atributa', '1|da|ne|1|ne|-', implode( '|', array( substr_count( $r['description'] ?? '', '<table class="cbc-specs">' ), $yn( str_contains( $r['description'] ?? '', '<th>Boja</th><td>Crna</td>' ) ), $yn( str_contains( $r['description'] ?? '', 'cbc:specs' ) ), substr_count( $r['short_description'] ?? '', '<table' ), $yn( str_contains( $r['short_description'] ?? '', 'Interno' ) ), isset( $r['attributes'] ) ? 'da' : '-' ) ) );
+	$check( 'opis iz skupa svojstava ostaje isti nakon upisa (with_specs)', $r['description'] ?? '', Product_Writer::with_specs( (string) ( $r['description'] ?? '' ), array() ) );
+	$check( 'odredišta za skup svojstava: svojstva, opis, kratki opis da; šifra, cijena, količina, naziv ne', 'da,da,da|ne,ne,ne,ne', implode( ',', array_map( static fn( $c ) => $yn( Field_Map::takes_pairs( $c ) ), array( 'attribute', 'description', 'short_description' ) ) ) . '|' . implode( ',', array_map( static fn( $c ) => $yn( Field_Map::takes_pairs( $c ) ), array( 'sku', 'cost', 'stock', 'name' ) ) ) );
+	$src  = array( 'id' => 'a', 'transport' => 'file', 'format' => 'xml', 'record' => '/r/p', 'fields' => array( 'sku' => 'sku', 'name' => 'sku', 'cost' => 'c', 'stock' => 'q', 'attributes' => $spec ) );
+	$fm   = static fn( array $s ) => cbc_test_field_map( Field_Map::html( array( Field_Map::view( $s, array(), true ) ) ) );
+	$map  = $fm( $src );
+	$out  = Field_Map::apply( array( $src ), array(), json_decode( cbc_test_field_map_post( $map, array( 'a' => array( 'description/property' => 'description', 'more' => array( array( 'key' => 'description/property', 'as' => 'attribute' ) ) ) ) ), true ) );
+	$back = $fm( $out[0] );
+	$check( 'mapiranje: isti skup svojstava u Opis i (Dodaj mapiranje) u Svojstva proizvoda, spremljeno i ponovno prikazano', $json( $spec ) . '|' . $json( $spec ) . '|description|name,attribute', $json( $out[0]['fields']['description'] ?? null ) . '|' . $json( $out[0]['fields']['attributes'] ?? null ) . '|' . ( $back['a']['keys'][ $back['a']['by']['description/property'] ]['as'] ?? '-' ) . '|' . implode( ',', array_column( $back['a']['more'] ?? array(), 'as' ) ) );
+	$check( 'mapiranje: skup svojstava na cijenu ili količinu se ne sprema (ostaje njihov ključ)', '"c"|"q"', implode( '|', array_map( static fn( $as ) => (string) wp_json_encode( Field_Map::apply( array( $src ), array(), json_decode( cbc_test_field_map_post( $map, array( 'a' => array( 'description/property' => $as ) ) ), true ) )[0]['fields'][ $as ] ?? null, JSON_UNESCAPED_SLASHES ), array( 'cost', 'stock' ) ) ) );
+	$check( 'izbornik retka skupa svojstava nema šifru, cijenu ni količinu', 'ne', $yn( (bool) array_intersect( array( 'sku', 'cost', 'stock' ), $map['a']['keys'][ $map['a']['by']['description/property'] ]['options'] ?? array( 'sku' ) ) ) );
+
 	$detect = static function ( string $file, string $format, string $record ): string {
 		$d = new Detector();
 		foreach ( Readers::make( $format )->records( $file, array( 'format' => $format, 'record' => $record ) ) as $node ) {

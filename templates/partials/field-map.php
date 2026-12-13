@@ -41,6 +41,8 @@ $cbc_map_data    = array(
 	),
 	// Fields more sources may fill (lists).
 	'gather'   => array_keys( array_filter( Profile::targets( true ), static fn( $t ) => ! empty( $t['gather'] ) ) ),
+	// Choices a pairs key may take whole (Field_Map::takes_pairs()): its row offers only these.
+	'pairs'    => array_values( array_filter( array_merge( array_keys( $cbc_map_choices ), array_keys( Field_Map::locked() ) ), array( Field_Map::class, 'takes_pairs' ) ) ),
 	// Choices whose mapping takes rules (Record_Rules), those of a list (unique), and the rules' texts.
 	'ruled'    => array_keys( array_filter( $cbc_map_choices, static fn( $t ) => ! in_array( $t['field'], Record_Rules::NOT, true ) ) ),
 	'lists'    => array_keys( array_filter( $cbc_map_choices, static fn( $t ) => Record_Rules::multi( Profile::targets( true )[ $t['field'] ] ?? array() ) ) ),
