@@ -122,6 +122,20 @@
           }
         }
 
+        // The display name, and under it the path's own name (a tree source's translation)
+        .cattree__names {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          text-align: left;
+        }
+
+        .cattree__source {
+          color: $text;
+          font-size: 12px;
+          font-weight: 400;
+        }
+
         .cattree__available {
           display: block;
           color: $text;

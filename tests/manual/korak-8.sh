@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Ručna provjera koraka 8 (izvori): klijentski certifikat (.p12/.pem) preko HTTPS-a, FTP i FTPS,
-# SFTP, čarobnjak i kartica Povezivanje.
+# čarobnjak i kartica Povezivanje. SFTP (phpseclib, ključ poslužitelja, prijava ključem) provjerava
+# tests/manual/korak-8-7-7-6.sh.
 #
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-8.sh            # provjera
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-8.sh --reset    # ukloni ostatke prekinutog pokretanja, pa provjera
@@ -13,10 +14,10 @@
 # pokretanju i brišu se na kraju. Testni CA nije u javnom skupu: HTTPS poslužitelj s certifikatom je
 # pouzdan samo preko CA lanca iz klijentskih datoteka (.p12 ili ca.pem), kao kod MSAN-a. HTTPS s klijentskim certifikatom poslužuje `openssl s_server`
 # (traži certifikat) iz te mape: sintetički MSAN uzorci iz tests/fixtures pod imenima MSAN servisa.
-# FTP, FTPS i SFTP poslužitelji su Docker kontejneri, samo ako je Docker već instaliran i pokrenut;
+# FTP i FTPS poslužitelji su Docker kontejneri, samo ako je Docker već instaliran i pokrenut;
 # inače se te provjere preskaču uz poruku. Dobavljači su test-k8-*, ništa se ne primjenjuje u
-# trgovinu (samo staging), a na kraju se uklanjaju profili, staging, certifikati, zapamćeni SFTP
-# ključevi i zapisi poziva iz testa te se proizvodi i veze pravih dobavljača uspoređuju prije i poslije.
+# trgovinu (samo staging), a na kraju se uklanjaju profili, staging, certifikati i
+# zapisi poziva iz testa te se proizvodi i veze pravih dobavljača uspoređuju prije i poslije.
 #
 # Limit dobavljača (min_interval): lokalni HTTP poslužitelj (php -S), s_server i FTP poslužitelj broje
 # zahtjeve; proba + prvi uvoz = jedan zahtjev po izvoru, ponovna proba unutar intervala = nijedan,
@@ -150,16 +151,17 @@ $clean = static function () use ( $wpdb, $feed, $ours ): void {
 	Alerts::forget( 'test-k8-msan' );
 };
 
-// Each phase starts without the test's records of calls and kept downloads; the real ones stay.
-$fresh = static function () use ( $work ): void {
-	$start = json_decode( (string) @file_get_contents( "{$work}/recent" ), true ) ?: array(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-	update_option( 'cbc_recent', $start, false );
+// Each phase starts without the test's records of calls and kept downloads; the real ones are not written (tests/recent-guard.php).
+$fresh = static function () use ( $work ): array {
+	$back = cbc_test_recent_end( "{$work}/recent" );
 	foreach ( (array) glob( Certs::dir() . '/feed-*.bin' ) as $kept ) {
 		// Only downloads this run kept: the shop's own (a wizard probe's sample) were listed at the start.
 		if ( ! in_array( basename( $kept ), explode( "\n", (string) file_get_contents( "{$work}/feeds" ) ), true ) ) {
 			wp_delete_file( $kept );
 		}
 	}
+
+	return $back;
 };
 // Requests the local servers saw: s_server logs FILE:<name>, php -S logs the path, vsftpd OK DOWNLOAD.
 $hits = static function ( string $what ) use ( $work ): int {
@@ -195,8 +197,7 @@ switch ( $phase ) {
 		file_put_contents( "{$work}/files", implode( "\n", $files() ) );
 		file_put_contents( "{$work}/shopdir", cbc_test_private_state( $shop_dir ) );
 		file_put_contents( "{$work}/feeds", implode( "\n", array_map( 'basename', (array) glob( Certs::dir() . '/feed-*.bin' ) ) ) );
-		file_put_contents( "{$work}/keys", wp_json_encode( get_option( 'cbc_host_keys', array() ) ) );
-		file_put_contents( "{$work}/recent", wp_json_encode( get_option( 'cbc_recent', array() ) ) );
+		cbc_test_recent_start( "{$work}/recent" );
 		file_put_contents( "{$work}/temps", (string) $temps() );
 
 		// Test certificates, made by PHP's own OpenSSL: CA, server localhost, clients.
@@ -394,33 +395,7 @@ switch ( $phase ) {
 
 	case 'sftp':
 		echo "== SFTP\n";
-		$has = in_array( 'sftp', (array) ( curl_version()['protocols'] ?? array() ), true ) && defined( 'CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256' );
-		$check( 'prepoznaje podršku za SFTP u cURL-u', $has ? 'da' : 'ne', Ftp::sftp_supported() ? 'da' : 'ne' );
-		$info( Ftp::sftp_supported() ? 'cURL ovog PHP-a ima SFTP' : 'cURL ovog PHP-a nema SFTP: SFTP je u sučelju onemogućen' );
-		$msg = is_readable( "{$work}/sftp-msg" ) ? (string) file_get_contents( "{$work}/sftp-msg" ) : '';
-		if ( '' !== $msg ) {
-			$check( 'ključ poslužitelja iz poruke cURL-a (libssh2)', 'pronađen', preg_match( Ftp::KEY_IN_ERROR, $msg, $m ) ? 'pronađen' : trim( $msg ) );
-		} else {
-			$skip( 'poruka cURL-a sa SFTP poslužitelja: Docker nije dostupan' );
-		}
-		if ( ! Ftp::sftp_supported() ) {
-			[ $g ] = $fetch( $ftp( "sftp://localhost:{$ports[3]}/upload/msan-products.xml", 'cbc', 'Ftp-K8-tajna', 'sftp' ) );
-			$check( 'SFTP dohvat bez podrške: jasna poruka', 'SFTP nije dostupan', str_contains( $g->error, 'SFTP nije dostupan' ) ? 'SFTP nije dostupan' : $g->error );
-			break;
-		}
-		if ( ! $docker ) {
-			$skip( 'SFTP dohvat: Docker nije dostupan' );
-			break;
-		}
-		$p     = $ftp( "sftp://localhost:{$ports[3]}/upload/msan-products.xml", 'cbc', 'Ftp-K8-tajna', 'sftp' );
-		[ $g ] = $fetch( $p );
-		$check( 'SFTP prvi dohvat: ključ zapamćen', 'ok/da', $g->status . $g->error . '/' . ( isset( get_option( 'cbc_host_keys', array() )[ "localhost:{$ports[3]}" ] ) ? 'da' : 'ne' ) );
-		update_option( 'cbc_host_keys', array( "localhost:{$ports[3]}" => str_repeat( 'B', 43 ) ) + get_option( 'cbc_host_keys', array() ), false );
-		[ $g ] = $fetch( $p );
-		$check( 'promijenjen ključ poslužitelja', 'Ključ SFTP poslužitelja se promijenio', str_contains( $g->error, 'promijenio' ) ? 'Ključ SFTP poslužitelja se promijenio' : $g->error );
-		Ftp::forget_keys( array( "localhost:{$ports[3]}" ) );
-		[ $g ] = $fetch( $p );
-		$check( 'nakon novih pristupnih podataka ponovno radi', 'ok', $g->status . $g->error );
+		$info( 'SFTP (čisti PHP, bez cURL-a): tests/manual/korak-8-7-7-6.sh' );
 		break;
 
 	case 'wizard':
@@ -544,7 +519,7 @@ switch ( $phase ) {
 		$r = $start( array( 'template' => 'custom', 'values' => array( 'name' => 'test-k8-wizard', 'transport' => 'http', 'url' => 'ftp://localhost/x.xml' ) ), $admin );
 		$check( 'URL izvor s ftp:// adresom', 400, $r['status'] );
 		$r = $start( array( 'template' => 'custom', 'values' => array( 'name' => 'test-k8-wizard', 'transport' => 'sftp', 'url' => 'sftp://localhost/x.xml' ) ), $admin );
-		$check( 'SFTP izvor', Ftp::sftp_supported() ? '200' : '400/SFTP nije dostupan', $r['status'] . ( Ftp::sftp_supported() ? '' : '/' . ( str_contains( (string) ( $r['json']['data']['message'] ?? '' ), 'SFTP nije dostupan' ) ? 'SFTP nije dostupan' : '' ) ) );
+		$check( 'SFTP izvor (bez SFTP-a u cURL-u)', '200', $r['status'] );
 		$done( (string) ( $r['json']['data']['token'] ?? '' ) );
 		$check( 'čarobnjak ne ostavlja certifikate', 0, count( array_diff( $files(), $before ) ) );
 		wp_delete_user( (int) $sub );
@@ -578,15 +553,6 @@ switch ( $phase ) {
 		$check( 'ispravna adresa spremljena, certifikat i PIN ostaju', 'spremljeno/' . $name . '/da', ( str_contains( (string) $r['redirect'], 'cbc_saved=' ) ? 'spremljeno' : $error() ) . '/' . ( $values['cert'] ?? '' ) . '/' . ( $pin === ( $values['cert_pin'] ?? '' ) ? 'da' : 'ne' ) );
 		$form( array( 'base_url' => '' ) );
 		$check( 'prazna adresa vraća zadanu iz predloška', 'https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsList.aspx', Profiles::get( 'test-k8-msan' )->expand( '{base_url}/GetProductsList.aspx', true ) );
-		if ( ! Ftp::sftp_supported() ) {
-			Profiles::save( array( 'id' => 'test-k8-sftp', 'name' => 'Test SFTP', 'vars' => array(), 'sources' => array( array( 'id' => 'feed', 'transport' => 'sftp', 'url' => 'sftp://localhost/x.xml', 'fields' => array( 'sku' => 'a' ) ) ) ) );
-			$_GET = array( 'supplier' => 'test-k8-sftp', 'tab' => 'summary' );
-			ob_start();
-			Supplier_Page::render();
-			$out  = (string) ob_get_clean();
-			$_GET = array();
-			$check( 'SFTP dobavljač bez podrške: upozorenje na stranici', 'da', str_contains( $out, 'SFTP nije dostupan' ) ? 'da' : 'ne' );
-		}
 		break;
 
 	case 'limit':
@@ -627,9 +593,7 @@ switch ( $phase ) {
 		touch( $file, time() - DAY_IN_SECONDS - HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
 		$p = $probe_of( $http, array( 'url' => $url ) );
 		$check( 'HTTP: uzorak stariji od 24 h se ne koristi, poruka s okvirnim vremenom, bez poziva', 'failed: oko HH:MM / 0 novih', ( $p['status'] ?? '' ) . ( preg_match( '/Novi dohvat moguć je oko \d{2}:\d{2} \(za \d+ min\)/', (string) ( $p['message'] ?? '' ) ) ? ': oko HH:MM' : ': ' . ( $p['message'] ?? '' ) ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novih' );
-		$recent         = get_option( 'cbc_recent' );
-		$recent[ $key ]['at'] = time() - 700;
-		update_option( 'cbc_recent', $recent, false );
+		cbc_test_recent_edit( static fn( array $all ): array => array_replace_recursive( $all, array( $key => array( 'at' => time() - 700 ) ) ) );
 		$p = $probe_of( $http, array( 'url' => $url ) );
 		$check( 'HTTP: kad limit istekne, proba dohvaća novo', 'done 30 / 1 novi', ( $p['status'] ?? '' ) . ' ' . ( $p['sources']['feed']['records'] ?? 0 ) . ( ( $p['sources']['feed']['age'] ?? 0 ) > 0 ? ', uzorak od prije' : '' ) . ' / ' . ( $hits( 'http' ) - $before - 1 ) . ' novi' );
 		$before = $hits( 'http' ) - 1;
@@ -688,9 +652,9 @@ switch ( $phase ) {
 		$left = array_diff( $files(), array_filter( explode( "\n", (string) file_get_contents( "{$work}/files" ) ) ) );
 		array_map( array( Certs::class, 'delete' ), $left );
 		$info( sprintf( 'obrisano certifikata iz testa %d', count( $left ) ) );
-		update_option( 'cbc_host_keys', json_decode( (string) file_get_contents( "{$work}/keys" ), true ) ?: array(), false );
-		$fresh();
+		$back = $fresh();
 		echo "== Pravi dobavljači\n";
+		$check( 'cbc_recent: zapisi testa vraćeni (' . $back[0] . '), zapisi stvarnih izvora nisu pisani', 'ok', $back[1] );
 		$check( 'proizvodi i veze nepromijenjeni', (string) file_get_contents( "{$work}/snapshot" ), $real() );
 		$check( 'privatna mapa shopa (certifikati i sačuvani uzorci pravih dobavljača) netaknuta', 'da', (string) file_get_contents( "{$work}/shopdir" ) === cbc_test_private_state( $shop_dir ) ? 'da' : 'ne' );
 		$check( 'privremeni dobavljači, certifikati i pretplatnik uklonjeni', 0, count( $ours() ) + count( array_diff( $files(), array_filter( explode( "\n", (string) file_get_contents( "{$work}/files" ) ) ) ) ) + ( get_user_by( 'login', 'cbc-test-korak8' ) ? 1 : 0 ) );
@@ -712,8 +676,7 @@ servers_down() {
 	[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
 	[ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null
 	if [ "$DOCKER" = 1 ]; then
-		docker rm -f cbc-k8-ftp cbc-k8-ftps cbc-k8-sftp >/dev/null 2>&1
-		docker network rm cbc-k8-net >/dev/null 2>&1
+		docker rm -f cbc-k8-ftp cbc-k8-ftps >/dev/null 2>&1
 	fi
 }
 
@@ -775,33 +738,27 @@ if ! port_busy "$HTTP_PORT" && [ -f "$WORK/http/feed.xml" ]; then
 	sleep 1
 fi
 
-# FTP, FTPS and SFTP in Docker, only when Docker is already there and running. The FTPS server does not
+# FTP and FTPS in Docker, only when Docker is already there and running. The FTPS server does not
 # demand TLS session reuse on the data connection: cURL with OpenSSL (Linux hosting) reuses it, the
 # macOS cURL of Local does not.
-if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && ! port_busy "$FTP_PORT" && ! port_busy "$FTPS_PORT" && ! port_busy "$SFTP_PORT"; then
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && ! port_busy "$FTP_PORT" && ! port_busy "$FTPS_PORT"; then
 	DOCKER=1
-	for image in delfer/alpine-ftp-server atmoz/sftp curlimages/curl; do
+	for image in delfer/alpine-ftp-server; do
 		docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>&1 || DOCKER=0
 	done
 fi
 
 if [ "$DOCKER" = 1 ]; then
-	docker network create cbc-k8-net >/dev/null 2>&1
 	docker create --name cbc-k8-ftp -p "$FTP_PORT:21" -p 21000-21005:21000-21005 -e USERS="cbc|Ftp-K8-tajna|/home/cbc" -e ADDRESS=127.0.0.1 -e MIN_PORT=21000 -e MAX_PORT=21005 delfer/alpine-ftp-server >/dev/null
 	docker create --name cbc-k8-ftps -p "$FTPS_PORT:21" -p 21010-21015:21010-21015 -e USERS="cbc|Ftp-K8-tajna|/home/cbc" -e ADDRESS=127.0.0.1 -e MIN_PORT=21010 -e MAX_PORT=21015 -e TLS_CERT=/etc/cbc/server.pem -e TLS_KEY=/etc/cbc/server.key -e CONF_require_ssl_reuse=NO delfer/alpine-ftp-server >/dev/null
-	docker create --name cbc-k8-sftp --network cbc-k8-net -p "$SFTP_PORT:22" atmoz/sftp "cbc:Ftp-K8-tajna:::upload" >/dev/null 2>&1
 	docker cp "$WORK/certs/." cbc-k8-ftps:/etc/cbc >/dev/null
-	docker start cbc-k8-ftp cbc-k8-ftps cbc-k8-sftp >/dev/null
+	docker start cbc-k8-ftp cbc-k8-ftps >/dev/null
 	sleep 3
 	for box in cbc-k8-ftp cbc-k8-ftps; do
 		docker cp "$PLUGIN/tests/fixtures/msan-products.xml" "$box:/home/cbc/msan-products.xml" >/dev/null 2>&1
 		[ -f "$PLUGIN/tests/fixtures/microline-price-full.xml" ] && docker cp "$PLUGIN/tests/fixtures/microline-price-full.xml" "$box:/home/cbc/big.xml" >/dev/null 2>&1
 		docker exec "$box" sh -c 'chown cbc /home/cbc/*' >/dev/null 2>&1
 	done
-	docker cp "$PLUGIN/tests/fixtures/msan-products.xml" cbc-k8-sftp:/home/cbc/upload/msan-products.xml >/dev/null 2>&1
-	docker exec cbc-k8-sftp sh -c 'chown cbc /home/cbc/upload/*' >/dev/null 2>&1
-	# How cURL with libssh2 refuses an unknown server key: the message the plugin learns the key from.
-	docker run --rm --network cbc-k8-net curlimages/curl -sS --max-time 15 -u "cbc:Ftp-K8-tajna" --hostpubsha256 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA sftp://cbc-k8-sftp/upload/ > "$WORK/sftp-msg" 2>&1
 fi
 
 php_phase cert

@@ -60,7 +60,6 @@ use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
-use ConnectByCode\Source\Ftp;
 use ConnectByCode\Support\Log;
 
 global $wpdb;
@@ -519,7 +518,7 @@ switch ( $phase ) {
 		$check( 'korak 4: stablo kategorija otvoreno i za predloške (bez preklopnika)', 'da/ne', ( str_contains( $html, 'data-cattree>' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, 'data-wizard-detail' ) ? 'da' : 'ne' ) );
 		$item = static fn( string $name ): string => '#data-wizard-other>(?:<img[^>]*>|<span[^>]*>[^<]*</span>)' . preg_quote( $name, '#' );
 		$check( 'predlošci MSAN i ALSO se mogu odabrati ili su već dodani', 2, count( array_filter( array( 'msan', 'also' ), static fn( $id ) => str_contains( $html, 'name="template" value="' . $id . '"' ) || isset( Profiles::all()[ $id ] ) ) ) );
-		$check( 'vrste vlastitog izvora (SFTP samo uz podršku cURL-a)', 'http/ftp/sftp:' . ( Ftp::sftp_supported() ? 'da' : 'ne' ) . '/cert', implode( '/', array_map( static fn( $t ) => 'sftp' === $t ? 'sftp:' . ( preg_match( '#<option value="sftp"(?! disabled)#', $html ) ? 'da' : 'ne' ) : ( str_contains( $html, '<option value="' . $t . '"' ) ? $t : '-' ), array( 'http', 'ftp', 'sftp', 'cert' ) ) ) );
+		$check( 'vrste vlastitog izvora (SFTP uvijek, bez cURL-a)', 'http/ftp/sftp:da/cert', implode( '/', array_map( static fn( $t ) => 'sftp' === $t ? 'sftp:' . ( preg_match( '#<option value="sftp"(?! disabled)#', $html ) ? 'da' : 'ne' ) : ( str_contains( $html, '<option value="' . $t . '"' ) ? $t : '-' ), array( 'http', 'ftp', 'sftp', 'cert' ) ) ) );
 		$added = array_intersect_key( Wizard::templates(), Profiles::all() );
 		$check( 'dodani predlošci se ne mogu odabrati (samo u retku "Već dodano")', count( $added ), count( array_filter( $added, static fn( $tpl, $id ) => ! str_contains( $html, 'name="template" value="' . $id . '"' ) && preg_match( $item( $tpl['name'] ) . '</span>#', $html ), ARRAY_FILTER_USE_BOTH ) ) );
 		$check( 'tajna u HTML-u čarobnjaka', 'nema', str_contains( $html, $secret ) ? 'postoji' : 'nema' );

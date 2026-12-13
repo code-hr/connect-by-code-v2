@@ -19,7 +19,6 @@ use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Pricing;
 use ConnectByCode\License\License;
 use ConnectByCode\Schedule\Scheduler;
-use ConnectByCode\Source\Ftp;
 use ConnectByCode\Support\Format;
 
 defined( 'ABSPATH' ) || exit;
@@ -233,7 +232,7 @@ $cbc_alerts        = array(
 								'PHP'                                      => PHP_VERSION,
 								__( 'Ograničenje memorije', 'connect-by-code' ) => (string) ini_get( 'memory_limit' ),
 								__( 'Najdulje trajanje skripte', 'connect-by-code' ) => (string) ini_get( 'max_execution_time' ) . ' s',
-								__( 'SOAP / SFTP', 'connect-by-code' )   => ( class_exists( 'SoapClient' ) ? 'SOAP ✓' : 'SOAP ✗' ) . ' · ' . ( Ftp::sftp_supported() ? 'SFTP ✓' : 'SFTP ✗' ),
+								'SOAP'                                     => class_exists( 'SoapClient' ) ? '✓' : '✗',
 							) as $cbc_label => $cbc_value ) :
 								?>
 							<div class="panel__row">

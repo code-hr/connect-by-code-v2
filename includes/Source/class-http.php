@@ -19,6 +19,7 @@
 namespace ConnectByCode\Source;
 
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Reader\Readers;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Support\Log;
 
@@ -216,8 +217,9 @@ class Http implements Source_Interface {
 			self::append( $into, $file );
 			$want = (int) $part['total'];
 		} elseif ( $status < 200 || $status >= 300 || 206 === $status ) {
+			// With the supplier's own words when its answer is short (an error page or message), sanitized.
 			/* translators: %d: HTTP status code */
-			$out   = $fail( sprintf( __( 'Dobavljač je vratio HTTP %d.', 'connect-by-code' ), $status ) );
+			$out   = $fail( Readers::message( sprintf( __( 'Dobavljač je vratio HTTP %d.', 'connect-by-code' ), $status ), $into ) );
 			$after = trim( (string) wp_remote_retrieve_header( $response, 'retry-after' ) );
 			// Seconds or an HTTP date (429, 503), as long as the supplier says: no call of this source before then (Recent::mark()).
 			$out->after = max( 0, ctype_digit( $after ) ? (int) $after : (int) strtotime( $after ) - time() );

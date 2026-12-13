@@ -5,6 +5,10 @@
  *   tree()     the supplier's real category tree from cbc_feed, with products per node
  *   brands()   the same per brand (Marže po brendu): a brand on top, its categories under it
  *   resolve()  the shop category for a supplier path: mapped (or inherited), else mirror or skip
+ *
+ * A path's display names (category_label, from a tree source: a translation) only show and name a
+ * shop category the plugin makes; the path stays the category's identity (margins, mapping,
+ * exclusion, mirror memory), and a shop category that exists is never renamed.
  *   assign()   writes a batch of category changes straight to term_relationships
  *
  * Only the category the plugin assigned is ever removed from a product, so categories added by
@@ -38,8 +42,9 @@ class Categories {
 	public function __construct( private Rules $rules ) {}
 
 	/**
-	 * @return array<string, array{path: string[], count: int, available: int}> Nodes by key, parents
-	 *         before children; count and available (in stock) include the products of descendants.
+	 * @return array<string, array{path: string[], count: int, available: int, label?: string[]}> Nodes by key, parents
+	 *         before children; count and available (in stock) include the products of descendants;
+	 *         label: the display names of the levels, when the products have them.
 	 */
 	public static function tree( string $supplier, bool $by_brand = false ): array {
 		global $wpdb;
@@ -62,7 +67,7 @@ class Categories {
 					$path = self::branded( $nodes, (string) ( $data['brand'] ?? '' ), $path );
 				}
 
-				self::count( $nodes, $path, self::available( $data ) );
+				self::count( $nodes, $path, self::available( $data ), $by_brand ? array() : self::label( $data ) );
 			}
 		} while ( $rows );
 
@@ -127,8 +132,9 @@ class Categories {
 	 * @param array    $nodes     Nodes by key (tree()).
 	 * @param string[] $path      Supplier path.
 	 * @param bool     $available In stock.
+	 * @param string[] $label     Display names of the levels (as many as the path has), or none.
 	 */
-	public static function count( array &$nodes, array $path, bool $available ): void {
+	public static function count( array &$nodes, array $path, bool $available, array $label = array() ): void {
 		for ( $depth = 1; $depth <= count( $path ); $depth++ ) {
 			$key = Rules::key( array_slice( $path, 0, $depth ) );
 
@@ -139,7 +145,24 @@ class Categories {
 			);
 			++$nodes[ $key ]['count'];
 			$nodes[ $key ]['available'] += $available ? 1 : 0;
+
+			if ( $label && ! isset( $nodes[ $key ]['label'] ) ) {
+				$nodes[ $key ]['label'] = array_slice( $label, 0, $depth );
+			}
 		}
+	}
+
+	/**
+	 * A staged row's display names of its category levels: only as many as the path has levels (a
+	 * name for each), otherwise none and the path's own names show.
+	 *
+	 * @return string[]
+	 */
+	public static function label( array $data ): array {
+		$path  = (array) ( $data['category_path'] ?? array() );
+		$label = array_values( array_map( 'strval', (array) ( $data['category_label'] ?? array() ) ) );
+
+		return $path && count( $label ) === count( $path ) && ! in_array( '', $label, true ) ? $label : array();
 	}
 
 	/** Whether a staged or normalized row is in stock. */
@@ -148,10 +171,11 @@ class Categories {
 	}
 
 	/**
-	 * @param string[] $path Supplier path.
+	 * @param string[] $path  Supplier path.
+	 * @param string[] $label Display names of its levels (label()): the names of shop categories made for it.
 	 * @return int Shop category, 0 for none.
 	 */
-	public function resolve( array $path ): int {
+	public function resolve( array $path, array $label = array() ): int {
 		if ( ! $path ) {
 			return 0;
 		}
@@ -173,7 +197,7 @@ class Categories {
 			$id  = $this->rules->mirrored( $key );
 
 			if ( ! $id || ! $this->exists( $id ) ) {
-				$id = $this->child( $parent, (string) $path[ $depth - 1 ], true );
+				$id = $this->child( $parent, (string) ( $label[ $depth - 1 ] ?? $path[ $depth - 1 ] ), true );
 
 				if ( ! $id ) {
 					return 0;

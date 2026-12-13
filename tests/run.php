@@ -107,6 +107,8 @@ $row = static function ( string $supplier, string $sku ): array {
 	return (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( 'SELECT data FROM ' . Schema::feed() . ' WHERE supplier = %s AND sku = %s', $supplier, $sku ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 };
 
+require_once __DIR__ . '/recent-guard.php';
+
 $cleanup = static function (): void {
 	global $wpdb;
 
@@ -413,7 +415,7 @@ try {
 
 	if ( $also ) {
 		( new Fetcher() )->run( $template( 'profiles/also.json', 'test-also' ), '', true, array( 'catalog' => $also ) );
-		$check( array( 'Mreža', 'Usmjerivači' ) === ( $row( 'test-also', 'ALS-00001' )['category_path'] ?? null ), 'ALSO: kategorija iz CategoryLevel1 + CategoryLevel2', $row( 'test-also', 'ALS-00001' )['category_path'] ?? null );
+		$check( array( 'Mreža', 'Usmjerivači', 'Poslovni' ) === ( $row( 'test-also', 'ALS-00001' )['category_path'] ?? null ), 'ALSO: kategorija iz WEB_NadGrupa + WEB_Grupa + WEB_Podgrupa', $row( 'test-also', 'ALS-00001' )['category_path'] ?? null );
 	}
 
 	WP_CLI::line( 'Spajanje dvaju izvora (Microline, ASBIS)' );
@@ -997,9 +999,7 @@ try {
 	$check( 'ok+uzorak+čeka' === $lim_fetch( \ConnectByCode\Source\Sources::PROBE ), 'uzorak star 23 h još vrijedi' );
 	touch( $lim_file, time() - 25 * HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
 	$check( 'wait/wait/0' === $lim_fetch( \ConnectByCode\Source\Sources::PROBE ) . '/' . $lim_fetch( \ConnectByCode\Source\Sources::FIRST ) . '/' . $lim_calls, 'uzorak stariji od 24 h: proba i prvi uvoz čekaju, bez poziva' );
-	$lim_recent                    = get_option( 'cbc_recent' );
-	$lim_recent[ $lim_key ]['at'] = time() - 700;
-	update_option( 'cbc_recent', $lim_recent, false );
+	cbc_test_recent_edit( static fn( array $all ): array => array_replace_recursive( $all, array( $lim_key => array( 'at' => time() - 700 ) ) ) );
 	$lim_temp = wp_tempnam( 'cbc-limit' );
 	file_put_contents( $lim_temp, 'x' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 	\ConnectByCode\Source\Recent::keep( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', $lim_temp ) );
@@ -1007,9 +1007,7 @@ try {
 	$check( 'ok+uzorak/failed/1' === $lim_fetch( \ConnectByCode\Source\Sources::FIRST ) . '/' . $lim_fetch( \ConnectByCode\Source\Sources::PROBE ) . '/' . $lim_calls, 'limit istekao: prvi uvoz čita svježi uzorak, proba dohvaća novo (jedan poziv)' );
 	remove_filter( 'pre_http_request', $lim_guard, 1 );
 	wp_delete_file( $lim_file );
-	$lim_recent = get_option( 'cbc_recent' );
-	unset( $lim_recent[ $lim_key ] );
-	update_option( 'cbc_recent', $lim_recent, false );
+	cbc_test_recent_forget( array( $lim_key ) );
 
 	WP_CLI::line( 'Mapiranje polja (korak 8)' );
 
@@ -1714,9 +1712,7 @@ try {
 	Recent::claim( 'cbc-test-other', 0 ); // Rewrites the records: one older than a day whose wait runs stays.
 	$s6_w = Recent::wait( $s6_key, 0 );
 	$check( $s6_w >= 3 * DAY_IN_SECONDS - 2 && Scheduler::due( $s6_due, 'offer' ) >= time() + 3 * DAY_IN_SECONDS - 2, 'Retry-After dulji od 24 h poštuje se cijeli', $s6_w );
-	$s6_calls = (array) get_option( 'cbc_recent', array() );
-	unset( $s6_calls['cbc-test-other'] );
-	update_option( 'cbc_recent', $s6_calls, false );
+	cbc_test_recent_forget( array( 'cbc-test-other' ) );
 	cbc_test_forget_calls( 'test-due' );
 
 	// After a WP-Cron or host gap a late regular cycle moves once by a little jitter, without a call; on time it runs exactly.
@@ -1725,7 +1721,7 @@ try {
 	Scheduler::at( 'test-due', 'offer', time() - 3600 );
 	Cycle::handle( 'test-due', 'offer' );
 	$s6_in    = Scheduler::pending( 'test-due', 'offer' ) - time();
-	$s6_calls = (array) get_option( 'cbc_recent', array() );
+	$s6_calls = cbc_test_recent_read();
 	$check( $s6_in >= 1 && $s6_in <= Scheduler::RECOVERY && ! isset( $s6_calls[ $s6_key ] ), 'oporavak od zastoja: zakašnjeli posao bez poziva, pomaknut za jitter 1–300 s', array( $s6_in, $s6_calls[ $s6_key ] ?? null ) );
 	$check( ! Scheduler::recover( 'test-due', 'offer' ), 'oporavak od zastoja: pomaknuti posao kreće bez novog pomaka' );
 	Scheduler::at( 'test-due', 'offer', time() - 30 );
@@ -1739,7 +1735,7 @@ try {
 	$s6_set( time() - 60 );
 	Scheduler::save_settings( $s6_due, array( 'enabled' => true ) );
 	$s6_shared = Cycle::step( 'test-due', 'content', Budget::unlimited() );
-	$s6_calls  = (array) get_option( 'cbc_recent', array() );
+	$s6_calls  = cbc_test_recent_read();
 	$check( 'done' === $s6_shared['status'] && ! isset( $s6_calls[ $s6_key ] ), 'zajednički izvor: ciklus sadržaja bez novog mrežnog poziva', array( $s6_shared, $s6_calls[ $s6_key ] ?? null ) );
 	$check( time() - 60 === (int) Scheduler::state( 'test-due' )['content']['fetched'] && abs( Scheduler::pending( 'test-due', 'content' ) - ( time() - 60 + 86400 ) ) < 3, 'zajednički izvor: sadržaj se računa od stvarnog dohvata, sljedeći za 24 h od njega', Scheduler::state( 'test-due' )['content'] );
 	Scheduler::save_settings( $s6_due, array( 'enabled' => false ) );

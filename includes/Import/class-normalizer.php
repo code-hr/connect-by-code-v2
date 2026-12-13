@@ -122,6 +122,12 @@ class Normalizer {
 	/** Where the feed's relative URLs start (url_base): literal, a path, or ''. */
 	private string $url_base;
 
+	/** @var array<string, string|array> Keys the sources linked to this one need of its records, by their id (Profile::links()): a key, or path => keys. */
+	private array $capture;
+
+	/** @var array A hierarchy (Profile tree): id, parent and name keys; empty for other sources. */
+	private array $tree;
+
 	public function __construct( array $source, private Profile $profile ) {
 		$this->fields   = $source['fields'];
 		$this->targets  = Profile::targets( (bool) array_filter( array_map( 'strval', array_keys( $this->fields ) ), array( Targets::class, 'is' ) ) );
@@ -131,6 +137,8 @@ class Normalizer {
 		$this->vat_rate = $source['vat_rate'] ?? null;
 		$this->url_base = (string) ( $source['url_base'] ?? '' );
 		$this->stock    = isset( $this->fields['stock'] ) ? Stock::spec( $this->fields['stock'] ) : null;
+		$this->capture  = (array) ( $source['capture'] ?? array() );
+		$this->tree     = (array) ( $source['tree'] ?? array() );
 	}
 
 	/**
@@ -143,14 +151,15 @@ class Normalizer {
 			$fields[] = 'in_stock';
 		}
 
-		return array_merge( $fields, null === $this->stock ? array() : array( 'stock_status', 'stock_raw' ) );
+		return array_merge( $fields, null === $this->stock ? array() : array( 'stock_status', 'stock_raw' ), $this->capture ? array( '_link' ) : array(), $this->tree ? array( '_tree' ) : array() );
 	}
 
 	/**
 	 * @return array|null Null when the record has no sku.
 	 */
 	public function normalize( Node_Interface $node ): ?array {
-		$sku = $this->text( $node, 'sku' );
+		// A tree whose identifier is its full path is staged by each record's own id (Tree builds the paths).
+		$sku = Profile::PATH === ( $this->fields['sku'] ?? null ) ? self::plain( (string) ( $node->values( $this->tree['id'] )[0] ?? '' ) ) : $this->text( $node, 'sku' );
 
 		if ( '' === $sku ) {
 			return null;
@@ -241,7 +250,40 @@ class Normalizer {
 			$out['in_stock'] = null === $out['stock'] ? null : $out['stock'] > 0;
 		}
 
+		// The values a linked source's records are found by (Resolver), as text: the key's every value,
+		// or for a tree's full path the path the keys' values make in order (as category_path reads levels).
+		foreach ( $this->capture as $id => $path ) {
+			$key                 = is_array( $path ) ? Profile::path_key( $this->raw( $node, (array) $path['path'], true ) ) : '';
+			$out['_link'][ $id ] = is_array( $path ) ? ( '' === $key ? array() : array( $key ) ) : self::keys( $node->values( $path ) );
+		}
+
+		// A tree's record: its parent's id and its name, as read (Tree checks and joins them).
+		if ( $this->tree ) {
+			$out['_tree'] = array( self::plain( (string) ( $node->values( $this->tree['parent'] )[0] ?? '' ) ), self::plain( (string) ( $node->values( $this->tree['name'] )[0] ?? '' ) ) );
+		}
+
 		return $out;
+	}
+
+	/**
+	 * Values that find records of a linked source: trimmed text, none empty, each once, as long as a
+	 * staged identifier may be.
+	 *
+	 * @param array $values Values of a key.
+	 * @return string[]
+	 */
+	public static function keys( array $values ): array {
+		$out = array();
+
+		foreach ( $values as $value ) {
+			$value = is_scalar( $value ) ? mb_substr( trim( (string) $value ), 0, 191 ) : '';
+
+			if ( '' !== $value ) {
+				$out[ mb_strtolower( $value ) ] = $value;
+			}
+		}
+
+		return array_values( $out );
 	}
 
 	/**

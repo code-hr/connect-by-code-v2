@@ -17,6 +17,10 @@
  * supplier may not be called yet or answers "not modified", and a cycle reads every such source of
  * the supplier locally, also one it does not fetch. The time of the last real fetch stays as it was.
  *
+ * A linked source (Profile::links()) is staged as an index of its own (Staging::index()), records
+ * it no longer has go once it was read in full; whenever a source of a chain is staged, Resolver
+ * adds the linked values to the products again (run after the sources: Cycle, WP-CLI).
+ *
  * @package ConnectByCode
  */
 
@@ -28,6 +32,7 @@ use ConnectByCode\Profile\Targets;
 use ConnectByCode\Reader\Readers;
 use ConnectByCode\Reader\Xml;
 use ConnectByCode\Schedule\Progress;
+use ConnectByCode\Source\Archive;
 use ConnectByCode\Source\Fetched;
 use ConnectByCode\Source\File;
 use ConnectByCode\Source\Recent;
@@ -91,7 +96,8 @@ class Fetcher {
 	 * staged rows are no longer what the source says.
 	 */
 	public static function mapping( array $source ): string {
-		return md5( (string) wp_json_encode( array_diff_key( $source, array_flip( array( 'name', 'transport', 'url', 'auth', 'cert', 'min_interval', 'timeout' ) ) ) ) );
+		// The server key, a ZIP's file not chosen, and links and a tree a source has not do not change how records are read.
+		return md5( (string) wp_json_encode( array_diff_key( $source, array_flip( array( 'name', 'transport', 'url', 'auth', 'cert', 'host_key', 'min_interval', 'timeout' ) ), array_filter( array( 'entry' => $source['entry'] ?? '', 'link' => $source['link'] ?? array(), 'capture' => $source['capture'] ?? array(), 'tree' => $source['tree'] ?? array() ), static fn( $v ) => '' === $v || array() === $v ) ) ) );
 	}
 
 	/**
@@ -149,6 +155,10 @@ class Fetcher {
 
 		if ( $resume ) {
 			$fetched = new Fetched( Fetched::OK, (string) $resume['file'], (bool) $resume['temporary'] );
+
+			if ( '' !== (string) ( $resume['archive'] ?? '' ) ) {
+				$fetched->archive = new Fetched( Fetched::OK, (string) $resume['archive'], (bool) $resume['archived'] );
+			}
 		} else {
 			if ( '' !== $file ) {
 				$fetched = File::open( $file );
@@ -163,7 +173,9 @@ class Fetcher {
 			}
 
 			// The supplier may not be called (or did not change) but the mapping did: its last valid download is read again.
-			if ( $stale && '' === $file && in_array( $fetched->status, array( Fetched::WAIT, Fetched::NOT_MODIFIED ), true ) ) {
+			$again = $stale && '' === $file && in_array( $fetched->status, array( Fetched::WAIT, Fetched::NOT_MODIFIED ), true );
+
+			if ( $again ) {
 				$fetched = Recent::kept( Recent::key( $source, $profile ), 0 ) ?? $this->unread( $profile->id, $source, $fetched );
 			}
 
@@ -171,7 +183,11 @@ class Fetcher {
 				return array_merge( $result, array( 'status' => 'skipped', 'message' => $fetched->error ) );
 			}
 
-			$at = '' === $file ? time() - $fetched->age : 0;
+			// Reading the last download again moves no fetch time; a source new to the supplier gets its copy's real one.
+			$at = '' === $file && ( ! $again || empty( $own['fetched'] ) ) ? time() - $fetched->age : 0;
+
+			// A ZIP: the source's file of it is read, the archive kept (a broken one fails the source, nothing replaced).
+			$fetched = Archive::open( $fetched, $source );
 		}
 
 		try {
@@ -199,9 +215,12 @@ class Fetcher {
 					if ( '' !== $file ) {
 						/* translators: 1: source id, 2: file name */
 						Log::info( $profile->id, 'read_file', sprintf( __( 'Izvor %1$s obrađen je iz datoteke %2$s koju je dao operater; to nije dohvat od dobavljača, vrijeme zadnjeg dohvata i ograničenje poziva ostaju.', 'connect-by-code' ), $source['id'], wp_basename( $file ) ) );
-					} elseif ( $fetched->age ) {
+					} elseif ( $fetched->age && $stale ) {
 						/* translators: 1: source id, 2: date and time of the download */
 						Log::info( $profile->id, 'read_kept', sprintf( __( 'Izvor %1$s ponovno je obrađen prema novom mapiranju iz lokalne kopije dohvaćene %2$s, bez poziva dobavljaču.', 'connect-by-code' ), $source['id'], wp_date( 'j.n.Y. H:i', time() - $fetched->age ) ) );
+					} elseif ( $fetched->age ) {
+						/* translators: 1: source id, 2: date and time of the download */
+						Log::info( $profile->id, 'read_kept', sprintf( __( 'Izvor %1$s obrađen je iz preuzimanja iste adrese dohvaćenog %2$s za drugi izvor, bez novog poziva dobavljaču.', 'connect-by-code' ), $source['id'], wp_date( 'j.n.Y. H:i', time() - $fetched->age ) ) );
 					}
 				}
 			}
@@ -230,12 +249,15 @@ class Fetcher {
 	 * @param int   $lost   Downloads of this source lost between tasks so far.
 	 */
 	private function stage( Profile $profile, array $source, array &$state, array &$own, Fetched $fetched, array $result, array $resume, int $lost ): array {
-		$catalog    = 'catalog' === $source['role'];
-		$run        = (int) ( $resume['run'] ?? ( $catalog ? (int) $state['run'] + 1 : max( 1, (int) $state['run'] ) ) );
+		$linked     = (bool) $source['link'];
+		$catalog    = 'catalog' === $source['role'] && ! $linked;
+		$run        = (int) ( $resume['run'] ?? ( $linked ? (int) ( $own['index_run'] ?? 0 ) + 1 : ( $catalog ? (int) $state['run'] + 1 : max( 1, (int) $state['run'] ) ) ) );
 		$normalizer = new Normalizer( $source, $profile );
 		$main       = Profile::main( $profile->sources );
 		$all        = array_merge( ...array_map( static fn( $s ) => ( new Normalizer( $s, $profile ) )->mapped(), $profile->sources ) );
-		$staging    = new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped(), $main !== $source['id'] && ! empty( $state['sources'][ $main ]['good_count'] ) ? $main : '', $all );
+		$staging    = $linked
+			? new Staging( Staging::index( $profile->id, $source['id'] ), $source['id'], $run, true, $normalizer->mapped(), '', array(), true )
+			: new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped(), $main !== $source['id'] && ! empty( $state['sources'][ $main ]['good_count'] ) ? $main : '', $all );
 		$file       = $fetched->file;
 
 		if ( $catalog && ! $resume ) {
@@ -256,6 +278,11 @@ class Fetcher {
 			$format = '' !== $source['format'] ? $source['format'] : Readers::sniff( $file );
 			$reader = Readers::make( $format );
 
+			// An HTML page or a message instead of the feed fails the source (blocked; nothing is withdrawn, the kept copy stays).
+			if ( ! $resume ) {
+				Readers::check( $file, $format );
+			}
+
 			foreach ( $reader->records( $file, $source, (array) ( $resume['from'] ?? array() ) ) as $cursor => $node ) {
 				Progress::step( ++$result['records'] );
 
@@ -271,6 +298,8 @@ class Fetcher {
 					$state['resume'][ $source['id'] ] = array(
 						'file'      => $file,
 						'temporary' => $fetched->temporary,
+						'archive'   => $fetched->archive ? $fetched->archive->file : '',
+						'archived'  => $fetched->archive && $fetched->archive->temporary,
 						'from'      => $cursor,
 						'print'     => Readers::fingerprint( $file, (int) $cursor['offset'] ),
 						'run'       => $run,
@@ -357,7 +386,8 @@ class Fetcher {
 		$last   = (int) ( $own['good_count'] ?? 0 );
 
 		if ( 0 === $staged ) {
-			return $this->stop( $profile->id, $source, $own, $result, 'empty_feed', __( 'Feed nema nijedan zapis sa šifrom.', 'connect-by-code' ) );
+			// No record at all says why (another path, a message, an empty source); records without a sku are another case.
+			return $this->stop( $profile->id, $source, $own, $result, 'empty_feed', 0 === $result['records'] ? Readers::nothing( $file, $format, (string) $source['record'] ) : __( 'Feed nema nijedan zapis sa šifrom.', 'connect-by-code' ) );
 		}
 
 		if ( $last > 0 && $staged < $last * self::MIN_SHARE ) {
@@ -381,6 +411,20 @@ class Fetcher {
 
 		$own['good_count'] = $staged;
 		$own['blocked']    = '';
+
+		// A linked source's index keeps only what this full read has (in parts of a few thousand rows).
+		if ( $linked ) {
+			$own['index_run'] = $run;
+
+			while ( Staging::prune( Staging::index( $profile->id, $source['id'] ), $run, 5000 ) >= 5000 ) {
+				continue;
+			}
+		}
+
+		// The products take the linked values again (Resolver), from this source or through it.
+		if ( $linked || $source['capture'] ) {
+			Resolver::again( $state );
+		}
 
 		Alerts::clear( $profile->id, 'blocked' );
 

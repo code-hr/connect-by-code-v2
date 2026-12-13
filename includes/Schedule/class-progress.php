@@ -54,8 +54,8 @@ class Progress {
 	}
 
 	/**
-	 * A new phase: download (source index, its label and role), read, join (a probe's sources
-	 * joined), apply or reprice. The next task of the same read keeps how far it is; the same
+	 * A new phase: download (source index, its label and role), unpack (its ZIP), read, join (a
+	 * probe's sources joined), apply or reprice. The next task of the same read keeps how far it is; the same
 	 * download started again after some bytes is a new download from the start (again).
 	 */
 	public static function phase( string $phase, int $total = 0, ?int $source = null, string $label = '', string $role = '' ): void {
@@ -199,9 +199,11 @@ class Progress {
 
 		$weights = self::WEIGHTS[ $job['kind'] ] ?? self::WEIGHTS['offer'];
 		$share   = ( $weights['download'] + $weights['read'] ) / $job['sources'];
-		$fetched = 'download' === $job['phase'] || 'read' === $job['phase'];
-		$before  = $fetched ? $share * $job['source'] + ( 'read' === $job['phase'] ? $weights['download'] / $job['sources'] : 0 ) : $weights['download'] + $weights['read'] + ( 'reprice' === $job['phase'] ? $weights['apply'] : 0 );
-		$weight  = $fetched ? $weights[ $job['phase'] ] / $job['sources'] : $weights[ $job['phase'] ];
+		// Unpacking a ZIP stands where its reading starts; the bar moves on when the reading does.
+		$unpack  = 'unpack' === $job['phase'];
+		$fetched = in_array( $job['phase'], array( 'download', 'unpack', 'read' ), true );
+		$before  = $fetched ? $share * $job['source'] + ( 'download' !== $job['phase'] ? $weights['download'] / $job['sources'] : 0 ) : $weights['download'] + $weights['read'] + ( 'reprice' === $job['phase'] ? $weights['apply'] : 0 );
+		$weight  = $unpack ? 0 : ( $fetched ? $weights[ $job['phase'] ] / $job['sources'] : $weights[ $job['phase'] ] );
 		$part    = $job['total'] > 0 ? min( 1, $job['done'] / $job['total'] ) : $job['done'] / ( $job['done'] + ( 'download' === $job['phase'] ? 5000000 : 2000 ) );
 
 		return array(
@@ -261,6 +263,11 @@ class Progress {
 
 				$out['detail'] = self::bytes_text( $job );
 				break;
+			case 'unpack':
+				/* translators: %s: source name */
+				$out['phase']  = $named ? sprintf( __( 'Raspakiravanje izvora %s…', 'connect-by-code' ), $job['label'] ) : ( $catalog ? __( 'Raspakiravanje kataloga…', 'connect-by-code' ) : __( 'Raspakiravanje cjenika…', 'connect-by-code' ) );
+				$out['detail'] = self::bytes_text( $job );
+				break;
 			case 'read':
 				/* translators: %s: source name */
 				$out['phase'] = $named ? sprintf( __( 'Analiza izvora %s…', 'connect-by-code' ), $job['label'] ) : ( $catalog ? __( 'Analiza kataloga…', 'connect-by-code' ) : __( 'Analiza cjenika…', 'connect-by-code' ) );
@@ -297,6 +304,9 @@ class Progress {
 
 				/* translators: 1: what is downloaded (katalog, cjenik), 2: how much */
 				return sprintf( __( 'Preuzimam %1$s: %2$s', 'connect-by-code' ), $job['label'], $bytes );
+			case 'unpack':
+				/* translators: 1: what is unpacked (katalog, cjenik), 2: how much */
+				return sprintf( __( 'Raspakiravam %1$s: %2$s', 'connect-by-code' ), $job['label'], self::bytes_text( $job ) );
 			case 'read':
 				/* translators: %s: records read (of all) */
 				return sprintf( __( 'Čitam zapise: %s', 'connect-by-code' ), $of( $count( $job['done'] ), $job['total'], $count( $job['total'] ) ) );

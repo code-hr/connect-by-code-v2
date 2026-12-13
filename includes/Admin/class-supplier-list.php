@@ -166,9 +166,15 @@ class Supplier_List {
 	}
 
 	/**
-	 * The supplier's logo from assets/img/suppliers/, or ''.
+	 * The supplier's logo: an own supplier's image (Logo), else the template's from assets/img/suppliers/, or ''.
 	 */
 	public static function logo( string $id ): string {
+		$own = Logo::url( (int) ( Profiles::all()[ $id ]['logo'] ?? 0 ) );
+
+		if ( '' !== $own ) {
+			return $own;
+		}
+
 		foreach ( array( 'svg', 'webp', 'png' ) as $ext ) {
 			if ( is_file( CBC_PATH . "assets/img/suppliers/{$id}.{$ext}" ) ) {
 				return CBC_URL . "assets/img/suppliers/{$id}.{$ext}";
@@ -176,6 +182,20 @@ class Supplier_List {
 		}
 
 		return '';
+	}
+
+	/** The supplier's logo as an image, or its initials when it has none: one mark for every card of suppliers. */
+	public static function mark( string $id, string $name ): string {
+		$logo = self::logo( $id );
+
+		if ( '' !== $logo ) {
+			return '<img src="' . esc_url( $logo ) . '" alt="">';
+		}
+
+		$words    = preg_split( '/\s+/', trim( $name ) ) ?: array( $name );
+		$initials = count( $words ) > 1 ? mb_substr( $words[0], 0, 1 ) . mb_substr( $words[1], 0, 1 ) : mb_substr( $name, 0, mb_strlen( $name ) <= 3 ? 3 : 2 );
+
+		return '<span class="monogram" aria-hidden="true">' . esc_html( mb_strtoupper( $initials ) ) . '</span>';
 	}
 
 	/**

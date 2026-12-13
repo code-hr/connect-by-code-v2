@@ -23,7 +23,7 @@ class Sources {
 	private const MAP = array(
 		'http' => Http::class,
 		'ftp'  => Ftp::class,
-		'sftp' => Ftp::class,
+		'sftp' => Sftp::class,
 		'cert' => Cert::class,
 		'file' => File::class,
 	);
@@ -52,15 +52,17 @@ class Sources {
 	 * the wizard, a supplier and a task alike, and recorded, failed ones too, so an error is never
 	 * repeated sooner than allowed. While a transfer of the source runs it is not called again, even
 	 * once its interval has passed; the interval is the longer of the caller's and the last call's.
+	 * Sources of one address (files of one ZIP) share a download: within the limit a cycle reads
+	 * the kept download another of them made after its own last one (Recent::newer()).
 	 *
-	 * @param array  $state Validators.
+	 * @param array  $state Validators; fetched: when the source last read a download (a cycle).
 	 * @param string $use   PROBE, FIRST or '' (a later cycle): when the kept download may stand in.
 	 * @param bool   $force Not the kept download nor the validators (wp cbc fetch --force); the limit holds.
 	 */
 	public static function fetch( array $source, Profile $profile, array $state, string $use = '', bool $force = false ): Fetched {
 		$key  = Recent::key( $source, $profile );
 		$wait = Recent::wait( $key, $source['min_interval'] );
-		$kept = ! $force && ( self::FIRST === $use || ( self::PROBE === $use && $wait > 0 ) ) ? Recent::kept( $key ) : null;
+		$kept = ! $force && ( self::FIRST === $use || ( $wait > 0 && ( self::PROBE === $use || Recent::newer( $key, (int) ( $state['fetched'] ?? 0 ) ) ) ) ) ? Recent::kept( $key ) : null;
 
 		if ( $kept ) {
 			$kept->wait = $wait;

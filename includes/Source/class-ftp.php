@@ -1,13 +1,14 @@
 <?php
 /**
- * FTP, FTPS (explicit TLS) and SFTP through cURL, straight into a temp file. The host is resolved once
- * and pinned, so no address in a private network is reached (outside production .local and localhost
- * are allowed). FTP data connections go to the same address, whatever PASV says. An SFTP server's key
- * is remembered on first contact and checked after that.
+ * FTP and FTPS (explicit TLS) through cURL, straight into a temp file (SFTP: Sftp). The host is
+ * resolved once and pinned, so no address in a private network is reached (outside production .local
+ * and localhost are allowed). FTP data connections go to the same address, whatever PASV says.
  *
- * A download that broke off goes on from its last byte (REST / SFTP offset) when its size and file
+ * A download that broke off goes on from its last byte (REST) when its size and file
  * time were noted (Http::note()); before the first byte of the rest the server's file time and size
  * are checked against the note, and any change stops it: the next attempt is a whole download.
+ *
+ * listing() reads one folder for Browse, read-only, with the same address checks and TLS.
  *
  * @package ConnectByCode
  */
@@ -22,15 +23,8 @@ defined( 'ABSPATH' ) || exit;
 
 class Ftp implements Source_Interface {
 
-	private const KEYS = 'cbc_host_keys';
-
-	/** cURL (libssh2) names the server's key when it refuses an unknown one. */
-	public const KEY_IN_ERROR = '/Remote ([A-Za-z0-9+\/]{43}=?) is not equal/';
-
-	/** Whether this host's cURL speaks SFTP and can pin the server's key. */
-	public static function sftp_supported(): bool {
-		return function_exists( 'curl_version' ) && defined( 'CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256' ) && in_array( 'sftp', (array) ( curl_version()['protocols'] ?? array() ), true );
-	}
+	/** The most a folder's listing may bring (Browse). */
+	private const LIST_BYTES = 8388608;
 
 	public function fetch( array $source, Profile $profile, array $state ): Fetched {
 		$url    = $profile->expand( $source['url'], true );
@@ -41,14 +35,10 @@ class Ftp implements Source_Interface {
 		$host   = (string) wp_parse_url( $url, PHP_URL_HOST );
 
 		if ( ! in_array( $scheme, Profile::SCHEMES[ $source['transport'] ] ?? array(), true ) || '' === $host ) {
-			return Fetched::refused( __( 'Adresa mora počinjati s ftp://, ftps:// ili sftp:// i imati poslužitelj.', 'connect-by-code' ) );
+			return Fetched::refused( __( 'Adresa mora počinjati s ftp:// ili ftps:// i imati poslužitelj.', 'connect-by-code' ) );
 		}
 
-		if ( 'sftp' === $scheme && ! self::sftp_supported() ) {
-			return Fetched::refused( self::no_sftp() );
-		}
-
-		$port = (int) ( wp_parse_url( $url, PHP_URL_PORT ) ?: ( 'sftp' === $scheme ? 22 : 21 ) );
+		$port = (int) ( wp_parse_url( $url, PHP_URL_PORT ) ?: 21 );
 		$ip   = self::address( $host );
 
 		if ( '' === $ip ) {
@@ -58,31 +48,9 @@ class Ftp implements Source_Interface {
 
 		Log::secret( $pass );
 
-		$known = (string) ( get_option( self::KEYS, array() )[ "{$host}:{$port}" ] ?? '' );
-		$into  = (string) ( $state['into'] ?? '' );
-		$fetch = self::get( 'ftps' === $scheme ? 'ftp' . substr( $url, 4 ) : $url, $scheme, compact( 'host', 'port', 'ip', 'user', 'pass', 'time', 'known', 'into' ) + array( 'since' => (int) ( $state['modified'] ?? 0 ) ) );
+		$into = (string) ( $state['into'] ?? '' );
 
-		// First contact with an SFTP server: cURL names its key in the refusal; remember it and go on.
-		if ( 'sftp' === $scheme && '' === $known && preg_match( self::KEY_IN_ERROR, $fetch->error, $m ) ) {
-			$keys                       = get_option( self::KEYS, array() );
-			$keys[ "{$host}:{$port}" ] = $m[1];
-			update_option( self::KEYS, $keys, false );
-
-			return self::get( $url, $scheme, compact( 'host', 'port', 'ip', 'user', 'pass', 'time', 'into' ) + array( 'known' => $m[1], 'since' => (int) ( $state['modified'] ?? 0 ) ) );
-		}
-
-		return $fetch;
-	}
-
-	/** Forget the SFTP keys of these hosts, so new access data may meet a new server. */
-	public static function forget_keys( array $hosts ): void {
-		$keys = get_option( self::KEYS, array() );
-
-		update_option( self::KEYS, array_diff_key( is_array( $keys ) ? $keys : array(), array_flip( $hosts ) ), false );
-	}
-
-	public static function no_sftp(): string {
-		return __( 'SFTP nije dostupan na ovom hostingu: PHP cURL nema podršku za SFTP. Zamoli hosting da je uključi ili koristi FTP.', 'connect-by-code' );
+		return self::get( 'ftps' === $scheme ? 'ftp' . substr( $url, 4 ) : $url, $scheme, compact( 'host', 'port', 'ip', 'user', 'pass', 'time', 'into' ) + array( 'since' => (int) ( $state['modified'] ?? 0 ) ) );
 	}
 
 	private static function get( string $url, string $scheme, array $o ): Fetched {
@@ -109,7 +77,7 @@ class Ftp implements Source_Interface {
 			array(
 				CURLOPT_URL              => $url,
 				CURLOPT_RESOLVE          => array( "{$o['host']}:{$o['port']}:{$o['ip']}" ),
-				CURLOPT_PROTOCOLS        => 'sftp' === $scheme ? CURLPROTO_SFTP : CURLPROTO_FTP,
+				CURLOPT_PROTOCOLS        => CURLPROTO_FTP,
 				CURLOPT_FOLLOWLOCATION   => false,
 				CURLOPT_USERPWD          => $o['user'] . ':' . $o['pass'],
 				CURLOPT_FILE             => $handle,
@@ -150,12 +118,6 @@ class Ftp implements Source_Interface {
 			curl_setopt( $curl, CURLOPT_CAINFO, Http::ca_bundle() );
 		}
 
-		if ( 'sftp' === $scheme ) {
-			curl_setopt( $curl, CURLOPT_SSH_AUTH_TYPES, CURLSSH_AUTH_PASSWORD );
-			// An unknown key makes cURL refuse and name the real one (see fetch()).
-			curl_setopt( $curl, CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256, '' !== $o['known'] ? $o['known'] : str_repeat( 'A', 43 ) );
-		}
-
 		if ( $o['since'] > 0 && ! $have ) {
 			curl_setopt( $curl, CURLOPT_TIMECONDITION, CURL_TIMECOND_IFMODSINCE );
 			curl_setopt( $curl, CURLOPT_TIMEVALUE, $o['since'] );
@@ -183,7 +145,7 @@ class Ftp implements Source_Interface {
 		}
 
 		if ( ! $ok || $cut || $changed || ! $size ) {
-			$out        = Fetched::failed( Log::mask( $cut ? Http::too_big() : ( $changed ? __( 'Datoteka na poslužitelju promijenila se tijekom preuzimanja; preuzima se ponovno u cijelosti.', 'connect-by-code' ) : ( $ok ? __( 'Datoteka na poslužitelju je prazna.', 'connect-by-code' ) : self::reason( $errno, $error, '' !== $o['known'] ) ) ) ) );
+			$out        = Fetched::failed( Log::mask( $cut ? Http::too_big() : ( $changed ? __( 'Datoteka na poslužitelju promijenila se tijekom preuzimanja; preuzima se ponovno u cijelosti.', 'connect-by-code' ) : ( $ok ? __( 'Datoteka na poslužitelju je prazna.', 'connect-by-code' ) : self::reason( $errno, $error ) ) ) ) );
 			$out->retry = $changed || ( ! $ok && ! $cut && $size > $have );
 
 			// What arrived is kept only with its note, to go on from.
@@ -208,7 +170,166 @@ class Ftp implements Source_Interface {
 		return new Fetched( Fetched::OK, $file, true, '', '', $stamp > 0 ? (string) $stamp : '' );
 	}
 
-	private static function reason( int $errno, string $error, bool $known ): string {
+	/**
+	 * One folder of the server, read-only (Browse): '' or '/' is the folder the user signs in to,
+	 * every path is under it (as the source's address reads it). MLSD first (exact sizes and UTC
+	 * times); a server without it is asked LIST over the same connection. Symbolic links are listed
+	 * as such and never followed.
+	 *
+	 * @return array{dir: string, entries: array[], more: bool}
+	 * @throws \RuntimeException With the message; code Browse::DENIED for a failed sign-in, Browse::FORBIDDEN for a folder not to be listed.
+	 */
+	public static function listing( array $source, Profile $profile, string $dir ): array {
+		$url    = $profile->expand( $source['url'], true );
+		$scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
+		$host   = (string) wp_parse_url( $url, PHP_URL_HOST );
+		$port   = (int) ( wp_parse_url( $url, PHP_URL_PORT ) ?: 21 );
+		$time   = (int) $source['timeout'];
+
+		if ( ! in_array( $scheme, Profile::SCHEMES['ftp'], true ) || '' === $host ) {
+			throw new \RuntimeException( esc_html__( 'Adresa mora počinjati s ftp:// ili ftps:// i imati poslužitelj.', 'connect-by-code' ) );
+		}
+
+		$ip = self::address( $host );
+
+		if ( '' === $ip ) {
+			/* translators: %s: host name */
+			throw new \RuntimeException( esc_html( sprintf( __( 'Poslužitelj %s nije pronađen ili je u privatnoj mreži.', 'connect-by-code' ), $host ) ) );
+		}
+
+		$pass = $profile->expand( (string) ( $source['auth']['pass'] ?? '' ) );
+		$dir  = '' === $dir ? '/' : $dir;
+		$body = '';
+		$cut  = false;
+
+		Log::secret( $pass );
+
+		// phpcs:disable WordPress.WP.AlternativeFunctions -- the WP HTTP API speaks HTTP only.
+		$curl = curl_init();
+		curl_setopt_array(
+			$curl,
+			array(
+				CURLOPT_URL              => 'ftp://' . ( str_contains( $host, ':' ) ? "[{$host}]" : $host ) . ":{$port}" . ( '/' === $dir ? '' : implode( '/', array_map( 'rawurlencode', explode( '/', $dir ) ) ) ) . '/',
+				CURLOPT_RESOLVE          => array( "{$host}:{$port}:{$ip}" ),
+				CURLOPT_PROTOCOLS        => CURLPROTO_FTP,
+				CURLOPT_FOLLOWLOCATION   => false,
+				CURLOPT_USERPWD          => $profile->expand( (string) ( $source['auth']['user'] ?? '' ) ) . ':' . $pass,
+				CURLOPT_CONNECTTIMEOUT   => min( 30, max( 5, $time ) ),
+				CURLOPT_TIMEOUT          => 60,
+				CURLOPT_FTP_SKIP_PASV_IP => true,
+				CURLOPT_CUSTOMREQUEST    => 'MLSD',
+				CURLOPT_WRITEFUNCTION    => static function ( $c, string $data ) use ( &$body, &$cut ): int {
+					$body .= $data;
+					$cut   = strlen( $body ) > self::LIST_BYTES;
+
+					return $cut ? 0 : strlen( $data );
+				},
+			)
+		);
+
+		if ( 'ftps' === $scheme ) {
+			curl_setopt( $curl, CURLOPT_USE_SSL, CURLUSESSL_ALL );
+			curl_setopt( $curl, CURLOPT_CAINFO, Http::ca_bundle() );
+		}
+
+		$ok    = curl_exec( $curl );
+		$errno = curl_errno( $curl );
+		$mlsd  = true;
+
+		// Not a sign-in, connection or TLS error: the server may not know MLSD; LIST over the same connection.
+		if ( ! $ok && ! $cut && ! in_array( $errno, array( 6, 7, 9, 28, 35, 60, 64, 67 ), true ) ) {
+			$body = '';
+			$mlsd = false;
+			curl_setopt( $curl, CURLOPT_CUSTOMREQUEST, null );
+			$ok    = curl_exec( $curl );
+			$errno = curl_errno( $curl );
+		}
+
+		$error = curl_error( $curl );
+		curl_close( $curl );
+		// phpcs:enable
+
+		if ( ! $ok && ! $cut ) {
+			$code = 67 === $errno ? Browse::DENIED : ( in_array( $errno, array( 9, 19, 78 ), true ) ? Browse::FORBIDDEN : 0 );
+
+			throw new \RuntimeException( esc_html( Log::mask( Browse::FORBIDDEN === $code ? __( 'Poslužitelj ne dopušta pregled ove mape ili ona ne postoji. Ako znaš putanju do datoteke, upiši je u adresu izvora i testiraj izvor.', 'connect-by-code' ) : self::reason( $errno, $error ) ) ), $code ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped.
+		}
+
+		$out = array();
+
+		foreach ( preg_split( '/\r?\n/', $body ) as $line ) {
+			$entry = $mlsd ? self::mlsd( $line ) : self::list_line( $line );
+
+			if ( $entry && ! in_array( $entry['name'], array( '.', '..' ), true ) ) {
+				$out[] = $entry;
+			}
+		}
+
+		return array( 'dir' => $dir, 'entries' => array_slice( $out, 0, Browse::MAX_ENTRIES ), 'more' => $cut || count( $out ) > Browse::MAX_ENTRIES );
+	}
+
+	/** An MLSD line ("type=file;size=12;modify=20261212101500; name"), or null. */
+	private static function mlsd( string $line ): ?array {
+		if ( ! preg_match( '/^(\S*?;?) (.+)$/', $line, $m ) ) {
+			return null;
+		}
+
+		$facts = array();
+
+		foreach ( explode( ';', strtolower( $m[1] ) ) as $fact ) {
+			[ $key, $value ] = array_pad( explode( '=', $fact, 2 ), 2, '' );
+			$facts[ $key ]   = $value;
+		}
+
+		$type = (string) ( $facts['type'] ?? '' );
+
+		if ( in_array( $type, array( 'cdir', 'pdir' ), true ) ) {
+			return null;
+		}
+
+		$stamp = preg_match( '/^(\d{14})/', (string) ( $facts['modify'] ?? '' ), $t ) ? strtotime( $t[1] . ' UTC' ) : false;
+
+		return array(
+			'name'  => $m[2],
+			'type'  => 'file' === $type ? 'file' : ( 'dir' === $type ? 'dir' : ( str_contains( $type, 'link' ) ? 'link' : 'other' ) ),
+			'size'  => isset( $facts['size'] ) ? (int) $facts['size'] : null,
+			'mtime' => false === $stamp ? null : $stamp,
+		);
+	}
+
+	/** A LIST line, Unix ("-rw-r--r-- 1 u g 12 Dec 12 10:15 name") or Windows ("12-12-26 10:15AM 12 name"), or null. */
+	private static function list_line( string $line ): ?array {
+		if ( preg_match( '/^([\-dl])\S{9}\S*\s+\d+\s+.+?\s+(\d+)\s+([A-Za-z]{3}\s+\d{1,2}\s+(?:\d{1,2}:\d{2}|\d{4}))\s(.+)$/', $line, $m ) ) {
+			$stamp = strtotime( $m[3] . ' UTC' );
+
+			// A time without a year is within the last year.
+			if ( false !== $stamp && str_contains( $m[3], ':' ) && $stamp > time() + DAY_IN_SECONDS ) {
+				$stamp = strtotime( '-1 year', $stamp );
+			}
+
+			return array(
+				'name'  => 'l' === $m[1] ? (string) preg_replace( '/ -> .*$/', '', $m[4] ) : $m[4],
+				'type'  => array( '-' => 'file', 'd' => 'dir', 'l' => 'link' )[ $m[1] ],
+				'size'  => 'd' === $m[1] ? null : (int) $m[2],
+				'mtime' => false === $stamp ? null : $stamp,
+			);
+		}
+
+		if ( preg_match( '/^(\d{2}-\d{2}-\d{2,4})\s+(\d{1,2}:\d{2}[AP]M)\s+(<DIR>|\d+)\s+(.+)$/i', $line, $m ) ) {
+			$date  = \DateTimeImmutable::createFromFormat( strlen( $m[1] ) > 8 ? 'm-d-Y h:iA' : 'm-d-y h:iA', $m[1] . ' ' . strtoupper( str_pad( $m[2], 7, '0', STR_PAD_LEFT ) ), new \DateTimeZone( 'UTC' ) );
+
+			return array(
+				'name'  => $m[4],
+				'type'  => '<DIR>' === strtoupper( $m[3] ) ? 'dir' : 'file',
+				'size'  => ctype_digit( $m[3] ) ? (int) $m[3] : null,
+				'mtime' => $date ? $date->getTimestamp() : null,
+			);
+		}
+
+		return null;
+	}
+
+	private static function reason( int $errno, string $error ): string {
 		$text = array(
 			6  => __( 'Poslužitelj nije pronađen.', 'connect-by-code' ),
 			7  => __( 'Spajanje na poslužitelj nije uspjelo (adresa ili port).', 'connect-by-code' ),
@@ -220,16 +341,11 @@ class Ftp implements Source_Interface {
 			78 => __( 'Datoteka ne postoji na poslužitelju.', 'connect-by-code' ),
 		);
 
-		if ( str_contains( $error, 'fingerprint' ) ) {
-			// Unknown key: fetch() reads the server's key from the raw message.
-			return $known ? __( 'Ključ SFTP poslužitelja se promijenio. Ako je dobavljač promijenio poslužitelj, ponovno spremi pristupne podatke na kartici Povezivanje.', 'connect-by-code' ) : $error;
-		}
-
 		return $text[ $errno ] ?? $error;
 	}
 
 	/** One public IPv4 address of the host, or '' (outside production: also .local and localhost). */
-	private static function address( string $host ): string {
+	public static function address( string $host ): string {
 		$dev = Http::allow_dev_host( false, $host );
 		$ips = filter_var( $host, FILTER_VALIDATE_IP ) ? array( $host ) : (array) gethostbynamel( $host );
 

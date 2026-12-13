@@ -14,6 +14,7 @@ namespace ConnectByCode\Schedule;
 
 use ConnectByCode\Import\Applier;
 use ConnectByCode\Import\Fetcher;
+use ConnectByCode\Import\Resolver;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
@@ -71,6 +72,59 @@ class Cycle {
 		Scheduler::kick();
 
 		return true;
+	}
+
+	/**
+	 * After a saved change of configuration (admin): the supplier's sources it made stale are read
+	 * again from their local copies and the links resolved, at once, without waiting for a fetch.
+	 */
+	public static function refresh( string $supplier ): void {
+		$profile = Profiles::get( $supplier );
+
+		if ( $profile && Fetcher::stale( $profile ) && ! as_has_scheduled_action( Scheduler::LOCAL, array( $supplier ), Scheduler::GROUP ) ) {
+			as_enqueue_async_action( Scheduler::LOCAL, array( $supplier ), Scheduler::GROUP );
+			Scheduler::kick();
+		}
+	}
+
+	/**
+	 * Action Scheduler hook of refresh(): never a call to the supplier, nothing applied to products,
+	 * the times of fetches and the schedule stay. A cycle under way reads the stale sources itself.
+	 */
+	public static function local( string $supplier ): void {
+		try {
+			$profile = Profiles::get( $supplier );
+		} catch ( \InvalidArgumentException $e ) {
+			$profile = null;
+		}
+
+		if ( ! $profile ) {
+			return;
+		}
+
+		$state = Scheduler::state( $supplier );
+
+		$budget = new Budget();
+		$lock   = new Lock( $supplier, (int) max( 120, 2 * $budget->seconds ) );
+
+		if ( '' !== $state['offer']['phase'] || '' !== $state['content']['phase'] || ! $lock->acquire() ) {
+			as_schedule_single_action( time() + MINUTE_IN_SECONDS, Scheduler::LOCAL, array( $supplier ), Scheduler::GROUP );
+
+			return;
+		}
+
+		$budget->lock = $lock;
+
+		try {
+			$results = ( new Fetcher() )->run( $profile, '', false, array(), $budget, true );
+			$more    = 'partial' === ( end( $results )['status'] ?? '' ) || ! Resolver::run( $profile, $budget );
+		} finally {
+			$lock->release();
+		}
+
+		if ( $more ) {
+			as_enqueue_async_action( Scheduler::LOCAL, array( $supplier ), Scheduler::GROUP );
+		}
 	}
 
 	/**
@@ -303,6 +357,11 @@ class Cycle {
 		}
 
 		Scheduler::save_state( $id, $state );
+
+		// The linked sources' values reach the products before they are written (Resolver).
+		if ( ! Resolver::run( $profile, $budget ) ) {
+			return array( 'status' => 'continue' );
+		}
 
 		$applier         = new Applier();
 		$applier->mode   = $kind;

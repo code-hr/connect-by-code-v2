@@ -11,6 +11,7 @@ use ConnectByCode\Database\Schema;
 use ConnectByCode\Import\Applier;
 use ConnectByCode\Import\Detector;
 use ConnectByCode\Import\Fetcher;
+use ConnectByCode\Import\Resolver;
 use ConnectByCode\Import\Identity;
 use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Offer_Writer;
@@ -199,6 +200,11 @@ class Command {
 
 		try {
 			$results = ( new Fetcher() )->run( $profile, (string) ( $assoc_args['source'] ?? '' ), isset( $assoc_args['force'] ), $files, $budget );
+
+			// The linked sources' values reach the staged products (Resolver), once nothing is left to read.
+			while ( ! in_array( 'partial', array_column( $results, 'status' ), true ) && ! Resolver::run( $profile ) ) {
+				continue;
+			}
 		} finally {
 			$budget->lock->release();
 		}

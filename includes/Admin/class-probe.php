@@ -18,6 +18,11 @@
  * has. Once all of a source was read without error its download is kept (Recent), so the first
  * import starts from it without calling the supplier. Nothing reaches cbc_feed.
  *
+ * A ZIP download stays in the draft (archives) and the source's file of it is unpacked (Archive):
+ * another file of it is read without a new download (rechoose()), and the sources of one address
+ * (files of one ZIP) share one download. An archive with several data files lists them (entries)
+ * for the source list's choice.
+ *
  * A task goes on from where the last one stopped: a pass from its reader's cursor (walk()), a
  * download from its last byte where the transport can do that safely (download()). One task of a
  * probe runs at a time (its lock); one the host ended is taken up again while the wizard follows
@@ -33,11 +38,13 @@ use ConnectByCode\Import\Detector;
 use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Import\Stock;
+use ConnectByCode\Import\Tree;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Reader\Readers;
 use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Source\Archive;
 use ConnectByCode\Source\Fetched;
 use ConnectByCode\Source\Http;
 use ConnectByCode\Source\Recent;
@@ -95,6 +102,18 @@ class Probe {
 	/** Longest value a key may have. */
 	private const JOIN_LENGTH = 64;
 
+	/** Distinct values of one key of a source a link is looked for (linking()); a key with more is left out. */
+	private const LINK_VALUES = 200000;
+
+	/** Candidate links kept per source, best first. */
+	private const LINK_PAIRS = 200;
+
+	/** Seconds a link's preview may read the downloads (link_preview()): longer is an error, never a part. */
+	private const PREVIEW = 20;
+
+	/** Records of each kind a link's preview shows. */
+	private const PREVIEW_SHOW = 5;
+
 	public static function register(): void {
 		add_action( self::HOOK, array( self::class, 'handle' ) );
 	}
@@ -143,9 +162,16 @@ class Probe {
 
 	/** Forgets a source's download, so the next probe fetches it again (its address or access changed). */
 	public static function drop_sample( array &$draft, string $id ): void {
-		wp_delete_file( (string) ( $draft['files'][ $id ] ?? '' ) );
+		wp_delete_file( (string) ( $draft['archives'][ $id ] ?? '' ) );
 		Http::forget( (string) ( $draft['downloading'][ $id ] ?? '' ) );
-		unset( $draft['files'][ $id ], $draft['probe']['sources'][ $id ], $draft['errors'][ $id ], $draft['fetched'][ $id ], $draft['layout'][ $id ], $draft['downloading'][ $id ], $draft['tries'][ $id ] );
+		unset( $draft['archives'][ $id ], $draft['fetched'][ $id ], $draft['downloading'][ $id ], $draft['tries'][ $id ], $draft['host_keys'][ $id ] );
+		self::rechoose( $draft, $id );
+	}
+
+	/** A source reads another file of its ZIP download: what was read of it goes, the archive stays (no new download). */
+	public static function rechoose( array &$draft, string $id ): void {
+		wp_delete_file( (string) ( $draft['files'][ $id ] ?? '' ) );
+		unset( $draft['files'][ $id ], $draft['probe']['sources'][ $id ], $draft['errors'][ $id ], $draft['layout'][ $id ], $draft['entries'][ $id ] );
 		self::unjoin( $draft, $id );
 	}
 
@@ -182,6 +208,8 @@ class Probe {
 
 			if ( isset( $draft['errors'][ $id ] ) ) {
 				$state = array( 'failed', __( 'Greška', 'connect-by-code' ) );
+			} elseif ( $now && 'unpack' === $view['step'] ) {
+				$state = array( 'download', __( 'Raspakiravanje…', 'connect-by-code' ) );
 			} elseif ( $now && 'download' === $view['step'] ) {
 				$state = array( 'download', ! empty( $view['retry'] ) ? __( 'Čeka nastavak', 'connect-by-code' ) : ( empty( $view['again'] ) ? __( 'Preuzimanje…', 'connect-by-code' ) : __( 'Ponovno preuzimanje…', 'connect-by-code' ) ) );
 			} elseif ( $now ) {
@@ -221,8 +249,8 @@ class Probe {
 	}
 
 	/**
-	 * Files the live drafts still use (Scheduler::sweep() keeps them): downloads, a download's part
-	 * and its note and rest, sets, work.
+	 * Files the live drafts still use (Scheduler::sweep() keeps them): downloads (ZIP archives and
+	 * their files unpacked), a download's part and its note and rest, sets, work.
 	 *
 	 * @return string[]
 	 */
@@ -236,7 +264,7 @@ class Probe {
 
 			if ( is_array( $draft ) ) {
 				$parts = array_values( (array) ( $draft['downloading'] ?? array() ) );
-				$out   = array_merge( $out, array_values( (array) $draft['files'] ), array_values( (array) ( $draft['sets'] ?? array() ) ), array( (string) ( $draft['work']['file'] ?? '' ) ), $parts, preg_filter( '/$/', '.part', $parts ), preg_filter( '/$/', '.rest', $parts ) );
+				$out   = array_merge( $out, array_values( (array) $draft['files'] ), array_values( (array) ( $draft['archives'] ?? array() ) ), array_values( (array) ( $draft['sets'] ?? array() ) ), array( (string) ( $draft['work']['file'] ?? '' ) ), $parts, preg_filter( '/$/', '.part', $parts ), preg_filter( '/$/', '.rest', $parts ) );
 			}
 		}
 
@@ -244,7 +272,7 @@ class Probe {
 	}
 
 	public static function forget( string $token, array $draft ): void {
-		array_map( 'wp_delete_file', array_merge( array_values( $draft['files'] ), array_values( (array) ( $draft['sets'] ?? array() ) ), array( (string) ( $draft['work']['file'] ?? '' ) ) ) );
+		array_map( 'wp_delete_file', array_merge( array_values( $draft['files'] ), array_values( (array) ( $draft['archives'] ?? array() ) ), array_values( (array) ( $draft['sets'] ?? array() ) ), array( (string) ( $draft['work']['file'] ?? '' ) ) ) );
 		array_map( array( Http::class, 'forget' ), array_values( (array) ( $draft['downloading'] ?? array() ) ) );
 		delete_transient( self::DRAFT . $token );
 	}
@@ -387,7 +415,11 @@ class Probe {
 			}
 
 			if ( ! is_readable( (string) ( $draft['files'][ $id ] ?? '' ) ) ) {
-				self::download( $draft, $profile, $source, $index, $token );
+				if ( is_readable( (string) ( $draft['archives'][ $id ] ?? '' ) ) ) {
+					self::unpack( $draft, $source, $index );
+				} else {
+					self::download( $draft, $profile, $source, $index, $token );
+				}
 
 				return false;
 			}
@@ -413,7 +445,11 @@ class Probe {
 				'checks' => self::join( $draft, $ask['join'], true ),
 			);
 
-			// The example with the new main sku: its products' records found again.
+			if ( ! self::linking( $draft, $ask['join'], $draft['probe']['joined']['checks'], $budget ) ) {
+				return false;
+			}
+
+			// The example with the new main sku or links: its products' records found again.
 			return self::examples( $draft, self::identified( $draft, $ask['join'], $draft['probe']['joined']['checks'] ), $budget );
 		}
 
@@ -423,6 +459,12 @@ class Probe {
 			}
 
 			self::joined( $draft );
+
+			if ( ! self::linking( $draft, $draft['profile']['sources'], array(), $budget ) ) {
+				return false;
+			}
+
+			self::linked( $draft );
 
 			if ( ! self::examples( $draft, self::identified( $draft, $draft['profile']['sources'] ), $budget ) ) {
 				return false;
@@ -481,7 +523,26 @@ class Probe {
 		$draft['tries'][ $id ]       = $tries;
 		self::store( $token, $draft );
 
-		$fetched = $tries > self::TRIES ? Fetched::failed( __( 'Preuzimanje je više puta prekinuto (veza s dobavljačem ili hosting).', 'connect-by-code' ) ) : Sources::fetch( $source, $profile, array( 'into' => $into ), Sources::PROBE );
+		$shared = self::shared( $draft, $profile, $source );
+		$local  = (string) ( $draft['local'][ $id ] ?? '' );
+
+		if ( 'kept' === $local ) {
+			// The user's choice: the kept copy of this address and access whatever the wait, with its own age; no call.
+			$fetched = Recent::kept( Recent::key( $source, $profile ) ) ?? Fetched::refused( __( 'za ovu adresu i prijavu nema zadržane lokalne kopije (čuva se dan nakon zadnjeg potpuno pročitanog preuzimanja). Odaberi „Preuzmi od dobavljača” ili učitaj datoteku.', 'connect-by-code' ) );
+			$fetched->called = false;
+		} elseif ( '' !== $local ) {
+			// An uploaded file (Source_Edit::local()): the operator's, not a fetch; read once, then the draft has it.
+			$fetched         = is_readable( $local ) ? new Fetched( Fetched::OK, $local, true ) : Fetched::refused( __( 'učitana datoteka više nije dostupna. Učitaj je ponovno.', 'connect-by-code' ) );
+			$fetched->called = false;
+			$local           = 'file';
+		} elseif ( '' !== $shared && copy( $shared, $into ) ) {
+			// Another source of the same address (another file of its ZIP) brought the download: no second call.
+			$fetched         = new Fetched( Fetched::OK, $into, true );
+			$fetched->called = false;
+			$fetched->age    = max( 0, time() - (int) filemtime( $shared ) );
+		} else {
+			$fetched = $tries > self::TRIES ? Fetched::failed( __( 'Preuzimanje je više puta prekinuto (veza s dobavljačem ili hosting).', 'connect-by-code' ) ) : Sources::fetch( $source, $profile, array( 'into' => $into ), Sources::PROBE );
+		}
 		$wait    = Recent::wait( Recent::key( $source, $profile ), $source['min_interval'] );
 
 		// Not called (the limit holds): no try spent.
@@ -500,7 +561,12 @@ class Probe {
 			Http::forget( $into );
 		}
 
-		unset( $draft['downloading'][ $id ], $draft['tries'][ $id ] );
+		unset( $draft['downloading'][ $id ], $draft['tries'][ $id ], $draft['host_keys'][ $id ] );
+
+		// An SFTP server's fingerprint waits for the user's confirmation (Source_Edit::trust()).
+		if ( '' !== $fetched->host_key ) {
+			$draft['host_keys'][ $id ] = $fetched->host_key;
+		}
 
 		if ( ! $fetched->ok() ) {
 			/* translators: %d: attempts */
@@ -511,14 +577,89 @@ class Probe {
 			throw new \RuntimeException( sprintf( __( 'Izvor %1$s: %2$s', 'connect-by-code' ), Progress::label( $source ), $error ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 		}
 
-		$draft['files'][ $id ]   = $fetched->file;
 		$draft['fetched'][ $id ] = array(
-			'age'  => $fetched->age,
-			'wait' => $fetched->wait,
-			// A new download (not the kept one) is kept once all of it was read.
-			'keep' => 0 === $fetched->age && 'file' !== $source['transport'],
+			'age'   => $fetched->age,
+			'wait'  => $fetched->wait,
+			// A new download (not the kept one, nor another source's, nor the user's local data) is kept once all of it was read.
+			'keep'  => 0 === $fetched->age && 'file' !== $source['transport'] && '' === $shared && '' === $local,
+			// Local data the user chose (kept, file): no call, no fetch.
+			'local' => $local,
 		);
+
+		if ( 'file' === $local ) {
+			$draft['local'][ $id ] = 'file';
+		}
 		unset( $draft['errors'][ $id ] );
+
+		// The draft deletes its files: one it did not make (an operator's local file) is copied first, never taken.
+		if ( ! $fetched->temporary && ! copy( $fetched->file, $into ) ) {
+			/* translators: %s: source name */
+			throw new \RuntimeException( sprintf( __( 'Izvor %s: datoteka se ne može kopirati u privremenu mapu.', 'connect-by-code' ), Progress::label( $source ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		$fetched->file = $fetched->temporary ? $fetched->file : $into;
+
+		if ( Archive::is( $fetched->file ) ) {
+			$draft['archives'][ $id ] = $fetched->file;
+			self::unpack( $draft, $source, $index );
+		} else {
+			$draft['files'][ $id ] = $fetched->file;
+		}
+	}
+
+	/** The download of another source of the draft with the same address and access (Recent::key()), or ''. */
+	private static function shared( array $draft, Profile $profile, array $source ): string {
+		foreach ( $profile->sources as $other ) {
+			$file = (string) ( $draft['archives'][ $other['id'] ] ?? $draft['files'][ $other['id'] ] ?? '' );
+
+			if ( $other['id'] !== $source['id'] && '' !== $file && is_readable( $file ) && Recent::key( $other, $profile ) === Recent::key( $source, $profile ) ) {
+				return $file;
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * The source's file of its ZIP download (Archive) into a temp file of its own. The names of an
+	 * archive's several data files stay in the draft for the source list's choice (entries); a
+	 * broken or unsafe archive goes, so the next test downloads it again.
+	 *
+	 * @throws \RuntimeException When the file cannot be unpacked, or has to be chosen first.
+	 */
+	private static function unpack( array &$draft, array $source, int $index ): void {
+		$id      = $source['id'];
+		$archive = (string) $draft['archives'][ $id ];
+
+		Progress::phase( 'unpack', 0, $index, (string) ( $source['name'] ?? '' ), $source['role'] );
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+
+		$into = wp_tempnam( 'cbc-feed' );
+		unset( $draft['entries'][ $id ] );
+
+		try {
+			$files = Archive::files( $archive );
+
+			if ( count( $files ) > 1 ) {
+				$draft['entries'][ $id ] = array_map( 'strval', array_keys( $files ) );
+			}
+
+			Archive::unpack( $archive, Archive::pick( $files, (string) ( $source['entry'] ?? '' ) ), $into );
+		} catch ( \RuntimeException $e ) {
+			wp_delete_file( $into );
+
+			if ( Archive::CHOOSE !== $e->getCode() ) {
+				wp_delete_file( $archive );
+				unset( $draft['archives'][ $id ] );
+			}
+
+			$draft['errors'][ $id ] = Log::mask( $e->getMessage() );
+
+			/* translators: 1: source name, 2: reason */
+			throw new \RuntimeException( sprintf( __( 'Izvor %1$s: %2$s', 'connect-by-code' ), Progress::label( $source ), $e->getMessage() ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		$draft['files'][ $id ] = $into;
 	}
 
 	/**
@@ -535,8 +676,12 @@ class Probe {
 		Progress::phase( 'read', 0, $index, (string) ( $source['name'] ?? '' ), $source['role'] );
 
 		try {
-			// Found once per source, not again by every task of its pass.
-			$draft['layout'][ $id ] ??= Detector::layout( $file, (string) $source['format'], (string) $source['record'] );
+			// Found once per source, not again by every task of its pass; an HTML page or a message is no feed.
+			if ( ! isset( $draft['layout'][ $id ] ) ) {
+				Readers::check( $file, '' !== (string) $source['format'] ? (string) $source['format'] : Readers::sniff( $file ) );
+				$draft['layout'][ $id ] = Detector::layout( $file, (string) $source['format'], (string) $source['record'] );
+			}
+
 			[ $format, $record ]      = $draft['layout'][ $id ];
 
 			$source = array_merge( $source, compact( 'format', 'record' ) );
@@ -559,7 +704,7 @@ class Probe {
 			$detected = $acc['detector']->result( $format, $record );
 
 			if ( ! $detected['records'] ) {
-				throw new \RuntimeException( __( 'U datoteci nema zapisa proizvoda. Provjeri adresu i format izvora.', 'connect-by-code' ) );
+				throw new \RuntimeException( Readers::nothing( $file, $format, $record ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 			}
 		} catch ( \Throwable $e ) {
 			$draft['errors'][ $id ] = Log::mask( $e->getMessage() );
@@ -573,6 +718,7 @@ class Probe {
 		$draft['probe']['sources'][ $id ] = array_intersect_key( $detected, array_flip( array( 'format', 'record', 'records', 'fields', 'suggestion' ) ) ) + array(
 			'age'      => (int) ( $got['age'] ?? 0 ),
 			'wait'     => (int) ( $got['wait'] ?? 0 ),
+			'local'    => (string) ( $got['local'] ?? '' ),
 			'complete' => true,
 		);
 		unset( $draft['errors'][ $id ] );
@@ -581,9 +727,11 @@ class Probe {
 			self::scanned( $draft, $source, $acc['scan'] );
 		}
 
-		// All of it was read without error: the first import and a later local read start from it.
+		// All of it was read without error: the first import and a later local read start from it, as old as the download.
 		if ( ! empty( $got['keep'] ) ) {
-			Recent::keep( Recent::key( $source, $profile ), new Fetched( Fetched::OK, $file ), false );
+			$copy      = new Fetched( Fetched::OK, (string) ( $draft['archives'][ $id ] ?? $file ) );
+			$copy->age = max( 0, time() - (int) filemtime( $copy->file ) );
+			Recent::keep( Recent::key( $source, $profile ), $copy, false );
 			$draft['fetched'][ $id ]['keep'] = false;
 		}
 
@@ -847,7 +995,8 @@ class Probe {
 			$own    = $source['fields']['sku'] ?? null;
 			$kept   = null !== $own && ( ! is_string( $own ) || in_array( $own, array_column( $fields, 'path' ), true ) );
 
-			if ( $source['id'] !== $main && isset( $found[ $source['id'] ] ) && ( $again || ! $kept || in_array( $source['id'], $built, true ) ) ) {
+			// A linked source's identifier is a value of another source, not a sku of the main one.
+			if ( $source['id'] !== $main && empty( $source['link'] ) && isset( $found[ $source['id'] ] ) && ( $again || ! $kept || in_array( $source['id'], $built, true ) ) ) {
 				$out[] = self::layout( $draft, $source );
 			}
 		}
@@ -978,7 +1127,7 @@ class Probe {
 			$kept  = null !== $own && ( ! is_string( $own ) || in_array( $own, array_column( (array) ( $draft['probe']['sources'][ $source['id'] ]['fields'] ?? array() ), 'path' ), true ) );
 			$check = $checks[ $source['id'] ] ?? ( $kept ? null : ( $draft['probe']['sources'][ $source['id'] ]['join_check'] ?? null ) );
 
-			if ( $source['id'] !== $main && null !== $check ) {
+			if ( $source['id'] !== $main && empty( $source['link'] ) && null !== $check ) {
 				unset( $source['fields']['sku'] );
 				$source['fields'] = 'ok' === $check['status'] ? array( 'sku' => $check['path'] ) + $source['fields'] : $source['fields'];
 			}
@@ -995,7 +1144,7 @@ class Probe {
 		foreach ( $sources as $source ) {
 			$source  = self::layout( $draft, $source );
 			$file    = (string) ( $draft['files'][ $source['id'] ] ?? '' );
-			$parts[] = array( array_intersect_key( $source, array_flip( array( 'id', 'role', 'format', 'record', 'encoding', 'delimiter', 'decimal' ) ) ), $source['fields']['sku'] ?? null, is_readable( $file ) ? array( filesize( $file ), filemtime( $file ) ) : null );
+			$parts[] = array( array_intersect_key( $source, array_flip( array( 'id', 'role', 'format', 'record', 'encoding', 'delimiter', 'decimal', 'link', 'tree' ) ) ), $source['fields']['sku'] ?? null, is_readable( $file ) ? array( filesize( $file ), filemtime( $file ) ) : null );
 		}
 
 		return md5( (string) wp_json_encode( $parts ) );
@@ -1025,14 +1174,14 @@ class Probe {
 		}
 
 		$main   = self::layout( $draft, self::by_id( $sources, Profile::main( $sources ) ) );
-		$others = array_values( array_filter( array_map( static fn( $s ) => self::layout( $draft, $s ), $sources ), static fn( $s ) => $s['id'] !== $main['id'] ) );
+		$others = self::parents_first( array_values( array_filter( array_map( static fn( $s ) => self::layout( $draft, $s ), $sources ), static fn( $s ) => $s['id'] !== $main['id'] ) ) );
 		$sku    = isset( $main['fields']['sku'] );
 		$work   = ( $draft['example']['basis'] ?? '' ) === $basis ? $draft['example'] : array( 'basis' => $basis );
 
 		foreach ( $others as $other ) {
 			$name = "has:{$basis}:{$other['id']}";
 
-			if ( ! $sku || ! isset( $other['fields']['sku'] ) || isset( $draft['sets'][ $name ] ) ) {
+			if ( ! $sku || ! isset( $other['fields']['sku'] ) || ! empty( $other['link'] ) || isset( $draft['sets'][ $name ] ) ) {
 				continue;
 			}
 
@@ -1062,7 +1211,7 @@ class Probe {
 		}
 
 		if ( ! isset( $work['pool'] ) ) {
-			$has    = array_map( static fn( $o ) => self::set( $draft, "has:{$basis}:{$o['id']}" ), array_filter( $others, static fn( $o ) => $sku && isset( $o['fields']['sku'] ) ) );
+			$has    = array_map( static fn( $o ) => self::set( $draft, "has:{$basis}:{$o['id']}" ), array_filter( $others, static fn( $o ) => $sku && isset( $o['fields']['sku'] ) && empty( $o['link'] ) ) );
 			$fields = (array) ( $draft['probe']['sources'][ $main['id'] ]['fields'] ?? array() );
 			$norm   = $sku ? self::identity( $draft, $main ) : null;
 			$pool   = array();
@@ -1124,22 +1273,54 @@ class Probe {
 			}
 
 			$found = array();
+			// A linked source: its records of the example are those its parent's record names (a chain level by level).
+			$look = empty( $other['link'] ) ? $want : self::named( $work, $main, $sources, $other );
 
-			if ( $want ) {
+			if ( $look ) {
 				$fields = (array) ( $draft['probe']['sources'][ $other['id'] ]['fields'] ?? array() );
 				$lists  = array_flip( array_map( static fn( $f ) => is_array( $f['path'] ) ? (string) $f['path']['path'] : $f['path'], array_filter( $fields, static fn( $f ) => ! empty( $f['list'] ) || is_array( $f['path'] ) ) ) );
+
+				// A key mapped to a list (a gallery) gathers the records of one product, as the import does (Resolver).
+				foreach ( (array) $other['fields'] as $target => $spec ) {
+					if ( ! empty( Profile::targets( true )[ $target ]['gather'] ) ) {
+						foreach ( array_filter( (array) ( is_array( $spec ) && isset( $spec['path'] ) ? $spec['path'] : $spec ), 'is_string' ) as $path ) {
+							$lists[ $path ] = true;
+						}
+					}
+				}
 				$keys   = array_column( array_filter( $fields, static fn( $f ) => is_string( $f['path'] ) && empty( $f['list'] ) ), 'path' );
 				$spec   = $other['fields']['sku'] ?? null;
 				$own    = is_string( $spec ) ? $spec : ( is_array( $spec ) && is_string( $spec['path'] ?? null ) ? $spec['path'] : '' );
-				$norm   = '' !== $own ? self::identity( $draft, $other ) : null;
-				$each   = static function ( $node ) use ( &$found, $want, $keys, $own, $norm, $fields, $lists ): void {
+				$norm   = '' !== $own && Profile::PATH !== $own ? self::identity( $draft, $other ) : null;
+				$by     = array();
+
+				// A tree found by its full path: each record's path key, as the import stages it (a path two records have finds neither).
+				if ( Profile::PATH === $own && ! empty( $other['tree'] ) ) {
+					$built = self::tree_of( $draft, $sources, $other );
+
+					foreach ( $built['paths'] as $nid => $levels ) {
+						if ( ! isset( $built['same'][ $nid ] ) && '' !== Profile::path_key( $levels ) ) {
+							$by[ (string) $nid ] = Profile::path_key( $levels );
+						}
+					}
+				}
+
+				$each   = static function ( $node ) use ( &$found, $look, $keys, $own, $norm, $fields, $lists, $by, $other ): void {
 					$hits = array();
+
+					if ( $by ) {
+						$path = $by[ Normalizer::plain( (string) ( $node->values( $other['tree']['id'] )[0] ?? '' ) ) ] ?? '';
+
+						if ( '' !== $path && isset( $look[ self::hash( $path ) ] ) ) {
+							$hits[ Profile::PATH ] = $look[ self::hash( $path ) ];
+						}
+					}
 
 					foreach ( $keys as $path ) {
 						$value = $path === $own ? (string) ( $norm->normalize( $node )['sku'] ?? '' ) : (string) ( $node->values( $path )[0] ?? '' );
 
-						if ( '' !== $value && mb_strlen( $value ) <= self::JOIN_LENGTH && isset( $want[ self::hash( $value ) ] ) ) {
-							$hits[ $path ] = $want[ self::hash( $value ) ];
+						if ( '' !== $value && mb_strlen( $value ) <= self::JOIN_LENGTH && isset( $look[ self::hash( $value ) ] ) ) {
+							$hits[ $path ] = $look[ self::hash( $value ) ];
 						}
 					}
 
@@ -1149,9 +1330,21 @@ class Probe {
 
 					$values = self::values_of( $node, $fields );
 
+					// Several records of the product: lists gather; a value of one that they give differently is a
+					// conflict (#conflict), shown as such and never as the last one, as the import leaves it out (Resolver::values()).
 					foreach ( $hits as $path => $i ) {
 						foreach ( $values as $label => $list ) {
-							$found[ $i ][ $path ][ $label ] = isset( $lists[ $label ] ) ? array_slice( array_values( array_unique( array_merge( $found[ $i ][ $path ][ $label ] ?? array(), $list ) ) ), 0, self::EXAMPLE_VALUES ) : $list;
+							$had = (array) ( $found[ $i ][ $path ][ $label ] ?? array() );
+
+							if ( isset( $lists[ $label ] ) || ( $had && $list && $had !== $list ) ) {
+								$found[ $i ][ $path ][ $label ] = array_slice( array_values( array_unique( array_merge( $had, $list ) ) ), 0, self::EXAMPLE_VALUES );
+							} elseif ( ! $had ) {
+								$found[ $i ][ $path ][ $label ] = $list;
+							}
+
+							if ( ! isset( $lists[ $label ] ) && $had && $list && $had !== $list ) {
+								$found[ $i ][ $path ]['#conflict'][ $label ] = true;
+							}
 						}
 					}
 				};
@@ -1189,6 +1382,65 @@ class Probe {
 		unset( $draft['example'] );
 
 		return true;
+	}
+
+	/**
+	 * The values the example's records of a linked source's parent have at its key, as find:
+	 * looks for them (hash => pool index): the main source's from the pool, another's from what
+	 * was found of it (sources come parents first). A tree's full path is looked for by the path
+	 * the parent's keys make (Profile::path_key()).
+	 */
+	private static function named( array $work, array $main, array $sources, array $source ): array {
+		$link   = $source['link'];
+		$parent = self::by_id( $sources, $link['source'] );
+		$spec   = $parent['fields']['sku'] ?? null;
+		$path   = is_string( $spec ) ? $spec : ( is_array( $spec ) && is_string( $spec['path'] ?? null ) ? $spec['path'] : '' );
+		$want   = array();
+
+		foreach ( $work['pool'] as $i => $item ) {
+			$of = static fn( string $key ) => $parent['id'] === $main['id'] ? (array) ( $item['values'][ $key ] ?? array() ) : (array) ( $work['found'][ $parent['id'] ][ $i ][ $path ][ $key ] ?? array() );
+
+			if ( Profile::PATH === ( $source['fields']['sku'] ?? '' ) ) {
+				$key = Profile::path_key( array_merge( array(), ...array_map( $of, array_map( 'strval', (array) $link['to'] ) ) ) );
+
+				if ( '' !== $key ) {
+					$want[ self::hash( $key ) ] = $i;
+				}
+
+				continue;
+			}
+
+			foreach ( $of( (string) $link['to'] ) as $value ) {
+				$want[ self::hash( (string) $value ) ] = $i;
+			}
+		}
+
+		return $want;
+	}
+
+	/** @return array[] Sources with each parent before the sources linked to it. */
+	private static function parents_first( array $sources ): array {
+		$out  = array();
+		$left = $sources;
+
+		while ( $left ) {
+			$moved = false;
+
+			foreach ( $left as $i => $source ) {
+				if ( empty( $source['link'] ) || isset( $out[ $source['link']['source'] ] ) || ! in_array( $source['link']['source'], array_column( $left, 'id' ), true ) ) {
+					$out[ $source['id'] ] = $source;
+					unset( $left[ $i ] );
+					$moved = true;
+				}
+			}
+
+			if ( ! $moved ) {
+				$out += array_column( $left, null, 'id' );
+				break;
+			}
+		}
+
+		return array_values( $out );
 	}
 
 	/**
@@ -1268,6 +1520,605 @@ class Probe {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Links another source than the main one may have (Profile::links()): for every source that is
+	 * linked, or that the main sku does not join (join()), which key of it holds the values of which
+	 * key of another source. Values decide, over all records of all sources, never the names: each
+	 * such source's keys are read once (their values, compared as the staging compares identifiers:
+	 * case aside), then every other source once, counting per pair of keys the shared values, the
+	 * records of the other source that have the key and those that find a record (linking pairs,
+	 * best first). A link is suggested (check: ok) when one pair shares at least JOIN_MIN values and
+	 * JOIN_SHARE of the source's own, and no other pair with other values comes within JOIN_CLOSE;
+	 * otherwise the user picks (ambiguous, few, none). Memory follows the linked sources' keys (a key
+	 * with more than LINK_VALUES values is left out), never the other sources'. Kept by what it was
+	 * read from (link_basis()), so another choice in the mapping reads nothing again.
+	 *
+	 * @param array[] $sources The sources (the mapping's choice when asked).
+	 * @param array[] $checks  join() checks of this pass, by source id (else the probe's).
+	 * @return bool Done (false: the budget ran out, the work is saved).
+	 */
+	private static function linking( array &$draft, array $sources, array $checks, Budget $budget ): bool {
+		$main     = Profile::main( $sources );
+		$children = array();
+
+		foreach ( $sources as $source ) {
+			$check = $checks[ $source['id'] ] ?? ( $draft['probe']['sources'][ $source['id'] ]['join_check'] ?? null );
+
+			if ( $source['id'] !== $main && isset( $draft['probe']['sources'][ $source['id'] ] ) && ( ! empty( $source['link'] ) || ( null !== $check && 'ok' !== $check['status'] ) ) ) {
+				$children[] = (string) $source['id'];
+			}
+		}
+
+		$basis = self::link_basis( $draft, $sources, $children );
+
+		if ( ( $draft['probe']['linking']['basis'] ?? '' ) === $basis ) {
+			return true;
+		}
+
+		$by    = array_column( array_map( static fn( $s ) => self::layout( $draft, $s ), $sources ), null, 'id' );
+		$pairs = array();
+
+		foreach ( $children as $id ) {
+			$name = "lkeys:{$basis}:{$id}";
+
+			if ( isset( $draft['sets'][ $name ] ) ) {
+				continue;
+			}
+
+			$keys = self::link_keys( $draft, $id );
+			$acc  = array();
+			$each = static function ( $node ) use ( &$acc, $keys ): void {
+				foreach ( $keys as $path ) {
+					$value = trim( (string) ( $node->values( $path )[0] ?? '' ) );
+
+					if ( '' === $value || mb_strlen( $value ) > self::JOIN_LENGTH || false === ( $acc[ $path ] ?? null ) ) {
+						continue;
+					}
+
+					$hash                  = self::hash( mb_strtolower( $value ) );
+					$acc[ $path ][ $hash ] = ( $acc[ $path ][ $hash ] ?? 0 ) + 1;
+
+					if ( count( $acc[ $path ] ) > self::LINK_VALUES ) {
+						$acc[ $path ] = false;
+					}
+				}
+			};
+
+			Progress::phase( 'join' );
+
+			if ( ! self::walk( $draft, $name, $by[ $id ], $budget, $each, $acc ) ) {
+				return false;
+			}
+
+			self::put( $draft, $name, array_filter( $acc ) );
+		}
+
+		$own   = array();
+		$index = array();
+
+		foreach ( $children as $id ) {
+			$own[ $id ] = self::set( $draft, "lkeys:{$basis}:{$id}" );
+
+			foreach ( $own[ $id ] as $path => $values ) {
+				foreach ( array_keys( $values ) as $hash ) {
+					$index[ $hash ][] = array( $id, $path );
+				}
+			}
+		}
+
+		foreach ( $children ? $by : array() as $from => $source ) {
+			$name = "lfrom:{$basis}:{$from}";
+
+			if ( isset( $draft['sets'][ $name ] ) ) {
+				continue;
+			}
+
+			$keys = self::link_keys( $draft, (string) $from );
+			$acc  = array( 'named' => array(), 'pairs' => array() );
+			$each = static function ( $node ) use ( &$acc, $keys, $index, $from ): void {
+				foreach ( $keys as $key ) {
+					$values = array_filter( Normalizer::keys( $node->values( $key ) ), static fn( $v ) => mb_strlen( $v ) <= self::JOIN_LENGTH );
+					$hit    = array();
+
+					if ( ! $values ) {
+						continue;
+					}
+
+					$acc['named'][ $key ] = ( $acc['named'][ $key ] ?? 0 ) + 1;
+
+					foreach ( $values as $value ) {
+						$hash = self::hash( mb_strtolower( $value ) );
+
+						foreach ( $index[ $hash ] ?? array() as [ $id, $path ] ) {
+							if ( $id !== $from ) {
+								$acc['pairs'][ $id ][ $path ][ $key ]['shared'][ $hash ] = true;
+								$hit[ $id ][ $path ] = true;
+							}
+						}
+					}
+
+					foreach ( $hit as $id => $paths ) {
+						foreach ( array_keys( $paths ) as $path ) {
+							$acc['pairs'][ $id ][ $path ][ $key ]['matched'] = ( $acc['pairs'][ $id ][ $path ][ $key ]['matched'] ?? 0 ) + 1;
+						}
+					}
+				}
+			};
+
+			Progress::phase( 'join' );
+
+			if ( ! self::walk( $draft, $name, $source, $budget, $each, $acc ) ) {
+				return false;
+			}
+
+			self::put( $draft, $name, $acc );
+		}
+
+		$sets = array();
+
+		foreach ( $children ? $by : array() as $from => $source ) {
+			$acc = self::set( $draft, "lfrom:{$basis}:{$from}" );
+
+			foreach ( (array) ( $acc['pairs'] ?? array() ) as $id => $paths ) {
+				foreach ( $paths as $path => $tos ) {
+					foreach ( $tos as $to => $pair ) {
+						$sets[ $id ][]   = array_keys( $pair['shared'] );
+						$pairs[ $id ][] = array(
+							'key'     => (string) $path,
+							'source'  => (string) $from,
+							'to'      => (string) $to,
+							'shared'  => count( $pair['shared'] ),
+							'values'  => count( $own[ $id ][ $path ] ),
+							'one'     => count( $own[ $id ][ $path ] ) === array_sum( $own[ $id ][ $path ] ),
+							'named'   => (int) ( $acc['named'][ $to ] ?? 0 ),
+							'matched' => (int) ( $pair['matched'] ?? 0 ),
+						);
+					}
+				}
+			}
+		}
+
+		$out = array(
+			'basis'  => $basis,
+			'pairs'  => array(),
+			'checks' => array(),
+		);
+
+		foreach ( $children as $id ) {
+			$list  = $pairs[ $id ] ?? array();
+			$order = array_keys( $list );
+
+			usort( $order, static fn( $a, $b ) => $list[ $b ]['shared'] <=> $list[ $a ]['shared'] );
+
+			$out['pairs'][ $id ]  = array_values( array_map( static fn( $i ) => $list[ $i ], array_slice( $order, 0, self::LINK_PAIRS ) ) );
+			$out['checks'][ $id ] = self::link_decide( $list, $order, (array) ( $sets[ $id ] ?? array() ) );
+		}
+
+		foreach ( array_keys( (array) $draft['sets'] ) as $name ) {
+			if ( str_starts_with( (string) $name, "lkeys:{$basis}:" ) || str_starts_with( (string) $name, "lfrom:{$basis}:" ) ) {
+				wp_delete_file( (string) $draft['sets'][ $name ] );
+				unset( $draft['sets'][ $name ] );
+			}
+		}
+
+		$draft['probe']['linking'] = $out;
+
+		// What the mapping and the source list show of it: each pair's sentence, the check's.
+		$labels = array_map( array( Progress::class, 'label' ), $by );
+
+		foreach ( $draft['probe']['sources'] as $id => &$found ) {
+			unset( $found['link_pairs'], $found['link_check'] );
+
+			if ( isset( $out['checks'][ $id ] ) ) {
+				$found['link_pairs'] = array_map( static fn( $p ) => array_intersect_key( $p, array_flip( array( 'key', 'source', 'to' ) ) ) + array( 'text' => self::link_text( $p, $labels ) ), $out['pairs'][ $id ] );
+				$found['link_check'] = $out['checks'][ $id ] + array( 'text' => self::link_text( $out['checks'][ $id ], $labels ) );
+			}
+		}
+		unset( $found );
+
+		return true;
+	}
+
+	/**
+	 * The link of linking()'s pairs (best first, by $order) that is sure: status ok with its pair,
+	 * ambiguous with the close ones, few, small or none.
+	 *
+	 * @param array[] $pairs All pairs of the source.
+	 * @param int[]   $order Their indexes, best first.
+	 * @param array[] $sets  Shared values of each pair.
+	 */
+	private static function link_decide( array $pairs, array $order, array $sets ): array {
+		if ( ! $order ) {
+			return array( 'status' => 'none' );
+		}
+
+		$best = $pairs[ $order[0] ];
+		$sure = static fn( $p ) => $p['shared'] >= self::JOIN_MIN && $p['shared'] >= self::JOIN_SHARE * $p['values'];
+
+		if ( $best['values'] < self::JOIN_MIN ) {
+			return array( 'status' => 'small' ) + $best;
+		}
+
+		if ( ! $sure( $best ) ) {
+			return array( 'status' => 'few' ) + $best;
+		}
+
+		$close = array();
+
+		foreach ( array_slice( $order, 1 ) as $i ) {
+			if ( $pairs[ $i ]['shared'] >= self::JOIN_CLOSE * $best['shared'] && $sure( $pairs[ $i ] ) && $sets[ $i ] !== $sets[ $order[0] ] ) {
+				$close[] = $pairs[ $i ];
+			}
+		}
+
+		return $close ? array( 'status' => 'ambiguous', 'close' => array_slice( $close, 0, 3 ) ) + $best : array( 'status' => 'ok' ) + $best;
+	}
+
+	/** What linking() depends on: the linked sources, every source's layout and download. */
+	private static function link_basis( array $draft, array $sources, array $children ): string {
+		$parts = array( $children );
+
+		foreach ( $sources as $source ) {
+			$source  = self::layout( $draft, $source );
+			$file    = (string) ( $draft['files'][ $source['id'] ] ?? '' );
+			$parts[] = array( $source['id'], $source['format'], $source['record'], is_readable( $file ) ? array( filesize( $file ), filemtime( $file ) ) : null );
+		}
+
+		return md5( (string) wp_json_encode( $parts ) );
+	}
+
+	/** @return string[] Keys of a source a link may use: one value each, not pairs. */
+	private static function link_keys( array $draft, string $id ): array {
+		return array_values( array_column( array_filter( (array) ( $draft['probe']['sources'][ $id ]['fields'] ?? array() ), static fn( $f ) => is_string( $f['path'] ) && empty( $f['list'] ) ), 'path' ) );
+	}
+
+	/**
+	 * A source of the form that the main sku does not join takes the link linking() is sure of, when
+	 * it leads to a source joined by the main sku (never a chain the user did not see).
+	 */
+	private static function linked( array &$draft ): void {
+		$checks = (array) ( $draft['probe']['linking']['checks'] ?? array() );
+
+		foreach ( $draft['profile']['sources'] as &$source ) {
+			$check  = $checks[ $source['id'] ] ?? null;
+			$parent = null === $check || 'ok' !== $check['status'] ? null : self::by_id( $draft['profile']['sources'], $check['source'] );
+
+			if ( $parent && empty( $parent['link'] ) && ! isset( $checks[ $parent['id'] ] ) && empty( $source['link'] ) && in_array( $source['id'], (array) $draft['built'], true ) ) {
+				$source['fields'] = array( 'sku' => $check['key'] ) + array_diff_key( (array) $source['fields'], array( 'sku' => 1 ) );
+				$source['link']   = array(
+					'source' => $check['source'],
+					'to'     => $check['to'],
+				);
+			}
+		}
+		unset( $source );
+	}
+
+	/**
+	 * One sentence on a link (a pair of linking(), or its check): what it links, how many values the
+	 * sources share, how many records of the other source find one here and the relation.
+	 *
+	 * @param array                 $pair   key, source, to, shared, values, one, named, matched (status too for a check).
+	 * @param array<string, string> $labels Source names by id.
+	 */
+	public static function link_text( array $pair, array $labels ): string {
+		$status = $pair['status'] ?? 'ok';
+
+		if ( 'none' === $status || ! isset( $pair['source'] ) ) {
+			return __( 'Nijedan ključ ovog izvora nema vrijednosti koje postoje u drugom izvoru. Provjeri izvor ili odaberi vezu ručno.', 'connect-by-code' );
+		}
+
+		$many = $pair['matched'] > $pair['shared'];
+		$text = sprintf(
+			/* translators: 1: key of this source, 2: other source, 3: its key, 4: shared values, 5: values of this key, 6: records of the other source that find one, 7: its records with the key */
+			__( '%1$s = %2$s · %3$s: zajedničkih vrijednosti %4$d od %5$d; zapis ovdje ima %6$d od %7$d zapisa povezanog izvora.', 'connect-by-code' ),
+			self::bare( $pair['key'] ),
+			$labels[ $pair['source'] ] ?? $pair['source'],
+			self::bare( $pair['to'] ),
+			$pair['shared'],
+			$pair['values'],
+			$pair['matched'],
+			$pair['named']
+		);
+
+		$text .= ' ' . ( $pair['one'] && ! $many ? __( 'Odnos: jedan na jedan.', 'connect-by-code' ) : ( $pair['one'] ? __( 'Odnos: više na jedan (više zapisa povezanog izvora dijeli isti zapis ovog izvora).', 'connect-by-code' ) : ( $many ? __( 'Odnos: više na više; pojedinačne vrijednosti koje se razlikuju ne upisuju se.', 'connect-by-code' ) : __( 'Odnos: jedan na više (više zapisa ovog izvora po vrijednosti; popisi se skupljaju, pojedinačne vrijednosti koje se razlikuju ne upisuju se).', 'connect-by-code' ) ) ) );
+
+		if ( 'ambiguous' === $status ) {
+			return $text . ' ' . __( 'Više veza podjednako odgovara; potvrdi odgovarajuću.', 'connect-by-code' );
+		}
+
+		if ( in_array( $status, array( 'few', 'small' ), true ) ) {
+			return $text . ' ' . __( 'Podudaranje je premalo za automatski prijedlog; potvrdi vezu ručno.', 'connect-by-code' );
+		}
+
+		return $text;
+	}
+
+	/**
+	 * A source's link (as the profile or the mapping has it) with what linking() counted for it.
+	 *
+	 * @return array|null The pair (status ok), status none when the sources share no value, null when not counted yet.
+	 */
+	public static function link_check( array $draft, array $source ): ?array {
+		$link  = (array) ( $source['link'] ?? array() );
+		$spec  = $source['fields']['sku'] ?? null;
+		$key   = is_string( $spec ) ? $spec : ( is_array( $spec ) && is_string( $spec['path'] ?? null ) ? $spec['path'] : '' );
+		$pairs = $draft['probe']['linking']['pairs'][ $source['id'] ] ?? null;
+
+		if ( ! $link || null === $pairs ) {
+			return null;
+		}
+
+		foreach ( $pairs as $pair ) {
+			if ( $pair['key'] === $key && $pair['source'] === $link['source'] && $pair['to'] === $link['to'] ) {
+				return array( 'status' => 'ok' ) + $pair;
+			}
+		}
+
+		return array( 'status' => 'none' );
+	}
+
+	/**
+	 * A tree source's records from its download, as Tree::build() takes them: parent id and name by
+	 * record id (plain text, as the staging normalizes them), null for an id whose records differ.
+	 *
+	 * @param float $until Time (microtime) the reading must end by; 0: none.
+	 * @throws \RuntimeException When the source has no download, too many records for a tree, or the time ran out.
+	 */
+	private static function tree_nodes( array $draft, array $source, float $until ): array {
+		$source = self::layout( $draft, $source );
+		$file   = (string) ( $draft['files'][ $source['id'] ] ?? '' );
+
+		if ( ! is_readable( $file ) ) {
+			/* translators: %s: source name */
+			throw new \RuntimeException( sprintf( __( 'Izvor %s još nije preuzet i analiziran.', 'connect-by-code' ), Progress::label( $source ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		if ( (int) ( $draft['probe']['sources'][ $source['id'] ]['records'] ?? 0 ) > Tree::MAX_NODES ) {
+			/* translators: 1: source name, 2: most records */
+			throw new \RuntimeException( sprintf( __( 'Izvor %1$s ima više od %2$s zapisa i ne može biti stablo.', 'connect-by-code' ), Progress::label( $source ), number_format_i18n( Tree::MAX_NODES ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		$tree  = $source['tree'];
+		$nodes = array();
+		$read  = 0;
+
+		foreach ( Readers::make( $source['format'] )->records( $file, $source ) as $node ) {
+			self::deadline( $until, ++$read );
+
+			$id  = Normalizer::plain( (string) ( $node->values( $tree['id'] )[0] ?? '' ) );
+			$one = array( Normalizer::plain( (string) ( $node->values( $tree['parent'] )[0] ?? '' ) ), Normalizer::plain( (string) ( $node->values( $tree['name'] )[0] ?? '' ) ) );
+
+			if ( '' !== $id ) {
+				$nodes[ $id ] = array_key_exists( $id, $nodes ) && $nodes[ $id ] !== $one ? null : $one;
+			}
+		}
+
+		return $nodes;
+	}
+
+	/**
+	 * A tree source's full paths from its download (Tree::build()), a linked tree's names standing in
+	 * for its empty ones (Tree::fallback_source()), as the import builds them.
+	 *
+	 * @param array[] $sources The sources (with the link and tree as chosen).
+	 */
+	private static function tree_of( array $draft, array $sources, array $source, float $until = 0 ): array {
+		$fallback = Tree::fallback_source( $sources, $source );
+		$names    = array();
+
+		foreach ( $fallback ? self::tree_nodes( $draft, $fallback, $until ) : array() as $id => $node ) {
+			$names[ mb_strtolower( (string) $id ) ] = (string) ( $node[1] ?? '' );
+		}
+
+		return Tree::build( self::tree_nodes( $draft, $source, $until ), $source['tree'], $names );
+	}
+
+	/** Ends a reading of link_preview() whose time ran out: a clear error, never a part of the result. */
+	private static function deadline( float $until, int $read ): void {
+		if ( $until && 0 === $read % self::CHECK && microtime( true ) > $until ) {
+			throw new \RuntimeException( __( 'Pregled veze traje predugo za ove datoteke. Spremi vezu: rezultat se vidi nakon obrade izvora.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+	}
+
+	/**
+	 * The levels a record of the linked source gives a tree's full path: every value of the keys, in
+	 * order, as the import reads them (Normalizer capture); shown with " > " between the levels.
+	 *
+	 * @param string[] $keys The link's keys (one whose values are the levels, or several in order).
+	 * @return array{0: string, 1: string, 2: bool} Path key (Profile::path_key()), the path shown, whether a level is empty.
+	 */
+	private static function path_of( $node, array $keys ): array {
+		$levels = array();
+
+		foreach ( $keys as $key ) {
+			$values = $node->values( $key );
+			array_push( $levels, ...( $values ? $values : array( '' ) ) );
+		}
+
+		$shown = array_values( array_filter( array_map( static fn( $v ) => Normalizer::plain( (string) $v ), $levels ), 'strlen' ) );
+
+		return array( Profile::path_key( $levels ), implode( ' > ', $shown ), $shown && count( $shown ) < count( $levels ) );
+	}
+
+	/**
+	 * What a link of a tree, or by a composite key, gives before it is confirmed ("Pregledaj vezu" of
+	 * the link component): the tree's paths and faults; how many records of the linked source name
+	 * a record of this one, how many find it, how many different values or paths (and paths with an
+	 * empty level, left out as the categories leave it out); a few found ones with their path and a
+	 * few not found. Read from the downloads, within PREVIEW seconds: longer is a clear error, never
+	 * a part of the result. Nothing is stored.
+	 *
+	 * @param array[] $sources The sources with the link and tree as chosen (Field_Map::link()).
+	 * @throws \RuntimeException When a download is missing or the time ran out.
+	 */
+	public static function link_preview( array $draft, array $sources, string $id ): array {
+		$until  = microtime( true ) + self::PREVIEW;
+		$by     = array_column( $sources, null, 'id' );
+		$source = $by[ $id ];
+		$parent = self::layout( $draft, $by[ $source['link']['source'] ] );
+		$full   = Profile::PATH === ( $source['fields']['sku'] ?? '' );
+		$out    = array( 'tree' => null );
+		$paths  = array();
+		$index  = array();
+
+		if ( ! empty( $source['tree'] ) ) {
+			$built       = self::tree_of( $draft, $sources, $source, $until );
+			$paths       = $built['paths'];
+			$names       = self::tree_nodes( $draft, $source, $until );
+			$out['tree'] = $built['stats'];
+			$faults      = array();
+
+			foreach ( $built['errors'] + array_map( static fn() => 'same', $built['same'] ) as $nid => $code ) {
+				if ( count( $faults[ $code ] ?? array() ) < self::PREVIEW_SHOW ) {
+					$faults[ $code ][] = $nid . ( '' !== (string) ( $names[ $nid ][1] ?? '' ) ? ' (' . $names[ $nid ][1] . ')' : '' );
+				}
+			}
+
+			$out['faults'] = $faults;
+			$out['counts'] = array_count_values( $built['errors'] ) + array( 'same' => count( $built['same'] ) );
+
+			foreach ( $paths as $nid => $path ) {
+				$key = $full ? Profile::path_key( $path ) : mb_strtolower( (string) $nid );
+
+				if ( '' !== $key && ! isset( $built['same'][ $nid ] ) ) {
+					$index[ $key ] = (string) $nid;
+				}
+			}
+		}
+
+		// The linked source's own paths, when it is a tree too (a translation shows the path it translates).
+		$above = ! empty( $parent['tree'] ) ? self::tree_of( $draft, $sources, $parent, $until )['paths'] : array();
+		$file  = (string) ( $draft['files'][ $parent['id'] ] ?? '' );
+
+		if ( ! is_readable( $file ) ) {
+			/* translators: %s: source name */
+			throw new \RuntimeException( sprintf( __( 'Izvor %s još nije preuzet i analiziran.', 'connect-by-code' ), Progress::label( $parent ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		$keys  = (array) $source['link']['to'];
+		$count = array( 'named' => 0, 'matched' => 0 );
+		$seen  = array();
+		$gaps  = array();
+		$show  = array( 'found' => array(), 'missing' => array() );
+		$read  = 0;
+
+		foreach ( Readers::make( $parent['format'] )->records( $file, $parent ) as $node ) {
+			self::deadline( $until, ++$read );
+
+			if ( $full ) {
+				[ $key, $shown, $gap ] = self::path_of( $node, $keys );
+				$pairs                 = '' === $key ? array() : array( $key => $shown );
+
+				if ( $gap ) {
+					$gaps[ $key ] = true;
+				}
+			} else {
+				$pairs = array();
+
+				foreach ( Normalizer::keys( $node->values( $keys[0] ) ) as $value ) {
+					$pairs[ mb_strtolower( $value ) ] = $value;
+				}
+			}
+
+			if ( ! $pairs ) {
+				continue;
+			}
+
+			++$count['named'];
+			$hit = false;
+			$pid = $above ? Normalizer::plain( (string) ( $node->values( (string) $parent['tree']['id'] )[0] ?? '' ) ) : '';
+
+			foreach ( $pairs as $key => $shown ) {
+				$nid  = $index[ $key ] ?? null;
+				$hit  = $hit || null !== $nid;
+				$from = $full || ! isset( $above[ $pid ] ) ? $shown : implode( ' > ', $above[ $pid ] );
+
+				if ( ! isset( $seen[ $key ] ) ) {
+					$seen[ $key ] = null !== $nid;
+					$kind         = null !== $nid ? 'found' : 'missing';
+
+					if ( count( $show[ $kind ] ) < self::PREVIEW_SHOW ) {
+						$show[ $kind ][] = array(
+							'from' => $from,
+							'path' => null !== $nid ? implode( ' > ', $paths[ $nid ] ?? array() ) : '',
+						);
+					}
+				}
+			}
+
+			$count['matched'] += $hit ? 1 : 0;
+		}
+
+		$out['match'] = $count + array(
+			'distinct' => count( $seen ),
+			'found'    => count( array_filter( $seen ) ),
+			'gaps'     => count( $gaps ),
+		);
+
+		return $out + $show;
+	}
+
+	/**
+	 * The sentences of link_preview() for the link component (admin.js link()): the tree, the match,
+	 * then the examples as "linked → here" lines.
+	 *
+	 * @return array{lines: string[], found: array[], missing: array[], warn: bool}
+	 */
+	public static function preview_text( array $preview ): array {
+		$lines = array();
+		$tree  = $preview['tree'];
+		$warn  = false;
+		$names = array(
+			'conflict' => __( 'isti identifikator s različitim podacima', 'connect-by-code' ),
+			'missing'  => __( 'roditelj ne postoji', 'connect-by-code' ),
+			'cycle'    => __( 'kružni roditelji', 'connect-by-code' ),
+			'deep'     => __( 'previše razina', 'connect-by-code' ),
+			'unnamed'  => __( 'bez naziva', 'connect-by-code' ),
+			'parent'   => __( 'pod zapisom s greškom', 'connect-by-code' ),
+			'same'     => __( 'ista puna putanja kao drugi zapis', 'connect-by-code' ),
+		);
+
+		if ( $tree ) {
+			/* translators: 1: records, 2: records with a full path, 3: roots, 4: most levels */
+			$lines[] = sprintf( __( 'Stablo: %1$s zapisa, %2$s s punom putanjom, korijena %3$s, najviše razina %4$s.', 'connect-by-code' ), number_format_i18n( $tree['nodes'] ), number_format_i18n( $tree['paths'] ), number_format_i18n( $tree['roots'] ), number_format_i18n( $tree['levels'] ) );
+
+			if ( $tree['same_name'] ) {
+				/* translators: %s: names */
+				$lines[] = sprintf( __( 'Isti naziv pod različitim roditeljima: %s (razlikuje ih puna putanja).', 'connect-by-code' ), number_format_i18n( $tree['same_name'] ) );
+			}
+
+			if ( $tree['fallback'] ) {
+				/* translators: %s: records */
+				$lines[] = sprintf( __( 'Bez vlastitog naziva (zadržan naziv iz povezanog stabla): %s.', 'connect-by-code' ), number_format_i18n( $tree['fallback'] ) );
+			}
+
+			foreach ( (array) ( $preview['faults'] ?? array() ) as $code => $ids ) {
+				$warn    = true;
+				$total   = (int) ( $preview['counts'][ $code ] ?? count( $ids ) );
+				/* translators: 1: what is wrong, 2: records, 3: some of them */
+				$lines[] = sprintf( __( 'Bez putanje (%1$s): %2$s, npr. %3$s. Ti se zapisi ne povezuju.', 'connect-by-code' ), $names[ $code ] ?? $code, number_format_i18n( $total ), implode( ', ', $ids ) );
+			}
+		}
+
+		$m       = $preview['match'];
+		$warn    = $warn || $m['found'] < $m['distinct'];
+		/* translators: 1: records that find one, 2: records that name one, 3: values found, 4: different values */
+		$lines[] = sprintf( __( 'Podudaranje: %1$s od %2$s zapisa povezanog izvora pronalazi zapis; različitih vrijednosti ili putanja pronađeno %3$s od %4$s.', 'connect-by-code' ), number_format_i18n( $m['matched'] ), number_format_i18n( $m['named'] ), number_format_i18n( $m['found'] ), number_format_i18n( $m['distinct'] ) );
+
+		if ( $m['gaps'] ) {
+			/* translators: %s: paths */
+			$lines[] = sprintf( __( 'Putanja s praznom razinom: %s (prazna razina se izostavlja, kao u kategorijama).', 'connect-by-code' ), number_format_i18n( $m['gaps'] ) );
+		}
+
+		return array(
+			'lines'   => $lines,
+			'found'   => $preview['found'],
+			'missing' => $preview['missing'],
+			'warn'    => $warn,
+		);
 	}
 
 	/** A value as a number for the sets: a small key (8 bytes) whatever its length. */

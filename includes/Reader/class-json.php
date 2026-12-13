@@ -44,7 +44,7 @@ class Json implements Reader_Interface {
 					$record = $this->guess_record( $file );
 				}
 
-				$stack = $this->enter( $s, '' === $record ? array() : explode( '/', $record ), $record );
+				$stack = $this->enter( $s, '' === $record ? array() : explode( '/', $record ), $record, $file );
 				$first = true;
 			}
 
@@ -182,9 +182,9 @@ class Json implements Reader_Interface {
 	 * Walks the path from the top: object keys, or the index in a list.
 	 *
 	 * @return string The containers open around the list of records ({ or [ each), the list's own last.
-	 * @throws \RuntimeException When the path leads to no list.
+	 * @throws \RuntimeException When the path leads to no list: why (Readers::nothing()).
 	 */
-	private function enter( Stream $s, array $path, string $record ): string {
+	private function enter( Stream $s, array $path, string $record, string $file ): string {
 		$stack = '';
 
 		foreach ( $path as $key ) {
@@ -198,7 +198,7 @@ class Json implements Reader_Interface {
 					$c = $s->peek();
 
 					if ( '}' === $c ) {
-						self::missing( $record );
+						self::missing( $file, $record );
 					}
 
 					if ( $n > 0 ) {
@@ -219,7 +219,7 @@ class Json implements Reader_Interface {
 					$c = $s->peek();
 
 					if ( ']' === $c ) {
-						self::missing( $record );
+						self::missing( $file, $record );
 					}
 
 					if ( $n > 0 ) {
@@ -231,12 +231,12 @@ class Json implements Reader_Interface {
 					}
 				}
 			} else {
-				self::missing( $record );
+				self::missing( $file, $record );
 			}
 		}
 
 		if ( '[' !== $s->peek() ) {
-			self::missing( $record );
+			self::missing( $file, $record );
 		}
 
 		++$s->pos;
@@ -379,8 +379,7 @@ class Json implements Reader_Interface {
 	/**
 	 * @throws \RuntimeException Always.
 	 */
-	private static function missing( string $record ): void {
-		/* translators: %s: path in the JSON */
-		throw new \RuntimeException( sprintf( __( 'Na putanji "%s" u JSON-u nema popisa zapisa.', 'connect-by-code' ), $record ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+	private static function missing( string $file, string $record ): void {
+		throw new \RuntimeException( Readers::nothing( $file, 'json', $record ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 	}
 }

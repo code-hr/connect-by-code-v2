@@ -39,8 +39,9 @@ class Recent {
 	private static string $active = '';
 	private static int $beaten    = 0;
 
+	/** The real source: transport, address and access data; a local file (WP-CLI) by its path, as it has no address. */
 	public static function key( array $source, Profile $profile ): string {
-		return md5( $source['transport'] . '|' . $profile->expand( $source['url'], true ) . '|' . $profile->expand( (string) wp_json_encode( $source['auth'] ) ) );
+		return md5( $source['transport'] . '|' . $profile->expand( $source['url'], true ) . '|' . $profile->expand( (string) wp_json_encode( $source['auth'] ) ) . ( 'file' === $source['transport'] ? '|' . ( $source['path'] ?? '' ) : '' ) );
 	}
 
 	/**
@@ -146,7 +147,9 @@ class Recent {
 	}
 
 	/**
-	 * @param bool $replace Also in place of the kept download of a supplier with this source.
+	 * @param Fetched $fetched Its age is the copy's: a download read later keeps the time it was made.
+	 *                         A file unpacked from a ZIP keeps its archive: the download all sources of the address share.
+	 * @param bool    $replace Also in place of the kept download of a supplier with this source.
 	 */
 	public static function keep( string $key, Fetched $fetched, bool $replace = true ): void {
 		global $wpdb;
@@ -180,12 +183,24 @@ class Recent {
 		// Written aside and then put in place whole: the last valid download is never half replaced.
 		$temp = self::file( $key ) . '.tmp';
 
-		if ( Crypto::encrypt_file( $fetched->file, $temp ) ) {
+		if ( Crypto::encrypt_file( ( $fetched->archive ?? $fetched )->file, $temp ) ) {
 			chmod( $temp, 0600 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+			touch( $temp, time() - $fetched->age ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
 			rename( $temp, self::file( $key ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
 		} else {
 			wp_delete_file( $temp );
 		}
+	}
+
+	/**
+	 * Another source of the same address (another file of its ZIP, say) was called after $since,
+	 * and its download is the one kept: a source last read before that reads it without a call.
+	 */
+	public static function newer( string $key, int $since ): bool {
+		$at = (int) ( self::all()[ $key ]['at'] ?? 0 );
+
+		// A source that read a kept download dates it a second early at most (Fetched::$age is at least 1).
+		return $at > $since + 1 && is_file( self::file( $key ) ) && filemtime( self::file( $key ) ) >= $at;
 	}
 
 	/** The supplier answered "not modified": the kept download is still the feed. */

@@ -61,7 +61,7 @@ class Repricer {
 		}
 
 		$path = (array) ( $data['category_path'] ?? array() );
-		$term = $this->categories->resolve( $path );
+		$term = $this->categories->resolve( $path, Categories::label( $data ) );
 		$old  = (int) $link['term_id'];
 
 		// Parents the plugin made for this path are its own too: a product left in one (a link made

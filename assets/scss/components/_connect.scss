@@ -1,0 +1,200 @@
+// A connection form (partials/source-form.php in fieldset.connect: the wizard's own source and a
+// template's access data, "Dodaj izvor" and "Uredi"; on the tab Povezivanje the supplier's
+// identity). Groups with a small title and no card of their own; fields two in a row from
+// $tablet (connect__field--wide takes the row), the server with a narrow port, "Napredne postavke"
+// closed under them. Hidden fields leave no gap.
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+  .connect {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+
+    &[hidden] {
+      display: none;
+    }
+
+    .connect__group {
+      display: grid;
+      gap: 12px;
+
+      .connect__title {
+        margin: 0;
+        color: $heading;
+        font-size: 13px;
+        font-weight: 600;
+      }
+    }
+
+    // The logo and name side by side (the logo's own parts are placed here, partials/logo.php).
+    .connect__identity {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: end;
+      gap: 6px 16px;
+
+      > .connect__field,
+      > .connect__who {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+      }
+
+      // A template's logo, not changed here.
+      .connect__mark {
+        display: flex;
+        grid-row: 1 / span 2;
+        align-items: center;
+        justify-content: center;
+        width: 120px;
+        height: 40px;
+        align-self: center;
+
+        img {
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+        }
+
+        .monogram {
+          height: 40px;
+        }
+      }
+
+      .connect__who {
+        display: flex;
+        flex-direction: column;
+        align-self: center;
+        gap: 2px;
+
+        strong {
+          color: $heading;
+          font-size: 15px;
+          font-weight: 600;
+        }
+
+        span {
+          color: $text;
+          font-size: 12px;
+        }
+      }
+    }
+
+    .connect__grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px 16px;
+
+      @media (min-width: $tablet) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      // The server and its port: one row, the port as wide as it needs.
+      .connect__server {
+        display: grid;
+        grid-column: 1 / -1;
+        grid-template-columns: minmax(0, 1fr) 88px;
+        gap: 12px;
+
+        &[hidden] {
+          display: none;
+        }
+      }
+    }
+
+    .connect__field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+
+      &[hidden] {
+        display: none;
+      }
+
+      // A label and its tooltip in one line.
+      .connect__label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+
+        label {
+          color: $heading;
+          font-size: 13px;
+          font-weight: 500;
+
+          span {
+            color: $danger;
+          }
+        }
+      }
+
+      > label {
+        color: $heading;
+        font-size: 13px;
+        font-weight: 500;
+
+        span {
+          color: $danger;
+        }
+      }
+
+      select {
+        @include select;
+      }
+
+      input[type="file"] {
+        @include file-input;
+      }
+
+      p {
+        margin: 0;
+        color: $text;
+        font-size: 12px;
+      }
+    }
+
+    .connect__field--wide {
+      grid-column: 1 / -1;
+    }
+
+    // A checkbox and its text ("Znam točnu putanju datoteke").
+    .connect__field--check {
+      > label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 400;
+        cursor: pointer;
+
+        input {
+          @include check;
+        }
+      }
+    }
+
+    // Settings a connection rarely needs; opened by a field to correct.
+    .connect__advanced {
+      display: grid;
+      gap: 12px;
+      padding-top: 12px;
+      border-top: 1px solid $border;
+
+      summary {
+        width: max-content;
+        color: $heading;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      &[open] summary {
+        margin-bottom: 4px;
+      }
+    }
+  }
+}

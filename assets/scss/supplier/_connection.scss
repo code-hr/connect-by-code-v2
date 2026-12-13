@@ -1,5 +1,5 @@
-// Dobavljač → Povezivanje (templates/single-supplier/connection.php): per source format, record path,
-// decimal separator and limit in the table; the access data fields below.
+// Dobavljač → Povezivanje (templates/single-supplier/connection.php): the supplier, the sources'
+// table and its advanced settings; the access data fields below, two in a row.
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -7,7 +7,13 @@
     .supplier {
         .container {
             .supplier__inner {
-                tr[data-supplier-source] {
+                // The supplier: an own supplier's logo (changed here) or the template's, and its name.
+                .supplier__identity {
+                    margin-bottom: 20px;
+                }
+
+                // Sources: name and role, how they connect, how often; the advanced table under them.
+                .supplier__sources {
                     td {
                         select {
                             @include select;
@@ -19,12 +25,64 @@
                             width: 100%;
                             min-width: 120px;
                         }
+
+                        // A linked source: what it is linked to (changed on the tab Mapiranje).
+                        .supplier__link {
+                            margin: 4px 0 0;
+                            color: $text;
+                            font-size: 12px;
+                        }
+
+                        .supplier__source {
+                            display: flex;
+                            align-items: center;
+                            gap: 8px;
+
+                            .sample__tag {
+                                flex: none;
+                            }
+                        }
+
+                        .supplier__via {
+                            display: flex;
+                            flex-direction: column;
+
+                            strong {
+                                font-weight: 500;
+                            }
+
+                            span {
+                                color: $text;
+                                font-size: 12px;
+                                overflow-wrap: break-word;
+                            }
+                        }
+                    }
+                }
+
+                .supplier__advanced {
+                    margin-bottom: 20px;
+
+                    .table__scroll {
+                        margin-bottom: 0;
                     }
                 }
 
                 .supplier__fields {
                     display: grid;
-                    gap: 16px;
+                    gap: 12px 16px;
+
+                    @media (min-width: $tablet) {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+
+                    > .supplier__note {
+                        grid-column: 1 / -1;
+                    }
+
+                    .supplier__field--wide {
+                        grid-column: 1 / -1;
+                    }
 
                     .supplier__field {
                         display: flex;

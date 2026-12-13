@@ -251,8 +251,7 @@ $clean = static function () use ( $wpdb, $ours, &$tokens, &$keys, $admin ): void
 	foreach ( array( 'cbc_links', 'cbc_feed', 'cbc_log' ) as $table ) {
 		$wpdb->query( "DELETE FROM {$wpdb->prefix}{$table} WHERE supplier LIKE 'test-k8771-%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
-	$recent = get_option( 'cbc_recent', array() );
-	update_option( 'cbc_recent', array_diff_key( is_array( $recent ) ? $recent : array(), array_flip( $keys ) ), false );
+	cbc_test_recent_forget( $keys );
 	// Drafts of an interrupted run (tokens not known any more): only ours, by their profile.
 	foreach ( $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_cbc\\_wizard\\_%' AND option_value LIKE '%test-k8771%'" ) as $name ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$token = substr( $name, strlen( '_transient_' . Probe::DRAFT ) );
@@ -314,6 +313,7 @@ file_put_contents( "{$work}/www/swap.xml", $mid . '</items>' );
 // Not a feed: a record cut off in the middle (a broken file), and a page with no records.
 file_put_contents( "{$work}/www/broken.xml", substr( $mid, 0, 50000 ) );
 file_put_contents( "{$work}/www/page.xml", '<html><body><p>Prijava</p></body></html>' );
+file_put_contents( "{$work}/www/none.xml", '<?xml version="1.0"?><artikli></artikli>' );
 
 $field = static fn( array $d, string $path ) => in_array( $path, array_column( (array) ( $d['probe']['sources']['feed']['fields'] ?? array() ), 'path' ), true );
 $cat   = static fn( array $d, string $name ) => in_array( $name, array_map( static fn( $c ) => end( $c['path'] ), (array) ( $d['probe']['sources']['feed']['categories'] ?? array() ) ), true );
@@ -411,7 +411,9 @@ try {
 	[ $status, $message ] = $fail( 'broken.xml' );
 	$check( 'neispravna datoteka (zapis odrezan u sredini): greška, nije uspjeh', 'failed/da', $status . '/' . $yn( '' !== $message ) );
 	[ $status, $message ] = $fail( 'page.xml' );
-	$check( 'stranica bez zapisa proizvoda: jasna greška', 'failed/da', $status . '/' . $yn( str_contains( $message, 'zapis proizvoda' ) ) );
+	$check( 'HTML stranica umjesto feeda (npr. prijava): jasna greška', 'failed/da', $status . '/' . $yn( str_contains( $message, 'HTML stranicu' ) ) );
+	[ $status, $message ] = $fail( 'none.xml' );
+	$check( 'valjan XML bez zapisa proizvoda: jasna greška', 'failed/da', $status . '/' . $yn( str_contains( $message, 'zapis proizvoda' ) ) );
 
 	// A valid download kept, then the same source cut: the kept copy stays.
 	$token = $start( $profile( 'test-k8771-swap', array( $source( 'swap.xml' ) ) ) );

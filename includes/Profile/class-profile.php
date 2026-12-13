@@ -10,6 +10,7 @@
 namespace ConnectByCode\Profile;
 
 use ConnectByCode\Import\Stock;
+use ConnectByCode\Source\Sftp;
 use ConnectByCode\Support\Log;
 
 defined( 'ABSPATH' ) || exit;
@@ -28,6 +29,15 @@ class Profile {
 	);
 	public const FORMATS    = array( '', 'xml', 'csv', 'json' );
 	public const DECIMALS   = array( 'auto', 'comma', 'dot' );
+
+	/** Links one after another from a source to one joined by the main sku (a safety bound, not a design limit). */
+	public const MAX_DEPTH = 5;
+
+	/** The key of a tree source (tree) whose value is a record's full path of names (Tree), not a key of the feed. */
+	public const PATH = '#path';
+
+	/** At most this many keys make a composite key (link.to as a list). */
+	public const MAX_PARTS = 10;
 
 
 	public string $id;
@@ -116,6 +126,8 @@ class Profile {
 		// Catalog sources run first: they decide the run and create rows that price sources update.
 		usort( $sources, static fn( $a, $b ) => array_search( $a['role'], self::ROLES, true ) <=> array_search( $b['role'], self::ROLES, true ) );
 
+		$sources = self::links( $sources );
+
 		$margin = $data['default_margin'] ?? null;
 
 		if ( null !== $margin && ( ! is_numeric( $margin ) || (float) $margin < 0 || (float) $margin >= 10 ) ) {
@@ -162,9 +174,13 @@ class Profile {
 			'path'         => (string) ( $s['path'] ?? '' ),
 			'auth'         => is_array( $s['auth'] ?? null ) ? $s['auth'] : array(),
 			'cert'         => is_array( $s['cert'] ?? null ) ? $s['cert'] : array(),
+			// SFTP: the server key's confirmed fingerprint (Sftp); auth may be basic (password) or key (key, pass = its passphrase).
+			'host_key'     => (string) ( $s['host_key'] ?? '' ),
 			// Seconds without any data before a transfer fails (Http::MAX_SECONDS caps a whole one).
 			'timeout'      => max( 5, min( 600, (int) ( $s['timeout'] ?? 120 ) ) ),
 			'min_interval' => max( 0, (int) ( $s['min_interval'] ?? 0 ) ),
+			// A ZIP download: its file this source reads (Archive); '' while the archive has one data file.
+			'entry'        => trim( (string) preg_replace( '/[\x00-\x1F\x7F]/', '', (string) ( $s['entry'] ?? '' ) ) ),
 			'format'       => (string) ( $s['format'] ?? '' ),
 			'record'       => (string) ( $s['record'] ?? '' ),
 			'encoding'     => (string) ( $s['encoding'] ?? 'auto' ),
@@ -176,6 +192,17 @@ class Profile {
 			// Where a relative URL of the feed starts: literal, or a path of the feed (/items/@baseURLForPictures).
 			'url_base'     => (string) ( $s['url_base'] ?? '' ),
 			'fields'       => is_array( $s['fields'] ?? null ) ? $s['fields'] : array(),
+			// Another source than the main one whose identifier (sku spec) is a value of another
+			// source's key, not a sku of the main one: {source, to}. Empty: joined by the main sku.
+			// to: one key, or a list of keys in order whose values make a path (a composite key, only for a tree's full path).
+			'link'         => is_array( $s['link'] ?? null ) && '' !== (string) ( $s['link']['source'] ?? '' ) ? array(
+				'source' => sanitize_key( (string) $s['link']['source'] ),
+				'to'     => is_array( $s['link']['to'] ?? null ) ? array_slice( array_values( array_filter( array_map( 'strval', $s['link']['to'] ), 'strlen' ) ), 0, self::MAX_PARTS ) : (string) ( $s['link']['to'] ?? '' ),
+			) : array(),
+			// A hierarchy (Tree): the keys of a record's id, its parent's id and its name; roots are the
+			// records without a parent (empty) or that name themselves (self); drop: the root is not part of the path;
+			// label: the path's names are the display names of the products' categories.
+			'tree'         => self::tree( is_array( $s['tree'] ?? null ) ? $s['tree'] : array(), $id ),
 		);
 
 		foreach ( array( 'role' => self::ROLES, 'transport' => self::TRANSPORTS, 'format' => self::FORMATS, 'decimal' => self::DECIMALS ) as $key => $allowed ) {
@@ -203,9 +230,34 @@ class Profile {
 			self::fail( sprintf( __( '%s treba certifikat (cert.file) i PIN (cert.pin).', 'connect-by-code' ), $label ) );
 		}
 
+		if ( '' !== $source['host_key'] ) {
+			$source['host_key'] = Sftp::expected( $source['host_key'] );
+
+			if ( '' === $source['host_key'] ) {
+				/* translators: %s: source label */
+				self::fail( sprintf( __( '%s: otisak ključa SFTP poslužitelja nije ispravan (očekuje se SHA256:…).', 'connect-by-code' ), $label ) );
+			}
+		}
+
+		if ( 'key' === ( $source['auth']['type'] ?? '' ) && empty( $source['auth']['key'] ) ) {
+			/* translators: %s: source label */
+			self::fail( sprintf( __( '%s treba privatni ključ (auth.key).', 'connect-by-code' ), $label ) );
+		}
+
 		if ( ! isset( $source['fields']['sku'] ) ) {
 			/* translators: %s: source label */
 			self::fail( sprintf( __( '%s mora mapirati šifru (sku).', 'connect-by-code' ), $label ) );
+		}
+
+		if ( self::PATH === $source['fields']['sku'] && ! $source['tree'] ) {
+			/* translators: %s: source label */
+			self::fail( sprintf( __( '%s: puna putanja može biti ključ samo izvora koji je stablo (hijerarhija).', 'connect-by-code' ), $label ) );
+		}
+
+		// A tree's records are staged by their own id: its identifier is that id or its full path.
+		if ( $source['tree'] && ! in_array( $source['fields']['sku'], array( self::PATH, $source['tree']['id'] ), true ) ) {
+			/* translators: %s: source label */
+			self::fail( sprintf( __( '%s: ključ izvora koji je stablo je identifikator zapisa ili puna putanja.', 'connect-by-code' ), $label ) );
 		}
 
 		// A target of the shop (Targets) is known by its id alone: one the shop no longer has stays.
@@ -235,6 +287,172 @@ class Profile {
 		}
 
 		return $source;
+	}
+
+	/**
+	 * A source's hierarchy as the profile has it, checked: id, parent and name are keys of the feed
+	 * (different ones), root empty or self.
+	 *
+	 * @return array{id: string, parent: string, name: string, root: string, drop: bool, label: bool}|array{}
+	 */
+	private static function tree( array $t, string $id ): array {
+		if ( ! $t ) {
+			return array();
+		}
+
+		$out = array(
+			'id'     => trim( (string) ( $t['id'] ?? '' ) ),
+			'parent' => trim( (string) ( $t['parent'] ?? '' ) ),
+			'name'   => trim( (string) ( $t['name'] ?? '' ) ),
+			'root'   => in_array( $t['root'] ?? '', array( 'empty', 'self' ), true ) ? (string) $t['root'] : 'empty',
+			'drop'   => ! empty( $t['drop'] ),
+			'label'  => ! empty( $t['label'] ),
+		);
+
+		if ( '' === $out['id'] || '' === $out['parent'] || '' === $out['name'] || count( array_unique( array( $out['id'], $out['parent'], $out['name'] ) ) ) < 3 ) {
+			/* translators: %s: source id */
+			self::fail( sprintf( __( 'Izvor "%s": stablo treba tri različita ključa: identifikator zapisa, identifikator roditelja i naziv.', 'connect-by-code' ), $id ) );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The key a path of names is found by (a tree's full path, or the values of a composite key in
+	 * order): levels as the categories take them (plain text, empty levels left out, as category_path),
+	 * compared as identifiers are (case aside); '' for no level. Levels are joined by a character no
+	 * name has, so two different paths never give one key.
+	 *
+	 * @param array $levels Names, top first.
+	 */
+	public static function path_key( array $levels ): string {
+		$levels = array_values( array_filter( array_map( static fn( $v ) => is_scalar( $v ) ? \ConnectByCode\Import\Normalizer::plain( (string) preg_replace( '/[\x00-\x1F\x7F]+/u', ' ', (string) $v ) ) : '', $levels ), 'strlen' ) );
+
+		return $levels ? 'p:' . md5( mb_strtolower( implode( "\x1F", $levels ) ) ) : '';
+	}
+
+	/**
+	 * Checks the sources' links and orders them: a link names another source of the profile and one
+	 * of its keys, never the main source's own sku (that is the plain join: the link is left out),
+	 * never the main source itself as the linked one, and the chain of links of every source ends at
+	 * the main source or one joined by the main sku within MAX_DEPTH, so there is no cycle. Each
+	 * source learns the keys its linked sources need of it (capture: source id => key, or path => keys
+	 * for a tree's full path), read with its records; a parent comes before the sources linked to it.
+	 * A source whose identifier is a tree's full path (PATH) is found by a path of the parent's values:
+	 * a composite key (link.to a list of keys in order) or one key whose values are the levels.
+	 *
+	 * @param array[] $sources Checked sources, main first.
+	 * @return array[]
+	 */
+	private static function links( array $sources ): array {
+		$main = self::main( $sources );
+		$by   = array_column( $sources, null, 'id' );
+
+		foreach ( $sources as &$source ) {
+			$link  = $source['link'];
+			/* translators: %s: source id */
+			$label = sprintf( __( 'Izvor "%s"', 'connect-by-code' ), $source['id'] );
+
+			// A tree is reference data: found through a link, never joined to the products by sku.
+			if ( ! $link && $source['tree'] ) {
+				/* translators: %s: source label */
+				self::fail( sprintf( __( '%s je stablo (hijerarhija): poveži ga s izvorom čiji ključ navodi njegove zapise.', 'connect-by-code' ), $label ) );
+			}
+
+			if ( ! $link ) {
+				continue;
+			}
+
+			if ( $source['id'] === $main ) {
+				/* translators: %s: source label */
+				self::fail( sprintf( __( '%s je glavni izvor: on određuje proizvode i ne povezuje se s drugim izvorom.', 'connect-by-code' ), $label ) );
+			}
+
+			if ( ! isset( $by[ $link['source'] ] ) || $link['source'] === $source['id'] || array() === $link['to'] || '' === ( is_array( $link['to'] ) ? 'x' : trim( $link['to'] ) ) ) {
+				/* translators: %s: source label */
+				self::fail( sprintf( __( '%s: povezani izvor ili njegov ključ nije ispravan.', 'connect-by-code' ), $label ) );
+			}
+
+			// A composite key (several keys in order) is a path: it finds a tree's records by their full path only.
+			if ( is_array( $link['to'] ) && self::PATH !== $source['fields']['sku'] ) {
+				/* translators: %s: source label */
+				self::fail( sprintf( __( '%s: složeni ključ povezuje se samo s punom putanjom stabla.', 'connect-by-code' ), $label ) );
+			}
+
+			if ( $link['source'] === $main && $link['to'] === ( $by[ $main ]['fields']['sku'] ?? null ) ) {
+				$source['link'] = array();
+			}
+		}
+		unset( $source );
+
+		$by = array_column( $sources, null, 'id' );
+
+		foreach ( $sources as $source ) {
+			$seen = array( $source['id'] => true );
+			$at   = $source;
+
+			while ( $at['link'] ) {
+				$at = $by[ $at['link']['source'] ];
+
+				if ( isset( $seen[ $at['id'] ] ) || count( $seen ) > self::MAX_DEPTH ) {
+					/* translators: 1: source id, 2: most links in a row */
+					self::fail( sprintf( __( 'Izvor "%1$s": veze izvora čine krug ili su duže od %2$d razina. Poveži izvor s glavnim izvorom ili izvorom koji je s njim povezan.', 'connect-by-code' ), $source['id'], self::MAX_DEPTH ) );
+				}
+
+				$seen[ $at['id'] ] = true;
+			}
+		}
+
+		foreach ( $sources as &$source ) {
+			$source['capture'] = array();
+
+			foreach ( $sources as $other ) {
+				// A tree's full path is found by a path of the parent's values (Profile::path_key()), another key by the value itself.
+				if ( $other['link'] && $other['link']['source'] === $source['id'] ) {
+					$source['capture'][ $other['id'] ] = self::PATH === $other['fields']['sku'] ? array( 'path' => (array) $other['link']['to'] ) : $other['link']['to'];
+				}
+			}
+		}
+		unset( $source );
+
+		// Parents first, otherwise as they were (catalog first).
+		$out  = array();
+		$left = $sources;
+
+		while ( $left ) {
+			foreach ( $left as $i => $source ) {
+				if ( ! $source['link'] || isset( $out[ $source['link']['source'] ] ) ) {
+					$out[ $source['id'] ] = $source;
+					unset( $left[ $i ] );
+				}
+			}
+		}
+
+		return array_values( $out );
+	}
+
+	/**
+	 * The sources linked to $id, directly or through others (what depends on it).
+	 *
+	 * @param array[] $sources Sources as in the profile JSON.
+	 * @return string[]
+	 */
+	public static function dependents( array $sources, string $id ): array {
+		$out  = array();
+		$more = array( $id );
+
+		while ( $more ) {
+			$parent = array_shift( $more );
+
+			foreach ( $sources as $source ) {
+				if ( ( $source['link']['source'] ?? '' ) === $parent && ! in_array( $source['id'], $out, true ) && $source['id'] !== $id ) {
+					$out[]  = (string) $source['id'];
+					$more[] = (string) $source['id'];
+				}
+			}
+		}
+
+		return $out;
 	}
 
 	/**
@@ -383,6 +601,8 @@ class Profile {
 				array( 'kategorija', 'category', 'categoryname', 'productcategory', 'producttype', 'maincategory', 'group', 'groupname', 'grupa', 'skupina', 'vrsta', 'type' ),
 				array( 'text' )
 			),
+			// Display names of the category's levels from a tree source (tree.label): the path stays the category's identity.
+			'category_label' => $field( __( 'Prikazni nazivi kategorija', 'connect-by-code' ), $product, 'levels', array(), array(), array(), array( 'note' => __( 'nazivi razina iz stabla kategorija; identitet kategorije ostaje putanja', 'connect-by-code' ) ) ),
 			'tags'          => $field( $tags, $product, 'tags', array( 'tag' => array( $tags, true ) ), array( 'tags', 'tag', 'oznake', 'oznaka', 'keywords', 'kljucnerijeci' ), array( 'text' ), array( 'gather' => true ) ),
 			'cost'          => $field( __( 'Nabavna cijena', 'connect-by-code' ), $offer, 'price', array( 'cost' => array( __( 'Nabavna cijena', 'connect-by-code' ), false ) ), array( 'nabavnacena', 'nabavnacijena', 'cost', 'myprice', 'dc', 'nabavna', 'purchaseprice', 'netprice', 'dealerprice', 'vpc', 'sp', 'price', 'cijena', 'cena', 'unitprice', 'baseprice' ), $number, array( 'part' => 'offer', 'required' => __( 'nabavnu cijenu', 'connect-by-code' ) ) ),
 			// Stored as before, but not written to the shop: no longer offered.
@@ -417,7 +637,8 @@ class Profile {
 
 	/**
 	 * Id of the main source: the first catalog, or the first source. It gives the sku; every other
-	 * source is joined to it by its own sku.
+	 * source is joined to it by its own identifier (sku spec), or, with a link, to a key of another
+	 * source (links()).
 	 *
 	 * @param array[] $sources Sources as in the profile JSON.
 	 */
@@ -435,7 +656,7 @@ class Profile {
 	 * @return string[] Ids of catalog sources: a row they no longer list has left the feed.
 	 */
 	public function catalog_sources(): array {
-		return array_column( array_filter( $this->sources, static fn( $s ) => 'catalog' === $s['role'] ), 'id' );
+		return array_column( array_filter( $this->sources, static fn( $s ) => 'catalog' === $s['role'] && ! $s['link'] ), 'id' );
 	}
 
 	public function source_by_id( string $id ): ?array {

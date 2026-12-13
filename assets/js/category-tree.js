@@ -6,7 +6,8 @@
  * the shop category, and margins and shop categories that show what they inherit, pale.
  *
  *     const tree = window.cbcCategoryTree( root, { margin: () => '20', unmapped: () => 'mirror' } );
- *     tree.load( nodes );  // [ { key, path, count, available, term, margin, off } ], parents first
+ *     tree.load( nodes );  // [ { key, path, label?, count, available, term, margin, off } ], parents first
+ *                          // label: display names of the levels (a tree source's); the path's own name shows beside it
  *     tree.read();         // { categories: [ { key, term, margin } ], excluded: [ key ] }
  *     tree.refresh();      // after the default margin or the unmapped rule changed
  *
@@ -98,9 +99,12 @@
 
 		function row( node ) {
 			if ( ! rows.has( node.key ) ) {
+				// The display name first, the path's own name under it only where the two differ.
+				const same = ( v ) => String( v ).replace( /\s+/g, ' ' ).trim();
+				const names = el( 'span', { class: 'cattree__names' }, [ node.name, same( node.source ) !== same( node.name ) ? el( 'span', { class: 'cattree__source' }, node.source ) : '' ] );
 				const name = node.children.length
-					? el( 'button', { type: 'button', class: 'cattree__toggle', 'aria-expanded': 'false', 'aria-label': text.open.replace( '%s', node.name ), 'data-cattree-toggle': '' }, node.name )
-					: el( 'span', { class: 'cattree__name' }, node.name );
+					? el( 'button', { type: 'button', class: 'cattree__toggle', 'aria-expanded': 'false', 'aria-label': text.open.replace( '%s', node.name ), 'data-cattree-toggle': '' }, names )
+					: el( 'span', { class: 'cattree__name' }, names );
 				const margin = el( 'input', { type: 'number', min: '0', max: '999', step: 'any', 'aria-label': '%', 'data-cattree-margin': '' } );
 
 				margin.value = node.margin;
@@ -344,8 +348,9 @@
 					const node = {
 						key: item.key,
 						path: item.path,
-						name: item.path[ item.path.length - 1 ],
-						text: fold( item.path.join( ' ' ) ),
+						name: ( item.label || item.path )[ item.path.length - 1 ],
+						source: item.path[ item.path.length - 1 ],
+						text: fold( item.path.concat( item.label || [] ).join( ' ' ) ),
 						count: item.count,
 						available: item.available,
 						term: item.term ? String( item.term ) : '',

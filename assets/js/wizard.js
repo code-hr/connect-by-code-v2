@@ -79,18 +79,26 @@
 	const source = window.cbcSourceForm;
 	const custom = () => $( '[data-wizard-form="custom"]' );
 
+	/* What a custom source lacks (its name, then the source form's sources.js lacks()), as [ field, message ] or null. */
+	function lacks() {
+		if ( ! $( '[data-wizard-form="custom"] [name="values[name]"]' ).value.trim() ) {
+			return [ 'name', text.needName ];
+		}
+
+		return source.lacks( custom(), text, false, browser.paths().length ? browser.paths() : null );
+	}
+
 	function ready() {
 		const mode = $( 'input[name="cbc_source_mode"]:checked' );
 		const pick = $( 'input[name="template"]:checked' );
 		const hint = $( '[data-wizard-hint]' );
+		const lack = pick && 'custom' === pick.value ? lacks() : null;
 		let message = '';
 
 		if ( ! pick ) {
 			message = mode && 'template' === mode.value ? text.pickTemplate : text.pick;
-		} else if ( 'custom' === pick.value && ! ( $( '[data-wizard-form="custom"] [name="values[name]"]' ).value.trim() && source.validUrl( custom(), $( '[data-wizard-form="custom"] [name="values[url]"]' ).value.trim() ) ) ) {
-			message = text.needUrl;
-		} else if ( 'custom' === pick.value && 'cert' === source.transport( custom() ) && ! $( '[data-wizard-form="custom"] [data-source-cert]' ).files.length ) {
-			message = text.needCert;
+		} else if ( lack ) {
+			message = lack[ 1 ];
 		}
 
 		$( '[data-wizard="start"]' ).disabled = !! message;
@@ -118,40 +126,69 @@
 			if ( 'custom' !== event.target.value ) {
 				reveal( event.target.value );
 			}
-		} else if ( event.target.matches( '[data-wizard-form="custom"] [data-source-transport]' ) ) {
-			source.fields( custom() );
 		}
 
 		ready();
 	} );
-	source.fields( custom() );
+	source.bind( custom() );
 	form.addEventListener( 'input', ( event ) => event.target.closest( '[data-wizard-form="custom"]' ) && ready() );
+
+	// FTP, FTPS and SFTP: the server's files; several chosen are several sources (the first the main one, changed in the next step).
+	const browser = source.browser( custom(), {
+		where: () => ( {} ),
+		id: () => '',
+		single: () => false,
+		add: () => start( $( '[data-wizard="start"]' ) ),
+	} );
+	custom().addEventListener( 'change', ( event ) => event.target.matches( '[data-source-browse-pick]' ) && ready() );
 	ready();
 
+	/*
+	 * Step 1 → 2: a template's access data as typed, or a custom source's name, logo and source form
+	 * (sources.js: only the fields shown, the address of the server and path) with the files chosen on the server.
+	 */
 	function start( button ) {
 		const pick = form.querySelector( 'input[name="template"]:checked' );
-		const values = {};
 
 		if ( ! pick ) {
 			return error( text.pick );
 		}
 
-		const inputs = [ ...form.querySelectorAll( '[data-wizard-form="' + pick.value + '"] [name^="values["]' ) ].filter( ( input ) => ! input.disabled );
+		const own = 'custom' === pick.value;
+		const lack = own ? lacks() : null;
+
+		if ( lack ) {
+			source.mark( custom(), lack[ 0 ] );
+
+			return error( lack[ 1 ] );
+		}
+
+		const inputs = [ ...form.querySelectorAll( '[data-wizard-form="' + pick.value + '"] [name^="values["]' ) ].filter( ( input ) => ! input.disabled && ( ! own || ! input.hasAttribute( 'data-source-field' ) ) );
+		const typed = Promise.all( inputs.map( ( input ) => ( 'file' === input.type ? source.read( input, text.certRead ) : Promise.resolve( input.value ) ) ) )
+			.then( ( read ) => Object.fromEntries( inputs.map( ( input, i ) => [ input.name.slice( 7, -1 ), read[ i ] ] ) ) );
 
 		busy( button, true );
-		Promise.all( inputs.map( ( input ) => ( 'file' === input.type ? source.read( input, text.certRead ) : Promise.resolve( input.value ) ) ) )
-			.then( ( read ) => {
-				inputs.forEach( ( input, i ) => ( values[ 'values[' + input.name.slice( 7, -1 ) + ']' ] = read[ i ] ) );
+		Promise.all( [ typed, own ? source.values( custom(), text.certRead ) : {} ] )
+			.then( ( [ mine, sent ] ) => {
+				const values = {};
 
-				return post( 'cbc_wizard_start', Object.assign( { template: pick.value }, values ) );
+				Object.entries( Object.assign( mine, sent ) ).forEach( ( [ key, value ] ) => ( values[ 'values[' + key + ']' ] = value ) );
+
+				return post( 'cbc_wizard_start', Object.assign( { template: pick.value }, values, own && browser.paths().length ? { paths: browser.paths() } : {} ) );
 			} )
 			.then( ( result ) => {
 				state.token = result.token;
-				state.custom = 'custom' === pick.value;
+				state.custom = own;
 				show( 'connect' );
 				poll();
 			} )
-			.catch( ( e ) => error( e.message ) )
+			.catch( ( e ) => {
+				error( e.message );
+
+				if ( own ) {
+					source.mark( custom(), e.field || '' );
+				}
+			} )
 			.finally( () => busy( button, false ) );
 	}
 
@@ -199,7 +236,7 @@
 	}
 
 	/* Mapping: every source's, from the template or the suggestion; a new probe starts it again. */
-	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: state.token, key: key } ) } );
+	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key, links ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: state.token, key: key, links: JSON.stringify( links || {} ) } ), preview: ( id, link ) => window.cbcAdmin.post( 'cbc_wizard_link', { token: state.token, id: id, link: link } ) } );
 
 	function renderFields() {
 		// Only another sample or other sources load the tables again; back and forward keep the choices.

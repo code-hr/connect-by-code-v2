@@ -5,6 +5,11 @@
  * hashes: content and offer (cost, stock, in_stock, stock_status, stock_raw, msrp), so step 3 can update prices and stock
  * without touching content. Nothing is ever deleted or hidden here.
  *
+ * A linked source (Profile::links()) is no product: its records are staged as an index of its own
+ * (index()), one row per value of its identifier, never as products of the supplier; Resolver adds
+ * their values to the rows of the products that name them. Repeated records of one identifier that
+ * give one field different values mark it as conflicting (_conflict): such a value is never chosen.
+ *
  * @package ConnectByCode
  */
 
@@ -44,8 +49,13 @@ class Staging {
 	 * @param string[] $fields   Fields the source maps.
 	 * @param string   $main     The main source, when this is another one: counts its skus the main source has (joined).
 	 * @param string[] $all      Fields any source of the supplier maps: a field no source maps any more leaves the row.
+	 * @param bool     $strict   A linked source's index: repeated records of one identifier mark different values as conflicting.
 	 */
-	public function __construct( private string $supplier, private string $source, private int $run, private bool $catalog, private array $fields, private string $main = '', private array $all = array() ) {
+	public function __construct( private string $supplier, private string $source, private int $run, private bool $catalog, private array $fields, private string $main = '', private array $all = array(), private bool $strict = false ) {
+		if ( $strict ) {
+			$this->fields[] = '_conflict';
+		}
+
 		if ( '' !== $main ) {
 			$this->counts['joined'] = 0;
 		}
@@ -55,7 +65,7 @@ class Staging {
 		$sku = $record['sku'];
 
 		if ( isset( $this->buffer[ $sku ] ) ) {
-			$record = self::collect( $this->buffer[ $sku ], $record );
+			$record = self::collect( $this->buffer[ $sku ], $record, $this->strict );
 		}
 
 		$this->buffer[ $sku ] = $record;
@@ -97,21 +107,35 @@ class Staging {
 			$sku  = (string) $sku;
 			$old  = $existing[ $sku ] ?? null;
 			$data = $old ? (array) json_decode( $old['data'], true ) : array();
+			$was  = $data;
 
 			if ( '' !== $this->main && ! isset( $this->touched[ $sku ] ) && in_array( $this->main, (array) ( $data['_sources'] ?? array() ), true ) ) {
 				++$this->counts['joined'];
 			}
 
 			if ( $this->all ) {
-				$data = array_intersect_key( $data, array_flip( array_merge( $this->all, array( '_sources' ) ) ) );
+				$data = array_intersect_key( $data, array_flip( array_merge( $this->all, array( '_sources', '_resolved' ) ) ) );
 			}
 
+			$links = (array) ( $data['_link'] ?? array() );
+
 			// A sku seen again in this run (rows split across batches) adds to what it wrote before.
-			$data = isset( $this->touched[ $sku ] ) ? self::collect( $data, $record ) : array_merge( $data, array_intersect_key( $record, array_flip( $this->fields ) ) );
+			if ( isset( $this->touched[ $sku ] ) ) {
+				$data = self::collect( $data, $record, $this->strict );
+			} else {
+				$data = array_merge( $this->strict ? array_intersect_key( $data, array( '_sources' => 1 ) ) : $data, array_intersect_key( $record, array_flip( $this->fields ) ) );
+
+				// Each source names the records of its own linked sources: another source's stay.
+				if ( isset( $record['_link'] ) ) {
+					$data['_link'] = array_merge( $links, $record['_link'] );
+				}
+			}
 
 			$data['sku'] = $sku;
 
-			$known            = in_array( $this->source, (array) ( $data['_sources'] ?? array() ), true );
+			// Unchanged only with the same bookkeeping too: the records it names of linked sources, conflicts, a tree's parent and name.
+			$book             = array( '_link' => 1, '_conflict' => 1, '_tree' => 1 );
+			$known            = in_array( $this->source, (array) ( $was['_sources'] ?? array() ), true ) && array_intersect_key( $data, $book ) == array_intersect_key( $was, $book ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- the same lists, whatever the key order.
 			$data['_sources'] = array_values( array_unique( array_merge( (array) ( $data['_sources'] ?? array() ), array( $this->source ) ) ) );
 
 			sort( $data['_sources'] );
@@ -270,7 +294,7 @@ class Staging {
 	}
 
 	/**
-	 * Deletes up to $limit staged rows of a supplier that was removed.
+	 * Deletes up to $limit staged rows of a supplier that was removed, its linked sources' too.
 	 *
 	 * @return int Rows deleted.
 	 */
@@ -280,7 +304,60 @@ class Staging {
 		$table = Schema::feed();
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
-		return (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier = %s LIMIT %d", $supplier, $limit ) );
+		$done = (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier = %s LIMIT %d", $supplier, $limit ) );
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
+		return $done + (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier LIKE %s LIMIT %d", $wpdb->esc_like( self::index( $supplier, '' ) ) . '%', max( 0, $limit - $done ) ) );
+	}
+
+	/**
+	 * Where a linked source's records are staged: a supplier id of its own (no profile id has #), by
+	 * hashes of the supplier and the source so it fits the column; index( $supplier, '' ) is the
+	 * start every linked source of the supplier shares.
+	 */
+	public static function index( string $supplier, string $source ): string {
+		return '#' . substr( md5( $supplier ), 0, 16 ) . ( '' === $source ? '' : substr( md5( $source ), 0, 16 ) );
+	}
+
+	/**
+	 * Deletes up to $limit rows of an index ($supplier as index() gives it): those of another run than
+	 * $run (records the source no longer has, after it was read in full), or with $run 0 all of them.
+	 *
+	 * @return int Rows deleted.
+	 */
+	public static function prune( string $supplier, int $run, int $limit ): int {
+		global $wpdb;
+
+		$table = Schema::feed();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
+		return (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier = %s AND run <> %d LIMIT %d", $supplier, $run, $limit ) );
+	}
+
+	/**
+	 * Index rows of a linked source by their identifiers (compared as the column compares them:
+	 * case and trailing spaces aside), in chunks: one query per chunk, never one per product.
+	 *
+	 * @param string   $supplier The index (index()).
+	 * @param string[] $keys     Identifiers.
+	 * @return array<string, array> Row data by the identifier in lower case.
+	 */
+	public static function lookup( string $supplier, array $keys ): array {
+		global $wpdb;
+
+		$table = Schema::feed();
+		$out   = array();
+
+		foreach ( array_chunk( array_values( array_unique( $keys ) ), 1000 ) as $chunk ) {
+			$holders = implode( ',', array_fill( 0, count( $chunk ), '%s' ) );
+
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery -- table name and placeholders are ours.
+			foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT sku, data FROM {$table} WHERE supplier = %s AND sku IN ({$holders})", $supplier, ...$chunk ), ARRAY_A ) as $row ) {
+				$out[ mb_strtolower( rtrim( (string) $row['sku'] ) ) ] = (array) json_decode( (string) $row['data'], true );
+			}
+		}
+
+		return $out;
 	}
 
 	/**
@@ -346,17 +423,33 @@ class Staging {
 	}
 
 	/**
-	 * Merges a later row of the same sku: lists are added to, other fields take the later value.
+	 * Merges a later row of the same sku: lists are added to, other fields take the later value. With
+	 * $strict (a linked source's index) a field of one value that the rows give differently is marked
+	 * in _conflict, so no value of it is ever chosen (Resolver). The values linked sources are found
+	 * by gather per source.
 	 */
-	private static function collect( array $into, array $record ): array {
+	private static function collect( array $into, array $record, bool $strict = false ): array {
 		$gather = Profile::fields( 'gather' );
 
 		foreach ( $record as $field => $value ) {
+			if ( '_link' === $field ) {
+				foreach ( (array) $value as $id => $keys ) {
+					$into['_link'][ $id ] = Normalizer::keys( array_merge( (array) ( $into['_link'][ $id ] ?? array() ), (array) $keys ) );
+				}
+				continue;
+			}
+
 			// The shop's lists (attributes, taxonomies) gather too; its other targets are single values.
 			if ( ( in_array( $field, $gather, true ) || Targets::is( (string) $field ) ) && is_array( $value ) ) {
 				$merged         = array_merge( (array) ( $into[ $field ] ?? array() ), $value );
 				$into[ $field ] = array_is_list( $merged ) ? array_values( array_unique( $merged ) ) : $merged;
 			} elseif ( null !== $value && '' !== $value && array() !== $value ) {
+				$was = $into[ $field ] ?? null;
+
+				if ( $strict && 'sku' !== $field && null !== $was && '' !== $was && array() !== $was && self::encode( array( $was ) ) !== self::encode( array( $value ) ) ) {
+					$into['_conflict'] = array_values( array_unique( array_merge( (array) ( $into['_conflict'] ?? array() ), array( $field ) ) ) );
+				}
+
 				$into[ $field ] = $value;
 			}
 		}

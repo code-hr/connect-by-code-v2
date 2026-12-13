@@ -22,12 +22,13 @@ use ConnectByCode\Import\Stock;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Restock;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Sweep;
 use ConnectByCode\Source\Certs;
-use ConnectByCode\Source\Ftp;
+use ConnectByCode\Support\Crypto;
 use ConnectByCode\Support\Invalid_Field;
 use ConnectByCode\Support\Log;
 use ConnectByCode\Support\Settings;
@@ -148,11 +149,24 @@ class Supplier_Page {
 		$token = (string) get_transient( self::SAMPLE . get_current_user_id() . '_' . $id );
 		$draft = Probe::load( $token );
 
-		return $draft && $id === ( $draft['supplier'] ?? '' ) ? array( $token, $draft ) : array( '', null );
+		if ( ! $draft || $id !== ( $draft['supplier'] ?? '' ) ) {
+			return array( '', null );
+		}
+
+		// A sample in use stays as long as its draft (Probe::store()): sources tested but not saved yet are not lost while the user works.
+		set_transient( self::SAMPLE . get_current_user_id() . '_' . $id, $token, DAY_IN_SECONDS );
+
+		if ( 'done' === $draft['probe']['status'] ) {
+			Probe::store( $token, $draft );
+		}
+
+		return array( $token, $draft );
 	}
 
 	/**
-	 * A new sample of the supplier in place of the user's last one, its probe queued.
+	 * A new sample of the supplier in place of the user's last one, its probe queued. Sources the
+	 * last one tested and the user has not saved yet (pending) are in the new one too, tested again
+	 * with the others: a new sample never loses them.
 	 *
 	 * @param array $extra More for the draft (the source form: built, pending).
 	 * @return string Its token.
@@ -161,6 +175,16 @@ class Supplier_Page {
 		[ $old, $draft ] = self::sample_draft( $id );
 
 		if ( $draft ) {
+			if ( ! $extra && ! empty( $draft['pending'] ) ) {
+				$draft  = Source_Edit::rebase( $draft, $id );
+				$data   = $draft['profile'];
+				$values = array_map( array( Crypto::class, 'decrypt' ), $draft['values'] );
+				$extra  = array(
+					'pending' => array_values( (array) $draft['pending'] ),
+					'built'   => array_values( (array) ( $draft['built'] ?? array() ) ),
+				);
+			}
+
 			Probe::forget( $old, $draft );
 		}
 
@@ -375,6 +399,7 @@ class Supplier_Page {
 		}
 
 		Profiles::save( $data );
+		Cycle::refresh( $profile->id );
 
 		if ( $data['sources'] === $old['sources'] ) {
 			return 'saved';
@@ -521,6 +546,7 @@ class Supplier_Page {
 		$values = Certs::accept( $data, $values, $raw, $stored );
 
 		Profiles::save( $data, $values );
+		Cycle::refresh( $profile->id );
 
 		$changed = $read !== array_map( static fn( $s ) => array( $s['format'] ?? '', $s['record'] ?? '', $s['decimal'] ?? 'auto' ), $data['sources'] );
 
@@ -533,19 +559,6 @@ class Supplier_Page {
 				Certs::delete( $old );
 			}
 		}
-
-		// New access data may point to a new server: its SFTP key is learned again.
-		$hosts = array();
-
-		foreach ( $profile->sources as $source ) {
-			$url = wp_parse_url( strtr( $source['url'], array_combine( array_map( static fn( $n ) => '{' . $n . '}', array_keys( $stored ) ), $stored ) ?: array() ) );
-
-			if ( 'sftp' === ( $url['scheme'] ?? '' ) && $values ) {
-				$hosts[] = ( $url['host'] ?? '' ) . ':' . ( $url['port'] ?? 22 );
-			}
-		}
-
-		Ftp::forget_keys( $hosts );
 
 		return $changed ? 'rewrite' : 'saved';
 	}
@@ -574,6 +587,7 @@ class Supplier_Page {
 		$data   = isset( $post['main'] ) ? Source_Edit::main( $data, $id ) : Source_Edit::remove( $data, $id );
 
 		Profiles::save( $data );
+		Cycle::refresh( $profile->id );
 
 		if ( isset( $post['remove'] ) ) {
 			array_map( array( Certs::class, 'delete' ), array_diff_key( $stored, $data['vars'] ) );

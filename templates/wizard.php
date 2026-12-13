@@ -16,7 +16,7 @@ use ConnectByCode\License\License;
 defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title    = __( 'Novi dobavljač', 'connect-by-code' );
-$cbc_head_subtitle = __( 'Odaberi izvor, provjeri uzorak, poveži polja i kategorije.', 'connect-by-code' );
+$cbc_head_subtitle = __( 'Odaberi izvor, poveži polja i kategorije, zatim pokreni uvoz.', 'connect-by-code' );
 $cbc_list_url      = Admin::url();
 $cbc_hint          = static fn ( string $text ): string => '<button type="button" class="hint" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
 $cbc_steps         = Wizard::steps();
@@ -30,9 +30,13 @@ $cbc_wizard_data   = array(
 		'mapped'        => __( 'preslikano', 'connect-by-code' ),
 		'pick'          => __( 'Odaberi predložak ili vlastiti izvor.', 'connect-by-code' ),
 		'pickTemplate'  => __( 'Odaberi jedan od predložaka.', 'connect-by-code' ),
-		'needUrl'       => __( 'Upiši naziv dobavljača i valjanu adresu izvora za odabranu vrstu.', 'connect-by-code' ),
+		'needName'      => __( 'Upiši naziv dobavljača.', 'connect-by-code' ),
+		'needUrl'       => __( 'Upiši valjan URL izvora (http:// ili https://).', 'connect-by-code' ),
+		'needHost'      => __( 'Upiši adresu poslužitelja (npr. ftp.dobavljac.hr) i, ako treba, port.', 'connect-by-code' ),
+		'needPath'      => __( 'Poveži se i odaberi datoteke ili upiši putanju datoteke.', 'connect-by-code' ),
+		'needKey'       => __( 'Odaberi datoteku privatnog ključa.', 'connect-by-code' ),
 		'needCert'      => __( 'Odaberi datoteku klijentskog certifikata.', 'connect-by-code' ),
-		'certRead'      => __( 'Datoteka certifikata se ne može pročitati.', 'connect-by-code' ),
+		'certRead'      => __( 'Datoteka certifikata ili ključa se ne može pročitati.', 'connect-by-code' ),
 		'supplier'      => __( 'Dobavljač', 'connect-by-code' ),
 		'defaultMargin' => __( 'Zadana marža', 'connect-by-code' ),
 		'categories'    => __( 'Kategorije s vlastitim postavkama', 'connect-by-code' ),

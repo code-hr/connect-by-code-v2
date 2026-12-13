@@ -34,6 +34,12 @@ class Fetched {
 	/** Seconds the supplier asked to wait before the next call (Retry-After), as long as it says. */
 	public int $after = 0;
 
+	/** The ZIP archive this file was unpacked from (Archive::open()): what is kept (Recent) and cleaned up with it. */
+	public ?Fetched $archive = null;
+
+	/** The fingerprint an SFTP server offered while its source has none confirmed (Sftp), for the user to confirm. */
+	public string $host_key = '';
+
 	/**
 	 * @param string $status    One of the constants.
 	 * @param string $file      Local file, when OK.
@@ -71,5 +77,7 @@ class Fetched {
 		if ( $this->temporary && '' !== $this->file && is_file( $this->file ) ) {
 			wp_delete_file( $this->file );
 		}
+
+		$this->archive && $this->archive->cleanup();
 	}
 }

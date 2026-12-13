@@ -188,8 +188,9 @@ try {
 	$check( 'ASBIS AVAIL: samo brojevi 0–488, bez posebnih vrijednosti', '5134/5134/0/488/0/0/0', $sum( $as ) . '/' . count( $as['special'] ) );
 	$mu = $scan( 'muk', 'feed', 'muk.xml' )['values']['zaloga'] ?? array();
 	$check( 'MUK zaloga: samo brojevi 0–500', '644/644/0/500/0/0/0', $sum( $mu ) . '/' . count( $mu['special'] ) );
-	$al = $scan( 'also', 'catalog', 'also-catalog.xml' )['values']['AvailableQuantity'] ?? array();
-	$check( 'ALSO AvailableQuantity: samo brojevi 0–40', '30/30/0/40/0/0/0', $sum( $al ) . '/' . count( $al['special'] ) );
+	// The ALSO sample is synthetic in the real feed's structure (Status text, no quantity: CLAUDE.md 2k).
+	$al = $scan( 'also', 'catalog', 'also-catalog.xml' )['values']['Status'] ?? array();
+	$check( 'ALSO Status: samo tekst (Raspoloživo, Na upit; po učestalosti), bez brojčane količine', '30/0/Raspoloživo,Na upit', $al['records'] . '/' . $al['numbers'] . '/' . implode( ',', array_keys( $al['values'] ) ) );
 	$ms = $scan( 'msan', 'prices', 'msan-prices.xml' )['values']['ProductAvailability'] ?? array();
 	ksort( $ms['values'] );
 	$check( 'MSAN ProductAvailability: razine 0–4 s brojem zapisa; prijedlog za status bez pretpostavljenog statusa', '0,1,2,3,4/' . array_sum( $ms['values'] ) . '/0', implode( ',', array_keys( $ms['values'] ) ) . '/' . $ms['records'] . '/' . count( array_filter( array_column( Stock::suggest( $ms ), 'status' ) ) ) );
@@ -355,7 +356,8 @@ try {
 	Profiles::save( array( 'id' => 'test-k874-msan', 'name' => 'CBC test K874 MSAN', 'sources' => array_map( static fn( $s ) => array_merge( array_diff_key( $s, array( 'cert' => 1 ) ), array( 'transport' => 'file', 'url' => '', 'path' => $mfiles[ $s['id'] ], 'min_interval' => 0 ) ), $tpl['msan']['sources'] ) ) );
 	( new Fetcher() )->run( Profiles::get( 'test-k874-msan' ), '', true, $mfiles );
 	$check( 'MSAN predložak (status bez pravila): razine nepoznate, nijedna dostupna, log traži pravila', '30/0/da', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_feed WHERE supplier = 'test-k874-msan' AND data LIKE '%\"stock_status\":\"unknown\"%'" ) . '/' . (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_feed WHERE supplier = 'test-k874-msan' AND data LIKE '%\"in_stock\":true%'" ) . '/' . $yn( str_contains( $logged( 'test-k874-msan', 'unknown_stock' ), 'broj bez pravila' ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-	$check( 'ASBIS, MUK, ALSO: obična količina bez otvorenih vrijednosti u uzorku', '0/0/0', count( Stock::open( Stock::spec( 'AVAIL' ), $as ) ) . '/' . count( Stock::open( Stock::spec( 'zaloga' ), $mu ) ) . '/' . count( Stock::open( Stock::spec( 'AvailableQuantity' ), $al ) ) );
+	$check( 'ASBIS, MUK: obična količina bez otvorenih vrijednosti u uzorku', '0/0', count( Stock::open( Stock::spec( 'AVAIL' ), $as ) ) . '/' . count( Stock::open( Stock::spec( 'zaloga' ), $mu ) ) );
+	$check( 'ALSO predložak (samo status bez pravila): obje vrijednosti čekaju pravila korisnika', '2', count( Stock::open( Stock::spec( $tpl['also']['sources'][0]['fields']['stock'] ), $al ) ) );
 	$check( 'MICROLINE predložak bez otvorenih vrijednosti; obična količina bi ostavila 64', '0/64', count( Stock::open( Stock::spec( $tpl['microline']['sources'][1]['fields']['stock'] ), $q ) ) . '/' . count( Stock::open( Stock::spec( '@quantityAvailable' ), $q ) ) );
 
 	echo "== 11. Uzorak nastao prije 8.7.7.1 (pročitan djelomično): ponovna analiza iz lokalnih datoteka, bez dohvata\n";

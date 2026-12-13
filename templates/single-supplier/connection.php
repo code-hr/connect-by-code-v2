@@ -1,9 +1,11 @@
 <?php
 /**
- * Tab Povezivanje: sources and access data. A secret is never printed; an empty field keeps the
- * stored value. Per source: its name, format, record path, decimal separator and how often it may be
- * fetched (never more often than the template allows); Uredi (the source form, also for a
- * template's source), Postavi kao glavni and Ukloni (their own small form, with a confirmation).
+ * Tab Povezivanje: the supplier (an own supplier's logo, partials/logo.php, stored at once), sources
+ * and access data. A secret is never printed; an empty field keeps the stored value. Per source: its
+ * name and role, how it connects and how often it may be fetched (never more often than the template
+ * allows); under "Napredne postavke izvora" its format, record path and decimal separator; Uredi (the
+ * source form, also for a template's source), Postavi kao glavni and Ukloni (their own small form,
+ * with a confirmation).
  * "Dodaj izvor" and a changed source are tested in the supplier's sample and saved one by one
  * (partials/sources.php).
  *
@@ -14,7 +16,10 @@
  * @package ConnectByCode
  */
 
+use ConnectByCode\Admin\Field_Map;
+use ConnectByCode\Admin\Logo;
 use ConnectByCode\Admin\Source_Edit;
+use ConnectByCode\Admin\Supplier_List;
 use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
@@ -33,7 +38,7 @@ $cbc_upload     = in_array( 'certificate', array_column( $cbc_profile->vars, 'ty
 $cbc_formats    = array(
 	''     => __( 'Prepoznaj sam', 'connect-by-code' ),
 	'xml'  => 'XML',
-	'csv'  => 'CSV',
+	'csv'  => __( 'CSV ili TXT', 'connect-by-code' ),
 	'json' => 'JSON',
 );
 $cbc_decimals   = array(
@@ -52,17 +57,31 @@ $cbc_decimals   = array(
 			</div>
 		</div>
 
+		<div class="connect supplier__identity">
+			<div class="connect__identity">
+				<?php
+				if ( Logo::own( $cbc_profile->id ) ) {
+					$cbc_logo_supplier = $cbc_profile->id;
+					$cbc_logo_name     = $cbc_profile->name;
+					include CBC_PATH . 'templates/partials/logo.php';
+				} else {
+					echo '<span class="connect__mark">' . Supplier_List::mark( $cbc_profile->id, $cbc_profile->name ) . '</span>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in Supplier_List::mark().
+				}
+				?>
+				<div class="connect__who">
+					<strong><?php echo esc_html( $cbc_profile->name ); ?></strong>
+					<span><?php echo esc_html( Logo::own( $cbc_profile->id ) ? __( 'Vlastiti dobavljač', 'connect-by-code' ) : __( 'Gotov predložak', 'connect-by-code' ) ); ?></span>
+				</div>
+			</div>
+		</div>
+
+		<h3 class="supplier__subtitle"><?php echo esc_html__( 'Izvori', 'connect-by-code' ); ?></h3>
 		<div class="table__scroll">
-			<table class="table">
+			<table class="table supplier__sources">
 				<thead>
 					<tr>
 						<th><?php echo esc_html__( 'Izvor', 'connect-by-code' ); ?></th>
-						<th><?php echo esc_html__( 'Uloga', 'connect-by-code' ); ?></th>
-						<th><?php echo esc_html__( 'Prijenos', 'connect-by-code' ); ?></th>
-						<th><?php echo esc_html__( 'Poslužitelj', 'connect-by-code' ); ?></th>
-						<th><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></th>
-						<th><?php echo esc_html__( 'Putanja do zapisa', 'connect-by-code' ); ?></th>
-						<th><?php echo esc_html__( 'Decimalni separator', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Povezivanje', 'connect-by-code' ); ?></th>
 						<th><?php echo esc_html__( 'Najčešće', 'connect-by-code' ); ?></th>
 						<th><?php echo esc_html__( 'Radnje', 'connect-by-code' ); ?></th>
 					</tr>
@@ -71,29 +90,33 @@ $cbc_decimals   = array(
 					<?php
 					foreach ( $cbc_profile->sources as $cbc_source ) :
 						$cbc_name = 'sources[' . $cbc_source['id'] . ']';
+						$cbc_host = (string) ( wp_parse_url( $cbc_profile->expand( (string) ( $cbc_source['url'] ?? '' ) ), PHP_URL_HOST ) ?: '' );
 						?>
 					<tr data-supplier-source="<?php echo esc_attr( $cbc_source['id'] ); ?>">
 						<td>
-							<input type="text" name="<?php echo esc_attr( $cbc_name . '[name]' ); ?>" value="<?php echo esc_attr( $cbc_source['name'] ); ?>" placeholder="<?php echo esc_attr( Progress::label( array( 'name' => '' ) + $cbc_source ) ); ?>" aria-label="<?php echo esc_attr__( 'Naziv izvora', 'connect-by-code' ); ?>">
-							<code><?php echo esc_html( $cbc_source['id'] ); ?></code>
+							<div class="supplier__source">
+								<input type="text" name="<?php echo esc_attr( $cbc_name . '[name]' ); ?>" value="<?php echo esc_attr( $cbc_source['name'] ); ?>" placeholder="<?php echo esc_attr( Progress::label( array( 'name' => '' ) + $cbc_source ) ); ?>" aria-label="<?php echo esc_attr__( 'Naziv izvora', 'connect-by-code' ); ?>">
+								<span class="sample__tag"><?php echo esc_html( $cbc_source['id'] === $cbc_main ? __( 'Glavni', 'connect-by-code' ) : __( 'Dodatni', 'connect-by-code' ) ); ?></span>
+							</div>
+							<?php
+							if ( $cbc_source['link'] ) :
+								$cbc_parent = $cbc_profile->source_by_id( $cbc_source['link']['source'] );
+								?>
+							<p class="supplier__link">
+								<?php
+								/* translators: 1: other source, 2: how the keys meet ("BrojArtikla = Sifra", "Puna putanja = A › B"); change it on the tab Mapiranje */
+								echo esc_html( sprintf( __( 'Povezan s izvorom %1$s: %2$s. Vezu mijenjaš na tabu Mapiranje.', 'connect-by-code' ), Progress::label( (array) $cbc_parent ), Field_Map::link_text( $cbc_source ) ) );
+								?>
+							</p>
+							<?php endif; ?>
 						</td>
-						<td><?php echo esc_html( $cbc_source['id'] === $cbc_main ? __( 'Glavni', 'connect-by-code' ) : __( 'Dodatni', 'connect-by-code' ) ); ?></td>
-						<td><?php echo esc_html( $cbc_transports[ $cbc_source['transport'] ] ?? $cbc_source['transport'] ); ?></td>
-						<td><?php echo esc_html( (string) ( wp_parse_url( $cbc_profile->expand( (string) ( $cbc_source['url'] ?? '' ) ), PHP_URL_HOST ) ?: '—' ) ); ?></td>
 						<td>
-							<select name="<?php echo esc_attr( $cbc_name . '[format]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Format', 'connect-by-code' ); ?>">
-								<?php foreach ( $cbc_formats as $cbc_value => $cbc_label ) : ?>
-								<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['format'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
-								<?php endforeach; ?>
-							</select>
-						</td>
-						<td><input type="text" name="<?php echo esc_attr( $cbc_name . '[record]' ); ?>" value="<?php echo esc_attr( $cbc_source['record'] ); ?>" placeholder="<?php echo esc_attr__( 'prepoznaj sam', 'connect-by-code' ); ?>" spellcheck="false" aria-label="<?php echo esc_attr__( 'Putanja do zapisa', 'connect-by-code' ); ?>"></td>
-						<td>
-							<select name="<?php echo esc_attr( $cbc_name . '[decimal]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Decimalni separator', 'connect-by-code' ); ?>">
-								<?php foreach ( $cbc_decimals as $cbc_value => $cbc_label ) : ?>
-								<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['decimal'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
-								<?php endforeach; ?>
-							</select>
+							<span class="supplier__via">
+								<strong><?php echo esc_html( $cbc_transports[ $cbc_source['transport'] ] ?? $cbc_source['transport'] ); ?></strong>
+								<?php if ( '' !== $cbc_host ) : ?>
+								<span><?php echo esc_html( $cbc_host ); ?></span>
+								<?php endif; ?>
+							</span>
 						</td>
 						<td>
 							<select name="<?php echo esc_attr( $cbc_name . '[min_interval]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Najčešće', 'connect-by-code' ); ?>">
@@ -128,6 +151,47 @@ $cbc_decimals   = array(
 			</table>
 		</div>
 
+		<details class="connect__advanced supplier__advanced">
+			<summary><?php echo esc_html__( 'Napredne postavke izvora', 'connect-by-code' ); ?></summary>
+			<div class="table__scroll">
+				<table class="table supplier__sources">
+					<thead>
+						<tr>
+							<th><?php echo esc_html__( 'Izvor', 'connect-by-code' ); ?></th>
+							<th><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></th>
+							<th><?php echo esc_html__( 'Putanja do zapisa', 'connect-by-code' ); ?></th>
+							<th><?php echo esc_html__( 'Decimalni separator', 'connect-by-code' ); ?></th>
+						</tr>
+					</thead>
+					<tbody>
+						<?php
+						foreach ( $cbc_profile->sources as $cbc_source ) :
+							$cbc_name = 'sources[' . $cbc_source['id'] . ']';
+							?>
+						<tr>
+							<th scope="row"><?php echo esc_html( Progress::label( $cbc_source ) ); ?></th>
+							<td>
+								<select name="<?php echo esc_attr( $cbc_name . '[format]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Format', 'connect-by-code' ); ?>">
+									<?php foreach ( $cbc_formats as $cbc_value => $cbc_label ) : ?>
+									<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['format'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
+									<?php endforeach; ?>
+								</select>
+							</td>
+							<td><input type="text" name="<?php echo esc_attr( $cbc_name . '[record]' ); ?>" value="<?php echo esc_attr( $cbc_source['record'] ); ?>" placeholder="<?php echo esc_attr__( 'prepoznaj sam', 'connect-by-code' ); ?>" spellcheck="false" aria-label="<?php echo esc_attr__( 'Putanja do zapisa', 'connect-by-code' ); ?>"></td>
+							<td>
+								<select name="<?php echo esc_attr( $cbc_name . '[decimal]' ); ?>" data-cbc-dropdown aria-label="<?php echo esc_attr__( 'Decimalni separator', 'connect-by-code' ); ?>">
+									<?php foreach ( $cbc_decimals as $cbc_value => $cbc_label ) : ?>
+									<option value="<?php echo esc_attr( $cbc_value ); ?>"<?php selected( $cbc_source['decimal'], $cbc_value ); ?>><?php echo esc_html( $cbc_label ); ?></option>
+									<?php endforeach; ?>
+								</select>
+							</td>
+						</tr>
+						<?php endforeach; ?>
+					</tbody>
+				</table>
+			</div>
+		</details>
+
 		<?php
 		$cbc_source_form   = 'cbc-source';
 		$cbc_source_field  = 'source';
@@ -141,7 +205,7 @@ $cbc_decimals   = array(
 		<div class="supplier__fields">
 			<?php foreach ( Supplier_Page::variables( $cbc_profile ) as $cbc_var ) : ?>
 				<?php $cbc_id = 'cbc-var-' . $cbc_var['name']; ?>
-			<div class="supplier__field">
+			<div class="supplier__field<?php echo 'certificate' === $cbc_var['type'] || str_ends_with( $cbc_var['name'], 'url' ) ? ' supplier__field--wide' : ''; ?>">
 				<label for="<?php echo esc_attr( $cbc_id ); ?>"><?php echo esc_html( $cbc_var['label'] ); ?></label>
 				<?php if ( 'certificate' === $cbc_var['type'] ) : ?>
 				<input id="<?php echo esc_attr( $cbc_id ); ?>" name="cbc_cert[<?php echo esc_attr( $cbc_var['name'] ); ?>][]" type="file" accept=".p12,.pfx,.pem,.crt,.key" multiple>

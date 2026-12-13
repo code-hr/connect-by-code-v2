@@ -9,8 +9,9 @@
  * (data-fieldmap-locked). A field a saved mapping has on two keys of a source or in more than one
  * source is named over the tables (data-fieldmap-dupes) until one is let go, and read() refuses it. Every select is the
  * plugin's dropdown (cbcAdmin.select).
- * Every source but the main one has its product identifier (data-fieldmap-join-select); a new sku
- * in the main source looks for the identifiers again (options.join).
+ * Every source but the main one has its link (partials/source-link.php, cbcAdmin.link): the main sku
+ * or another source's key, and its product identifier (data-fieldmap-join-select); a new sku in the
+ * main source looks for the identifiers again, and with another link the example (options.join).
  * With the sample's example products (data-fieldmap-examples) every table shows the same product:
  * the main source its own record, another source the record of that product by the identifier
  * chosen (none: why); a key the product lacks shows "—", never a value of another record. A new
@@ -21,7 +22,7 @@
  * quantity without rules. A rule without a status is said before sending (read() throws, its row
  * focused); the server checks them all (Stock::check(), Field_Map::apply()).
  *
- *     const map = window.cbcFieldMap( root, { join: ( key ) => post( 'cbc_wizard_join', … ) } );
+ *     const map = window.cbcFieldMap( root, { join: ( key, links ) => post( 'cbc_wizard_join', … ) } );
  *     map.load( html ); // the tables from cbc_wizard_poll
  *     map.read();       // { id: { keys: { index: { key, as } }, more: [ { i, key, as } ], join, stock: { mode, rules } } }; throws one sentence of what is missing (or a stock rule without a status)
  *
@@ -43,9 +44,21 @@
 		const key = ( tr ) => tr.querySelector( '[data-fieldmap-more-key]' ).selectedOptions[ 0 ];
 		const name = ( tr ) => ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr.cells[ 0 ] : key( tr ) ).textContent.trim();
 		// A template stays a plain select: its clone is enhanced when added.
-		const enhance = ( box ) => window.cbcAdmin && window.cbcAdmin.select && [ ...box.querySelectorAll( 'select' ) ].filter( ( select ) => ! select.closest( '[data-fieldmap-template]' ) ).forEach( window.cbcAdmin.select );
+		const enhance = ( box ) => {
+			if ( window.cbcAdmin && window.cbcAdmin.select ) {
+				[ ...box.querySelectorAll( 'select' ) ].filter( ( select ) => ! select.closest( '[data-fieldmap-template]' ) ).forEach( window.cbcAdmin.select );
+				box.querySelectorAll( '[data-link]' ).forEach( window.cbcAdmin.link );
+			}
+		};
+		// The links as chosen: { id: { source, to } } (the main sku: source '').
+		const links = () => Object.fromEntries( [ ...root.querySelectorAll( '[data-fieldmap-source] [data-link]' ) ].filter( ( box ) => box.cbcLink ).map( ( box ) => [ box.closest( '[data-fieldmap-source]' ).dataset.fieldmapSource, box.cbcLink() ] ) );
 
 		let examples = null;
+
+		// "Pregledaj vezu" of a source's link (admin.js link()): the screen's request (options.preview).
+		root.addEventListener( 'cbc:link-preview', ( event ) => {
+			event.detail.answer = options && options.preview ? options.preview( event.detail.id, event.detail.link ) : null;
+		} );
 
 		/* The example product from the tables' HTML. */
 		const readExamples = () => {
@@ -69,25 +82,30 @@
 			return { values: values || null, state: path ? ( values ? '' : 'none' ) : 'pick' };
 		}
 
-		/* A key's value in a record, with its unit (9,1 kg); '' when the record has none. */
+		/*
+		 * A key's value in a record, with its unit (9,1 kg); '' when the record has none. Records of one
+		 * product that give a key of one value differently (#conflict, Probe::examples()) show all their
+		 * values marked as a conflict, as the import leaves such a value out.
+		 */
 		const valueOf = ( values, path, unit ) => {
-			const value = values && values[ path ] ? values[ path ].join( ', ' ) : '';
+			const value = values && values[ path ] ? values[ path ].join( values[ '#conflict' ] && values[ '#conflict' ][ path ] ? ' | ' : ', ' ) : '';
 
 			return value && unit && values[ unit ] ? value + ' ' + values[ unit ][ 0 ] : value;
 		};
+		const clashes = ( values, path ) => Boolean( values && values[ '#conflict' ] && values[ '#conflict' ][ path ] );
 
-		/* An example cell: a long value cut, whole in its tooltip; none "—". */
-		function cell( td, value ) {
+		/* An example cell: a long value cut, whole in its tooltip; none "—"; a conflict marked, its reason in the tooltip. */
+		function cell( td, value, conflict ) {
 			const inner = document.createElement( 'span' );
 			const span = document.createElement( 'span' );
 
-			span.className = 'fieldmap__value';
+			span.className = 'fieldmap__value' + ( conflict ? ' fieldmap__value--conflict' : '' );
 			inner.textContent = '' !== value ? value : '—';
 			span.append( inner );
 
-			if ( value.length > 30 ) {
+			if ( value.length > 30 || conflict ) {
 				span.tabIndex = 0;
-				span.dataset.tooltip = value;
+				span.dataset.tooltip = conflict ? examples.text.conflict.replace( '%s', value ) : value;
 			}
 
 			td.replaceChildren( span );
@@ -103,9 +121,11 @@
 				const found = record( section );
 				const note = section.querySelector( '[data-fieldmap-example-state]' );
 
-				note.textContent = found.state ? examples.text[ found.state ] : '';
-				note.hidden = ! found.state;
-				section.querySelectorAll( '[data-fieldmap-key]' ).forEach( ( tr ) => cell( tr.querySelector( '.fieldmap__example' ), valueOf( found.values, tr.dataset.fieldmapPath, tr.dataset.fieldmapUnit ) ) );
+				const state = found.state || ( found.values && found.values[ '#conflict' ] ? 'clash' : '' );
+
+				note.textContent = state ? examples.text[ state ] : '';
+				note.hidden = ! state;
+				section.querySelectorAll( '[data-fieldmap-key]' ).forEach( ( tr ) => cell( tr.querySelector( '.fieldmap__example' ), valueOf( found.values, tr.dataset.fieldmapPath, tr.dataset.fieldmapUnit ), clashes( found.values, tr.dataset.fieldmapPath ) ) );
 				section.querySelectorAll( '[data-fieldmap-more]:not([data-fieldmap-template])' ).forEach( example );
 			} );
 		}
@@ -275,15 +295,20 @@
 			box.querySelector( '[data-fieldmap-join-ask]' ).hidden = !! found || '' === box.querySelector( '[data-fieldmap-join-note]' ).textContent;
 		}
 
-		/* The main source's sku changed: every other source looks for its identifier again. */
-		function rejoin( main ) {
-			const sku = rows( main ).find( ( tr ) => 'sku' === choice( tr ) );
+		/*
+		 * The main source's sku or a link changed: every other source looks for its identifier again
+		 * and the example product's records are found by the links as chosen (nothing is read again
+		 * when the probe has them).
+		 */
+		function rejoin() {
+			const main = root.querySelector( '[data-fieldmap-main]' );
+			const sku = main && rows( main ).find( ( tr ) => 'sku' === choice( tr ) );
 
 			if ( ! sku || ! options || ! options.join ) {
 				return;
 			}
 
-			options.join( Number( sku.dataset.fieldmapKey ?? key( sku ).value ) ).then( ( result ) => {
+			options.join( Number( sku.dataset.fieldmapKey ?? key( sku ).value ), links() ).then( ( result ) => {
 				if ( examples && result.example ) {
 					examples.pool = result.example;
 				}
@@ -321,7 +346,7 @@
 			const option = key( tr );
 			const shown = examples && examples.pool.length ? record( source( tr ) ).values : undefined;
 
-			cell( tr.querySelector( '[data-fieldmap-more-example]' ), undefined === shown ? option.dataset.fieldmapExample || '' : valueOf( shown, option.dataset.fieldmapPath, option.dataset.fieldmapUnit ) );
+			cell( tr.querySelector( '[data-fieldmap-more-example]' ), undefined === shown ? option.dataset.fieldmapExample || '' : valueOf( shown, option.dataset.fieldmapPath, option.dataset.fieldmapUnit ), clashes( shown, option.dataset.fieldmapPath ) );
 		}
 
 		function load( html ) {
@@ -359,7 +384,17 @@
 					filled.add( target( as ) );
 				} );
 
+				const link = section.querySelector( '[data-link]' );
+
 				out[ section.dataset.fieldmapSource ] = { keys: keys, more: more, join: joined ? joined.value : '', stock: stockRead( section ) };
+
+				if ( link && link.cbcLink ) {
+					out[ section.dataset.fieldmapSource ].link = link.cbcLink();
+
+					if ( link.cbcLink().source && ! [].concat( link.cbcLink().to ).length ) {
+						missing.push( 'link:' + label( section ) );
+					}
+				}
 
 				if ( section.hasAttribute( 'data-fieldmap-main' ) && ! filled.has( 'sku' ) ) {
 					missing.unshift( 'sku' );
@@ -375,7 +410,7 @@
 			missing.splice( 'sku' === missing[ 0 ] ? 1 : 0, 0, ...absent );
 
 			if ( ! root.querySelector( '[data-fieldmap-source]' ) || missing.length ) {
-				const names = missing.map( ( m ) => ( m.startsWith( 'join:' ) ? data.parts.join.replace( '%s', m.slice( 5 ) ) : data.parts[ m ] ) );
+				const names = missing.map( ( m ) => ( /^(join|link):/.test( m ) ? data.parts[ m.split( ':' )[ 0 ] ].replace( '%s', m.slice( 5 ) ) : data.parts[ m ] ) );
 
 				throw new Error( data.parts.sentence.replace( '%s', names.join( ', ' ) ) );
 			}
@@ -422,7 +457,7 @@
 				sync();
 
 				if ( section.hasAttribute( 'data-fieldmap-main' ) && 'sku' === choice( event.target.closest( live ) ) ) {
-					rejoin( section );
+					rejoin();
 				}
 			}
 
@@ -430,9 +465,13 @@
 				join( pick.closest( '[data-fieldmap-source]' ), pick.value || null );
 			}
 
-			// Another identifier finds the product's record by it.
+			// Another identifier finds the product's record by it; another link (source or its key) asks the probe.
 			if ( pick ) {
 				paint();
+			}
+
+			if ( event.target.closest( '[data-link-source], [data-link-to]' ) ) {
+				rejoin();
 			}
 		} );
 

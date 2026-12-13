@@ -1,74 +1,396 @@
 <?php
 /**
- * The source form: transport (URL, FTP, SFTP where cURL speaks it, HTTPS with a client
- * certificate), address, format, record path and access data; with $cbc_source_named also the
- * source's name.
- * The first source of an own supplier (wizard step 1) and "Dodaj izvor" / "Uredi" in the wizard's
- * step 2 and the supplier's tab Povezivanje (sources.js). Secrets are never printed: when a source
- * is edited, an empty field keeps the stored value.
+ * The source form, one for every place a source is set (sources.js): the first source of an own
+ * supplier (wizard step 1) and "Dodaj izvor" / "Uredi" in the wizard's step 2 and on the supplier's
+ * tab Povezivanje. Only what the chosen transport and sign-in need is shown and sent
+ * (data-source-show, -auth, -own, -manual, -format):
+ * - URL and HTTPS with a client certificate: the address; for a URL an optional user and password,
+ *   for a certificate its files and PIN;
+ * - FTP, FTPS and SFTP: the server and port (sources.js makes the address of them and of a path), a
+ *   password or for SFTP a private key, the access data of another source of the supplier (same; its
+ *   own fields are then not asked), "Poveži se" to browse the server read-only and choose files (each
+ *   a source), or the file's path typed under "Znam točnu putanju datoteke";
+ * - "Napredne postavke", closed: format, record path, the file of a ZIP download and the SFTP
+ *   server key's fingerprint.
+ * Secrets are never printed: when a source is edited, an empty field keeps the stored value.
  *
  * @var string $cbc_source_form  Prefix of the fields' ids.
  * @var string $cbc_source_field Name of the fields' array (values or source).
  * @var bool   $cbc_source_named Asks for the source's name.
- * @var string $cbc_source_block Block of the field classes: wizard (step 1) or sources.
+ * @var string $cbc_source_level Heading of the form's groups (h3 or h4).
+ * @var bool   $cbc_source_local The source list's form ("Dodaj izvor", "Uredi"): "Podaci za analizu" in
+ *                               Napredne postavke (a download, the kept local copy or an uploaded file).
  *
  * @package ConnectByCode
  */
 
-use ConnectByCode\Source\Ftp;
-
 defined( 'ABSPATH' ) || exit;
 
-$cbc_sftp  = Ftp::sftp_supported();
-$cbc_input = static function ( string $key, string $label, string $type = 'text', string $show = '', string $hint = '', bool $required = false ) use ( $cbc_source_form, $cbc_source_field, $cbc_source_block ): void {
-	$id = $cbc_source_form . '-' . $key;
+$cbc_source_level = $cbc_source_level ?? 'h4';
+$cbc_hint_button  = static fn( string $text ): string => '' === $text ? '' : '<button type="button" class="hint" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
+
+/*
+ * One field. $o: type (text, password, file, cert, key, select, check), options (select), show
+ * (transports), auth (sign-ins), format (formats), own (access data another source may stand in for),
+ * manual (under "Znam točnu putanju"), part (a part of the address or a choice of the form, not sent
+ * as it is), wide, hint (a tooltip), note (under the field), placeholder, required.
+ */
+$cbc_field = static function ( string $key, string $label, array $o = array() ) use ( $cbc_source_form, $cbc_source_field, $cbc_hint_button ): void {
+	$id    = $cbc_source_form . '-' . $key;
+	$type  = (string) ( $o['type'] ?? 'text' );
+	$attrs = array_filter(
+		array(
+			'data-source-show'   => $o['show'] ?? null,
+			'data-source-auth'   => $o['auth'] ?? null,
+			'data-source-format' => $o['format'] ?? null,
+			'data-source-own'    => ! empty( $o['own'] ) ? '' : null,
+			'data-source-manual' => ! empty( $o['manual'] ) ? '' : null,
+			'data-source-access' => 'same' === $key ? '' : null,
+			'hidden'             => 'same' === $key ? '' : null,
+		),
+		static fn( $v ) => null !== $v
+	);
+	$hook  = ! empty( $o['part'] ) ? 'data-source-part="' . esc_attr( $key ) . '"' : 'name="' . esc_attr( "{$cbc_source_field}[{$key}]" ) . '" data-source-field="' . esc_attr( $key ) . '"';
+	$class = 'connect__field' . ( ! empty( $o['wide'] ) ? ' connect__field--wide' : '' ) . ( 'check' === $type ? ' connect__field--check' : '' );
 	?>
-	<div class="<?php echo esc_attr( $cbc_source_block . '__field' ); ?>"<?php echo '' !== $show ? ' data-source-show="' . esc_attr( $show ) . '"' : ''; ?>>
-		<label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?><?php echo $required ? ' <span>*</span>' : ''; ?></label>
-		<?php if ( 'certificate' === $type ) : ?>
-		<input id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( "{$cbc_source_field}[{$key}]" ); ?>" type="file" accept=".p12,.pfx,.pem,.crt,.key" multiple data-source-cert data-source-field="<?php echo esc_attr( $key ); ?>">
-		<p><?php echo esc_html__( '.p12 ili PEM datoteke (ca.pem, client.pem, key.pem): odaberi sve odjednom. Sprema se šifrirano, izvan javne mape weba kad hosting to dopušta.', 'connect-by-code' ); ?></p>
+	<div class="<?php echo esc_attr( $class ); ?>"<?php echo implode( '', array_map( static fn( $k, $v ) => ' ' . $k . ( '' !== $v ? '="' . esc_attr( $v ) . '"' : '' ), array_keys( $attrs ), $attrs ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- keys are fixed, values escaped. ?>>
+		<?php if ( 'check' === $type ) : ?>
+		<label><input type="checkbox" <?php echo $hook; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?>> <?php echo esc_html( $label ); ?></label>
 		<?php else : ?>
-		<input id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( "{$cbc_source_field}[{$key}]" ); ?>" type="<?php echo esc_attr( $type ); ?>" autocomplete="<?php echo 'password' === $type ? 'new-password' : 'off'; ?>" spellcheck="false" data-source-field="<?php echo esc_attr( $key ); ?>"<?php echo $required ? ' required' : ''; ?>>
-			<?php if ( '' !== $hint ) : ?>
-		<p><?php echo esc_html( $hint ); ?></p>
+		<div class="connect__label">
+			<label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?><?php echo ! empty( $o['required'] ) ? ' <span>*</span>' : ''; ?></label>
+			<?php echo $cbc_hint_button( (string) ( $o['hint'] ?? '' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_hint_button. ?>
+		</div>
+			<?php if ( 'select' === $type ) : ?>
+		<select id="<?php echo esc_attr( $id ); ?>" <?php echo $hook; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?><?php echo 'transport' === $key ? ' data-source-transport' : ''; ?><?php echo 'same' === $key ? ' data-source-same' : ''; ?> aria-label="<?php echo esc_attr( $label ); ?>" data-cbc-dropdown>
+				<?php foreach ( (array) ( $o['options'] ?? array() ) as $cbc_value => $cbc_text ) : ?>
+			<option value="<?php echo esc_attr( (string) $cbc_value ); ?>"><?php echo esc_html( $cbc_text ); ?></option>
+				<?php endforeach; ?>
+		</select>
+			<?php elseif ( 'cert' === $type ) : ?>
+		<input id="<?php echo esc_attr( $id ); ?>" <?php echo $hook; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?> type="file" accept=".p12,.pfx,.pem,.crt,.key" multiple data-source-cert>
+			<?php elseif ( 'key' === $type ) : ?>
+		<input id="<?php echo esc_attr( $id ); ?>" <?php echo $hook; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?> type="file">
+			<?php else : ?>
+		<input id="<?php echo esc_attr( $id ); ?>" <?php echo $hook; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?> type="<?php echo esc_attr( $type ); ?>" autocomplete="<?php echo 'password' === $type ? 'new-password' : 'off'; ?>" spellcheck="false"<?php echo 'port' === $key ? ' inputmode="numeric" maxlength="5"' : ''; ?><?php echo isset( $o['placeholder'] ) ? ' placeholder="' . esc_attr( $o['placeholder'] ) . '"' : ''; ?><?php echo ! empty( $o['required'] ) ? ' required' : ''; ?>>
+			<?php endif; ?>
+			<?php if ( ! empty( $o['note'] ) ) : ?>
+		<p><?php echo esc_html( $o['note'] ); ?></p>
 			<?php endif; ?>
 		<?php endif; ?>
 	</div>
 	<?php
 };
+?>
+<div class="connect__grid">
+	<?php
+	if ( $cbc_source_named ) {
+		$cbc_field( 'name', __( 'Naziv izvora', 'connect-by-code' ), array( 'placeholder' => __( 'Npr. Cjenik', 'connect-by-code' ) ) );
+	}
 
-if ( $cbc_source_named ) {
-	$cbc_input( 'name', __( 'Naziv izvora', 'connect-by-code' ), 'text', '', __( 'Npr. Cjenik ili Slike. Služi samo za prikaz.', 'connect-by-code' ) );
-}
-?>
-<div class="<?php echo esc_attr( $cbc_source_block . '__field' ); ?>">
-	<label for="<?php echo esc_attr( $cbc_source_form . '-transport' ); ?>"><?php echo esc_html__( 'Vrsta izvora', 'connect-by-code' ); ?></label>
-	<select id="<?php echo esc_attr( $cbc_source_form . '-transport' ); ?>" name="<?php echo esc_attr( $cbc_source_field . '[transport]' ); ?>" aria-label="<?php echo esc_attr__( 'Vrsta izvora', 'connect-by-code' ); ?>" data-source-transport data-source-field="transport" data-cbc-dropdown>
-		<option value="http"><?php echo esc_html__( 'URL (http:// ili https://)', 'connect-by-code' ); ?></option>
-		<option value="ftp"><?php echo esc_html__( 'FTP (ftp://, ili ftps:// za TLS)', 'connect-by-code' ); ?></option>
-		<option value="sftp"<?php disabled( ! $cbc_sftp ); ?>><?php echo esc_html( $cbc_sftp ? __( 'SFTP (sftp://)', 'connect-by-code' ) : __( 'SFTP: nije dostupan na ovom hostingu', 'connect-by-code' ) ); ?></option>
-		<option value="cert"><?php echo esc_html__( 'HTTPS s klijentskim certifikatom', 'connect-by-code' ); ?></option>
-	</select>
-	<?php if ( ! $cbc_sftp ) : ?>
-	<p><?php echo esc_html( Ftp::no_sftp() ); ?></p>
-	<?php endif; ?>
+	$cbc_field(
+		'transport',
+		__( 'Način povezivanja', 'connect-by-code' ),
+		array(
+			'type'    => 'select',
+			'options' => array(
+				'http' => __( 'URL (HTTP ili HTTPS)', 'connect-by-code' ),
+				'ftp'  => __( 'FTP ili FTPS', 'connect-by-code' ),
+				'sftp' => 'SFTP',
+				'cert' => __( 'HTTPS s klijentskim certifikatom', 'connect-by-code' ),
+			),
+		)
+	);
+	?>
+</div>
+
+<div class="connect__group">
+	<<?php echo esc_html( $cbc_source_level ); ?> class="connect__title"><?php echo esc_html__( 'Pristupni podaci', 'connect-by-code' ); ?></<?php echo esc_html( $cbc_source_level ); ?>>
+	<div class="connect__grid">
+		<?php
+		$cbc_field(
+			'url',
+			__( 'URL izvora', 'connect-by-code' ),
+			array(
+				'type'     => 'password',
+				'show'     => 'http cert',
+				'wide'     => true,
+				'required' => true,
+				'hint'     => __( 'Cijela adresa feeda, s tokenom ako ga dobavljač daje u adresi. Sprema se šifrirano i ne prikazuje se ponovno.', 'connect-by-code' ),
+			)
+		);
+		?>
+		<div class="connect__server" data-source-show="ftp sftp" data-source-own>
+			<?php
+			$cbc_field(
+				'host',
+				__( 'Poslužitelj', 'connect-by-code' ),
+				array(
+					'part'        => true,
+					'required'    => true,
+					'placeholder' => 'ftp.dobavljac.hr',
+					'hint'        => __( 'Adresa poslužitelja koju je dao dobavljač, bez putanje. Možeš zalijepiti i cijelu adresu (npr. sftp://…/katalog.xml): poslužitelj, port i putanja upišu se sami.', 'connect-by-code' ),
+				)
+			);
+			$cbc_field( 'port', __( 'Port', 'connect-by-code' ), array( 'part' => true ) );
+			?>
+		</div>
+		<?php
+		$cbc_field(
+			'same',
+			__( 'Prijava na poslužitelj', 'connect-by-code' ),
+			array(
+				'type'    => 'select',
+				'show'    => 'ftp sftp',
+				'options' => array( '' => __( 'Novi pristupni podaci', 'connect-by-code' ) ),
+				'hint'    => __( 'Isti poslužitelj i korisnički račun kao drugi izvor ovog dobavljača: pristupni podaci se ne upisuju ponovno i ne kopiraju se.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'tls',
+			__( 'Veza', 'connect-by-code' ),
+			array(
+				'type'    => 'select',
+				'part'    => true,
+				'show'    => 'ftp',
+				'own'     => true,
+				'options' => array(
+					'ftp'  => 'FTP',
+					'ftps' => __( 'FTPS (šifrirano, TLS)', 'connect-by-code' ),
+				),
+			)
+		);
+		$cbc_field(
+			'http_auth',
+			__( 'Prijava', 'connect-by-code' ),
+			array(
+				'type'    => 'select',
+				'part'    => true,
+				'show'    => 'http',
+				'options' => array(
+					'none' => __( 'Bez prijave', 'connect-by-code' ),
+					'pass' => __( 'Korisničko ime i lozinka', 'connect-by-code' ),
+				),
+			)
+		);
+		$cbc_field(
+			'sftp_auth',
+			__( 'Prijava', 'connect-by-code' ),
+			array(
+				'type'    => 'select',
+				'part'    => true,
+				'show'    => 'sftp',
+				'own'     => true,
+				'options' => array(
+					'pass' => __( 'Lozinka', 'connect-by-code' ),
+					'key'  => __( 'Privatni ključ', 'connect-by-code' ),
+				),
+			)
+		);
+		$cbc_field( 'user', __( 'Korisničko ime', 'connect-by-code' ), array( 'show' => 'http ftp sftp', 'auth' => 'pass key', 'own' => true ) );
+		$cbc_field( 'pass', __( 'Lozinka', 'connect-by-code' ), array( 'type' => 'password', 'show' => 'http ftp sftp', 'auth' => 'pass', 'own' => true ) );
+		$cbc_field(
+			'key',
+			__( 'Privatni ključ', 'connect-by-code' ),
+			array(
+				'type' => 'key',
+				'show' => 'sftp',
+				'auth' => 'key',
+				'own'  => true,
+				'hint' => __( 'Datoteka ključa u formatu OpenSSH, PEM ili PuTTY (.ppk). Sprema se šifrirano i ne prikazuje se ponovno.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'key_pass',
+			__( 'Zaporka ključa', 'connect-by-code' ),
+			array(
+				'type'        => 'password',
+				'show'        => 'sftp',
+				'auth'        => 'key',
+				'own'         => true,
+				'placeholder' => __( 'Prazno ako ključ nije šifriran', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'cert',
+			__( 'Klijentski certifikat', 'connect-by-code' ),
+			array(
+				'type' => 'cert',
+				'show' => 'cert',
+				'wide' => true,
+				'note' => __( '.p12 ili PEM datoteke (ca.pem, client.pem, key.pem): odaberi sve odjednom. Spremaju se šifrirano, izvan javne mape weba kad hosting to dopušta.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'cert_pin',
+			__( 'PIN certifikata', 'connect-by-code' ),
+			array(
+				'type'        => 'password',
+				'show'        => 'cert',
+				'placeholder' => __( 'Prazno ako ključ nije šifriran', 'connect-by-code' ),
+			)
+		);
+		?>
+	</div>
 </div>
 <?php
-$cbc_input( 'url', __( 'Adresa feeda', 'connect-by-code' ), 'password', '', __( 'Za FTP i SFTP cijela putanja do datoteke, npr. ftp://ftp.dobavljac.hr/izvoz/katalog.xml. Ako je token u adresi, upiši cijelu adresu. Sprema se šifrirano i ne prikazuje se ponovno.', 'connect-by-code' ), true );
+$cbc_browse_text = array(
+	/* translators: %s: number of files */
+	'add'        => __( 'Dodaj izvore (%s)', 'connect-by-code' ),
+	'use'        => __( 'Postavi odabranu datoteku', 'connect-by-code' ),
+	/* translators: %s: number of files */
+	'count'      => __( 'Odabrano: %s', 'connect-by-code' ),
+	/* translators: %s: name of a file or folder */
+	'pick'       => __( 'Odaberi %s', 'connect-by-code' ),
+	/* translators: %s: name of a folder */
+	'open'       => __( 'Otvori mapu %s', 'connect-by-code' ),
+	'empty'      => __( 'Mapa je prazna.', 'connect-by-code' ),
+	'none'       => __( 'Ništa u ovoj mapi ne odgovara pretrazi.', 'connect-by-code' ),
+	/* translators: 1: entries shown, 2: all entries */
+	'shown'      => __( 'Prikazano %1$s od %2$s. Suzi pretragom ili prikaži još.', 'connect-by-code' ),
+	/* translators: %s: most entries of one folder */
+	'more'       => __( 'Mapa ima više od %s stavki; prikazane su samo prve. Datoteku izvan njih upiši pod „Znam točnu putanju datoteke”.', 'connect-by-code' ),
+	'needUrl'    => __( 'Upiši adresu poslužitelja (npr. sftp.dobavljac.hr) i, ako treba, port.', 'connect-by-code' ),
+	'own'        => __( 'Pristupni podaci ovog izvora', 'connect-by-code' ),
+	'new'        => __( 'Novi pristupni podaci', 'connect-by-code' ),
+	/* translators: %s: a source's name */
+	'as'         => __( 'Kao izvor: %s', 'connect-by-code' ),
+	'trustTitle' => __( 'Potvrditi ključ SFTP poslužitelja?', 'connect-by-code' ),
+	/* translators: %s: key fingerprint */
+	'trust'      => __( 'Poslužitelj se predstavlja otiskom %s. Potvrdi samo ako je jednak otisku koji je dao dobavljač. Nakon potvrde šalju se pristupni podaci i prikazuju mape poslužitelja; otisak se sprema uz izvor, a promijenjeni ključ uvijek prekida vezu.', 'connect-by-code' ),
+	'trustOk'    => __( 'Potvrdi ključ', 'connect-by-code' ),
+	'link'       => __( 'Poveznica', 'connect-by-code' ),
+	'folder'     => __( 'Mapa', 'connect-by-code' ),
+);
 ?>
-<div class="<?php echo esc_attr( $cbc_source_block . '__field' ); ?>">
-	<label for="<?php echo esc_attr( $cbc_source_form . '-format' ); ?>"><?php echo esc_html__( 'Format', 'connect-by-code' ); ?></label>
-	<select id="<?php echo esc_attr( $cbc_source_form . '-format' ); ?>" name="<?php echo esc_attr( $cbc_source_field . '[format]' ); ?>" aria-label="<?php echo esc_attr__( 'Format', 'connect-by-code' ); ?>" data-source-field="format" data-cbc-dropdown>
-		<option value=""><?php echo esc_html__( 'Prepoznaj automatski', 'connect-by-code' ); ?></option>
-		<option value="xml">XML</option>
-		<option value="csv">CSV</option>
-		<option value="json">JSON</option>
-	</select>
+<div class="browse" data-source-show="ftp sftp" data-source-browser>
+	<script type="application/json" data-source-browse-text><?php echo wp_json_encode( $cbc_browse_text, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE ); ?></script>
+	<div class="browse__bar">
+		<button type="button" class="btn btn--primary btn--networking" data-source-browse><?php echo esc_html__( 'Poveži se', 'connect-by-code' ); ?></button>
+		<p><?php echo esc_html__( 'Prikazuje mape i datoteke poslužitelja za odabir. Samo čitanje: ništa se ne preuzima ni mijenja.', 'connect-by-code' ); ?></p>
+		<?php $cbc_field( 'manual', __( 'Znam točnu putanju datoteke', 'connect-by-code' ), array( 'type' => 'check', 'part' => true ) ); ?>
+	</div>
+	<?php
+	$cbc_field(
+		'path',
+		__( 'Putanja datoteke', 'connect-by-code' ),
+		array(
+			'part'        => true,
+			'show'        => 'ftp sftp',
+			'manual'      => true,
+			'placeholder' => '/izvoz/katalog.xml',
+			'hint'        => __( 'Za poslužitelje koji ne dopuštaju pregled mapa. Putanja od korijena poslužitelja; /~/datoteka.txt je u početnoj mapi korisnika.', 'connect-by-code' ),
+		)
+	);
+	?>
+	<div class="alert alert--error" role="alert" data-source-browse-error hidden>
+		<span class="alert__icon" aria-hidden="true"></span>
+		<p></p>
+	</div>
+	<div class="browse__panel" data-source-browse-panel hidden>
+		<div class="browse__head">
+			<button type="button" class="btn btn--ghost btn--icon btn--back" aria-label="<?php echo esc_attr__( 'Natrag u nadređenu mapu', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Natrag u nadređenu mapu', 'connect-by-code' ); ?>" data-source-browse-up></button>
+			<strong class="browse__path" data-source-browse-path></strong>
+			<div class="search">
+				<input type="search" autocomplete="off" placeholder="<?php echo esc_attr__( 'Traži u mapi', 'connect-by-code' ); ?>" aria-label="<?php echo esc_attr__( 'Traži u mapi', 'connect-by-code' ); ?>" data-source-browse-search>
+			</div>
+			<button type="button" class="btn btn--ghost btn--icon btn--update" aria-label="<?php echo esc_attr__( 'Osvježi mapu', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Osvježi mapu', 'connect-by-code' ); ?>" data-source-browse-refresh></button>
+		</div>
+		<div class="table__scroll browse__scroll">
+			<table class="table browse__table">
+				<thead>
+					<tr>
+						<th class="browse__check" aria-label="<?php echo esc_attr__( 'Odabir', 'connect-by-code' ); ?>"></th>
+						<th><?php echo esc_html__( 'Naziv', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Veličina', 'connect-by-code' ); ?></th>
+						<th><?php echo esc_html__( 'Promijenjeno', 'connect-by-code' ); ?></th>
+					</tr>
+				</thead>
+				<tbody data-source-browse-rows></tbody>
+			</table>
+		</div>
+		<p class="browse__note" data-source-browse-note hidden></p>
+		<div class="browse__foot">
+			<button type="button" class="btn btn--ghost browse__more" data-source-browse-more hidden><?php echo esc_html__( 'Prikaži još', 'connect-by-code' ); ?></button>
+			<span class="browse__count" data-source-browse-count></span>
+			<button type="button" class="btn btn--primary" data-source-browse-add disabled></button>
+		</div>
+	</div>
 </div>
-<?php
-$cbc_input( 'record', __( 'Putanja do zapisa (neobavezno)', 'connect-by-code' ), 'text', '', __( 'Prazno: zapis se prepoznaje sam. Upiši je ako nije dobro prepoznat, npr. /artikli/artikl za XML ili data/items za JSON.', 'connect-by-code' ) );
-$cbc_input( 'user', __( 'Korisničko ime (neobavezno za URL)', 'connect-by-code' ), 'text', 'http ftp sftp' );
-$cbc_input( 'pass', __( 'Lozinka (neobavezno za URL)', 'connect-by-code' ), 'password', 'http ftp sftp' );
-$cbc_input( 'cert', __( 'Klijentski certifikat', 'connect-by-code' ), 'certificate', 'cert' );
-$cbc_input( 'cert_pin', __( 'PIN certifikata ili zaporka ključa', 'connect-by-code' ), 'password', 'cert', __( 'Prazno ako ključ nije šifriran.', 'connect-by-code' ) );
+
+<details class="connect__advanced" data-source-advanced>
+	<summary><?php echo esc_html__( 'Napredne postavke', 'connect-by-code' ); ?></summary>
+	<div class="connect__grid">
+		<?php
+		$cbc_field(
+			'format',
+			__( 'Format datoteke', 'connect-by-code' ),
+			array(
+				'type'    => 'select',
+				'options' => array(
+					''     => __( 'Prepoznaj automatski', 'connect-by-code' ),
+					'xml'  => 'XML',
+					'csv'  => __( 'CSV ili TXT', 'connect-by-code' ),
+					'json' => 'JSON',
+				),
+				'hint'    => __( 'Razdjelnik i kodiranje CSV i TXT datoteka prepoznaju se sami.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'record',
+			__( 'Putanja do zapisa', 'connect-by-code' ),
+			array(
+				'format'      => 'xml json',
+				'placeholder' => __( 'Prepoznaje se sama', 'connect-by-code' ),
+				'hint'        => __( 'Samo ako zapis nije dobro prepoznat, npr. /artikli/artikl za XML ili data/items za JSON.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'entry',
+			__( 'Datoteka u ZIP arhivi', 'connect-by-code' ),
+			array(
+				'placeholder' => __( 'Jedina datoteka u arhivi', 'connect-by-code' ),
+				'hint'        => __( 'Samo kad dobavljač šalje ZIP s više datoteka, npr. katalog.txt. Prazno: jedina datoteka u arhivi; kod više datoteka test ih prikazuje za odabir.', 'connect-by-code' ),
+			)
+		);
+		$cbc_field(
+			'host_key',
+			__( 'Otisak ključa poslužitelja', 'connect-by-code' ),
+			array(
+				'show'        => 'sftp',
+				'placeholder' => 'SHA256:…',
+				'hint'        => __( 'Kako ga daje dobavljač (ssh-keygen -lf). Prazno: pri prvom povezivanju otisak se prikazuje na potvrdu, prije slanja pristupnih podataka.', 'connect-by-code' ),
+			)
+		);
+
+		// What the test reads: a download (within the supplier's limit), or without calling the supplier the
+		// kept copy of this address and access (Recent) or a file the user uploads; neither is a fetch.
+		if ( ! empty( $cbc_source_local ) ) {
+			$cbc_field(
+				'data',
+				__( 'Podaci za analizu', 'connect-by-code' ),
+				array(
+					'type'    => 'select',
+					'part'    => true,
+					'options' => array(
+						''     => __( 'Preuzmi od dobavljača', 'connect-by-code' ),
+						'kept' => __( 'Postojeća lokalna kopija (bez poziva dobavljaču)', 'connect-by-code' ),
+						'file' => __( 'Učitana datoteka (bez poziva dobavljaču)', 'connect-by-code' ),
+					),
+					'hint'    => __( 'Za analizu i postavljanje veza bez novog mrežnog poziva. Lokalna kopija je zadnje potpuno pročitano preuzimanje iste adrese i prijave (čuva se dan); učitana datoteka je datoteka koju imaš. Ni jedno nije dohvat: vrijeme zadnjeg dohvata i ograničenje poziva se ne mijenjaju.', 'connect-by-code' ),
+				)
+			);
+			$cbc_field(
+				'data_file',
+				__( 'Datoteka za analizu', 'connect-by-code' ),
+				array(
+					'type' => 'key',
+					'part' => true,
+					/* translators: %s: largest upload, e.g. 64 MB */
+					'note' => sprintf( __( 'Najviše %s (ograničenje hostinga za učitavanje).', 'connect-by-code' ), size_format( wp_max_upload_size() ) ),
+				)
+			);
+		}
+		?>
+	</div>
+</details>

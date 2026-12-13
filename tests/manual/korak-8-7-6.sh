@@ -46,6 +46,7 @@ use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Import\Fetcher;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Source\Certs;
 use ConnectByCode\Source\Recent;
@@ -143,7 +144,8 @@ $log_size = $log_file && is_file( $log_file ) ? filesize( $log_file ) : 0;
 $real     = static fn() => md5( (string) wp_json_encode( $wpdb->get_results( "SELECT supplier, sku, product_id, cost, stock, in_stock, price, winner FROM {$wpdb->prefix}cbc_links WHERE supplier NOT LIKE 'test-%' ORDER BY id", ARRAY_A ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 $before   = $real();
 $profiles = get_option( 'cbc_profiles' );
-$recent   = get_option( 'cbc_recent' );
+require_once CBC_PATH . 'tests/recent-guard.php';
+cbc_test_recent_start( "{$work}/recent.backup" ); // The call limits as they are: only this check's records go back.
 
 // A button on the list of suppliers (AJAX), then the queued tasks as Action Scheduler runs them.
 $press = static function ( string $kind ) use ( $id, $admin ): string {
@@ -178,11 +180,16 @@ $map = static function ( callable $change ) use ( $id ): void {
 $fetched = static fn() => wp_json_encode( array_map( static fn( $s ) => $s['fetched'] ?? 0, Profiles::state( $id )['sources'] ) );
 $events  = static fn( string $event ) => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = %s", $id, $event ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 $age     = static function ( int $seconds ) use ( $keys ): void {
-	$all = get_option( 'cbc_recent', array() );
-	foreach ( $keys() as $key ) {
-		$all[ $key ]['at'] = time() - $seconds;
-	}
-	update_option( 'cbc_recent', $all, false );
+	$mine = $keys();
+	cbc_test_recent_edit(
+		static function ( array $all ) use ( $mine, $seconds ): array {
+			foreach ( $mine as $key ) {
+				$all[ $key ]['at'] = time() - $seconds;
+			}
+
+			return $all;
+		}
+	);
 };
 
 try {
@@ -315,14 +322,35 @@ try {
 	$check( 'Sadržaj kataloga', 200, $press( 'content' ) );
 	$check( 'tuđa stara kopija obrisana; kopija cjenika stara dva dana ostaje; po izvoru jedna datoteka', 'ne/da/2', $yn( is_file( $orphan ) ) . '/' . $yn( is_file( $mine ) ) . '/' . count( array_filter( array_map( static fn( $k ) => is_file( Certs::dir() . "/feed-{$k}.bin" ), $keys() ) ) ) );
 	$check( 'stara kopija: obrada je čita, proba (najviše dan) ne', 'da/ne', $yn( '-' !== $kept( 'prices', 0 ) ) . '/' . $yn( '-' !== $kept( 'prices' ) ) );
+
+	echo "== 10. Spremljeno mapiranje: lokalna obrada odmah (Cycle::refresh), bez poziva\n";
+	// The queue runs here, in this process; cbc_recent is read from the database, not a cache.
+	add_filter( 'action_scheduler_allow_async_request_runner', '__return_false' );
+	$recent_db = static fn() => wp_json_encode( array_intersect_key( (array) maybe_unserialize( $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'cbc_recent'" ) ), array_flip( $keys() ) ) );
+	$plan      = static fn() => wp_json_encode( array( array_map( static fn( $k ) => array_intersect_key( Scheduler::state( $id )[ $k ], array_flip( array( 'fetched', 'planned', 'last', 'failures' ) ) ), Scheduler::KINDS ), array_map( static fn( $k ) => Scheduler::pending( $id, $k ), Scheduler::KINDS ) ) );
+	// A regular cycle planned an hour ahead: its time and task must stay as they are.
+	Scheduler::at( $id, 'offer', time() + HOUR_IN_SECONDS );
+	$was       = array( $recent_db(), $fetched(), $plan(), $calls, $events( 'read_kept' ) );
+	$data      = Profiles::all()[ $id ];
+	$data['sources'][1]['fields']['ean'] = '@ean';
+	Profiles::save( $data );
+	Cycle::refresh( $id );
+	$queued = as_has_scheduled_action( Scheduler::LOCAL, array( $id ), Scheduler::GROUP );
+	as_unschedule_all_actions( Scheduler::LOCAL, array( $id ), Scheduler::GROUP );
+	Cycle::local( $id );
+	$check( 'zadatak u redu; cjenik obrađen iz lokalne kopije; više nije zastario', 'da/' . ( $was[4] + 1 ) . '/-', $yn( $queued ) . '/' . $events( 'read_kept' ) . '/' . ( implode( ',', Fetcher::stale( Profiles::get( $id ) ) ) ?: '-' ) );
+	$check( 'bez poziva dobavljaču', $was[3], $calls );
+	$check( 'zapisi cbc_recent izvora nepromijenjeni (iz baze)', $was[0], $recent_db() );
+	$check( 'vrijeme posljednjeg stvarnog dohvata nepromijenjeno', $was[1], $fetched() );
+	$check( 'raspored nepromijenjen (zadnji, planirani, zadaci)', $was[2], $plan() );
 } finally {
 	$removed = $clean();
-	// The test's calls and kept downloads only: the real suppliers' entries stay as they were.
-	$now = get_option( 'cbc_recent', array() );
-	update_option( 'cbc_recent', array_intersect_key( $now, (array) $recent ) + (array) $recent, false );
+	// The test's calls only, from what is in the database now: the real sources' records are not written.
+	$recent_end = cbc_test_recent_end( "{$work}/recent.backup" );
 	printf( "      uklonjeno: dobavljač %s, %d proizvoda, staging, veze, log, zadaci, lokalne kopije\n", $id, $removed );
 	$check( 'profili pravih dobavljača nepromijenjeni', md5( serialize( array_diff_key( (array) $profiles, array( $id => 1 ) ) ) ), md5( serialize( array_diff_key( (array) get_option( 'cbc_profiles' ), array( $id => 1 ) ) ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
 	$check( 'veze pravih dobavljača nepromijenjene', $before, $real() );
+	$check( 'cbc_recent: zapisi ove provjere vraćeni (' . $recent_end[0] . '), zapisi stvarnih izvora nisu pisani', 'ok', $recent_end[1] );
 	clearstatcache();
 	$check( 'PHP log bez novih zapisa', $log_size, $log_file && is_file( $log_file ) ? filesize( $log_file ) : 0 );
 }

@@ -11,18 +11,20 @@
       "transport": "http",
       "url": "{catalog_url}",
       "format": "xml",
-      "record": "/Catalog/Product",
+      "record": "/RecroKatalog/viewCustomerDiscount",
       "decimal": "dot",
-      "min_interval": 300,
+      "min_interval": 600,
       "timeout": 300,
       "fields": {
-        "sku": "ProductID",
-        "ean": "EAN",
-        "name": "ShortDescription",
-        "brand": "Manufacturer",
-        "category_path": ["CategoryLevel1", "CategoryLevel2"],
-        "cost": "NetPrice",
-        "stock": "AvailableQuantity"
+        "sku": "BrojArtikla",
+        "ean": "EAN_Code",
+        "name": "Naziv",
+        "description": "Opis",
+        "brand": "Proizvodjac",
+        "category_path": ["WEB_NadGrupa", "WEB_Grupa", "WEB_Podgrupa"],
+        "cost": "NetoPrice",
+        "stock": { "path": "Status", "mode": "status", "rules": [] },
+        "image": "image"
       }
     }
   ]

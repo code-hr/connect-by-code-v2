@@ -463,11 +463,8 @@ $pending = static fn( string $token ) => count( as_get_scheduled_actions( array(
 // A killed task, some minutes later: its lock expired, its transfer's heartbeat old.
 $expire  = static function ( string $token ) use ( $wpdb, $key_of ): void {
 	$wpdb->update( $wpdb->options, array( 'option_value' => '1:k8773' ), array( 'option_name' => 'cbc_lock_probe_' . $token ) );
-	$recent = get_option( 'cbc_recent', array() );
-	if ( isset( $recent[ $key_of( $token ) ]['busy'] ) ) {
-		$recent[ $key_of( $token ) ]['busy'] = time() - 121;
-		update_option( 'cbc_recent', $recent, false );
-	}
+	$key = $key_of( $token );
+	cbc_test_recent_edit( static fn( array $all ): array => isset( $all[ $key ]['busy'] ) ? array_replace_recursive( $all, array( $key => array( 'busy' => time() - 121 ) ) ) : $all );
 };
 $clean   = static function () use ( $wpdb, $ours, &$tokens, &$keys, &$temps, $admin ): void {
 	wp_set_current_user( $admin );
@@ -485,8 +482,7 @@ $clean   = static function () use ( $wpdb, $ours, &$tokens, &$keys, &$temps, $ad
 	foreach ( array( 'cbc_links', 'cbc_feed', 'cbc_log' ) as $table ) {
 		$wpdb->query( "DELETE FROM {$wpdb->prefix}{$table} WHERE supplier LIKE 'test-k8773-%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
-	$recent = get_option( 'cbc_recent', array() );
-	update_option( 'cbc_recent', array_diff_key( is_array( $recent ) ? $recent : array(), array_flip( $keys ) ), false );
+	cbc_test_recent_forget( $keys );
 	array_map( 'wp_delete_file', $temps );
 	// Drafts of an interrupted run (tokens not known any more): only ours, by their profile.
 	foreach ( $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_cbc\\_wizard\\_%' AND option_value LIKE '%test-k8773%'" ) as $name ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -793,9 +789,7 @@ try {
 	clearstatcache();
 	$part = (string) ( $draft( $token )['downloading']['feed'] ?? '' );
 	$check( 'zadatak prije isteka ograničenja: bez zahtjeva, dio preuzimanja čeka', '1/queued/da', count( $hits( 'cut/limit.xml' ) ) . '/' . $draft( $token )['probe']['status'] . '/' . $yn( is_file( $part ) && filesize( $part ) > 0 ) );
-	$recent = get_option( 'cbc_recent', array() );
-	unset( $recent[ $key_of( $token ) ] );
-	update_option( 'cbc_recent', $recent, false );
+	cbc_test_recent_forget( array( $key_of( $token ) ) );
 	$run( $token );
 	$h = $hits( 'cut/limit.xml' );
 	$check( 'nakon isteka ograničenja: nastavak od zadnjeg bajta, ista datoteka', '-,R/' . $truth['md5'], $ranged( $h ) . '/' . md5_file( (string) ( $draft( $token )['files']['feed'] ?? '' ) ) );
@@ -977,9 +971,8 @@ try {
 	$run( $zero );
 	$check( 'novi nacrt istog izvora s drugim intervalom (0): vrijedi ograničenje zadnjeg poziva, bez zahtjeva', '1/failed/da', $calls() . '/' . $draft( $zero )['probe']['status'] . '/' . $yn( str_contains( (string) $draft( $zero )['probe']['message'], 'najviše svakih' ) ) );
 	// The interval passes (the call's time set back): the rest is asked for once, for the same version.
-	$recent                          = get_option( 'cbc_recent', array() );
-	$recent[ $key_of( $token ) ]['at'] = time() - 3601;
-	update_option( 'cbc_recent', $recent, false );
+	$key = $key_of( $token );
+	cbc_test_recent_edit( static fn( array $all ): array => array_replace_recursive( $all, array( $key => array( 'at' => time() - 3601 ) ) ) );
 	as_unschedule_all_actions( Probe::HOOK, array( $token ) );
 	$m = $run( $token );
 	$h = $hits( 'slow/lim.xml' );
@@ -1020,9 +1013,8 @@ try {
 		$f1     = \ConnectByCode\Source\Sources::fetch( $fsrc, $fpro, array( 'into' => $into ) );
 		$f2     = \ConnectByCode\Source\Sources::fetch( $fsrc, $fpro, array( 'into' => $into ) );
 		$check( 'FTP: prekid, pa odmah nastavak: čeka ograničenje, bez REST zahtjeva', 'da/wait/0', $yn( $f1->retry ) . '/' . $f2->status . '/' . $rest( 'cut/lim.xml' ) );
-		$recent                                      = get_option( 'cbc_recent', array() );
-		$recent[ Recent::key( $fsrc, $fpro ) ]['at'] = time() - 3601;
-		update_option( 'cbc_recent', $recent, false );
+		$key = Recent::key( $fsrc, $fpro );
+		cbc_test_recent_edit( static fn( array $all ): array => array_replace_recursive( $all, array( $key => array( 'at' => time() - 3601 ) ) ) );
 		$f3 = \ConnectByCode\Source\Sources::fetch( $fsrc, $fpro, array( 'into' => $into ) );
 		$check( 'FTP: kad ograničenje istekne, jedan REST zahtjev, ista datoteka', '2/' . md5_file( "{$work}/ftp/lim.xml" ), count( explode( ',', $rest( 'cut/lim.xml' ) ) ) . '/' . ( $f3->ok() ? md5_file( $f3->file ) : $f3->error ) );
 	}

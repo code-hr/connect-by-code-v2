@@ -22,6 +22,7 @@ use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Schedule\Withdrawal;
+use ConnectByCode\Source\Browse;
 use ConnectByCode\Support\Crypto;
 use ConnectByCode\Support\Log;
 use ConnectByCode\Support\Settings;
@@ -31,7 +32,7 @@ defined( 'ABSPATH' ) || exit;
 class Wizard {
 
 	public static function register(): void {
-		foreach ( array( 'start', 'poll', 'preview', 'join', 'save' ) as $action ) {
+		foreach ( array( 'start', 'poll', 'preview', 'join', 'link', 'save' ) as $action ) {
 			add_action( "wp_ajax_cbc_wizard_{$action}", array( self::class, $action ) );
 		}
 	}
@@ -81,7 +82,7 @@ class Wizard {
 		return $out;
 	}
 
-	/** Step 1 → 2: builds the draft and queues the probe. */
+	/** Step 1 → 2: builds the draft (a custom source: one, or one per file chosen on the server) and queues the probe. */
 	public static function start(): void {
 		Admin::ajax_guard();
 
@@ -104,7 +105,11 @@ class Wizard {
 				Admin::fail( __( 'Upiši naziv dobavljača.', 'connect-by-code' ), 400 );
 			}
 
-			[ $data, $values ] = Source_Edit::build( array( 'id' => self::new_id( $name ), 'name' => $name, 'vars' => array(), 'sources' => array() ), array(), 'feed', array( 'name' => '' ) + $posted );
+			// Files chosen on the server: the first is the main source, each other one another source with its access data.
+			$paths                    = Source_Edit::paths();
+			$first                    = $paths ? array( 'path' => $paths[0], 'name' => count( $paths ) > 1 ? Browse::name( $paths[0] ) : '' ) : array( 'name' => '' );
+			[ $data, $values ]        = Source_Edit::build( array( 'id' => self::new_id( $name ), 'name' => $name ) + array_filter( array( 'logo' => Logo::posted( $posted['logo'] ?? '' ) ) ) + array( 'vars' => array(), 'sources' => array() ), array(), 'feed', $first + $posted );
+			[ $data, $values, $more ] = Source_Edit::add_files( $data, $values, 'feed', array_slice( $paths, 1 ) );
 		} elseif ( null === $data ) {
 			Admin::fail( __( 'Odaberi dobavljača ili vlastiti izvor.', 'connect-by-code' ), 400 );
 		} elseif ( isset( Profiles::all()[ $pick ] ) || isset( Withdrawal::pending()[ $pick ] ) ) {
@@ -119,9 +124,8 @@ class Wizard {
 		}
 
 		$values = Source_Edit::certificates( $data, $values );
-		Source_Edit::sftp( $data );
 
-		wp_send_json_success( array( 'token' => Probe::start( $data, $values, 'custom' === $pick, array( 'built' => 'custom' === $pick ? array( 'feed' ) : array() ) ) ) );
+		wp_send_json_success( array( 'token' => Probe::start( $data, $values, 'custom' === $pick, array( 'built' => 'custom' === $pick ? array_merge( array( 'feed' ), $more ) : array() ) ) ) );
 	}
 
 	/** A free id from the name: not a profile, a template or a supplier being removed. */
@@ -145,8 +149,8 @@ class Wizard {
 	public static function poll(): void {
 		[ $token, $draft ] = self::draft();
 
-		// A draft read only in part, or done before the mapping's example product: read again for that.
-		if ( 'done' === $draft['probe']['status'] && ( Probe::partial( $draft ) || ! isset( $draft['probe']['example'] ) ) ) {
+		// A draft read only in part, or done before the mapping's example product or the sources' links: read again for that (from its files).
+		if ( 'done' === $draft['probe']['status'] && ( Probe::partial( $draft ) || ! isset( $draft['probe']['example'], $draft['probe']['linking'] ) ) ) {
 			Probe::queue( $token, $draft );
 			$draft = Probe::load( $token );
 		}
@@ -205,7 +209,10 @@ class Wizard {
 		wp_send_json_success( array( 'sources' => $out ) );
 	}
 
-	/** Mapping: the main source's sku changed, so every other source looks for its join key again (pending as preview()). */
+	/**
+	 * Mapping: the main source's sku or a link changed, so every other source looks for its join key
+	 * again and the example follows the links as chosen (pending as preview()).
+	 */
 	public static function join(): void {
 		[ $token, $draft ] = self::draft();
 
@@ -220,9 +227,35 @@ class Wizard {
 			Admin::fail( __( 'Odaberi šifru u glavnom izvoru.', 'connect-by-code' ), 400 );
 		}
 
+		$links = json_decode( (string) wp_unslash( $_POST['links'] ?? '' ), true ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- checked in ajax_guard(); read as data.
+		$ids   = array_column( $sources, 'id' );
+
 		foreach ( $sources as &$source ) {
+			$link = is_array( $links ) ? ( $links[ $source['id'] ] ?? null ) : null;
+			$keys = array_column( (array) ( $draft['probe']['sources'][ $source['id'] ]['fields'] ?? array() ), 'path' );
+
 			if ( $source['id'] === $main ) {
 				$source['fields']['sku'] = $path;
+			} elseif ( is_array( $link ) ) {
+				// The link as chosen in the mapping (Field_Map::apply() checks it when saved): the example follows it.
+				$parents = array();
+
+				foreach ( $sources as $other ) {
+					$parents[ (string) $other['id'] ] = array_column( (array) ( $draft['probe']['sources'][ $other['id'] ]['fields'] ?? array() ), 'path' );
+				}
+
+				try {
+					$chosen = Field_Map::link( $link, $keys, array_diff_key( $parents, array( $source['id'] => 1 ) ), (string) $source['id'] );
+				} catch ( \InvalidArgumentException $e ) {
+					$chosen = null;
+				}
+
+				unset( $source['link'], $source['tree'] );
+				$source = array_merge( $source, array_filter( array( 'link' => $chosen['link'] ?? array(), 'tree' => $chosen['tree'] ?? array() ) ) );
+
+				if ( '' !== ( $chosen['key'] ?? '' ) ) {
+					$source['fields']['sku'] = $chosen['key'];
+				}
 			}
 		}
 		unset( $source );
@@ -241,6 +274,67 @@ class Wizard {
 				'example' => self::example( $draft ),
 			)
 		);
+	}
+
+	/**
+	 * AJAX (wizard, mapping, source list): what a link of a tree or by a composite key gives before
+	 * it is confirmed (Probe::link_preview()), from the downloads of the draft; nothing is stored.
+	 */
+	public static function link(): void {
+		$supplier = sanitize_key( wp_unslash( $_POST['supplier'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+
+		// The supplier page's source list names its supplier (its sample), the rest the draft's token.
+		if ( '' !== $supplier ) {
+			Admin::ajax_guard();
+			$draft = isset( Profiles::all()[ $supplier ] ) ? Supplier_Page::sample_draft( $supplier )[1] : null;
+
+			if ( ! $draft ) {
+				Admin::fail( __( 'Izvor najprije treba uspješno testirati.', 'connect-by-code' ), 400 );
+			}
+		} else {
+			[ , $draft ] = self::draft();
+		}
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$id     = sanitize_key( wp_unslash( $_POST['id'] ?? '' ) );
+		$posted = json_decode( (string) wp_unslash( $_POST['link'] ?? '' ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read as data, checked in Field_Map::link().
+		// phpcs:enable
+
+		$sources = array_merge( self::sources( $draft ), array_filter( (array) $draft['profile']['sources'], static fn( $s ) => in_array( $s['id'], (array) ( $draft['pending'] ?? array() ), true ) ) );
+		$sources = array_values( array_column( $sources, null, 'id' ) );
+		$by      = array_column( $sources, null, 'id' );
+
+		if ( 'done' !== $draft['probe']['status'] || ! isset( $by[ $id ], $draft['probe']['sources'][ $id ] ) || ! is_array( $posted ) ) {
+			Admin::fail( __( 'Izvor najprije treba uspješno testirati.', 'connect-by-code' ), 400 );
+		}
+
+		$parents = array();
+
+		foreach ( $sources as $other ) {
+			if ( $other['id'] !== $id ) {
+				$parents[ (string) $other['id'] ] = array_column( (array) ( $draft['probe']['sources'][ $other['id'] ]['fields'] ?? array() ), 'path' );
+			}
+		}
+
+		try {
+			$link = Field_Map::link( $posted, array_column( (array) $draft['probe']['sources'][ $id ]['fields'], 'path' ), $parents, Progress::label( $by[ $id ] ) );
+
+			if ( null === $link || ! $link['link'] || ( ! $link['tree'] && ! is_array( $link['link']['to'] ) ) ) {
+				throw new \InvalidArgumentException( __( 'Pregled je za stablo ili složeni ključ: odaberi povezani izvor i njegove ključeve.', 'connect-by-code' ) );
+			}
+
+			foreach ( $sources as &$source ) {
+				if ( $source['id'] === $id ) {
+					$source = array_merge( $source, array( 'link' => $link['link'], 'tree' => $link['tree'] ) );
+					$source['fields']['sku'] = '' !== $link['key'] ? $link['key'] : ( $link['tree']['id'] ?? ( $source['fields']['sku'] ?? '' ) );
+				}
+			}
+			unset( $source );
+
+			wp_send_json_success( Probe::preview_text( Probe::link_preview( $draft, $sources, $id ) ) );
+		} catch ( \InvalidArgumentException | \RuntimeException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
+		}
 	}
 
 	/** Summary: profile, rules (margins per brand when the licence includes them), schedule on, first import; the draft goes. */

@@ -63,7 +63,11 @@
 	} ).observe( document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [ 'hidden' ] } );
 
 	function post( action, data ) {
-		const body = new URLSearchParams( { action: action, nonce: cfg.nonce || '' } );
+		// A file (e.g. a logo) goes as multipart form data.
+		const body = Object.values( data || {} ).some( ( value ) => value instanceof Blob ) ? new FormData() : new URLSearchParams();
+
+		body.append( 'action', action );
+		body.append( 'nonce', cfg.nonce || '' );
 
 		// A request the user started (a click or key just before) is an action; polls are not.
 		if ( Date.now() - gesture < 1000 ) {
@@ -84,7 +88,11 @@
 			} )
 			.then( function ( json ) {
 				if ( ! json.success ) {
-					throw new Error( ( json.data && json.data.message ) || cfg.error );
+					const error = new Error( ( json.data && json.data.message ) || cfg.error );
+
+					// The field to correct, when the server names it.
+					error.field = ( json.data && json.data.field ) || '';
+					throw error;
 				}
 
 				return json.data;
@@ -438,8 +446,160 @@
 		document.querySelectorAll( '[data-cbc-select].is-open' ).forEach( ( box ) => ! box.contains( event.target ) && box.cbcClose( false ) );
 	} );
 
+	/*
+	 * A source's link (partials/source-link.php), in the mapping and the source list: "Poveži s
+	 * izvorom" shows the key menu of the chosen source only; the result of the chosen keys is the
+	 * probe's sentence for that pair (data-link-pairs), or that they share no value. With another
+	 * source chosen, "Izvor je stablo" opens the hierarchy's keys and lets "Puna putanja (stablo)"
+	 * be this source's key; then the linked source gives the path by its keys in order (a list one
+	 * can add to). "Pregledaj vezu" asks the screen (event cbc:link-preview, detail.answer: the
+	 * request) and shows the paths and the match in an alert. box.cbcLink() gives { source, to,
+	 * key, tree } (to: the other source's key path, or keys in order for the full path, '' with the
+	 * main sku; key: this source's identifier path or #path; tree: its keys, or null).
+	 */
+	cfg.link = function ( box ) {
+		if ( box.cbcLink ) {
+			return;
+		}
+
+		const pairs = JSON.parse( box.dataset.linkPairs || '[]' );
+		const source = box.querySelector( '[data-link-source]' );
+		const own = box.querySelector( '[data-link-key]' );
+		const result = box.querySelector( '[data-link-result]' );
+		const more = box.querySelector( '[data-link-more]' );
+		const treeOn = box.querySelector( '[data-link-tree-on]' );
+		const preview = box.querySelector( '[data-link-preview]' );
+		const path = ( select ) => ( select && select.selectedOptions[ 0 ] ? select.selectedOptions[ 0 ].dataset.linkPath || '' : '' );
+		const to = () => box.querySelector( '[data-link-to="' + source.value + '"]' );
+		const parts = () => box.querySelector( '[data-link-parts="' + source.value + '"]' );
+		const full = () => '#path' === path( own );
+		const repaint = ( select ) => select.dispatchEvent( new Event( 'cbc-paint' ) );
+		const chosenTo = () => {
+			if ( ! source.value ) {
+				return '';
+			}
+
+			return full() && parts() ? [ ...parts().querySelectorAll( '[data-link-part-key]' ) ].map( path ).filter( Boolean ) : path( to() );
+		};
+		const tree = () => ( source.value && treeOn.checked ? {
+			id: path( box.querySelector( '[data-link-tree-key="id"]' ) ),
+			parent: path( box.querySelector( '[data-link-tree-key="parent"]' ) ),
+			name: path( box.querySelector( '[data-link-tree-key="name"]' ) ),
+			root: box.querySelector( '[data-link-tree-root]' ).value,
+			drop: box.querySelector( '[data-link-tree-drop]' ).checked,
+			label: box.querySelector( '[data-link-tree-label]' ).checked,
+		} : null );
+		const paint = () => {
+			const key = path( own );
+			const pair = pairs.find( ( p ) => p.key === key && p.source === source.value && p.to === path( to() ) );
+			const option = own.querySelector( '[data-link-full]' );
+
+			// The full path is a key only of a tree.
+			option.disabled = ! tree();
+
+			if ( option.disabled && option.selected ) {
+				own.value = '';
+				repaint( own );
+			}
+
+			box.querySelectorAll( '[data-link-to-box]' ).forEach( ( one ) => ( one.hidden = one.dataset.linkToBox !== source.value || full() ) );
+			box.querySelectorAll( '[data-link-parts]' ).forEach( ( one ) => ( one.hidden = one.dataset.linkParts !== source.value || ! full() ) );
+			more.hidden = ! source.value;
+			box.querySelector( '[data-link-tree]' ).hidden = ! tree();
+			box.querySelector( '[data-link-preview-box]' ).hidden = ! tree() && ! full();
+			result.textContent = source.value && key && ! full() && ! tree() && path( to() ) ? ( pair ? pair.text : box.dataset.linkNone ) : '';
+			result.hidden = '' === result.textContent;
+		};
+		const show = ( type, lines, rows ) => {
+			const list = ( rows || [] ).map( ( row ) => cfg.el( 'li', {}, row.path ? row.from + ' → ' + row.path : row.from ) );
+
+			preview.replaceChildren( cfg.el( 'div', { class: 'alert' + ( 'info' === type ? '' : ' alert--' + type ), role: 'info' === type ? 'status' : 'alert' }, [
+				cfg.el( 'span', { class: 'alert__icon', 'aria-hidden': 'true' } ),
+				cfg.el( 'div', { class: 'link__lines' }, lines.map( ( line ) => cfg.el( 'p', {}, line ) ).concat( list.length ? [ cfg.el( 'ul', { class: 'link__examples' }, list ) ] : [] ) ),
+			] ) );
+			preview.hidden = false;
+		};
+
+		box.cbcLink = () => ( { source: source.value, to: chosenTo(), key: path( own ), tree: tree() } );
+
+		box.addEventListener( 'change', ( event ) => {
+			if ( ! event.target.closest( '[data-link-preview]' ) ) {
+				preview.hidden = true;
+			}
+
+			paint();
+		} );
+
+		box.addEventListener( 'click', ( event ) => {
+			const add = event.target.closest( '[data-link-part-add]' );
+			const remove = event.target.closest( '[data-link-part-remove]' );
+			const run = event.target.closest( '[data-link-preview-run]' );
+
+			if ( add ) {
+				const list = add.parentElement.querySelector( '[data-link-part-list]' );
+				const row = list.lastElementChild.cloneNode( true );
+				const select = row.querySelector( 'select' );
+				const wrap = row.querySelector( '[data-cbc-select]' );
+
+				// A copy of the plugin's dropdown is built again around its bare select.
+				if ( wrap ) {
+					wrap.replaceWith( select );
+				}
+
+				select.value = '';
+				list.append( row );
+
+				if ( select.hasAttribute( 'data-cbc-dropdown' ) ) {
+					cfg.select( select );
+				}
+
+				paint();
+			}
+
+			if ( remove ) {
+				const list = remove.closest( '[data-link-part-list]' );
+
+				if ( list.children.length > 1 ) {
+					remove.closest( '[data-link-part]' ).remove();
+				} else {
+					list.querySelector( 'select' ).value = '';
+					repaint( list.querySelector( 'select' ) );
+				}
+
+				preview.hidden = true;
+				paint();
+			}
+
+			if ( run ) {
+				const ask = new CustomEvent( 'cbc:link-preview', { bubbles: true, detail: { id: box.dataset.linkId, link: JSON.stringify( box.cbcLink() ), answer: null } } );
+
+				box.dispatchEvent( ask );
+
+				if ( ! ask.detail.answer ) {
+					return;
+				}
+
+				run.disabled = true;
+				ask.detail.answer
+					.then( ( data ) => {
+						show( data.warn ? 'warning' : 'info', data.lines, data.found );
+
+						if ( data.missing.length ) {
+							preview.querySelector( '.link__lines' ).append( cfg.el( 'p', {}, cfg.linkMissing || '' ), cfg.el( 'ul', { class: 'link__examples' }, data.missing.map( ( row ) => cfg.el( 'li', {}, row.from ) ) ) );
+						}
+					} )
+					.catch( ( e ) => show( 'error', [ e.message ] ) )
+					.finally( () => ( run.disabled = false ) );
+			}
+		} );
+		paint();
+	};
+
 	/* A select marked data-cbc-dropdown in a page (or in HTML loaded later: cfg.selects( scope )) is the plugin's dropdown. */
-	cfg.selects = ( scope ) => scope.querySelectorAll( 'select[data-cbc-dropdown]' ).forEach( cfg.select );
+	cfg.selects = ( scope ) => {
+		scope.querySelectorAll( 'select[data-cbc-dropdown]' ).forEach( cfg.select );
+		scope.querySelectorAll( '[data-link]' ).forEach( cfg.link );
+	};
 	cfg.selects( document );
 
 	/* A form marked data-cbc-dirty shows its data-cbc-dirty-note once changed and asks before leaving unsaved. */
@@ -497,7 +657,8 @@
 			submitter.disabled = true;
 		}
 
-		fetch( form.action, { method: 'POST', credentials: 'same-origin', body: body } )
+		// Not form.action: the form's input named "action" shadows it (the element, not the URL).
+		fetch( form.getAttribute( 'action' ) || window.location.href, { method: 'POST', credentials: 'same-origin', body: body } )
 			.then( ( response ) => response.json() )
 			.catch( () => ( { success: false, data: { message: cfg.error } } ) )
 			.then( ( json ) => {
@@ -526,6 +687,12 @@
 					const select = field.closest( '[data-cbc-select]' );
 
 					field.setAttribute( 'aria-invalid', 'true' );
+
+					// A field under a closed section ("Napredne postavke") is shown.
+					if ( field.closest( 'details' ) ) {
+						field.closest( 'details' ).open = true;
+					}
+
 					( select ? select.querySelector( '.dropdown__trigger' ) : field ).focus( { preventScroll: true } );
 				}
 			} );

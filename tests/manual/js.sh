@@ -466,6 +466,9 @@ const settle = async () => {
 	check( 'adresa koja ne odgovara vrsti: poruka, bez poziva', 'da/0', ( q( '[data-sources-error]', sources ).hidden ? 'ne' : 'da' ) + '/' + ( wiz.calls.length - calls ) );
 	field( 'name' ).value = 'Cjenik B';
 	field( 'url' ).value = 'https://example.invalid/b.xml';
+	check( 'URL: korisnik i lozinka tek uz prijavu korisničkim imenom', 'skriveni', field( 'user' ).closest( '[hidden]' ) ? 'skriveni' : 'vidljivi' );
+	q( '[data-source-part="http_auth"]', sform ).value = 'pass';
+	fire( q( '[data-source-part="http_auth"]', sform ), 'change' );
 	field( 'user' ).value = 'kupac';
 	q( '[data-source-test]', sources ).click();
 	await settle();
@@ -486,6 +489,23 @@ const settle = async () => {
 	prow.dataset.sourceData = JSON.stringify( Object.assign( JSON.parse( prow.dataset.sourceData ), { shared: 'Katalog' } ) );
 	q( '[data-source-action="edit"]', prow ).click();
 	check( 'izvor koji dijeli pristupne podatke: napomena s nazivom drugog izvora', 'vidljiva/da', ( q( '[data-source-shared]', sform ).hidden ? 'skrivena' : 'vidljiva' ) + '/' + ( q( '[data-source-shared]', sform ).textContent.includes( 'Katalog' ) ? 'da' : 'ne' ) );
+
+	// Uredi an FTP source: its server, port and connection shown, secrets empty; unchanged they are not sent, so the stored ones stay.
+	const keepData = prow.dataset.sourceData;
+	prow.dataset.sourceData = JSON.stringify( { name: 'FTP izvor', label: 'FTP izvor', transport: 'ftp', format: 'csv', record: '', entry: '', user: 'kupac', host_key: '', host: 'ftp.example.invalid', port: '2121', tls: 'ftps', http_auth: 'pass', sftp_auth: 'pass', shared: '' } );
+	q( '[data-source-action="edit"]', prow ).click();
+	const ftpPart = ( key ) => q( '[data-source-part="' + key + '"]', sform );
+	check( 'Uredi FTP izvor: poslužitelj, port i veza iz spremljenog, lozinka prazna uz napomenu, gumb Testiraj vidljiv', 'ftp.example.invalid/2121/ftps/kupac//' + JSON.parse( q( '[data-sources-text]', sources ).textContent ).keep + '/vidljiv', [ ftpPart( 'host' ).value, ftpPart( 'port' ).value, ftpPart( 'tls' ).value, field( 'user' ).value, field( 'pass' ).value, field( 'pass' ).placeholder, q( '[data-source-test]', sources ).hidden ? 'skriven' : 'vidljiv' ].join( '/' ) );
+	const sentBefore = wiz.calls.length;
+	q( '[data-source-test]', sources ).click();
+	await settle();
+	const kept = wiz.calls.slice( sentBefore ).find( ( c ) => 'cbc_source_put' === c.action );
+	check( 'Uredi bez promjene poslužitelja i lozinke: adresa se ne šalje, lozinka prazna (spremljene ostaju)', 'ne/prazna/kupac/prices', [ kept && 'values[url]' in kept ? 'da' : 'ne', kept && '' === kept[ 'values[pass]' ] ? 'prazna' : 'upisana', kept?.[ 'values[user]' ], kept?.id ].join( '/' ) );
+	prow.dataset.sourceData = keepData;
+	q( '[data-source-add]', sources ).click();
+	field( 'transport' ).value = 'sftp';
+	fire( field( 'transport' ), 'change' );
+	check( 'novi SFTP izvor: Poveži se umjesto Testiraj dok putanja nije upisana', 'skriven/vidljiv', ( q( '[data-source-test]', sources ).hidden ? 'skriven' : 'vidljiv' ) + '/' + ( q( '[data-source-browse]', sform ).closest( '[hidden]' ) ? 'skriven' : 'vidljiv' ) );
 	q( '[data-source-cancel]', sources ).click();
 
 	q( '[data-step="connect"] [data-wizard="next"]' ).click();
@@ -505,12 +525,71 @@ const settle = async () => {
 	check( 'mapiranje: tablice obaju izvora iz polla, bez pregleda proizvoda', 'mapping/catalog,prices/0', active() + '/' + qa( '[data-fieldmap-source]', map ).map( ( s ) => s.dataset.fieldmapSource ).join( ',' ) + '/' + qa( '[data-wizard-preview]' ).length );
 	check( 'svaki ključ kataloga u svom retku, povezani na vrhu; tri stupca, bez zupčanika, naprednih postavki i napomena', '17/sifra/3/0/0/0', qa( '[data-fieldmap-key]', section( 'catalog' ) ).length + '/' + qa( '[data-fieldmap-key]', section( 'catalog' ) )[ 0 ].cells[ 0 ].textContent.trim() + '/' + qa( '.fieldmap__table thead th', section( 'catalog' ) ).length + '/' + qa( '[data-fieldmap-gear], .fieldmap__gear', map ).length + '/' + qa( 'details, [data-fieldmap-advanced], [data-fieldmap-extra]', map ).length + '/' + qa( '.fieldmap__note', map ).length );
 	check( 'dodatni izvor: Identifikator proizvoda sifra, bez pitanja, bez opcije Šifra; bez „prema predlošku”', 'sifra/bez pitanja/0/ne', joinState() + '/' + qa( '[data-fieldmap-as] option[value="sku"]', section( 'prices' ) ).length + '/' + ( map.textContent.includes( 'prema predlošku' ) ? 'da' : 'ne' ) );
+	{
+		// The link component (partials/source-link.php, cbcAdmin.link): the main sku by default; another source shows only its keys and the probe's result.
+		const link = q( '[data-link]', join() );
+		const from = q( '[data-link-source]', link );
+		const toBox = () => qa( '[data-link-to-box]', link ).filter( ( b ) => ! b.hidden ).map( ( b ) => b.dataset.linkToBox ).join( ',' );
+		const before = from.value + '/' + ( toBox() || '-' ) + '/' + ( q( '[data-link-result]', link ).hidden ? 'bez rezultata' : 'rezultat' ) + '/' + JSON.stringify( link.cbcLink() );
+		from.value = 'catalog';
+		from.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		const to = q( '[data-link-to="catalog"]', link );
+		to.value = to.options[ 1 ].value;
+		to.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		const chosen = JSON.stringify( link.cbcLink() ) + '/' + toBox() + '/' + ( q( '[data-link-result]', link ).hidden ? '' : q( '[data-link-result]', link ).textContent.trim() !== '' ? 'rezultat' : '' );
+		from.value = '';
+		from.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		check( 'veza: zadano šifra glavnog izvora; drugi izvor pokazuje samo svoje ključeve i rezultat iz analize', '/-/bez rezultata/{"source":"","to":"","key":"@sifra","tree":null} | {"source":"catalog","to":"' + to.options[ 1 ].value + '","key":"@sifra","tree":null}/catalog/rezultat | -', before + ' | ' + chosen + ' | ' + ( toBox() || '-' ) );
+
+		// 8.8.1: the tree and the composite key show only with another source; the full path is a key only of a tree.
+		const own = q( '[data-link-key]', link );
+		const full = q( '[data-link-full]', own );
+		const ownBefore = own.value;
+		const more = q( '[data-link-more]', link );
+		const hiddenFirst = more.hidden + '/' + full.disabled;
+		from.value = 'catalog';
+		from.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		const shown = more.hidden + '/' + q( '[data-link-tree]', link ).hidden;
+		q( '[data-link-tree-on]', link ).checked = true;
+		q( '[data-link-tree-on]', link ).dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		const keys = qa( '[data-link-tree-key]', link );
+		keys.forEach( ( one, i ) => {
+			one.value = one.options[ i + 1 ].value;
+			one.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		} );
+		own.value = '#path';
+		own.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		const parts = q( '[data-link-parts="catalog"]', link );
+		const partState = parts.hidden + '/' + q( '[data-link-to-box="catalog"]', link ).hidden;
+		q( '[data-link-part-key]', parts ).value = q( '[data-link-part-key]', parts ).options[ 1 ].value;
+		q( '[data-link-part-key]', parts ).dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		fire( q( '[data-link-part-add]', parts ), 'click' );
+		const second = qa( '[data-link-part-key]', parts )[ 1 ];
+		second.value = second.options[ 2 ].value;
+		second.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		const got = link.cbcLink();
+		let asked = null;
+		map.addEventListener( 'cbc:link-preview', ( event ) => ( asked = JSON.parse( event.detail.link ) ), { once: true } );
+		fire( q( '[data-link-preview-run]', link ), 'click' );
+		check(
+			'veza 8.8.1: stablo i složeni ključ samo uz drugi izvor; puna putanja tek uz stablo; razine redom; pregled šalje istu vezu',
+			'true/true | false/true | false/true | #path/2/' + keys[ 0 ].options[ 1 ].value + '/da',
+			hiddenFirst + ' | ' + shown + ' | ' + partState + ' | ' + got.key + '/' + got.to.length + '/' + ( got.tree ? got.tree.id : '-' ) + '/' + ( asked && JSON.stringify( asked ) === JSON.stringify( got ) ? 'da' : 'ne' )
+		);
+		q( '[data-link-tree-on]', link ).checked = false;
+		q( '[data-link-tree-on]', link ).dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		check( 'veza 8.8.1: bez stabla puna putanja nije dostupna (ključ se poništava)', '/true', own.value + '/' + full.disabled );
+		from.value = '';
+		own.value = ownBefore;
+		from.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+		own.dispatchEvent( new w.Event( 'change', { bubbles: true } ) );
+	}
 	check( 'ključevi bez "@" (stanje, cijena), šalje se putanja', 'stanje/cijena/@stanje/0', tr( 'prices', '@stanje' ).cells[ 0 ].textContent.trim() + '/' + tr( 'prices', '@cijena' ).cells[ 0 ].textContent.trim() + '/' + tr( 'prices', '@stanje' ).dataset.fieldmapPath + '/' + qa( '[data-fieldmap-key] th', map ).filter( ( th ) => th.textContent.trim().startsWith( '@' ) ).length );
 	check( 'jedinica u retku roditelja: masa "9,1 kg", bez retka masa/@uom', '9,1 kg/ne', tr( 'catalog', 'masa' ).cells[ 1 ].textContent.trim() + '/' + ( tr( 'catalog', 'masa/@uom' ) ? 'da' : 'ne' ) );
 	check( 'čisti nazivi izbora: Slika proizvoda bez tehničkog teksta', 'image/' + fx.labels.image, as( 'catalog', 'slika' ).value + '/' + as( 'catalog', 'slika' ).selectedOptions[ 0 ].textContent.trim() );
 
 	// One key per choice: taken options are disabled in the other rows; Galerija and Svojstvo are not; "Ne uvozi" always is free.
-	check( 'zauzeto: Naziv onemogućen u drugim retcima s razlogom, Ne uvozi slobodno; bez internih izbora (razine kategorija, rezervni opis)', 'da/ne/ne/' + fx.labels.name + '/Zauzeto/Već mapirano: naziv/0', [ off( 'catalog', 'opis', 'name' ), off( 'catalog', 'opis', '' ), off( 'catalog', 'naziv', 'name' ) ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) + '/' + q( 'option[value="name"]', as( 'catalog', 'opis' ) ).textContent + '/' + q( 'option[value="name"]', as( 'catalog', 'opis' ) ).dataset.cbcBadge + '/' + q( 'option[value="name"]', as( 'catalog', 'opis' ) ).title + '/' + qa( 'option[value^="cat"], option[value="description2"]', map ).length );
+	check( 'zauzeto: Naziv onemogućen u drugim retcima s razlogom, Ne uvozi slobodno; bez internih izbora (razine kategorija, rezervni opis)', 'da/ne/ne/' + fx.labels.name + '/Zauzeto/Već mapirano: naziv/0', [ off( 'catalog', 'opis', 'name' ), off( 'catalog', 'opis', '' ), off( 'catalog', 'naziv', 'name' ) ].map( ( v ) => ( v ? 'da' : 'ne' ) ).join( '/' ) + '/' + q( 'option[value="name"]', as( 'catalog', 'opis' ) ).textContent + '/' + q( 'option[value="name"]', as( 'catalog', 'opis' ) ).dataset.cbcBadge + '/' + q( 'option[value="name"]', as( 'catalog', 'opis' ) ).title + '/' + qa( '[data-fieldmap-as] option[value^="cat"], [data-fieldmap-as] option[value="description2"]', map ).length );
 	check( 'jedinstveno kroz izvore: Naziv iz kataloga onemogućen u cjeniku, razlog s izvorom', 'da/' + fx.labels.name + '/Već mapirano: naziv · ' + q( '[data-fieldmap-source="catalog"] h3' ).textContent.trim() + '/ne', ( off( 'prices', '@kolicina', 'name' ) ? 'da' : 'ne' ) + '/' + q( 'option[value="name"]', as( 'prices', '@kolicina' ) ).textContent + '/' + q( 'option[value="name"]', as( 'prices', '@kolicina' ) ).title + '/' + ( q( 'option[value="name"]', as( 'prices', '@kolicina' ) ).title.includes( 'catalog' ) ? 'da' : 'ne' ) );
 	check( 'Slika proizvoda jednom ključu, Galerija slobodna', 'da/ne', ( off( 'catalog', 'opis', 'image' ) ? 'da' : 'ne' ) + '/' + ( off( 'catalog', 'opis', 'gallery' ) ? 'da' : 'ne' ) );
 	pick( 'catalog', 'boja', 'attribute' );
@@ -662,6 +741,20 @@ const settle = async () => {
 	check( 'poslano samo ključ i izbor po retku (bez postavki)', 'key,as/key,as', Object.keys( read.catalog.keys[ tr( 'catalog', 'masa' ).dataset.fieldmapKey ] ).join( ',' ) + '/' + Object.keys( read.prices.keys[ tr( 'prices', '@cijena' ).dataset.fieldmapKey ] ).join( ',' ) );
 	check( 'poslan dodani redak: ključ po indeksu i putanji, novo polje', 'naziv/short_description', ( read.catalog.more[ 0 ]?.key || '-' ) + '/' + ( read.catalog.more[ 0 ]?.as || '-' ) );
 	check( 'Nastavi: Kategorije i marže sa stablom kategorija (korijen Računala)', 'preview/categories/Računala', wiz.calls.at( -1 ).action.replace( 'cbc_wizard_', '' ) + '/' + active() + '/' + qa( '[data-cattree] tr[data-key]' ).map( ( row ) => ( row.textContent.includes( 'Računala' ) ? 'Računala' : row.textContent.trim() ) ).join( ',' ) );
+
+	// Display names (a tree source's translation) on a copy of the tree: the display name first, the path's own name under it only where they differ.
+	{
+		const copy = wiz.d.body.appendChild( q( '[data-step="categories"] [data-cattree]' ).cloneNode( true ) );
+		const shown = wiz.w.cbcCategoryTree( copy, { margin: () => '', unmapped: () => 'mirror' } );
+		shown.load( [
+			{ key: 'a', path: [ 'Computers' ], label: [ 'Računala' ], count: 2, available: -1, term: '', margin: '', off: false },
+			{ key: 'b', path: [ 'Computers', 'Tablets' ], label: [ 'Računala', 'Tablets ' ], count: 2, available: -1, term: '', margin: '', off: false },
+		] );
+		const names = ( key ) => q( 'tr[data-key="' + key + '"] .cattree__names', copy );
+		q( 'tr[data-key="a"] [data-cattree-toggle]', copy )?.click();
+		check( 'prikazni naziv gore, izvorni ispod; isti naziv samo jednom', 'Računala|Computers/-', ( names( 'a' ) ? names( 'a' ).firstChild.textContent + '|' + ( q( '.cattree__source', names( 'a' ) )?.textContent || '-' ) : 'nema' ) + '/' + ( names( 'b' ) ? ( q( '.cattree__source', names( 'b' ) )?.textContent || '-' ) : 'nema' ) );
+		copy.remove();
+	}
 
 	// The category source (closed): one source (the one giving the categories) and its levels; Primijeni reads the samples again.
 	const catsource = q( '[data-wizard-catsource]' );

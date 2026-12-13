@@ -399,7 +399,7 @@ class Applier {
 		}
 
 		$price = Pricing::price( $cost, $this->rules, $data );
-		$term  = $this->categories->resolve( (array) ( $data['category_path'] ?? array() ) );
+		$term  = $this->categories->resolve( (array) ( $data['category_path'] ?? array() ), Categories::label( $data ) );
 
 		try {
 			$id = $writer->create( $data, $price, $term );

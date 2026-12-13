@@ -217,6 +217,11 @@
                             }
                         }
                     }
+
+                    // Records of one product that give the key differently: not imported (Resolver).
+                    &--conflict {
+                        color: $danger-dark;
+                    }
                 }
 
                 .fieldmap__choice {

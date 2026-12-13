@@ -27,6 +27,7 @@ foreach ( Categories::tree( $cbc_supplier_id ) as $cbc_key => $cbc_node ) {
 	$cbc_nodes[] = array(
 		'key'       => $cbc_key,
 		'path'      => $cbc_node['path'],
+		'label'     => $cbc_node['label'] ?? null,
 		'count'     => $cbc_node['count'],
 		'available' => $cbc_node['available'],
 		'term'      => (int) ( $cbc_own['term'] ?? 0 ),

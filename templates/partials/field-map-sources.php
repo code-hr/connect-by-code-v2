@@ -5,9 +5,10 @@
  * the mapped keys first, each with an example (a long one cut, whole in its tooltip). Nothing else
  * in a row. "Dodaj još jedno polje" adds a row at the end of the table that maps any key
  * (data-fieldmap-more: its key, example, choice and a remove button) to one more field; a saved
- * further choice of a key is such a row. Every source but the main one has its product identifier:
- * one menu of its keys (data-fieldmap-join-select), with why it is asked for when the samples do not
- * say (Probe::join_text()). Over 15 keys a search filters the table. Warnings only for what a saved
+ * further choice of a key is such a row. Every source but the main one has its link
+ * (partials/source-link.php): the source it is joined to (the main sku, or another source's key),
+ * its identifier (data-fieldmap-join-select) and the result, with why it is asked for when the
+ * samples do not say (Probe::join_text(), link_text()). Over 15 keys a search filters the table. Warnings only for what a saved
  * mapping has that the rules no longer take: a field of one value in more sources (data-fieldmap-dupes,
  * kept up to date by field-map.js), and rules that are more than a key (data-fieldmap-rules). A row
  * shows the key's name (no "@") and sends its path (data-fieldmap-path); a unit is not a row of its
@@ -56,6 +57,9 @@ echo wp_json_encode(
 		'text' => array(
 			'none' => __( 'Ovaj proizvod nema zapis u ovom izvoru.', 'connect-by-code' ),
 			'pick' => __( 'Odaberi identifikator proizvoda da se prikaže zapis istog proizvoda.', 'connect-by-code' ),
+			'clash' => __( 'Više zapisa ovog proizvoda daje različite vrijednosti označenih ključeva. Polje jedne vrijednosti iz takvog ključa uvoz ne upisuje (nijedna se ne bira nasumično); popisi se skupljaju.', 'connect-by-code' ),
+			/* translators: %s: the values, separated by | */
+			'conflict' => __( 'Proturječne vrijednosti: %s. Polje jedne vrijednosti uvoz ne upisuje.', 'connect-by-code' ),
 		),
 	),
 	JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE
@@ -207,17 +211,31 @@ foreach ( $cbc_map as $cbc_src ) :
 
 	<?php if ( ! $cbc_src['main'] ) : ?>
 	<div class="fieldmap__join" data-fieldmap-join>
-		<label class="fieldmap__pick">
-			<span><?php echo esc_html__( 'Identifikator proizvoda', 'connect-by-code' ); ?></span>
-			<select data-fieldmap-join-select>
-				<option value=""><?php echo esc_html__( '— odaberi —', 'connect-by-code' ); ?></option>
-				<?php foreach ( $cbc_plain as $cbc_i => $cbc_key ) : ?>
-					<?php if ( ! $cbc_key['pairs'] ) : ?>
-				<option value="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>"<?php selected( $cbc_src['join'], $cbc_i ); ?>><?php echo esc_html( $cbc_key['name'] ); ?></option>
-					<?php endif; ?>
-				<?php endforeach; ?>
-			</select>
-		</label>
+		<?php
+		$cbc_link = array(
+			'own'     => array_map( static fn( $k ) => array( 'name' => $k['name'], 'path' => $k['label'] ), array_filter( $cbc_plain, static fn( $k ) => ! $k['pairs'] ) ),
+			'key'     => $cbc_src['join'],
+			'attr'    => 'data-fieldmap-join-select',
+			'parents' => array(),
+			'id'      => $cbc_src['id'],
+			'source'  => $cbc_src['link']['source'],
+			'to'      => $cbc_src['link']['to'],
+			'tree'    => $cbc_src['tree'],
+			'path'    => $cbc_src['path'],
+			'pairs'   => $cbc_src['pairs'],
+		);
+
+		foreach ( $cbc_map as $cbc_other ) {
+			if ( $cbc_other['id'] !== $cbc_src['id'] ) {
+				$cbc_link['parents'][ $cbc_other['id'] ] = array(
+					'label' => $cbc_other['label'],
+					'keys'  => array_map( static fn( $k ) => array( 'name' => $k['name'], 'path' => $k['label'] ), array_filter( $cbc_other['keys'], static fn( $k ) => ! $k['unit'] && ! $k['pairs'] ) ),
+				);
+			}
+		}
+
+		include __DIR__ . '/source-link.php';
+		?>
 		<div class="alert alert--warning" role="alert" data-fieldmap-join-ask<?php echo null === $cbc_src['join'] && '' !== $cbc_src['note'] ? '' : ' hidden'; ?>>
 			<span class="alert__icon" aria-hidden="true"></span>
 			<p data-fieldmap-join-note><?php echo esc_html( $cbc_src['note'] ); ?></p>

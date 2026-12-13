@@ -231,8 +231,16 @@ class Field_Map {
 		return array(
 			'id'      => (string) $source['id'],
 			'label'   => Progress::label( $source ),
-			// Why the identifier is asked for: the samples share too few values, or none.
-			'note'    => $check && 'ok' !== $check['status'] ? Probe::join_text( $check ) : '',
+			// Why the identifier is asked for: the samples share too few values, or none (and the link the values suggest).
+			'note'    => trim( ( $check && 'ok' !== $check['status'] ? Probe::join_text( $check ) : '' ) . ( empty( $source['link'] ) && isset( $scan['link_check'] ) ? ' ' . $scan['link_check']['text'] : '' ) ),
+			// Its link to another source (Profile::links()) and the probe's counts of every pair of keys.
+			'link'    => array(
+				'source' => (string) ( $source['link']['source'] ?? '' ),
+				'to'     => $source['link']['to'] ?? '',
+			),
+			'tree'    => (array) ( $source['tree'] ?? array() ),
+			'path'    => Profile::PATH === ( $source['fields']['sku'] ?? null ),
+			'pairs'   => (array) ( $scan['link_pairs'] ?? array() ),
 			'format'  => (string) ( $source['format'] ?? '' ),
 			'records' => (int) ( $scan['records'] ?? 0 ),
 			'main'    => $main,
@@ -318,6 +326,7 @@ class Field_Map {
 	public static function apply( array $sources, array $found, array $posted, array $values = array() ): array {
 		$main    = Profile::main( $sources );
 		$names   = array_combine( array_map( 'strval', array_column( $sources, 'id' ) ), array_map( array( Progress::class, 'label' ), $sources ) );
+		$by      = array_column( $sources, null, 'id' );
 		$all     = array();
 		$missing = array();
 		$owner   = array();
@@ -376,8 +385,46 @@ class Field_Map {
 
 			$source['fields'] = $fields;
 			$all             += $fields + ( isset( $fields['in_stock'] ) ? array( 'stock' => 1 ) : array() );
+
+			// The link as chosen (partials/source-link.php): another source and one of its keys (or, for a
+			// tree's full path, several in order), or the main sku; a tree with its keys.
+			if ( $id !== $main && isset( $posted[ $id ]['link'] ) ) {
+				$parents = array();
+
+				foreach ( $sources as $other ) {
+					if ( $other['id'] !== $id ) {
+						$parents[ (string) $other['id'] ] = array_column( self::keys( (array) $other['fields'], $found[ $other['id'] ] ?? array() ), 'path' );
+					}
+				}
+
+				$link = self::link( (array) $posted[ $id ]['link'], array_column( $keys, 'path' ), $parents, $names[ $id ] );
+
+				unset( $source['link'], $source['tree'] );
+
+				if ( null === $link ) {
+					$missing[] = 'link:' . $names[ $id ];
+				} else {
+					$source = array_merge( $source, array_filter( array( 'link' => $link['link'], 'tree' => $link['tree'] ) ) );
+
+					if ( Profile::PATH === $link['key'] ) {
+						$source['fields'] = array( 'sku' => Profile::PATH ) + $source['fields'];
+						$missing          = array_values( array_diff( $missing, array( 'join:' . $names[ $id ] ) ) );
+					}
+				}
+			}
 		}
 		unset( $source );
+
+		// Every chain of links ends at the main source, or one joined by its sku, within the bound.
+		$links = array_column( array_map( static fn( $s ) => array( 'id' => $s['id'], 'to' => $s['link']['source'] ?? '' ), $sources ), 'to', 'id' );
+
+		foreach ( array_keys( $links ) as $id ) {
+			for ( $at = $id, $steps = 0; '' !== ( $links[ $at ] ?? '' ); $at = $links[ $at ], ++$steps ) {
+				if ( $steps >= Profile::MAX_DEPTH || $links[ $at ] === $id ) {
+					throw new \InvalidArgumentException( sprintf( self::parts()['cycle'], $names[ $id ], Profile::MAX_DEPTH ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+				}
+			}
+		}
 
 		// The main sku first, then the fields no source fills, then the identifiers.
 		$missing = array_merge( array_intersect( array( 'sku' ), $missing ), array_diff( self::required(), array_keys( $all ) ), array_diff( $missing, array( 'sku' ) ) );
@@ -390,13 +437,94 @@ class Field_Map {
 	}
 
 	/**
+	 * A link as the component sends it (partials/source-link.php, admin.js link()), checked: another
+	 * source and one of its keys, or for a tree's full path (Profile::PATH) a list of its keys in
+	 * order (a composite key); the source's hierarchy (tree: its record id, parent id and name keys,
+	 * root, drop, label). Every key is a key of the downloads. The mapping, the source list and the
+	 * example take it from here.
+	 *
+	 * @param array                   $posted  source, to (a key or a list), key (this source's identifier: a key or PATH), tree.
+	 * @param string[]                $own     This source's keys.
+	 * @param array<string, string[]> $parents The other sources' keys by id.
+	 * @param string                  $name    The source's name, for the refusal.
+	 * @return array{key: string, link: array, tree: array}|null Null: another source chosen without its key.
+	 * @throws \InvalidArgumentException When the choice is not one the profile can have.
+	 */
+	public static function link( array $posted, array $own, array $parents, string $name ): ?array {
+		$parent = sanitize_key( (string) ( $posted['source'] ?? '' ) );
+		$key    = (string) ( $posted['key'] ?? '' );
+		$to     = $posted['to'] ?? '';
+		$to     = is_array( $to ) ? array_values( array_filter( array_map( 'strval', $to ), 'strlen' ) ) : (string) $to;
+		$tree   = is_array( $posted['tree'] ?? null ) ? $posted['tree'] : array();
+		$fail   = static function ( string $why ) use ( $name ): void {
+			throw new \InvalidArgumentException( esc_html( $name . ': ' . $why ) );
+		};
+
+		if ( '' !== $key && Profile::PATH !== $key && ! in_array( $key, $own, true ) ) {
+			$key = '';
+		}
+
+		if ( $tree ) {
+			$tree = array(
+				'id'     => (string) ( $tree['id'] ?? '' ),
+				'parent' => (string) ( $tree['parent'] ?? '' ),
+				'name'   => (string) ( $tree['name'] ?? '' ),
+				'root'   => 'self' === ( $tree['root'] ?? '' ) ? 'self' : 'empty',
+				'drop'   => ! empty( $tree['drop'] ),
+				'label'  => ! empty( $tree['label'] ),
+			);
+
+			if ( array_diff( array( $tree['id'], $tree['parent'], $tree['name'] ), $own ) || count( array_unique( array( $tree['id'], $tree['parent'], $tree['name'] ) ) ) < 3 ) {
+				$fail( __( 'stablo treba tri različita ključa ovog izvora: identifikator zapisa, identifikator roditelja i naziv.', 'connect-by-code' ) );
+			}
+		}
+
+		if ( '' === $parent ) {
+			if ( $tree || Profile::PATH === $key ) {
+				$fail( __( 'stablo se povezuje s izvorom čiji ključ navodi njegove zapise; odaberi taj izvor.', 'connect-by-code' ) );
+			}
+
+			return array( 'key' => $key, 'link' => array(), 'tree' => array() );
+		}
+
+		if ( ! isset( $parents[ $parent ] ) || array() === $to || '' === $to || array_diff( (array) $to, $parents[ $parent ] ) || count( (array) $to ) > Profile::MAX_PARTS ) {
+			return null;
+		}
+
+		if ( is_array( $to ) && 1 === count( $to ) && Profile::PATH !== $key ) {
+			$to = $to[0];
+		}
+
+		if ( is_array( $to ) && Profile::PATH !== $key ) {
+			$fail( __( 'složeni ključ (više ključeva povezanog izvora) povezuje se samo s punom putanjom stabla.', 'connect-by-code' ) );
+		}
+
+		if ( Profile::PATH === $key && ! $tree ) {
+			$fail( __( 'puna putanja je ključ samo izvora koji je stablo; uključi „Izvor je stablo”.', 'connect-by-code' ) );
+		}
+
+		if ( $tree && '' !== $key && ! in_array( $key, array( Profile::PATH, $tree['id'] ), true ) ) {
+			$fail( __( 'ključ izvora koji je stablo je identifikator zapisa ili puna putanja.', 'connect-by-code' ) );
+		}
+
+		return array(
+			'key'  => $key,
+			'link' => array(
+				'source' => $parent,
+				'to'     => $to,
+			),
+			'tree' => $tree,
+		);
+	}
+
+	/**
 	 * The one sentence that says what is missing (field-map.js builds the same from parts()).
 	 *
 	 * @param string[] $missing sku, name, cost, stock or join:<source name>.
 	 */
 	private static function missing( array $missing ): string {
 		$parts = self::parts();
-		$names = array_map( static fn( $m ) => str_starts_with( $m, 'join:' ) ? str_replace( '%s', substr( $m, 5 ), $parts['join'] ) : $parts[ $m ], $missing );
+		$names = array_map( static fn( $m ) => preg_match( '/^(join|link):(.*)$/s', $m, $x ) ? str_replace( '%s', $x[2], $parts[ $x[1] ] ) : $parts[ $m ], $missing );
 
 		return str_replace( '%s', implode( ', ', $names ), $parts['sentence'] );
 	}
@@ -409,6 +537,10 @@ class Field_Map {
 			'sku'      => __( 'šifru u glavnom izvoru', 'connect-by-code' ),
 			/* translators: %s: source name */
 			'join'     => __( 'identifikator proizvoda izvora %s', 'connect-by-code' ),
+			/* translators: %s: source name */
+			'link'     => __( 'ključ povezanog izvora za izvor %s', 'connect-by-code' ),
+			/* translators: 1: source name, 2: most links in a row */
+			'cycle'    => __( 'Veze izvora %1$s čine krug ili su duže od %2$d razina. Poveži ga s glavnim izvorom ili izvorom koji je s njim povezan.', 'connect-by-code' ),
 			/* translators: %s: a field of the shop */
 			'locked'   => __( '„%s” nije uključeno u licencu. Dostupno u višem paketu licence.', 'connect-by-code' ),
 			/* translators: 1: a field of the shop, 2: source name */
@@ -453,7 +585,8 @@ class Field_Map {
 		$attrs = $fields['attributes'] ?? array();
 		$pairs = array_filter( is_array( $attrs ) && array_is_list( $attrs ) ? $attrs : array( $attrs ), static fn( $s ) => is_array( $s ) && isset( $s['name'] ) );
 
-		foreach ( array_merge( $pairs, self::paths( $fields ) ) as $path ) {
+		// A tree's full path (Profile::PATH) is no key of the feed: the link component offers it.
+		foreach ( array_merge( $pairs, array_diff( self::paths( $fields ), array( Profile::PATH ) ) ) as $path ) {
 			if ( null === self::find( $path, $keys ) ) {
 				$keys[] = array( 'path' => $path, 'label' => self::label( $path ), 'examples' => array(), 'kind' => '' );
 			}
@@ -476,6 +609,16 @@ class Field_Map {
 		}
 
 		return $keys;
+	}
+
+	/**
+	 * How a source's link reads (Mapiranje, Povezivanje): "own key = key of the linked source", the
+	 * full path of a tree as "Puna putanja" and a composite key as its keys in order (A › B › C).
+	 */
+	public static function link_text( array $source ): string {
+		$show = static fn( $key ): string => Profile::PATH === $key ? __( 'Puna putanja', 'connect-by-code' ) : self::bare( self::label( $key ) );
+
+		return $show( $source['fields']['sku'] ?? '' ) . ' = ' . implode( ' › ', array_map( $show, (array) ( $source['link']['to'] ?? '' ) ) );
 	}
 
 	/** A path as shown: without the "@" of an attribute (@sp → sp, width/@uom → width/uom). */

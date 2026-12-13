@@ -48,6 +48,7 @@ class Admin {
 		Supplier_List::register();
 		Wizard::register();
 		Source_Edit::register();
+		Logo::register();
 		Supplier_Page::register();
 		Settings_Page::register();
 		Access::register();
@@ -119,6 +120,7 @@ class Admin {
 				'closeText'  => __( 'Zatvori', 'connect-by-code' ),
 				/* translators: %s: a chosen value of a dropdown */
 				'removeText' => __( 'Ukloni: %s', 'connect-by-code' ),
+				'linkMissing' => __( 'Nisu pronađeni, na primjer:', 'connect-by-code' ),
 			)
 		);
 	}
@@ -236,14 +238,15 @@ class Admin {
 	}
 
 	/**
-	 * AJAX error: the message for the screen and the HTTP status, also in the body.
+	 * AJAX error: the message for the screen and the HTTP status, also in the body; with $field the
+	 * form's field to correct (the source form marks it).
 	 */
-	public static function fail( string $message, int $status ): void {
+	public static function fail( string $message, int $status, string $field = '' ): void {
 		wp_send_json_error(
 			array(
 				'message' => $message,
 				'status'  => $status,
-			),
+			) + ( '' !== $field ? array( 'field' => $field ) : array() ),
 			$status
 		);
 	}

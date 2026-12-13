@@ -13,6 +13,8 @@
 
 defined( 'WP_CLI' ) || exit;
 
+require_once __DIR__ . '/recent-guard.php';
+
 if ( ! class_exists( 'CBC_Test_Exit' ) ) {
 	/**
 	 * Thrown in place of wp_die() and redirects.
@@ -137,17 +139,10 @@ function cbc_test_probe( string $token ): void {
  */
 function cbc_test_forget_calls( string $id ): void {
 	$profile = \ConnectByCode\Profile\Profiles::get( $id );
-	$recent  = get_option( 'cbc_recent', array() );
 
-	if ( ! $profile || ! is_array( $recent ) ) {
-		return;
+	if ( $profile ) {
+		cbc_test_recent_forget( array_map( static fn( $source ) => \ConnectByCode\Source\Recent::key( $source, $profile ), $profile->sources ) );
 	}
-
-	foreach ( $profile->sources as $source ) {
-		unset( $recent[ \ConnectByCode\Source\Recent::key( $source, $profile ) ] );
-	}
-
-	update_option( 'cbc_recent', $recent, false );
 }
 
 /**

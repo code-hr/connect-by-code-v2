@@ -168,8 +168,8 @@
                             .wizard__modes {
                                 display: grid;
                                 grid-template-columns: 1fr;
-                                gap: 16px;
-                                margin-bottom: 20px;
+                                gap: 12px;
+                                margin-bottom: 16px;
 
                                 @media (min-width: $tablet) {
                                     grid-template-columns: repeat(2, 1fr);
@@ -177,32 +177,14 @@
                             }
 
                             .wizard__templates {
-                                h3 {
-                                    @include subtitle;
-                                }
-
                                 .wizard__template-list {
                                     display: grid;
                                     grid-template-columns: repeat(
                                         auto-fill,
-                                        minmax(min(260px, 100%), 1fr)
+                                        minmax(min(190px, 100%), 1fr)
                                     );
-                                    gap: 16px;
-                                    margin-bottom: 20px;
-                                    padding-bottom: 20px;
-                                    border-bottom: 1px solid $border;
-
-                                    .wizard__choice {
-                                        .wizard__choice-body {
-                                            gap: 2px;
-
-                                            .wizard__choice-logo {
-                                                img {
-                                                    max-width: 140px;
-                                                }
-                                            }
-                                        }
-                                    }
+                                    gap: 12px;
+                                    margin-bottom: 16px;
                                 }
                             }
 
@@ -237,41 +219,36 @@
                                 .wizard__choice-body {
                                     display: flex;
                                     flex-direction: column;
+                                    gap: 2px;
                                     height: 100%;
-                                    padding: 16px;
+                                    padding: 12px 36px 12px 12px;
                                     border: 1px solid $border;
                                     border-radius: $radius;
                                     background: $white;
                                     transition: border-color 0.15s;
 
+                                    // A template's logo (or initials) in the box every logo of a card has.
                                     .wizard__choice-logo {
                                         display: flex;
                                         align-items: center;
-                                        height: 40px;
+                                        height: 32px;
                                         margin-bottom: 6px;
                                         color: $heading;
 
-                                        .wizard__monogram {
-                                            display: inline-flex;
-                                            align-items: center;
-                                            justify-content: center;
-                                            width: 40px;
-                                            height: 40px;
-                                            border-radius: 10px;
-                                            background: $heading;
-                                            color: $white;
-                                            font-size: 14px;
-                                            font-weight: 700;
-                                            letter-spacing: 0.5px;
+                                        img {
+                                            width: auto;
+                                            max-width: 120px;
+                                            height: 100%;
+                                            object-fit: contain;
                                         }
                                     }
 
                                     .wizard__choice-logo--templates::before {
-                                        @include glyph($glyph-templates, 32px);
+                                        @include glyph($glyph-templates, 28px);
                                     }
 
                                     .wizard__choice-logo--custom::before {
-                                        @include glyph($glyph-settings, 32px);
+                                        @include glyph($glyph-settings, 28px);
                                     }
 
                                     strong {
@@ -285,39 +262,38 @@
                                         font-size: 12px;
                                         font-weight: 300;
                                     }
+                                }
+                            }
 
-                                    .wizard__formats {
+                            // The two ways to connect: the icon beside the text, both cards one height.
+                            .wizard__choice--mode {
+                                .wizard__choice-body {
+                                    flex-direction: row;
+                                    align-items: center;
+                                    gap: 12px;
+
+                                    .wizard__choice-logo {
+                                        flex: none;
+                                        margin: 0;
+                                    }
+
+                                    .wizard__choice-copy {
                                         display: flex;
-                                        flex-wrap: wrap;
-                                        gap: 6px;
-                                        margin-top: 10px;
+                                        flex-direction: column;
+                                        gap: 2px;
+                                        min-width: 0;
                                     }
                                 }
                             }
 
-                            .wizard__tag {
-                                display: inline-block;
-                                padding: 3px 10px;
-                                border: 1px solid $border;
-                                border-radius: $radius;
-                                background: $white;
-                                color: $heading;
-                                font-size: 11px;
-                            }
-
                             .wizard__fields {
-                                display: grid;
-                                grid-template-columns: minmax(0, 1fr);
-                                gap: 16px;
-
                                 &[hidden] {
                                     display: none !important;
                                 }
 
-                                // A template's access data: one block with the supplier, a title and why.
+                                // A template's access data: one block with the supplier's logo, a title and why.
                                 &.wizard__creds {
-                                    margin-top: 16px;
-                                    padding: 20px;
+                                    padding: 16px;
                                     border: 1px solid $border;
                                     border-radius: $radius;
                                     background: $white;
@@ -328,78 +304,33 @@
                                 }
 
                                 .wizard__creds-head {
-                                    display: grid;
-                                    gap: 2px;
+                                    display: flex;
+                                    align-items: center;
+                                    gap: 12px;
 
-                                    .wizard__creds-supplier {
-                                        color: $text;
-                                        font-size: 12px;
-                                        font-weight: 600;
-                                        text-transform: uppercase;
-                                        letter-spacing: 0.5px;
+                                    .wizard__creds-logo {
+                                        display: flex;
+                                        flex: none;
+                                        align-items: center;
+                                        height: 32px;
+
+                                        img {
+                                            width: auto;
+                                            max-width: 96px;
+                                            height: 100%;
+                                            object-fit: contain;
+                                        }
                                     }
 
                                     h3 {
                                         margin: 0;
                                         color: $heading;
-                                        font-size: 15px;
+                                        font-size: 14px;
                                         font-weight: 600;
                                     }
 
                                     p {
-                                        margin: 4px 0 0;
-                                        color: $text;
-                                        font-size: 13px;
-                                    }
-                                }
-
-                                // Template values that are the same for every shop: closed by default.
-                                .wizard__advanced {
-                                    display: grid;
-                                    gap: 12px;
-
-                                    summary {
-                                        color: $text;
-                                        cursor: pointer;
-                                        font-size: 13px;
-                                        width: max-content;
-                                    }
-
-                                    &[open] summary {
-                                        margin-bottom: 4px;
-                                    }
-                                }
-
-                                .wizard__field {
-                                    display: flex;
-                                    flex-direction: column;
-                                    gap: 6px;
-
-                                    // A field of another custom source type.
-                                    &[hidden] {
-                                        display: none;
-                                    }
-
-                                    label {
-                                        color: $heading;
-                                        font-size: 13px;
-                                        font-weight: 500;
-
-                                        span {
-                                            color: $danger;
-                                        }
-                                    }
-
-                                    select {
-                                        @include select;
-                                    }
-
-                                    input[type="file"] {
-                                        @include file-input;
-                                    }
-
-                                    p {
-                                        margin-top: 4px;
+                                        margin: 2px 0 0;
                                         color: $text;
                                         font-size: 12px;
                                     }
@@ -411,7 +342,7 @@
                                 align-items: flex-start;
                                 gap: 6px;
                                 width: 100%;
-                                margin: 8px 0 16px;
+                                margin: 12px 0 0;
                                 color: $text;
                                 font-size: 12px;
 
@@ -428,61 +359,46 @@
                                     flex: 1 1 0%;
                                     min-width: 0;
                                     overflow-wrap: anywhere;
-
-                                    strong {
-                                        font-weight: 600;
-                                    }
                                 }
                             }
 
+                            // Templates already added: logo (or initials) and name, never over each other.
                             .wizard__others {
                                 display: flex;
                                 flex-wrap: wrap;
-                                gap: 8px 24px;
-                                margin: 16px 0 20px;
+                                align-items: center;
+                                gap: 8px 20px;
+                                margin: 16px 0 0;
                                 padding: 10px 14px;
                                 border-radius: $radius;
                                 background: $surface;
                                 color: $text;
                                 font-size: 12px;
 
-                                .wizard__others-group {
-                                    display: inline-flex;
-                                    flex-wrap: wrap;
-                                    align-items: center;
-                                    gap: 8px 16px;
+                                strong {
+                                    font-weight: 600;
+                                }
 
-                                    strong {
-                                        font-weight: 600;
+                                .wizard__others-item {
+                                    display: inline-flex;
+                                    flex: none;
+                                    align-items: center;
+                                    gap: 8px;
+                                    height: 24px;
+
+                                    img {
+                                        flex: none;
+                                        width: auto;
+                                        max-width: 72px;
+                                        height: 20px;
+                                        object-fit: contain;
+                                        filter: grayscale(1);
+                                        opacity: 0.6;
                                     }
 
-                                    .wizard__others-item {
-                                        display: inline-flex;
-                                        flex-wrap: nowrap;
-                                        align-items: center;
-                                        gap: 8px;
-
-                                        img {
-                                            max-width: 60px;
-                                            max-height: 16px;
-                                            filter: grayscale(1);
-                                            opacity: 0.6;
-                                        }
-
-                                        .wizard__monogram {
-                                            display: inline-flex;
-                                            flex: 0 0 28px;
-                                            align-items: center;
-                                            justify-content: center;
-                                            width: 28px;
-                                            height: 28px;
-                                            overflow: hidden;
-                                            border-radius: $radius-small;
-                                            background: $muted;
-                                            color: $white;
-                                            font-size: 10px;
-                                            font-weight: 700;
-                                        }
+                                    .monogram {
+                                        background: $muted;
+                                        font-size: 10px;
                                     }
                                 }
                             }

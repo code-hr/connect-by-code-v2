@@ -69,6 +69,23 @@ class Profiles {
 		return self::get( $profile->id ) ?? $profile;
 	}
 
+	/** The own supplier's logo (an attachment id; 0 removes it), alone: nothing else of the profile changes and nothing is fetched. */
+	public static function logo( string $id, int $attachment ): void {
+		$profiles = self::all();
+
+		if ( ! isset( $profiles[ $id ] ) ) {
+			return;
+		}
+
+		if ( $attachment ) {
+			$profiles[ $id ]['logo'] = $attachment;
+		} else {
+			unset( $profiles[ $id ]['logo'] );
+		}
+
+		update_option( self::PROFILES, $profiles, false );
+	}
+
 	public static function delete( string $id ): void {
 		array_map( array( Certs::class, 'delete' ), self::values( $id ) );
 

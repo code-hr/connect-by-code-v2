@@ -21,7 +21,6 @@ use ConnectByCode\Admin\Supplier_List;
 use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Profile\Profile;
-use ConnectByCode\Source\Ftp;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -49,7 +48,6 @@ $cbc_alerts = array(
 	array( 'error', $cbc_row['error'] ),
 	array( 'error', $cbc_error ),
 	Supplier_List::result_alert( $cbc_supplier_id ) ?? array( 'success', '' ),
-	array( 'error', $cbc_profile && in_array( 'sftp', array_column( $cbc_profile->sources, 'transport' ), true ) && ! Ftp::sftp_supported() ? Ftp::no_sftp() : '' ),
 	array(
 		'success',
 		array(

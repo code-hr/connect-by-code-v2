@@ -33,6 +33,9 @@ class Scheduler {
 	public const GROUP = 'connect-by-code';
 	public const HOOK  = 'cbc_cycle';
 	public const PRUNE = 'cbc_prune';
+
+	/** Local reprocessing after a saved change (Cycle::refresh()). */
+	public const LOCAL = 'cbc_local';
 	public const KINDS = array( 'offer', 'content' );
 
 	/** Intervals the shop may pick, in seconds. */
@@ -59,6 +62,7 @@ class Scheduler {
 	public static function register(): void {
 		add_action( self::HOOK, array( Cycle::class, 'handle' ), 10, 4 );
 		add_action( self::PRUNE, array( self::class, 'prune' ) );
+		add_action( self::LOCAL, array( Cycle::class, 'local' ) );
 		add_action(
 			'action_scheduler_init',
 			static function (): void {
@@ -288,6 +292,8 @@ class Scheduler {
 			foreach ( self::KINDS as $kind ) {
 				as_unschedule_all_actions( self::HOOK, array( $supplier, $kind ), self::GROUP );
 			}
+
+			as_unschedule_all_actions( self::LOCAL, array( $supplier ), self::GROUP );
 		}
 
 		if ( $state ) {
@@ -405,7 +411,8 @@ class Scheduler {
 		$used    = Probe::files();
 
 		foreach ( array_keys( Profiles::all() ) as $id ) {
-			$used = array_merge( $used, array_column( (array) ( Profiles::state( (string) $id )['resume'] ?? array() ), 'file' ) );
+			$resume = (array) ( Profiles::state( (string) $id )['resume'] ?? array() );
+			$used   = array_merge( $used, array_column( $resume, 'file' ), array_column( $resume, 'archive' ) );
 		}
 
 		$used = array_flip( $used );

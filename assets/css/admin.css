@@ -567,6 +567,26 @@ body.post-type-product .tablenav .actions {
   -moz-osx-font-smoothing: grayscale;
   transition: color 0.1s ease-in;
 }
+:where(.cbc) .btn--networking::before {
+  content: "\f325";
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  font-family: dashicons;
+  font-size: 16px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  text-decoration: inherit;
+  text-transform: none;
+  vertical-align: top;
+  color: currentColor;
+  speak: never;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: color 0.1s ease-in;
+}
 
 :where(.cbc) .header {
   display: flex;
@@ -2465,6 +2485,17 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .cattree .cattree__table .cattree__row .cattree__toggle:hover {
   color: #f84525;
 }
+:where(.cbc) .cattree .cattree__table .cattree__row .cattree__names {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+:where(.cbc) .cattree .cattree__table .cattree__row .cattree__source {
+  color: #646970;
+  font-size: 12px;
+  font-weight: 400;
+}
 :where(.cbc) .cattree .cattree__table .cattree__row .cattree__available {
   display: block;
   color: #646970;
@@ -2733,6 +2764,9 @@ body.post-type-product .tablenav .actions {
   left: 0;
   overflow-wrap: anywhere;
 }
+:where(.cbc) .fieldmap .fieldmap__source .fieldmap__table .fieldmap__value--conflict {
+  color: #b32d2e;
+}
 :where(.cbc) .fieldmap .fieldmap__source .fieldmap__table .fieldmap__choice {
   display: flex;
   align-items: center;
@@ -2798,6 +2832,11 @@ body.post-type-product .tablenav .actions {
   width: 100%;
   min-width: 120px;
 }
+:where(.cbc) .sources .table td .sources__join {
+  display: block;
+  max-width: 420px;
+  font-size: 13px;
+}
 :where(.cbc) .sources .table td select {
   -moz-appearance: none;
        appearance: none;
@@ -2841,25 +2880,358 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .sources .sources__form[hidden] {
   display: none;
 }
-:where(.cbc) .sources .sources__form h3 {
+:where(.cbc) .sources .sources__form > h3 {
   margin: 0;
   color: #333;
   font-size: 14px;
 }
-:where(.cbc) .sources .sources__form .sources__field {
+:where(.cbc) .sources .sources__form .sources__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+:where(.cbc) .sources .sources__form .sources__actions .btn[hidden] {
+  display: none;
+}
+
+:where(.cbc) .browse {
+  display: grid;
+  gap: 12px;
+}
+:where(.cbc) .browse[hidden] {
+  display: none;
+}
+:where(.cbc) .browse .browse__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+:where(.cbc) .browse .browse__bar p {
+  flex: 1 1 220px;
+  margin: 0;
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .browse > .connect__field {
+  max-width: 520px;
+}
+:where(.cbc) .browse .browse__panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+:where(.cbc) .browse .browse__panel[hidden] {
+  display: none;
+}
+:where(.cbc) .browse .browse__panel .browse__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+:where(.cbc) .browse .browse__panel .browse__head .browse__path {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: #333;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+:where(.cbc) .browse .browse__panel .browse__head .search input {
+  width: 220px;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll {
+  max-height: 320px;
+  margin-bottom: 0;
+  overflow-y: auto;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table {
+  margin-bottom: 0;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check {
+  width: 1%;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input {
+  margin: 0;
+  flex-shrink: 0;
+  border-color: #c8cace;
+  box-shadow: none;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:hover {
+  border-color: #f84525;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:focus, :where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:focus-visible {
+  border-color: #c8cace;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:focus:hover, :where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:focus-visible:hover {
+  border-color: #f84525;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:checked {
+  color: #f84525;
+  border-color: #f84525;
+  background-color: #f84525;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:checked::before {
+  content: "✓";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  text-align: center;
+  line-height: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:indeterminate:not(:checked) {
+  border-color: #f84525;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:indeterminate:not(:checked)::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 2px;
+  margin: 6px auto 0;
+  background: #f84525;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table .browse__check input:disabled:hover {
+  border-color: #c8cace;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr td,
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr th {
+  white-space: nowrap;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr th {
+  padding: 4px 10px;
+  font-weight: 400;
+  white-space: normal;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr th .browse__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr th .browse__name::before {
+  content: "\f497";
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  font-family: dashicons;
+  font-size: 16px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  text-decoration: inherit;
+  text-transform: none;
+  vertical-align: top;
+  color: currentColor;
+  speak: never;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: color 0.1s ease-in;
+  color: #646970;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr.browse__row--dir th .browse__name::before {
+  content: "\f318";
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  font-family: dashicons;
+  font-size: 16px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  text-decoration: inherit;
+  text-transform: none;
+  vertical-align: top;
+  color: currentColor;
+  speak: never;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: color 0.1s ease-in;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr.browse__row--dir th .browse__name .btn--link {
+  padding: 0;
+  font-weight: 500;
+  text-align: left;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr.browse__row--link th .browse__name::before {
+  content: "\f103";
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  font-family: dashicons;
+  font-size: 16px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  text-decoration: inherit;
+  text-transform: none;
+  vertical-align: top;
+  color: currentColor;
+  speak: never;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: color 0.1s ease-in;
+}
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr.is-off td:not(.browse__check),
+:where(.cbc) .browse .browse__panel .browse__scroll .browse__table tbody tr.is-off th:not(.browse__check) {
+  opacity: 0.55;
+}
+:where(.cbc) .browse .browse__panel .browse__note {
+  margin: 0;
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .browse .browse__panel .browse__note[hidden] {
+  display: none;
+}
+:where(.cbc) .browse .browse__panel .browse__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+:where(.cbc) .browse .browse__panel .browse__foot .browse__more {
+  margin-right: auto;
+}
+:where(.cbc) .browse .browse__panel .browse__foot .browse__count {
+  color: #646970;
+  font-size: 13px;
+}
+
+:where(.cbc) .connect {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+:where(.cbc) .connect[hidden] {
+  display: none;
+}
+:where(.cbc) .connect .connect__group {
+  display: grid;
+  gap: 12px;
+}
+:where(.cbc) .connect .connect__group .connect__title {
+  margin: 0;
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+}
+:where(.cbc) .connect .connect__identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  gap: 6px 16px;
+}
+:where(.cbc) .connect .connect__identity > .connect__field,
+:where(.cbc) .connect .connect__identity > .connect__who {
+  grid-column: 2;
+  grid-row: 1/span 2;
+}
+:where(.cbc) .connect .connect__identity .connect__mark {
+  display: flex;
+  grid-row: 1/span 2;
+  align-items: center;
+  justify-content: center;
+  width: 120px;
+  height: 40px;
+  align-self: center;
+}
+:where(.cbc) .connect .connect__identity .connect__mark img {
+  width: 100%;
+  height: 100%;
+  -o-object-fit: contain;
+     object-fit: contain;
+}
+:where(.cbc) .connect .connect__identity .connect__mark .monogram {
+  height: 40px;
+}
+:where(.cbc) .connect .connect__identity .connect__who {
+  display: flex;
+  flex-direction: column;
+  align-self: center;
+  gap: 2px;
+}
+:where(.cbc) .connect .connect__identity .connect__who strong {
+  color: #333;
+  font-size: 15px;
+  font-weight: 600;
+}
+:where(.cbc) .connect .connect__identity .connect__who span {
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .connect .connect__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 16px;
+}
+@media (min-width: 768px) {
+  :where(.cbc) .connect .connect__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+:where(.cbc) .connect .connect__grid .connect__server {
+  display: grid;
+  grid-column: 1/-1;
+  grid-template-columns: minmax(0, 1fr) 88px;
+  gap: 12px;
+}
+:where(.cbc) .connect .connect__grid .connect__server[hidden] {
+  display: none;
+}
+:where(.cbc) .connect .connect__field {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
-:where(.cbc) .sources .sources__form .sources__field[hidden] {
+:where(.cbc) .connect .connect__field[hidden] {
   display: none;
 }
-:where(.cbc) .sources .sources__form .sources__field label {
+:where(.cbc) .connect .connect__field .connect__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+:where(.cbc) .connect .connect__field .connect__label label {
   color: #333;
   font-size: 13px;
   font-weight: 500;
 }
-:where(.cbc) .sources .sources__form .sources__field select {
+:where(.cbc) .connect .connect__field .connect__label label span {
+  color: #d63638;
+}
+:where(.cbc) .connect .connect__field > label {
+  color: #333;
+  font-size: 13px;
+  font-weight: 500;
+}
+:where(.cbc) .connect .connect__field > label span {
+  color: #d63638;
+}
+:where(.cbc) .connect .connect__field select {
   -moz-appearance: none;
        appearance: none;
   -webkit-appearance: none;
@@ -2878,10 +3250,10 @@ body.post-type-product .tablenav .actions {
   box-shadow: none;
   cursor: pointer;
 }
-:where(.cbc) .sources .sources__form .sources__field select:hover, :where(.cbc) .sources .sources__form .sources__field select:focus {
+:where(.cbc) .connect .connect__field select:hover, :where(.cbc) .connect .connect__field select:focus {
   border-color: #f84525;
 }
-:where(.cbc) .sources .sources__form .sources__field input[type=file] {
+:where(.cbc) .connect .connect__field input[type=file] {
   width: 100%;
   padding: 4px;
   border: 1px solid #e0e0e0;
@@ -2891,7 +3263,7 @@ body.post-type-product .tablenav .actions {
   font-size: 13px;
   cursor: pointer;
 }
-:where(.cbc) .sources .sources__form .sources__field input[type=file]::file-selector-button {
+:where(.cbc) .connect .connect__field input[type=file]::file-selector-button {
   margin-right: 10px;
   padding: 4px 12px;
   border: 1px solid #c8cace;
@@ -2901,18 +3273,349 @@ body.post-type-product .tablenav .actions {
   font-size: 13px;
   cursor: pointer;
 }
-:where(.cbc) .sources .sources__form .sources__field input[type=file]:hover, :where(.cbc) .sources .sources__form .sources__field input[type=file]:focus {
+:where(.cbc) .connect .connect__field input[type=file]:hover, :where(.cbc) .connect .connect__field input[type=file]:focus {
   border-color: #f84525;
 }
-:where(.cbc) .sources .sources__form .sources__field p {
+:where(.cbc) .connect .connect__field p {
   margin: 0;
   color: #646970;
   font-size: 12px;
 }
-:where(.cbc) .sources .sources__form .sources__actions {
+:where(.cbc) .connect .connect__field--wide {
+  grid-column: 1/-1;
+}
+:where(.cbc) .connect .connect__field--check > label {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  cursor: pointer;
+}
+:where(.cbc) .connect .connect__field--check > label input {
+  margin: 0;
+  flex-shrink: 0;
+  border-color: #c8cace;
+  box-shadow: none;
+}
+:where(.cbc) .connect .connect__field--check > label input:hover {
+  border-color: #f84525;
+}
+:where(.cbc) .connect .connect__field--check > label input:focus, :where(.cbc) .connect .connect__field--check > label input:focus-visible {
+  border-color: #c8cace;
+}
+:where(.cbc) .connect .connect__field--check > label input:focus:hover, :where(.cbc) .connect .connect__field--check > label input:focus-visible:hover {
+  border-color: #f84525;
+}
+:where(.cbc) .connect .connect__field--check > label input:checked {
+  color: #f84525;
+  border-color: #f84525;
+  background-color: #f84525;
+}
+:where(.cbc) .connect .connect__field--check > label input:checked::before {
+  content: "✓";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  text-align: center;
+  line-height: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+}
+:where(.cbc) .connect .connect__field--check > label input:indeterminate:not(:checked) {
+  border-color: #f84525;
+}
+:where(.cbc) .connect .connect__field--check > label input:indeterminate:not(:checked)::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 2px;
+  margin: 6px auto 0;
+  background: #f84525;
+}
+:where(.cbc) .connect .connect__field--check > label input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+:where(.cbc) .connect .connect__field--check > label input:disabled:hover {
+  border-color: #c8cace;
+}
+:where(.cbc) .connect .connect__advanced {
+  display: grid;
   gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e2e4e7;
+}
+:where(.cbc) .connect .connect__advanced summary {
+  width: -moz-max-content;
+  width: max-content;
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+:where(.cbc) .connect .connect__advanced[open] summary {
+  margin-bottom: 4px;
+}
+
+:where(.cbc) .logo {
+  display: contents;
+}
+:where(.cbc) .logo .logo__label {
+  grid-column: 1;
+  grid-row: 1;
+  color: #333;
+  font-size: 13px;
+  font-weight: 500;
+}
+:where(.cbc) .logo .logo__row {
+  display: flex;
+  grid-column: 1;
+  grid-row: 2;
+  align-items: center;
+  gap: 6px;
+}
+:where(.cbc) .logo .logo__row .logo__tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 120px;
+  height: 40px;
+  padding: 4px 8px;
+  border: 1px dashed #c8cace;
+  border-radius: 6px;
+  background: #fff;
+  color: #646970;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+:where(.cbc) .logo .logo__row .logo__tile:hover, :where(.cbc) .logo .logo__row .logo__tile:focus-within {
+  border-color: #f84525;
+  color: #333;
+}
+:where(.cbc) .logo .logo__row .logo__tile:hover::after, :where(.cbc) .logo .logo__row .logo__tile:focus-within::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 50;
+  width: -moz-max-content;
+  width: max-content;
+  max-width: 240px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #333;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(29, 35, 39, 0.18);
+  left: 0;
+}
+:where(.cbc) .logo .logo__row .logo__tile.is-set {
+  border-style: solid;
+  border-color: #e0e0e0;
+}
+:where(.cbc) .logo .logo__row .logo__tile.is-loading {
+  opacity: 0.55;
+  cursor: progress;
+}
+:where(.cbc) .logo .logo__row .logo__tile input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+:where(.cbc) .logo .logo__row .logo__tile img {
+  width: 100%;
+  height: 100%;
+  -o-object-fit: contain;
+     object-fit: contain;
+}
+:where(.cbc) .logo .logo__row .logo__tile img[hidden] {
+  display: none;
+}
+:where(.cbc) .logo .logo__row .logo__tile span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+:where(.cbc) .logo .logo__row .logo__tile span::before {
+  content: "\f543";
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  font-family: dashicons;
+  font-size: 16px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  text-decoration: inherit;
+  text-transform: none;
+  vertical-align: top;
+  color: currentColor;
+  speak: never;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: color 0.1s ease-in;
+}
+:where(.cbc) .logo .logo__row .logo__tile span[hidden] {
+  display: none;
+}
+:where(.cbc) .logo .logo__row .btn--trash[hidden] {
+  display: none;
+}
+:where(.cbc) .logo .alert {
+  grid-column: 1/-1;
+  grid-row: 3;
+}
+
+:where(.cbc) .monogram {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #333;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+:where(.cbc) .link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: end;
+  gap: 8px 16px;
+}
+@media (min-width: 768px) {
+  :where(.cbc) .link {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+:where(.cbc) .link .link__field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: #333;
+  font-size: 13px;
+}
+:where(.cbc) .link .link__field[hidden] {
+  display: none;
+}
+:where(.cbc) .link .link__field .dropdown--select {
+  width: 100%;
+  min-width: 0;
+}
+:where(.cbc) .link .link__parts,
+:where(.cbc) .link .link__more {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 8px;
+  color: #333;
+  font-size: 13px;
+}
+:where(.cbc) .link .link__parts[hidden],
+:where(.cbc) .link .link__more[hidden] {
+  display: none;
+}
+:where(.cbc) .link .link__parts ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+}
+:where(.cbc) .link .link__parts li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+:where(.cbc) .link .link__parts li .dropdown--select,
+:where(.cbc) .link .link__parts li select {
+  flex: 1;
+  min-width: 0;
+}
+:where(.cbc) .link .link__parts .btn {
+  justify-self: start;
+}
+:where(.cbc) .link .link__tree {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px 16px;
+  padding: 12px;
+  border: 1px solid #e2e4e7;
+  border-radius: 6px;
+  background: #fafafa;
+}
+@media (min-width: 768px) {
+  :where(.cbc) .link .link__tree {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+:where(.cbc) .link .link__tree[hidden] {
+  display: none;
+}
+:where(.cbc) .link .link__tree .toggle {
+  grid-column: 1/-1;
+}
+:where(.cbc) .link .link__preview {
+  display: grid;
+  gap: 8px;
+}
+:where(.cbc) .link .link__preview[hidden],
+:where(.cbc) .link .link__preview [hidden] {
+  display: none;
+}
+:where(.cbc) .link .link__preview .btn {
+  justify-self: start;
+}
+:where(.cbc) .link .link__preview .alert {
+  align-items: flex-start;
+  margin: 0;
+}
+:where(.cbc) .link .link__lines {
+  display: grid;
+  flex: 1 1 0%;
+  gap: 4px;
+}
+:where(.cbc) .link .link__lines p {
+  margin: 0;
+}
+:where(.cbc) .link .link__examples {
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+:where(.cbc) .link .link__examples li {
+  margin: 0;
+}
+:where(.cbc) .link .link__result {
+  grid-column: 1/-1;
+  margin: 0;
+  color: #646970;
+  font-size: 13px;
+}
+:where(.cbc) .link .link__result[hidden] {
+  display: none;
+}
+:where(.cbc) .table .link {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 260px;
+  margin-top: 8px;
 }
 
 :where(.cbc) .suppliers {
@@ -3828,37 +4531,19 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__modes {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 16px;
-  margin-bottom: 20px;
+  gap: 12px;
+  margin-bottom: 16px;
 }
 @media (min-width: 768px) {
   :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__modes {
     grid-template-columns: repeat(2, 1fr);
   }
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__templates h3 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 20px 0 12px;
-  color: #333;
-  font-size: 13px;
-  font-weight: 600;
-}
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__templates .wizard__template-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
-  gap: 16px;
-  margin-bottom: 20px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid #e2e4e7;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__templates .wizard__template-list .wizard__choice .wizard__choice-body {
-  gap: 2px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__templates .wizard__template-list .wizard__choice .wizard__choice-body .wizard__choice-logo img {
-  max-width: 140px;
+  grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice {
   position: relative;
@@ -3920,8 +4605,9 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice .wizard__choice-body {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   height: 100%;
-  padding: 16px;
+  padding: 12px 36px 12px 12px;
   border: 1px solid #e2e4e7;
   border-radius: 8px;
   background: #fff;
@@ -3930,30 +4616,24 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice .wizard__choice-body .wizard__choice-logo {
   display: flex;
   align-items: center;
-  height: 40px;
+  height: 32px;
   margin-bottom: 6px;
   color: #333;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice .wizard__choice-body .wizard__choice-logo .wizard__monogram {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: #333;
-  color: #fff;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice .wizard__choice-body .wizard__choice-logo img {
+  width: auto;
+  max-width: 120px;
+  height: 100%;
+  -o-object-fit: contain;
+     object-fit: contain;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice .wizard__choice-body .wizard__choice-logo--templates::before {
   content: "\f180";
   display: inline-block;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   font-family: dashicons;
-  font-size: 32px;
+  font-size: 28px;
   font-weight: 400;
   font-style: normal;
   line-height: 1;
@@ -3970,10 +4650,10 @@ body.post-type-product .tablenav .actions {
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice .wizard__choice-body .wizard__choice-logo--custom::before {
   content: "\f108";
   display: inline-block;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   font-family: dashicons;
-  font-size: 32px;
+  font-size: 28px;
   font-weight: 400;
   font-style: normal;
   line-height: 1;
@@ -3997,32 +4677,26 @@ body.post-type-product .tablenav .actions {
   font-size: 12px;
   font-weight: 300;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice .wizard__choice-body .wizard__formats {
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice--mode .wizard__choice-body {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice--mode .wizard__choice-body .wizard__choice-logo {
+  flex: none;
+  margin: 0;
+}
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__choice--mode .wizard__choice-body .wizard__choice-copy {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__tag {
-  display: inline-block;
-  padding: 3px 10px;
-  border: 1px solid #e2e4e7;
-  border-radius: 8px;
-  background: #fff;
-  color: #333;
-  font-size: 11px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields[hidden] {
   display: none !important;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields.wizard__creds {
-  margin-top: 16px;
-  padding: 20px;
+  padding: 16px;
   border: 1px solid #e2e4e7;
   border-radius: 8px;
   background: #fff;
@@ -4031,104 +4705,31 @@ body.post-type-product .tablenav .actions {
   margin: 0;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__creds-head {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__creds-head .wizard__creds-supplier {
-  color: #646970;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__creds-head .wizard__creds-logo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 32px;
+}
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__creds-head .wizard__creds-logo img {
+  width: auto;
+  max-width: 96px;
+  height: 100%;
+  -o-object-fit: contain;
+     object-fit: contain;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__creds-head h3 {
   margin: 0;
   color: #333;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__creds-head p {
-  margin: 4px 0 0;
-  color: #646970;
-  font-size: 13px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__advanced {
-  display: grid;
-  gap: 12px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__advanced summary {
-  color: #646970;
-  cursor: pointer;
-  font-size: 13px;
-  width: -moz-max-content;
-  width: max-content;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__advanced[open] summary {
-  margin-bottom: 4px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field[hidden] {
-  display: none;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field label {
-  color: #333;
-  font-size: 13px;
-  font-weight: 500;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field label span {
-  color: #d63638;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field select {
-  -moz-appearance: none;
-       appearance: none;
-  -webkit-appearance: none;
-  padding: 6px 32px 6px 10px;
-  border: 1px solid #c8cace;
-  border-radius: 6px;
-  background-color: #fff;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 14px auto;
-  color: #333;
-  font-size: 13px;
-  line-height: 1.4;
-  outline: none;
-  box-shadow: none;
-  cursor: pointer;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field select:hover, :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field select:focus {
-  border-color: #f84525;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field input[type=file] {
-  width: 100%;
-  padding: 4px;
-  border: 1px solid #e0e0e0;
-  border-radius: 6px;
-  background: #fff;
-  color: #333;
-  font-size: 13px;
-  cursor: pointer;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field input[type=file]::file-selector-button {
-  margin-right: 10px;
-  padding: 4px 12px;
-  border: 1px solid #c8cace;
-  border-radius: 6px;
-  background: #f6f7f7;
-  color: #333;
-  font-size: 13px;
-  cursor: pointer;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field input[type=file]:hover, :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field input[type=file]:focus {
-  border-color: #f84525;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__fields .wizard__field p {
-  margin-top: 4px;
+  margin: 2px 0 0;
   color: #646970;
   font-size: 12px;
 }
@@ -4137,7 +4738,7 @@ body.post-type-product .tablenav .actions {
   align-items: flex-start;
   gap: 6px;
   width: 100%;
-  margin: 8px 0 16px;
+  margin: 12px 0 0;
   color: #646970;
   font-size: 12px;
 }
@@ -4170,54 +4771,41 @@ body.post-type-product .tablenav .actions {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__note span strong {
-  font-weight: 600;
-}
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 24px;
-  margin: 16px 0 20px;
+  align-items: center;
+  gap: 8px 20px;
+  margin: 16px 0 0;
   padding: 10px 14px;
   border-radius: 8px;
   background: #f6f7f7;
   color: #646970;
   font-size: 12px;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others .wizard__others-group {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-}
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others .wizard__others-group strong {
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others strong {
   font-weight: 600;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others .wizard__others-group .wizard__others-item {
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others .wizard__others-item {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex: none;
   align-items: center;
   gap: 8px;
+  height: 24px;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others .wizard__others-group .wizard__others-item img {
-  max-width: 60px;
-  max-height: 16px;
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others .wizard__others-item img {
+  flex: none;
+  width: auto;
+  max-width: 72px;
+  height: 20px;
+  -o-object-fit: contain;
+     object-fit: contain;
   filter: grayscale(1);
   opacity: 0.6;
 }
-:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others .wizard__others-group .wizard__others-item .wizard__monogram {
-  display: inline-flex;
-  flex: 0 0 28px;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  overflow: hidden;
-  border-radius: 6px;
+:where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .wizard__others .wizard__others-item .monogram {
   background: #a7aaad;
-  color: #fff;
   font-size: 10px;
-  font-weight: 700;
 }
 :where(.cbc) .wizard .container .wizard__inner form .wizard__panel .wizard__box .table thead tr th {
   box-sizing: content-box;
@@ -4437,7 +5025,10 @@ body.post-type-product .tablenav .actions {
   color: #d63638;
 }
 
-:where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td select {
+:where(.cbc) .supplier .container .supplier__inner .supplier__identity {
+  margin-bottom: 20px;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td select {
   -moz-appearance: none;
        appearance: none;
   -webkit-appearance: none;
@@ -4456,20 +5047,62 @@ body.post-type-product .tablenav .actions {
   box-shadow: none;
   cursor: pointer;
 }
-:where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td select:hover, :where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td select:focus {
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td select:hover, :where(.cbc) .supplier .container .supplier__inner .supplier__sources td select:focus {
   border-color: #f84525;
 }
-:where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td select {
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td select {
   width: 100%;
   min-width: 110px;
 }
-:where(.cbc) .supplier .container .supplier__inner tr[data-supplier-source] td input[type=text] {
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td input[type=text] {
   width: 100%;
   min-width: 120px;
 }
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__link {
+  margin: 4px 0 0;
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__source .sample__tag {
+  flex: none;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__via {
+  display: flex;
+  flex-direction: column;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__via strong {
+  font-weight: 500;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__via span {
+  color: #646970;
+  font-size: 12px;
+  overflow-wrap: break-word;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__advanced {
+  margin-bottom: 20px;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__advanced .table__scroll {
+  margin-bottom: 0;
+}
 :where(.cbc) .supplier .container .supplier__inner .supplier__fields {
   display: grid;
-  gap: 16px;
+  gap: 12px 16px;
+}
+@media (min-width: 768px) {
+  :where(.cbc) .supplier .container .supplier__inner .supplier__fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__fields > .supplier__note {
+  grid-column: 1/-1;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__fields .supplier__field--wide {
+  grid-column: 1/-1;
 }
 :where(.cbc) .supplier .container .supplier__inner .supplier__fields .supplier__field {
   display: flex;
