@@ -12,6 +12,9 @@
  *                          is ever deleted
  *   rules changed        → Repricer pass over the supplier's products (prices, categories)
  *
+ * While a source that decides which products there are failed (Faults::held()), only the links
+ * there are take new values: no product is made or linked, nothing leaves the catalog, no orphans.
+ *
  * Prices come from Rules (article > brand > category > default margin); a price changed in the
  * shop by hand is kept (manual) unless --force. Categories are set only on products we created.
  *
@@ -27,6 +30,8 @@ use ConnectByCode\Database\Schema;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Lock;
+use ConnectByCode\Schedule\Lock_Lost;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Budget;
@@ -55,6 +60,9 @@ class Applier {
 
 	/** The shop's own products may be linked now (rule adopt, confirmed when the supplier has products). */
 	private bool $adopt = false;
+
+	/** An identity source failed (Faults::held()): existing links only. */
+	private bool $hold = false;
 
 	/** Suppliers may share products; null asks the license (tests set it). */
 	public ?bool $sharing = null;
@@ -132,6 +140,7 @@ class Applier {
 
 		wp_defer_term_counting( true );
 
+		$this->hold     = (bool) Faults::held( $profile );
 		$first          = ! isset( Links::counts()[ $profile->id ] );
 		$this->settings = Settings::for( $profile->id );
 		$this->adopt    = 'none' !== $this->settings['adopt'] && ( $first || Settings::adopted( $profile->id ) === $this->settings['adopt'] );
@@ -158,6 +167,8 @@ class Applier {
 			$applied = array();
 
 			foreach ( $rows as $row ) {
+				// A job that lost the supplier's lock writes no product more (Lock).
+				Lock::check();
 				$applied[ (int) $row['id'] ] = $this->row( $profile, $row, $links[ $row['sku'] ] ?? null, $writer, $catalog, (int) $state['good_run'] );
 				$cursor                      = (int) $row['id'];
 			}
@@ -182,7 +193,7 @@ class Applier {
 		$state['apply_cursor']  = $cursor;
 		$state['rate']['apply'] = $rate;
 
-		if ( $this->counts['done'] && 'content' !== $this->mode ) {
+		if ( $this->counts['done'] && 'content' !== $this->mode && ! $this->hold ) {
 			$this->orphans( $profile );
 		}
 
@@ -305,6 +316,13 @@ class Applier {
 				return null;
 			}
 
+			// Nothing leaves while the catalog cannot be read: the row waits for a valid one.
+			if ( $this->hold ) {
+				$this->skip( 'held' );
+
+				return null;
+			}
+
 			// The offer leaves; with nobody else offering the product, it goes out of stock.
 			Links::save( $profile->id, $sku, (int) $link['product_id'], array_merge( $data, array( 'stock' => 0, 'in_stock' => false ) ), null, false );
 			$this->offers->touch( (int) $link['product_id'] );
@@ -357,6 +375,13 @@ class Applier {
 			return null;
 		}
 
+		// No new product or link while a source that decides which products there are failed.
+		if ( $this->hold ) {
+			$this->skip( 'held' );
+
+			return null;
+		}
+
 		$reason = $this->unfit( $profile, $data, $cost );
 
 		if ( '' !== $reason ) {
@@ -403,6 +428,8 @@ class Applier {
 
 		try {
 			$id = $writer->create( $data, $price, $term );
+		} catch ( Lock_Lost $e ) {
+			throw $e;
 		} catch ( \Exception $e ) {
 			++$this->counts['failed'];
 			/* translators: 1: sku, 2: error */

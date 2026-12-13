@@ -10,6 +10,13 @@
  * their values to the rows of the products that name them. Repeated records of one identifier that
  * give one field different values mark it as conflicting (_conflict): such a value is never chosen.
  *
+ * A read writes as it goes, so before a batch changes rows, what they were goes into the read's undo
+ * set ($guard, undo()): rows of cbc_feed itself, written first and once per sku (INSERT IGNORE), so
+ * they survive a fatal error, a killed process or a restart. A read that fails (broken, empty, a
+ * suspicious drop) or dies is rolled back (rollback(): batch by batch, safe to repeat after it is
+ * stopped itself), and the rows stay the last valid version of every source; a read that succeeds
+ * is committed by the state that records it (Fetcher), and its undo set then goes (commit()).
+ *
  * @package ConnectByCode
  */
 
@@ -18,6 +25,7 @@ namespace ConnectByCode\Import;
 use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Targets;
+use ConnectByCode\Schedule\Lock;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -40,6 +48,12 @@ class Staging {
 
 	/** @var array<string, true> Skus this source already wrote in this run. */
 	private array $touched = array();
+
+	/** Rows this read changes are first kept in its undo set (rollback()). */
+	public bool $guard = false;
+
+	/** Columns a row gets back from the undo set. */
+	private const UNDO = array( 'ean', 'data', 'content_hash', 'offer_hash', 'content_applied', 'offer_applied', 'run' );
 
 	/**
 	 * @param string   $supplier Profile id.
@@ -94,7 +108,7 @@ class Staging {
 		$existing = array();
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table name and placeholders are ours.
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, sku, data, content_hash, offer_hash, run FROM {$table} WHERE supplier = %s AND sku IN ({$holders})", $this->supplier, ...$skus ), ARRAY_A );
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, sku, ean, data, content_hash, offer_hash, content_applied, offer_applied, run FROM {$table} WHERE supplier = %s AND sku IN ({$holders})", $this->supplier, ...$skus ), ARRAY_A );
 
 		foreach ( (array) $rows as $row ) {
 			$existing[ $row['sku'] ] = $row;
@@ -102,6 +116,7 @@ class Staging {
 
 		$write = array();
 		$touch = array();
+		$undo  = array();
 
 		foreach ( $this->buffer as $sku => $record ) {
 			$sku  = (string) $sku;
@@ -146,6 +161,9 @@ class Staging {
 			$first                 = ! isset( $this->touched[ $sku ] );
 			$this->touched[ $sku ] = true;
 
+			// What the row was before this read: new rows go away again (the undo set keeps the first, also across tasks).
+			$undo[ $sku ] = $old ? array_intersect_key( $old, array_flip( self::UNDO ) ) : array( 'new' => true );
+
 			if ( ! $old ) {
 				$this->counts['new'] += $first ? 1 : 0;
 			} elseif ( $content !== $old['content_hash'] || $offer !== $old['offer_hash'] ) {
@@ -171,6 +189,14 @@ class Staging {
 
 		$this->buffer = array();
 
+		if ( $this->guard ) {
+			$keep = array_intersect_key( $undo, array_flip( array_merge( array_column( $write, 0 ), array_column( array_filter( $existing, static fn( $r ) => in_array( (int) $r['id'], $touch, true ) ), 'sku' ) ) ) );
+			$now  = current_time( 'mysql', true );
+
+			// Before the rows change, and kept only if not kept yet: the undo set holds the rows as they were before this read.
+			self::insert( 'INSERT IGNORE', array_map( fn( $sku, $was ) => $wpdb->prepare( '(%s, %s, %s, %d, %s)', self::undo( $this->supplier ), $sku, self::encode( $was ), $this->run, $now ), array_keys( $keep ), $keep ), '(supplier, sku, data, run, updated)', '' );
+		}
+
 		$this->upsert( $write );
 
 		if ( $touch ) {
@@ -190,23 +216,103 @@ class Staging {
 
 		// Price sources leave the run alone: it tracks what the catalog still lists.
 		$run = $this->catalog ? 'run = VALUES(run),' : '';
-		$sql = array();
-		$len = 0;
 
-		foreach ( $rows as $i => $row ) {
-			$value = $wpdb->prepare( '(%s, %s, %s, %s, %s, %s, %d, %s)', $this->supplier, $row[0], $row[1], $row[2], $row[3], $row[4], $this->run, $now );
+		self::insert( 'INSERT', array_map( fn( $row ) => $wpdb->prepare( '(%s, %s, %s, %s, %s, %s, %d, %s)', $this->supplier, $row[0], $row[1], $row[2], $row[3], $row[4], $this->run, $now ), $rows ), '(supplier, sku, ean, content_hash, offer_hash, data, run, updated)', " ON DUPLICATE KEY UPDATE ean = VALUES(ean), content_hash = VALUES(content_hash), offer_hash = VALUES(offer_hash), data = VALUES(data), {$run} updated = VALUES(updated)" );
+	}
+
+	/**
+	 * Prepared rows written in INSERTs of at most MAX_SQL bytes.
+	 *
+	 * @param string[] $values Prepared "( … )" rows.
+	 */
+	private static function insert( string $verb, array $values, string $columns, string $tail ): void {
+		global $wpdb;
+
+		// Only the job holding the supplier's lock writes (Lock): one that lost it stops here.
+		Lock::check();
+
+		$table = Schema::feed();
+		$sql   = array();
+		$len   = 0;
+
+		foreach ( array_values( $values ) as $i => $value ) {
 			$sql[] = $value;
 			$len  += strlen( $value );
 
-			if ( $len < self::MAX_SQL && array_key_last( $rows ) !== $i ) {
+			if ( $len < self::MAX_SQL && count( $values ) - 1 !== $i ) {
 				continue;
 			}
 
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- values prepared above.
-			$wpdb->query( "INSERT INTO {$table} (supplier, sku, ean, content_hash, offer_hash, data, run, updated) VALUES " . implode( ',', $sql ) . " ON DUPLICATE KEY UPDATE ean = VALUES(ean), content_hash = VALUES(content_hash), offer_hash = VALUES(offer_hash), data = VALUES(data), {$run} updated = VALUES(updated)" );
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- values prepared by the caller.
+			if ( false === $wpdb->query( "{$verb} INTO {$table} {$columns} VALUES " . implode( ',', $sql ) . $tail ) ) {
+				throw new \RuntimeException( esc_html( $wpdb->last_error ) );
+			}
 
 			$sql = array();
 			$len = 0;
+		}
+	}
+
+	/**
+	 * The undo set of a read of $supplier (a profile id, or a linked source's index()): rows of its
+	 * own in cbc_feed (no profile id or index starts with ~); every undo set of a supplier starts
+	 * with undo( $supplier ).
+	 */
+	public static function undo( string $supplier ): string {
+		return '~' . ( str_starts_with( $supplier, '#' ) ? substr( $supplier, 1 ) : substr( md5( $supplier ), 0, 16 ) );
+	}
+
+	/**
+	 * Undoes a read that failed or died: the rows it changed (or a later run removed) get back what
+	 * they had, the rows it added go. Batch by batch, each restored before its undo rows go, so it
+	 * may stop anywhere and run again: what is restored stays restored, what is not is still kept.
+	 */
+	public static function rollback( string $supplier ): void {
+		global $wpdb;
+
+		$table = Schema::feed();
+		$undo  = self::undo( $supplier );
+		$now   = current_time( 'mysql', true );
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- table name is ours.
+		while ( $rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, sku, data FROM {$table} WHERE supplier = %s ORDER BY id LIMIT %d", $undo, self::BATCH ), ARRAY_A ) ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
+			Lock::check();
+			$back = array();
+			$gone = array();
+
+			foreach ( $rows as $row ) {
+				$was = (array) json_decode( (string) $row['data'], true );
+
+				if ( ! empty( $was['new'] ) ) {
+					$gone[] = (string) $row['sku'];
+				} else {
+					$back[] = $wpdb->prepare( '(%s, %s, %s, %s, %s, %s, %s, %s, %d, %s)', $supplier, (string) $row['sku'], (string) ( $was['ean'] ?? '' ), (string) ( $was['data'] ?? '' ), (string) ( $was['content_hash'] ?? '' ), (string) ( $was['offer_hash'] ?? '' ), (string) ( $was['content_applied'] ?? '' ), (string) ( $was['offer_applied'] ?? '' ), (int) ( $was['run'] ?? 0 ), $now );
+				}
+			}
+
+			if ( $back ) {
+				self::insert( 'INSERT', $back, '(supplier, sku, ean, data, content_hash, offer_hash, content_applied, offer_applied, run, updated)', ' ON DUPLICATE KEY UPDATE ean = VALUES(ean), data = VALUES(data), content_hash = VALUES(content_hash), offer_hash = VALUES(offer_hash), content_applied = VALUES(content_applied), offer_applied = VALUES(offer_applied), run = VALUES(run)' );
+			}
+
+			if ( $gone ) {
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery -- table name and placeholders are ours.
+				$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier = %s AND sku IN (" . implode( ',', array_fill( 0, count( $gone ), '%s' ) ) . ')', $supplier, ...$gone ) );
+			}
+
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- ids are integers.
+			$wpdb->query( "DELETE FROM {$table} WHERE id IN (" . implode( ',', array_map( 'intval', array_column( $rows, 'id' ) ) ) . ')' );
+		}
+	}
+
+	/** A read is recorded as done (Fetcher): its undo set goes, in parts. */
+	public static function commit( string $supplier ): void {
+		global $wpdb;
+
+		Lock::check();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- table name is ours.
+		while ( 5000 <= (int) $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . Schema::feed() . ' WHERE supplier = %s LIMIT 5000', self::undo( $supplier ) ) ) ) {
+			continue;
 		}
 	}
 
@@ -227,6 +333,8 @@ class Staging {
 	 */
 	public static function restock( string $supplier, array $spec, string $decimal, int $cursor, int $limit ): array {
 		global $wpdb;
+
+		Lock::check();
 
 		$table = Schema::feed();
 		$out   = array( 'cursor' => $cursor, 'rows' => 0, 'changed' => 0, 'old' => 0 );
@@ -307,7 +415,10 @@ class Staging {
 		$done = (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier = %s LIMIT %d", $supplier, $limit ) );
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
-		return $done + (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier LIKE %s LIMIT %d", $wpdb->esc_like( self::index( $supplier, '' ) ) . '%', max( 0, $limit - $done ) ) );
+		$done += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier LIKE %s LIMIT %d", $wpdb->esc_like( self::index( $supplier, '' ) ) . '%', max( 0, $limit - $done ) ) );
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
+		return $done + (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE supplier LIKE %s LIMIT %d", $wpdb->esc_like( self::undo( $supplier ) ) . '%', max( 0, $limit - $done ) ) );
 	}
 
 	/**

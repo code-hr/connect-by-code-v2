@@ -225,7 +225,11 @@ class Schedule_Command {
 			WP_CLI::line( sprintf( '%s: %d', $key, $count ) );
 		}
 
-		if ( 'done' === $result['status'] ) {
+		if ( 'done' === $result['status'] && ! empty( $result['partial'] ) ) {
+			WP_CLI::warning( __( 'Ciklus je djelomično gotov.', 'connect-by-code' ) . ' ' . $result['message'] );
+		} elseif ( 'done' === $result['status'] && ! empty( $result['counts']['failed'] ) ) {
+			WP_CLI::warning( $result['message'] );
+		} elseif ( 'done' === $result['status'] ) {
 			WP_CLI::success( __( 'Ciklus je gotov.', 'connect-by-code' ) );
 		} elseif ( 'busy' === $result['status'] || 'skipped' === $result['status'] ) {
 			WP_CLI::warning( $result['message'] );

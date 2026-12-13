@@ -17,7 +17,9 @@ use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Offer_Writer;
 use ConnectByCode\Import\Offers;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Lock;
+use ConnectByCode\Schedule\Lock_Lost;
 use ConnectByCode\Source\File;
 use ConnectByCode\Source\Http;
 use ConnectByCode\Support\Budget;
@@ -38,22 +40,37 @@ class Command {
 	}
 
 	/**
-	 * A budget that holds the supplier's lock, shared with the scheduled cycles. When another job
-	 * holds it, the command logs it and stops with a warning.
+	 * A budget that holds the supplier's lock, shared with the scheduled cycles, after what every
+	 * job does first (Cycle::enter()): a read that died is undone. When another job holds the lock,
+	 * or a cycle's read goes on between its tasks, the command logs it and stops with a warning.
 	 */
-	public static function locked( string $supplier, float $seconds = INF ): Budget {
+	public static function locked( \ConnectByCode\Profile\Profile $profile, float $seconds = INF ): Budget {
 		$budget       = new Budget( $seconds );
-		$budget->lock = new Lock( $supplier );
+		$budget->lock = new Lock( $profile->id, is_finite( $seconds ) ? (int) max( 120, 2 * $seconds ) : 120 );
+		$message      = $budget->lock->acquire() ? '' : ( Lock::unsupported() ?: __( 'Dobavljač je zauzet drugim zadatkom (lock); pokušajte kasnije.', 'connect-by-code' ) );
 
-		if ( ! $budget->lock->acquire() ) {
-			$message = __( 'Dobavljač je zauzet drugim zadatkom (lock); pokušajte kasnije.', 'connect-by-code' );
+		if ( '' === $message ) {
+			$message = Cycle::enter( $profile, '' );
 
-			Log::info( $supplier, 'lock_busy', $message );
+			if ( '' !== $message ) {
+				$budget->lock->release();
+				$message .= ' ' . __( 'Pokušajte kasnije.', 'connect-by-code' );
+			}
+		}
+
+		if ( '' !== $message ) {
+			Log::info( $profile->id, 'lock_busy', $message );
 			WP_CLI::warning( $message );
 			WP_CLI::halt( 0 );
 		}
 
 		return $budget;
+	}
+
+	/** Stops the command when another job took the supplier's lock meanwhile: it wrote nothing more. */
+	private static function lost( Lock_Lost $e ): void {
+		Log::warning( $e->supplier, 'lock_lost', $e->getMessage() );
+		WP_CLI::error( $e->getMessage() );
 	}
 
 	/**
@@ -196,15 +213,17 @@ class Command {
 		}
 
 		$started = microtime( true );
-		$budget  = self::locked( $profile->id );
+		$budget  = self::locked( $profile );
 
 		try {
 			$results = ( new Fetcher() )->run( $profile, (string) ( $assoc_args['source'] ?? '' ), isset( $assoc_args['force'] ), $files, $budget );
 
 			// The linked sources' values reach the staged products (Resolver), once nothing is left to read.
-			while ( ! in_array( 'partial', array_column( $results, 'status' ), true ) && ! Resolver::run( $profile ) ) {
+			while ( ! in_array( 'partial', array_column( $results, 'status' ), true ) && ! Resolver::run( $profile, $budget ) ) {
 				continue;
 			}
+		} catch ( Lock_Lost $e ) {
+			self::lost( $e );
 		} finally {
 			$budget->lock->release();
 		}
@@ -270,12 +289,22 @@ class Command {
 	public function apply( array $args, array $assoc_args ): void {
 		$profile         = self::profile( $args[0] );
 		$applier         = new Applier();
-		$applier->budget = self::locked( $profile->id, (int) $assoc_args['seconds'] > 0 ? (int) $assoc_args['seconds'] : INF );
+		$applier->budget = self::locked( $profile, (int) $assoc_args['seconds'] > 0 ? (int) $assoc_args['seconds'] : INF );
 
 		try {
-			$r = $applier->run( $profile, 0, isset( $assoc_args['force'] ) );
+			// Never from half resolved rows: the local passes after a read are done first (no call).
+			$ready = Cycle::ready( $profile, $applier->budget );
+			$r     = $ready ? $applier->run( $profile, 0, isset( $assoc_args['force'] ) ) : null;
+		} catch ( Lock_Lost $e ) {
+			self::lost( $e );
 		} finally {
 			$applier->budget->lock->release();
+		}
+
+		if ( null === $r ) {
+			WP_CLI::warning( __( 'Lokalna obrada nakon čitanja (veze izvora, stabla, pravila zalihe) još nije gotova; ništa nije primijenjeno. Ponovno pokretanje nastavlja je.', 'connect-by-code' ) );
+
+			return;
 		}
 
 		if ( '' !== $r['error'] ) {

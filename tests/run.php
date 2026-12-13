@@ -565,6 +565,9 @@ try {
 		$data       = json_decode( (string) file_get_contents( $cbc_dir . 'profiles/muk.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		$data['id'] = 'test-apply';
 		$profile    = Profiles::save( $data );
+		// The supplier's own product rules (the defaults these checks count with), so the shop's global
+		// rules (e.g. skip new products without stock) do not change the counts; deleted with the supplier.
+		ConnectByCode\Support\Settings::save_custom( 'test-apply', true, array_map( static fn( $v ) => is_bool( $v ) ? ( $v ? '1' : '' ) : $v, ConnectByCode\Support\Settings::PRODUCT ) );
 		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $file30 ) );
 
 		$none = $solo( $profile );
@@ -640,12 +643,12 @@ try {
 		$lost = '' !== $in_stock ? $product( 'test-apply', $in_stock ) : null;
 		$check( count( $tail ) === $back['offer'] && ( '' === $in_stock || ( $lost->get_stock_quantity() > 0 && 'instock' === $lost->get_stock_status() ) ), 'povratak u feed: zaliha vraćena', $back );
 
-		// Guard: a blocked source stops apply and changes nothing.
+		// Guard: a dropped catalog is not read (its rows stay, Staging journal); apply runs, the catalog held: nothing leaves, nothing changes.
 		$links_before = count( $linked( 'test-apply' ) );
 		$price_before = wc_get_product( $item->get_id() )->get_price();
 		( new Fetcher() )->run( $profile, '', true, array( 'feed' => $subset( 5 ) ) );
 		$blocked = $solo( $profile );
-		$check( '' !== $blocked['error'] && count( $linked( 'test-apply' ) ) === $links_before && wc_get_product( $item->get_id() )->get_price() === $price_before, 'blokiran izvor (pad 30 → 5): apply odbijen, ništa se ne mijenja', $blocked['error'] );
+		$check( '' === $blocked['error'] && 0 === $blocked['gone'] && count( $linked( 'test-apply' ) ) === $links_before && wc_get_product( $item->get_id() )->get_price() === $price_before, 'blokiran izvor (pad 30 → 5): zadnji valjani podaci ostaju, ništa se ne povlači ni mijenja', $blocked );
 
 		// Linking the shop's own products (Settings adopt) on SKUs only the test uses, so no real product can be touched.
 		$own = new WC_Product_Simple();
@@ -985,14 +988,16 @@ try {
 	\ConnectByCode\Source\Recent::mark( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', $lim_temp ), time() );
 	\ConnectByCode\Source\Recent::keep( $lim_key, new \ConnectByCode\Source\Fetched( 'ok', $lim_temp ) );
 	wp_delete_file( $lim_temp );
-	$lim_fetch = static function ( string $use ) use ( $lim_source, $lim_profile ): string {
-		$f   = \ConnectByCode\Source\Sources::fetch( $lim_source, $lim_profile, array(), $use );
+	// The kept download is already staged (fetched): a later cycle has nothing newer to read and waits.
+	$lim_state = array( 'fetched' => time() );
+	$lim_fetch = static function ( string $use ) use ( $lim_source, $lim_profile, $lim_state ): string {
+		$f   = \ConnectByCode\Source\Sources::fetch( $lim_source, $lim_profile, $lim_state, $use );
 		$out = $f->status . ( $f->age > 0 ? '+uzorak' : '' ) . ( $f->wait > 0 ? '+čeka' : '' );
 		$f->cleanup();
 		return $out;
 	};
 	$check( 'ok+uzorak+čeka/wait/ok+uzorak+čeka/0' === $lim_fetch( \ConnectByCode\Source\Sources::PROBE ) . '/' . $lim_fetch( '' ) . '/' . $lim_fetch( \ConnectByCode\Source\Sources::FIRST ) . '/' . $lim_calls, 'pod limitom: proba i prvi uvoz čitaju uzorak, ostali ciklusi čekaju, bez poziva' );
-	$lim_wait = \ConnectByCode\Source\Sources::fetch( $lim_source, $lim_profile, array(), '' )->error;
+	$lim_wait = \ConnectByCode\Source\Sources::fetch( $lim_source, $lim_profile, $lim_state, '' )->error;
 	$check( (bool) preg_match( '/Novi dohvat moguć je oko \d{2}:\d{2} \(za 10 min\)/', $lim_wait ), 'poruka čekanja s okvirnim vremenom novog dohvata', $lim_wait );
 	$check( is_file( $lim_file ) && file_get_contents( $lim_file ) !== '<items><item><id>1</id></item></items>', 'uzorak ostaje nakon prvog uvoza, šifriran' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	touch( $lim_file, time() - 23 * HOUR_IN_SECONDS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
@@ -1045,9 +1050,9 @@ try {
 
 	$fm_targets = $fm::choices();
 	$fm_fields  = Profile::targets();
-	$check( array( 'sku', 'ean', 'name', 'description', 'short_description', 'brand', 'category_path', 'tags', 'cost', 'msrp', 'stock', 'in_stock', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery', 'images', 'attributes' ) === Profile::fields(), 'registar polja: postojeći identifikatori, redoslijed prijedloga', Profile::fields() );
+	$check( array( 'sku', 'ean', 'name', 'description', 'short_description', 'brand', 'category_path', 'category_label', 'tags', 'cost', 'msrp', 'stock', 'in_stock', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery', 'images', 'attributes' ) === Profile::fields(), 'registar polja: postojeći identifikatori, redoslijed prijedloga', Profile::fields() );
 	$check(
-		array( 'cost', 'msrp', 'stock', 'in_stock' ) === Profile::fields( 'part', 'offer' ) && array( 'tags', 'gallery', 'images', 'attributes' ) === Profile::fields( 'gather' ) && array( 'name', 'cost', 'stock' ) === $fm::required() && array( 'category_path', 'msrp', 'in_stock', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => ! $t['choices'] ) ) && array( 'msrp', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => '' !== $t['note'] ) ) && array( '' ) === array_values( array_unique( array_column( $fm_fields, 'license' ) ) ),
+		array( 'cost', 'msrp', 'stock', 'in_stock' ) === Profile::fields( 'part', 'offer' ) && array( 'tags', 'gallery', 'images', 'attributes' ) === Profile::fields( 'gather' ) && array( 'name', 'cost', 'stock' ) === $fm::required() && array( 'category_path', 'category_label', 'msrp', 'in_stock', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => ! $t['choices'] ) ) && array( 'category_label', 'msrp', 'images' ) === array_keys( array_filter( $fm_fields, static fn( $t ) => '' !== $t['note'] ) ) && array( '' ) === array_values( array_unique( array_column( $fm_fields, 'license' ) ) ),
 		'registar polja: ponuda, skupljanje ponovljenih redaka, obavezna polja; kategorije (korak Kategorije i marže), dostupnost i preporučena cijena bez vlastitog izbora, bez ograničenja licence'
 	);
 	$check( ! array_diff( array_column( $fm_fields, 'type' ), array( 'id', 'gtin', 'text', 'html', 'price', 'quantity', 'availability', 'levels', 'tags', 'shipping', 'weight', 'dimension', 'url', 'urls', 'pairs' ) ), 'registar polja: svaki tip čita Normalizer', array_column( $fm_fields, 'type', 'label' ) );
@@ -1118,7 +1123,7 @@ try {
 		$fm_key                 = $fm_index( $fm_view['prices'], '@key' );
 		$check( $fm_key === $fm_view['prices']['join'] && ! isset( $fm_view['prices']['keep'] ), 'Microline: identifikator cjenika je ključ key (pravilo #kit nije izbor)', $fm_view['prices']['join'] );
 		$fm_line = cbc_test_field_map( $fm::html( array_values( $fm_view ) ) )['prices'] ?? array();
-		$check( 'key' === ( $fm_line['name'] ?? '' ) && 'Identifikator proizvoda' === ( $fm_line['label'] ?? '' ) && '' === ( $fm_line['rule'] ?? '' ), 'Microline: jedan izbornik "Identifikator proizvoda" s odabranim ključem key, bez objašnjenja pravila', $fm_line );
+		$check( 'key' === ( $fm_line['name'] ?? '' ) && 'Ključ ovog izvora' === ( $fm_line['label'] ?? '' ) && '' === ( $fm_line['rule'] ?? '' ), 'Microline: jedan izbornik "Ključ ovog izvora" (veza izvora) s odabranim ključem key, bez objašnjenja pravila', $fm_line );
 		$check( ! array_filter( $fm_view['prices']['keys'], static fn( $k ) => 'sku' === $k['as'] ) && '' === $fm_view['prices']['keys'][ $fm_key ]['as'], 'identifikator nije mapiranje u Šifru: ključ key u cjeniku je Ne uvozi, sporedni izvor nema opciju Šifra' );
 		$fm_out = $fm::apply( $fm_tpls['microline']['sources'], $fm_found, $fm_post_all );
 		$check( $fm_tpls['microline']['sources'][1]['fields']['sku'] === $fm_out[1]['fields']['sku'], 'isti identifikator: pravilo #kit ostaje (komplet se ne spaja s artiklom istog ključa)', $fm_out[1]['fields']['sku'] );
@@ -1301,7 +1306,7 @@ try {
 	$jn_s[1]['fields'] = array( 'sku' => 'code' );
 	$check( array() === \ConnectByCode\Admin\Probe::join( $jn_d, $jn_s ), 'pravilo spajanja iz predloška ostaje (bez automatske promjene)' );
 
-	// At import: when the skus of the price list stop matching the catalog, the source is blocked and prices are not written.
+	// At import: when the skus of the price list stop matching the catalog, the source is blocked and its rows stay as they were (the supplier is still applied).
 	$jn_profile = Profiles::save(
 		array(
 			'id'      => 'test-join',
@@ -1315,7 +1320,7 @@ try {
 	$jn_r       = $jn_run( 'other' );
 	$check( 'ok' === $jn_r[1]['status'] && 30 === $jn_r[1]['joined'], 'uvoz: cjenik spojen s katalogom (30 od 30)', $jn_r[1] );
 	$jn_r = $jn_run( 'none' );
-	$check( 'failed' === $jn_r[1]['status'] && 'join_drop' === Profiles::state( 'test-join' )['sources']['prices']['blocked'] && '' !== Profiles::refuse( $jn_profile ), 'spajanje se srušilo: izvor blokiran, dobavljač se ne primjenjuje', $jn_r[1] );
+	$check( 'failed' === $jn_r[1]['status'] && 'join_drop' === Profiles::state( 'test-join' )['sources']['prices']['blocked'] && '' === Profiles::refuse( $jn_profile ), 'spajanje se srušilo: izvor blokiran, njegovi zadnji valjani podaci ostaju', $jn_r[1] );
 	$jn_r = $jn_run( 'other' );
 	$check( 'ok' === $jn_r[1]['status'] && '' === Profiles::state( 'test-join' )['sources']['prices']['blocked'], 'spajanje se oporavilo: blokada skinuta', $jn_r[1] );
 
@@ -1569,10 +1574,10 @@ try {
 	$state['sources']['feed']['blocked'] = 'test';
 	Profiles::save_state( 'test-s2', $state );
 	$r = $s5_apply( 'test-s2' );
-	$check( '' !== $r['error'] && 'test-s1' === $s5_winner( $p1 ) && '120' === $s5_price( $p1 ) && 'test-s2' === $s5_winner( $s5_pid( 'test-s2', 'B6' ) ), 'blokiran dobavljač: njegovi dijeljeni proizvodi prelaze na drugog, vlastiti ostaju', $r['error'] );
+	$check( '' === $r['error'] && 'test-s2' === $s5_winner( $p1 ) && '96' === $s5_price( $p1 ) && 'test-s2' === $s5_winner( $s5_pid( 'test-s2', 'B6' ) ), 'blokiran izvor: zadnje valjane ponude ostaju, pobjednik se ne mijenja zbog greške', $r );
 	$state                              = Profiles::state( 'test-s2' );
 	$state['sources']['feed']['blocked'] = '';
-	$check( ! empty( $state['released'] ), 'blokiran dobavljač: oznaka released u stanju' );
+	$check( empty( $state['released'] ), 'blokiran izvor: ponude se ne otpuštaju (released)' );
 	Profiles::save_state( 'test-s2', $state );
 	$r = $s5_apply( 'test-s2' );
 	$check( 'test-s2' === $s5_winner( $p1 ) && '96' === $s5_price( $p1 ), 'oporavak: ponovno sudjeluje i pobjeđuje', $r );
@@ -1752,10 +1757,12 @@ try {
 	$s6_b->release();
 	$s6_dead = new Lock( 'test-lock', -10 );
 	$s6_dead->acquire();
-	$check( $s6_b->acquire() && $s6_b->expired, 'lock: istekli lock (TTL) preuzima drugi zadatak' );
+	$check( ! $s6_b->acquire(), 'lock: istekli lock čiji vlasnik još radi (drži sesijsku bravu baze) nitko ne preuzima' );
 	$s6_dead->release();
-	$s6_dead->beat( true );
-	$check( Lock::until( 'test-lock' ) > time(), 'lock: stari vlasnik ne otpušta ni ne produžuje tuđi lock' );
+	// What a holder whose process ended leaves: its expired row, no session lock (the server freed it with the connection).
+	// The old holder itself (it can neither write, extend nor free) is checked in real processes: tests/manual/korak-8-8-2b.sh.
+	$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'cbc_lock_test-lock', ( time() - 10 ) . ':deadholdertoken' ) );
+	$check( $s6_b->acquire() && $s6_b->expired && Lock::until( 'test-lock' ) > time(), 'lock: istekli lock (TTL) preuzima drugi zadatak kad vlasnikov proces završi' );
 	$s6_b->release();
 	Lock::forget( 'test-lock' );
 

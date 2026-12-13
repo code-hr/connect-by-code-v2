@@ -5058,10 +5058,14 @@ body.post-type-product .tablenav .actions {
   width: 100%;
   min-width: 120px;
 }
-:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__link {
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__link,
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__fault {
   margin: 4px 0 0;
   color: #646970;
   font-size: 12px;
+}
+:where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__fault {
+  color: #b32d2e;
 }
 :where(.cbc) .supplier .container .supplier__inner .supplier__sources td .supplier__source {
   display: flex;

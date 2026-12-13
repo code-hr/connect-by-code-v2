@@ -124,6 +124,8 @@ class Profiles {
 	}
 
 	public static function save_state( string $id, array $state ): void {
+		// A commit point: only while the job still holds the supplier's lock (Lock).
+		Lock::check( true );
 		update_option( self::STATE . $id, $state, false );
 	}
 
@@ -132,16 +134,8 @@ class Profiles {
 	 * that may not be applied takes no part in choosing the winner.
 	 */
 	public static function refuse( Profile $profile ): string {
-		$state = self::state( $profile->id );
-
-		foreach ( $state['sources'] as $id => $source ) {
-			if ( ! empty( $source['blocked'] ) ) {
-				/* translators: 1: source id, 2: reason */
-				return sprintf( __( 'Izvor %1$s je blokiran (%2$s). Katalog se ne mijenja dok sljedeći dohvat ne uspije.', 'connect-by-code' ), $id, $source['blocked'] );
-			}
-		}
-
-		if ( (int) $state['good_run'] < 1 && $profile->catalog_sources() ) {
+		// A failed source refuses nothing: its last valid rows stay and the others go on (Faults).
+		if ( self::blocked( $profile ) ) {
 			return __( 'Dobavljač još nema uspješan dohvat kataloga (wp cbc fetch).', 'connect-by-code' );
 		}
 
@@ -151,12 +145,10 @@ class Profiles {
 	}
 
 	/**
-	 * A source is blocked or the catalog was never fetched: temporary, so its products stay as they are.
+	 * The catalog was never fetched: temporary, so the supplier's products stay as they are.
 	 */
 	public static function blocked( Profile $profile ): bool {
-		$state = self::state( $profile->id );
-
-		return (bool) array_filter( array_column( $state['sources'], 'blocked' ) ) || ( (int) $state['good_run'] < 1 && $profile->catalog_sources() );
+		return (int) self::state( $profile->id )['good_run'] < 1 && $profile->catalog_sources();
 	}
 
 	/**

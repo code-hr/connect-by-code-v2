@@ -12,8 +12,9 @@
  * within one identifier (_conflict), is left out and counted: no value is chosen at random.
  *
  * What each linked source gave a row is kept in _resolved, so a new pass replaces it, a source that
- * no longer gives a value takes its value away and a removed link takes all of it; a source that is
- * blocked keeps what it gave. A product's own sources always win over a linked one. Only rows whose
+ * no longer gives a value takes its value away and a removed link takes all of it; a source whose
+ * read failed gives what its last valid read had (Staging undo set), by the keys named now. A
+ * product's own sources always win over a linked one. Only rows whose
  * data changes are written (their hashes too, so step 3 writes what changed). The pass runs after
  * staging, whenever a source of a chain was staged (Fetcher) or the links changed, in batches with
  * a cursor in the supplier's state. Linked sources never create, link or withdraw a product.
@@ -26,6 +27,7 @@ namespace ConnectByCode\Import;
 use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
 
@@ -87,7 +89,7 @@ class Resolver {
 				return true;
 			}
 
-			self::batch( $profile, $linked, $rows, $state, $pass['counts'] );
+			self::batch( $profile, $linked, $rows, $pass['counts'] );
 
 			$pass['cursor'] = (int) end( $rows )['id'];
 		} while ( ! $budget->over() );
@@ -119,7 +121,7 @@ class Resolver {
 	 * @param array[] $linked The linked sources, parents first.
 	 * @param array[] $rows   id, data.
 	 */
-	private static function batch( Profile $profile, array $linked, array $rows, array $state, array &$counts ): void {
+	private static function batch( Profile $profile, array $linked, array $rows, array &$counts ): void {
 		global $wpdb;
 
 		$data    = array_map( static fn( $r ) => (array) json_decode( (string) $r['data'], true ), $rows );
@@ -149,16 +151,8 @@ class Resolver {
 			}
 		}
 
-		$blocked = array_keys( array_filter( (array) $state['sources'], static fn( $s ) => ! empty( $s['blocked'] ) ) );
-		$keep    = array();
-
-		// A blocked source keeps what it gave, and so do the sources found through it.
-		foreach ( $linked as $source ) {
-			if ( in_array( $source['id'], $blocked, true ) || isset( $keep[ $source['link']['source'] ] ) ) {
-				$keep[ $source['id'] ] = true;
-			}
-		}
-
+		// A failed source's index is its last valid read (Staging undo set): the values follow the keys
+		// the products name now, so a changed key never keeps the value of the record it named before.
 		$set    = array();
 		$hash   = array();
 		$offers = array();
@@ -170,17 +164,11 @@ class Resolver {
 			$given = (array) ( $row['_resolved'] ?? array() );
 
 			foreach ( $given as $id => $values ) {
-				if ( ! isset( $keep[ $id ] ) ) {
-					$row = self::take( $row, (array) $values );
-					unset( $given[ $id ] );
-				}
+				$row = self::take( $row, (array) $values );
+				unset( $given[ $id ] );
 			}
 
 			foreach ( $owned as $id => $source ) {
-				if ( isset( $keep[ $id ] ) ) {
-					continue;
-				}
-
 				[ $values, $conflict ] = self::values( $source, (array) ( $reached[ $i ][ $id ] ?? array() ) );
 
 				$counts[ $id ]['conflicts'] = (int) ( $counts[ $id ]['conflicts'] ?? 0 ) + ( $conflict ? 1 : 0 );
@@ -213,6 +201,7 @@ class Resolver {
 		if ( $ids ) {
 			$table = Schema::feed();
 
+			Lock::check();
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery -- parts prepared above.
 			$wpdb->query( "UPDATE {$table} SET data = CASE id " . implode( ' ', $set ) . ' END, content_hash = CASE id ' . implode( ' ', $hash ) . ' END, offer_hash = CASE id ' . implode( ' ', $offers ) . ' END WHERE id IN (' . implode( ',', $ids ) . ')' );
 		}

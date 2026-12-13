@@ -24,6 +24,7 @@ namespace ConnectByCode\Import;
 
 use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profile;
+use ConnectByCode\Schedule\Lock;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -333,6 +334,8 @@ class Tree {
 
 	private static function update( string $table, array $set, array $ids ): void {
 		global $wpdb;
+
+		Lock::check();
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery -- parts prepared by the caller.
 		$wpdb->query( "UPDATE {$table} SET data = CASE id " . implode( ' ', $set ) . ' END WHERE id IN (' . implode( ',', $ids ) . ')' );

@@ -63,6 +63,11 @@ class Scheduler {
 		add_action( self::HOOK, array( Cycle::class, 'handle' ), 10, 4 );
 		add_action( self::PRUNE, array( self::class, 'prune' ) );
 		add_action( self::LOCAL, array( Cycle::class, 'local' ) );
+
+		// A task that died: a fatal error (memory too), an exception, or a timeout (a killed process, a restart).
+		foreach ( array( 'action_scheduler_unexpected_shutdown', 'action_scheduler_failed_execution', 'action_scheduler_failed_action' ) as $hook ) {
+			add_action( $hook, array( Cycle::class, 'crashed' ) );
+		}
 		add_action(
 			'action_scheduler_init',
 			static function (): void {
@@ -145,32 +150,40 @@ class Scheduler {
 
 	/**
 	 * The latest successful download from the supplier among the cycle's sources (Fetcher), or 0.
+	 *
+	 * @param string[] $except Sources left out (unless that leaves none).
 	 */
-	public static function fetched( Profile $profile, string $kind ): int {
-		$own = (array) ( Profiles::state( $profile->id )['sources'] ?? array() );
+	public static function fetched( Profile $profile, string $kind, array $except = array() ): int {
+		$own     = (array) ( Profiles::state( $profile->id )['sources'] ?? array() );
+		$sources = array_filter( self::sources( $profile, $kind ), static fn( $s ) => ! in_array( $s['id'], $except, true ) ) ?: self::sources( $profile, $kind );
 
-		return (int) max( array_merge( array( 0 ), array_map( static fn( $s ) => (int) ( $own[ $s['id'] ]['fetched'] ?? 0 ), self::sources( $profile, $kind ) ) ) );
+		return (int) max( array_merge( array( 0 ), array_map( static fn( $s ) => (int) ( $own[ $s['id'] ]['fetched'] ?? 0 ), $sources ) ) );
 	}
 
 	/**
 	 * Seconds until every source of the cycle may be called again (Recent: min_interval after the
-	 * last call, failed ones too, a Retry-After, a running transfer).
+	 * last call, failed ones too, a Retry-After, a running transfer); with $healthy only of the
+	 * sources whose last read did not fail (a failed one's wait never holds the others back).
 	 */
-	public static function wait( Profile $profile, string $kind ): int {
-		return (int) max( array_merge( array( 0 ), array_map( static fn( $s ) => Recent::wait( Recent::key( $s, $profile ), (int) $s['min_interval'] ), self::sources( $profile, $kind ) ) ) );
+	public static function wait( Profile $profile, string $kind, bool $healthy = false ): int {
+		$state   = (array) ( Profiles::state( $profile->id )['sources'] ?? array() );
+		$sources = $healthy ? array_filter( self::sources( $profile, $kind ), static fn( $s ) => empty( $state[ $s['id'] ]['blocked'] ) ) : self::sources( $profile, $kind );
+
+		return (int) max( array_merge( array( 0 ), array_map( static fn( $s ) => Recent::wait( Recent::key( $s, $profile ), (int) $s['min_interval'] ), $sources ) ) );
 	}
 
 	/**
 	 * When the next regular cycle runs: exactly its interval after the download its last success was
-	 * based on (else the sources' latest), never before the supplier allows a call; overdue (no
-	 * download yet, or WP-Cron stopped) it runs once soon, with a little jitter, without catching up.
+	 * based on (else the sources' latest), never before the supplier allows a call of its healthy
+	 * sources (a failed one has its own retry: partial(), failed()); overdue (no download yet, or
+	 * WP-Cron stopped) it runs once soon, with a little jitter, without catching up.
 	 */
 	public static function due( Profile $profile, string $kind ): int {
 		$now  = time();
 		$last = (int) ( self::state( $profile->id )[ $kind ]['fetched'] ?? 0 ) ?: self::fetched( $profile, $kind );
 		$next = $last + self::settings( $profile )[ $kind ];
 
-		return max( $next > $now ? $next : $now + wp_rand( 0, self::RECOVERY ), $now + self::wait( $profile, $kind ) );
+		return max( $next > $now ? $next : $now + wp_rand( 0, self::RECOVERY ), $now + self::wait( $profile, $kind, true ) );
 	}
 
 	public static function state( string $supplier ): array {
@@ -195,6 +208,7 @@ class Scheduler {
 	}
 
 	public static function save_state( string $supplier, array $state ): void {
+		Lock::check( true );
 		update_option( self::STATE . $supplier, $state, false );
 	}
 
@@ -303,9 +317,10 @@ class Scheduler {
 	}
 
 	/**
-	 * A failed cycle: retry with backoff, or pause after MAX_FAILURES in a row.
+	 * A failed cycle: retry with backoff, or pause after MAX_FAILURES in a row ($pause: only when
+	 * the supplier as such fails, not when only sources that decide no product do).
 	 */
-	public static function failed( Profile $profile, string $kind, string $message ): void {
+	public static function failed( Profile $profile, string $kind, string $message, bool $pause = true ): void {
 		$state    = self::state( $profile->id );
 		$settings = self::settings( $profile );
 		$failures = ++$state[ $kind ]['failures'];
@@ -313,7 +328,7 @@ class Scheduler {
 
 		$state[ $kind ]['phase'] = '';
 
-		if ( $failures >= self::MAX_FAILURES ) {
+		if ( $pause && $failures >= self::MAX_FAILURES ) {
 			$state[ $kind ]['paused'] = true;
 
 			/* translators: 1: cycle kind, 2: failures, 3: reason */
@@ -321,7 +336,11 @@ class Scheduler {
 
 			Alerts::set( $profile->id, 'paused', $text );
 			Log::error( $profile->id, 'paused', $text );
-			self::forget( $profile->id, false );
+
+			// Only this cycle: the other one keeps its own schedule.
+			if ( function_exists( 'as_unschedule_all_actions' ) ) {
+				as_unschedule_all_actions( self::HOOK, array( $profile->id, $kind ), self::GROUP );
+			}
 		} else {
 			// A little jitter, so shops do not all call again together after the supplier's outage.
 			$delay = self::retry_delay( self::minimum( $profile, $kind ), $failures, $settings[ $kind ] );
@@ -351,10 +370,42 @@ class Scheduler {
 	}
 
 	/**
-	 * A cycle that succeeded, also a manual one: failures reset, pause lifted, next cycle scheduled
-	 * from the download it is based on (a run that did not call keeps the schedule it had).
+	 * A cycle that applied what its healthy sources brought while others failed (Cycle): as a
+	 * success for the schedule of the healthy ones, and the failed sources are tried again with the
+	 * backoff of failed cycles (never sooner than they may be called, never later than the regular
+	 * cycle). The healthy sources are not called again before their own time (Cycle: fresh), and a
+	 * retry never moves their time (succeeded(): the base leaves out the sources that had failed).
+	 *
+	 * @param string[] $failed Ids of the sources that failed.
 	 */
-	public static function succeeded( Profile $profile, string $kind ): void {
+	public static function partial( Profile $profile, string $kind, array $failed ): void {
+		$tries = (int) ( self::state( $profile->id )[ $kind ]['partial']['tries'] ?? 0 ) + 1;
+
+		self::succeeded( $profile, $kind, array( 'at' => time(), 'sources' => $failed, 'tries' => $tries ) );
+
+		$settings = self::settings( $profile );
+		$sources  = array_filter( self::sources( $profile, $kind ), static fn( $s ) => in_array( $s['id'], $failed, true ) );
+
+		if ( ! $sources || ! $settings['enabled'] || ! function_exists( 'as_schedule_single_action' ) ) {
+			return;
+		}
+
+		$delay = self::retry_delay( (int) max( array_column( $sources, 'min_interval' ) ), $tries, $settings[ $kind ] );
+		$delay = $delay + wp_rand( 0, (int) min( MINUTE_IN_SECONDS, $delay / 5 ) );
+		$wait  = (int) max( array_map( static fn( $s ) => Recent::wait( Recent::key( $s, $profile ), (int) $s['min_interval'] ), $sources ) );
+
+		self::at( $profile->id, $kind, (int) min( self::due( $profile, $kind ), time() + max( $delay, $wait ) ) );
+	}
+
+	/**
+	 * A cycle that succeeded, also a manual one: failures reset, pause lifted, next cycle scheduled
+	 * from the download it is based on (a run that did not call keeps the schedule it had). A source
+	 * that had failed (the last partial()) and is read again now does not move that base: the
+	 * healthy sources keep their own time.
+	 *
+	 * @param array $partial Sources a partial cycle could not refresh (partial()); none: a full success.
+	 */
+	public static function succeeded( Profile $profile, string $kind, array $partial = array() ): void {
 		$state  = self::state( $profile->id );
 		$paused = $state[ $kind ]['paused'];
 
@@ -364,8 +415,9 @@ class Scheduler {
 				'failures' => 0,
 				'paused'   => false,
 				'last'     => time(),
-				'fetched'  => self::fetched( $profile, $kind ),
+				'fetched'  => self::fetched( $profile, $kind, (array) ( $state[ $kind ]['partial']['sources'] ?? array() ) ),
 				'phase'    => '',
+				'partial'  => $partial,
 			)
 		);
 

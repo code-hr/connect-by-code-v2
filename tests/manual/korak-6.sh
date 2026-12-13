@@ -143,6 +143,9 @@ switch ( $phase ) {
 		$rules = Rules::for( Profiles::get( $id ) );
 		$rules->set_default( 0.2 );
 		$rules->save();
+		// The feed has no stock: the test supplier follows the plugin's own product rules (new products
+		// created, published), not the shop's global ones (e.g. "skip products out of stock"), which stay as they are.
+		ConnectByCode\Support\Settings::save_custom( $id, true, array_merge( array_map( static fn( $v ) => is_bool( $v ) ? ( $v ? '1' : '' ) : $v, ConnectByCode\Support\Settings::PRODUCT ), array( 'skip_out_of_stock' => '', 'status' => 'publish', 'out_of_stock' => 'unavailable' ) ) );
 		Scheduler::save_settings( Profiles::get( $id ), array( 'enabled' => true ) );
 		$check( 'zakazan ciklus ponude', 'da', Scheduler::pending( $id, 'offer' ) >= time() - 1 ? 'da' : 'ne' );
 		$check( 'zakazan ciklus sadržaja', 'da', Scheduler::pending( $id, 'content' ) >= time() - 1 ? 'da' : 'ne' );
@@ -167,9 +170,12 @@ switch ( $phase ) {
 		foreach ( $done as $action ) {
 			$info( sprintf( 'akcija %d (%s): %s', $action, ActionScheduler::store()->get_status( $action ), implode( '; ', array_map( static fn( $l ) => $l->get_message(), ActionScheduler::logger()->get_logs( $action ) ) ) ) );
 		}
-		$check( 'ciklus gotov (cycle_done u logu)', 1, $var( "SELECT COUNT(*) FROM {$log} WHERE supplier = '{$id}' AND event = 'cycle_done'" ) );
+		// The content cycle is due soon too (no download yet, a little jitter) and may run meanwhile: only the offer cycle counts here.
+		$info( 'cycle_done u logu: ' . implode( '; ', $wpdb->get_col( "SELECT message FROM {$log} WHERE supplier = '{$id}' AND event = 'cycle_done' ORDER BY id" ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$check( 'ciklus ponude gotov (cycle_done u logu)', 1, $var( "SELECT COUNT(*) FROM {$log} WHERE supplier = '{$id}' AND event = 'cycle_done' AND message LIKE 'Ciklus offer %'" ) );
 		$check( 'kreirano proizvoda', $expected, $var( "SELECT COUNT(*) FROM {$links} l JOIN {$wpdb->posts} p ON p.ID = l.product_id WHERE l.supplier = '{$id}' AND l.owner = 1 AND p.post_status = 'publish'" ) );
-		$check( 'cijena = nabavna × 1,2 (CBC-TEST-FS-1)', 'da', abs( (float) get_post_meta( (int) $var( "SELECT product_id FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" ), '_regular_price', true ) - round( (float) $var( "SELECT cost FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" ) * 1.2, 2 ) ) < 0.011 ? 'da' : 'ne' );
+		$fs1 = (int) $var( "SELECT product_id FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" );
+		$check( 'cijena = nabavna × 1,2 (CBC-TEST-FS-1)', 'da', $fs1 > 0 && (float) $var( "SELECT cost FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" ) > 0 && abs( (float) get_post_meta( $fs1, '_regular_price', true ) - round( (float) $var( "SELECT cost FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" ) * 1.2, 2 ) ) < 0.011 ? 'da' : 'ne' );
 		$check( 'zadnji ciklus ponude zapisan', 'da', $state['offer']['last'] > time() - 600 ? 'da' : 'ne' );
 		$check( 'sljedeći ciklus ponude zakazan (oko 1 h)', 'da', Scheduler::pending( $id, 'offer' ) > time() + 60 ? 'da' : 'ne' );
 		$check( 'lock otpušten', 0, Lock::until( $id ) );

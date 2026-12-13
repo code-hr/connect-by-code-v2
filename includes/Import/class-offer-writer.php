@@ -85,6 +85,8 @@ class Offer_Writer {
 	public function flush(): array {
 		global $wpdb;
 
+		\ConnectByCode\Schedule\Lock::check();
+
 		$result = array(
 			'prices'      => array(),
 			'changed'     => array(),

@@ -100,7 +100,9 @@ final class Sweep {
 
 		$lock = new Lock( $supplier );
 
-		if ( ! $lock->acquire() ) {
+		// Never against half written staging: a read that died is undone, one under way is waited for.
+		if ( ! $lock->acquire() || '' !== Cycle::enter( $profile, '' ) ) {
+			$lock->release();
 			as_schedule_single_action( time() + MINUTE_IN_SECONDS, self::HOOK, array( $supplier ), Scheduler::GROUP );
 
 			return;

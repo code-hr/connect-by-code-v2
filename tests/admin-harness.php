@@ -289,7 +289,7 @@ function cbc_test_field_map( string $html ): array {
 			'order'  => array_keys( $keys ),
 			'by'     => array_combine( array_column( $keys, 'label' ), array_keys( $keys ) ),
 			'join'   => $join ? $join->getAttribute( 'value' ) : ( $xp->query( './/select[@data-fieldmap-join-select]', $section )->length ? '' : null ),
-			'label'  => $text( $xp->query( './/*[contains(@class,"fieldmap__pick")]/span', $section )->item( 0 ) ),
+			'label'  => $text( $xp->query( './/label[.//select[@data-fieldmap-join-select]]/span', $section )->item( 0 ) ),
 			'name'   => $join ? $text( $join ) : '',
 			'ask'    => (bool) $xp->query( './/*[@data-fieldmap-join-ask][not(@hidden)]', $section )->length,
 			// Anything else about the identifier: an explanation, an edit button, a template's rule.

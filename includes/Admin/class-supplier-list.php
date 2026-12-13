@@ -228,9 +228,24 @@ class Supplier_List {
 
 		$c = $m['counts'];
 
-		return 'done' === $m['status']
+		if ( 'done' === $m['status'] && ! empty( $m['partial'] ) ) {
+			/* translators: 1: cycle name, 2: created, 3: price/stock changes, 4: content changes, 5: sources not refreshed */
+			return array( 'warning', sprintf( __( '%1$s: djelomično gotovo. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d. %5$s Ostali podaci su osvježeni; detalji su u upozorenju dobavljača.', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0, $m['message'] ) );
+		}
+
+		if ( 'done' === $m['status'] && ! empty( $c['failed'] ) ) {
+			/* translators: 1: cycle name, 2: created, 3: price/stock changes, 4: content changes, 5: products not written */
+			return array( 'warning', sprintf( __( '%1$s: gotovo uz greške. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d; %5$d proizvoda nije zapisano (razlog je u logu), pokušavaju se ponovno u sljedećem ciklusu.', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0, $c['failed'] ) );
+		}
+
+		if ( 'done' === $m['status'] ) {
 			/* translators: 1: cycle name, 2: created, 3: price/stock changes, 4: content changes */
-			? array( 'success', sprintf( __( '%1$s: gotovo. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d.', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0 ) )
+			return array( 'success', sprintf( __( '%1$s: gotovo. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d.', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0 ) );
+		}
+
+		return 'failed' === $m['status']
+			/* translators: 1: cycle name, 2: reason */
+			? array( 'error', sprintf( __( '%1$s: nije uspjelo. %2$s', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $m['message'] ) )
 			/* translators: 1: cycle name, 2: reason */
 			: array( 'error', sprintf( __( '%1$s: nije pokrenuto. %2$s', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $m['message'] ) );
 	}

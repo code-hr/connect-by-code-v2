@@ -2,10 +2,15 @@
 /**
  * One cycle of one supplier: fetch the cycle's sources into staging, then apply in the cycle's mode.
  * A cycle runs as a chain of tasks: each task works within its Budget, saves where it is (phase,
- * sources left, the Fetcher's resume point, the Applier's cursor) and queues the next task. A chain
- * broken by a crash goes on from the same place at the next scheduled run.
+ * sources left, the Fetcher's resume point, the Applier's cursor) and queues the next task. A task
+ * that dies (a fatal error, a killed process, a restart, a timeout) is queued again (crashed()), and
+ * goes on from the same place; a read it left half written and nobody continues is undone first
+ * (Fetcher::recover()). No cycle reads or applies while another read of the supplier is under way,
+ * and nothing is applied before the local passes after a read are done (ready(): links, trees,
+ * stock rules). A task that lost the lock (Lock_Lost) stops without writing; it is queued again.
  *
- * Shared with WP-CLI (wp cbc run): the same steps under the same lock.
+ * Every way in shares this (enter(), ready()): the scheduled and manual cycles, the local pass,
+ * WP-CLI (wp cbc run, fetch, apply) and the review of products without an offer (Sweep).
  *
  * @package ConnectByCode
  */
@@ -13,6 +18,7 @@
 namespace ConnectByCode\Schedule;
 
 use ConnectByCode\Import\Applier;
+use ConnectByCode\Import\Faults;
 use ConnectByCode\Import\Fetcher;
 use ConnectByCode\Import\Resolver;
 use ConnectByCode\Import\Rules;
@@ -25,6 +31,9 @@ use ConnectByCode\Support\Log;
 defined( 'ABSPATH' ) || exit;
 
 class Cycle {
+
+	/** Tasks of one cycle that died in a row before it counts as failed. */
+	public const CRASHES = 3;
 
 	/**
 	 * Action Scheduler hook. A manual run (admin "run now") carries $manual and may name the cycle
@@ -39,10 +48,22 @@ class Cycle {
 		$result = self::step( $supplier, $kind, new Budget(), $manual );
 		$args   = $manual ? array( $supplier, $kind, true, $then ) : array( $supplier, $kind );
 
+		if ( 'lost' === $result['status'] ) {
+			// The job that took the lock goes on; this task saves nothing and only comes back once.
+			if ( ! as_has_scheduled_action( Scheduler::HOOK, $args, Scheduler::GROUP ) ) {
+				as_schedule_single_action( time() + MINUTE_IN_SECONDS, Scheduler::HOOK, $args, Scheduler::GROUP );
+			}
+
+			return;
+		}
+
+		self::survived( $supplier, $kind );
+
 		if ( 'continue' === $result['status'] ) {
 			as_enqueue_async_action( Scheduler::HOOK, $args, Scheduler::GROUP );
 		} elseif ( 'busy' === $result['status'] ) {
-			$manual ? as_schedule_single_action( time() + MINUTE_IN_SECONDS, Scheduler::HOOK, $args, Scheduler::GROUP ) : Scheduler::at( $supplier, $kind, time() + Scheduler::RETRY );
+			// Another task of the supplier is short: tried again in a minute, so a regular cycle keeps its time.
+			$manual ? as_schedule_single_action( time() + MINUTE_IN_SECONDS, Scheduler::HOOK, $args, Scheduler::GROUP ) : Scheduler::at( $supplier, $kind, time() + MINUTE_IN_SECONDS );
 		} elseif ( $manual ) {
 			self::mark( $supplier, $kind, $result );
 
@@ -53,6 +74,118 @@ class Cycle {
 			// Configuration, license or currency: checked again an interval later (no call was made).
 			Scheduler::at( $supplier, $kind, time() + Scheduler::settings( Profiles::get( $supplier ) )[ $kind ] );
 		}
+	}
+
+	/**
+	 * Action Scheduler: a task of ours died (a fatal error, a killed process or a restart: a timeout).
+	 * It is queued again a little later and goes on from where it saved; after CRASHES in a row a
+	 * cycle counts as failed (Scheduler::failed(): backoff, pause), and what it left half written
+	 * is undone by the next task (Fetcher::recover()).
+	 *
+	 * @param int|string $action_id Action Scheduler's id.
+	 */
+	public static function crashed( $action_id ): void {
+		$action = \ActionScheduler::store()->fetch_action( (string) $action_id );
+		$hook   = $action->get_hook();
+
+		if ( Scheduler::GROUP !== $action->get_group() || ! in_array( $hook, array( Scheduler::HOOK, Scheduler::LOCAL ), true ) ) {
+			return;
+		}
+
+		$args     = $action->get_args();
+		$supplier = (string) ( $args[0] ?? '' );
+		$key      = Scheduler::HOOK === $hook ? (string) ( $args[1] ?? '' ) : 'local';
+		$state    = Scheduler::state( $supplier );
+		$tries    = (int) ( $state['crashes'][ $key ] ?? 0 ) + 1;
+
+		$state['crashes'][ $key ] = $tries;
+		Scheduler::save_state( $supplier, $state );
+
+		if ( $tries <= self::CRASHES ) {
+			if ( ! as_has_scheduled_action( $hook, $args, Scheduler::GROUP ) ) {
+				as_schedule_single_action( time() + $tries * MINUTE_IN_SECONDS, $hook, $args, Scheduler::GROUP );
+			}
+
+			/* translators: 1: task, 2: number in a row */
+			Log::warning( $supplier, 'task_crashed', sprintf( __( 'Zadatak %1$s prekinut je prije kraja (%2$d. put zaredom); nastavlja se za minutu od mjesta gdje je stao.', 'connect-by-code' ), $key, $tries ) );
+
+			return;
+		}
+
+		self::survived( $supplier, $key );
+		$profile = Profiles::get( $supplier );
+
+		if ( $profile && in_array( $key, Scheduler::KINDS, true ) ) {
+			/* translators: %d: tasks in a row */
+			Scheduler::failed( $profile, $key, sprintf( __( 'Zadatak ciklusa prekinut je %d puta zaredom (greška PHP-a, memorija ili prekinut proces).', 'connect-by-code' ), self::CRASHES ) );
+		}
+	}
+
+	/** A task of this kind ('local' too) ended normally: its count of tasks that died goes. */
+	private static function survived( string $supplier, string $key ): void {
+		$state = Scheduler::state( $supplier );
+
+		if ( isset( $state['crashes'][ $key ] ) ) {
+			unset( $state['crashes'][ $key ] );
+			Scheduler::save_state( $supplier, $state );
+		}
+	}
+
+	/**
+	 * Sources whose read is under way and goes on, by who reads them: a cycle (its current source,
+	 * with a cursor kept) or the queued local pass. Every other source still marked as being
+	 * written died with its task (Fetcher::recover()).
+	 *
+	 * @return array<string, string> Cycle kind or 'local', by source id.
+	 */
+	private static function live( string $supplier ): array {
+		$resume = (array) ( Profiles::state( $supplier )['resume'] ?? array() );
+		$state  = Scheduler::state( $supplier );
+		$live   = $resume && as_has_scheduled_action( Scheduler::LOCAL, array( $supplier ), Scheduler::GROUP ) ? array_fill_keys( array_keys( $resume ), 'local' ) : array();
+
+		foreach ( Scheduler::KINDS as $kind ) {
+			$current = 'fetch' === $state[ $kind ]['phase'] ? reset( $state[ $kind ]['sources'] ) : false;
+
+			if ( false !== $current && isset( $resume[ $current ] ) ) {
+				$live[ $current ] = $kind;
+			}
+		}
+
+		return $live;
+	}
+
+	/**
+	 * Every job that reads, applies or reviews a supplier calls this right after taking its lock:
+	 * a read that died is undone first (Fetcher::recover()); while another read of the supplier goes
+	 * on (a cycle's, between its tasks, or the local pass's), this job must wait: its rows are half
+	 * written.
+	 *
+	 * @param string $who The cycle kind, 'local' (its own reads go on) or '' (WP-CLI, Sweep: waits for every read).
+	 * @return string Why this job must wait, or ''.
+	 */
+	public static function enter( Profile $profile, string $who ): string {
+		$live = self::live( $profile->id );
+
+		if ( 'local' === $who ) {
+			$live += array_fill_keys( array_keys( (array) ( Profiles::state( $profile->id )['resume'] ?? array() ) ), 'local' );
+		}
+
+		Fetcher::recover( $profile, array_keys( $live ) );
+		$reading = array_keys( array_diff( $live, array( $who ) ) );
+
+		/* translators: %s: source ids */
+		return $reading ? sprintf( __( 'Izvor %s se upravo obrađuje; nastavlja se kad obrada završi.', 'connect-by-code' ), implode( ', ', $reading ) ) : '';
+	}
+
+	/**
+	 * Before anything is applied to products: the local passes after a read are done (the linked
+	 * sources' values and trees, Resolver; new stock rules, Restock), each marked in the database
+	 * until it is done, so one a task left half way is finished from local data, never a call.
+	 *
+	 * @return bool Done; false: it goes on in the next task, and nothing may be applied yet.
+	 */
+	public static function ready( Profile $profile, Budget $budget ): bool {
+		return Resolver::run( $profile, $budget ) && Restock::run( $profile->id, $budget );
 	}
 
 	/**
@@ -116,11 +249,20 @@ class Cycle {
 		$budget->lock = $lock;
 
 		try {
-			$results = ( new Fetcher() )->run( $profile, '', false, array(), $budget, true );
-			$more    = 'partial' === ( end( $results )['status'] ?? '' ) || ! Resolver::run( $profile, $budget );
+			// Its own reads go on; one a task left half written without a cursor is undone.
+			$more = '' !== self::enter( $profile, 'local' );
+
+			if ( ! $more ) {
+				$results = ( new Fetcher() )->run( $profile, '', false, array(), $budget, true );
+				$more    = 'partial' === ( end( $results )['status'] ?? '' ) || ! Resolver::run( $profile, $budget );
+			}
+		} catch ( Lock_Lost $e ) {
+			$more = true;
 		} finally {
 			$lock->release();
 		}
+
+		self::survived( $supplier, 'local' );
 
 		if ( $more ) {
 			as_enqueue_async_action( Scheduler::LOCAL, array( $supplier ), Scheduler::GROUP );
@@ -181,6 +323,7 @@ class Cycle {
 				'status'  => $result['status'],
 				'message' => (string) $result['message'],
 				'counts'  => (array) $result['counts'],
+				'partial' => (array) ( $result['partial'] ?? array() ),
 				'at'      => microtime( true ),
 			);
 		}
@@ -192,7 +335,7 @@ class Cycle {
 	 * Does as much of the cycle as the budget allows.
 	 *
 	 * @param bool $manual WP-CLI: runs even when the schedule is off or paused.
-	 * @return array{status: string, message: string, retry: bool, counts: array} status: continue, done, failed, busy, skipped.
+	 * @return array{status: string, message: string, retry: bool, counts: array, partial?: string[]} status: continue, done, failed, busy, skipped, lost (another job took the lock: nothing saved); partial: sources not refreshed by a done cycle.
 	 */
 	public static function step( string $supplier, string $kind, Budget $budget, bool $manual = false ): array {
 		$out = array(
@@ -252,7 +395,18 @@ class Cycle {
 		$budget->lock = $lock;
 
 		try {
+			// A read that died is undone; while another read goes on (the other cycle's, the local pass), this one waits: its rows are half written.
+			$reading = self::enter( $profile, $kind );
+
+			if ( '' !== $reading ) {
+				return array_merge( $out, array( 'status' => 'busy', 'message' => $reading ) );
+			}
+
 			return array_merge( $out, self::work( $profile, $kind, $budget, $manual ) );
+		} catch ( Lock_Lost $e ) {
+			Log::warning( $supplier, 'lock_lost', $e->getMessage() );
+
+			return array_merge( $out, array( 'status' => 'lost', 'message' => $e->getMessage() ) );
 		} finally {
 			$lock->release();
 		}
@@ -268,6 +422,8 @@ class Cycle {
 			'config'   => $profile->missing_vars() ? sprintf( __( 'Nedostaju vrijednosti profila: %s.', 'connect-by-code' ), implode( ', ', $profile->missing_vars() ) ) : '',
 			'license'  => Profiles::licensed( $profile ),
 			'currency' => Profiles::currency( $profile ),
+			// Without a safe lock (Lock) nothing is processed: two jobs could write at once.
+			'hosting'  => Lock::unsupported(),
 		);
 
 		if ( 'offer' === $kind ) {
@@ -295,6 +451,11 @@ class Cycle {
 	 * The cycle from where it stopped: fetch phase source by source, then apply. A regular cycle does
 	 * not call a supplier's source downloaded successfully within its interval (one the other cycle
 	 * shares, or a manual run just fetched): its staged rows are used, so one source is one call.
+	 *
+	 * A source that fails does not stop the others: its last valid rows stay (Staging undo set) and
+	 * the cycle applies what the others brought, as a partial cycle (Scheduler::partial(): the failed
+	 * sources are tried again with backoff, the healthy ones are not called again before their time).
+	 * Only when every source of the cycle failed is the cycle failed and nothing applied.
 	 */
 	private static function work( Profile $profile, string $kind, Budget $budget, bool $manual ): array {
 		$id      = $profile->id;
@@ -308,7 +469,8 @@ class Cycle {
 			// A source of the other cycle whose mapping changed is read again too, locally (Fetcher).
 			$local = array_values( array_diff( Fetcher::stale( $profile ), $own ) );
 			$done  = (array) ( Profiles::state( $id )['sources'] ?? array() );
-			$fresh = $manual ? array() : array_filter( $own, static fn( $s ) => 'file' !== $sources[ $s ]['transport'] && (int) ( $done[ $s ]['fetched'] ?? 0 ) > time() - 0.9 * Scheduler::settings( $profile )[ $kind ] );
+			// A source whose last read failed is not fresh: the retry calls it (its wait still applies).
+			$fresh = $manual ? array() : array_filter( $own, static fn( $s ) => 'file' !== $sources[ $s ]['transport'] && empty( $done[ $s ]['blocked'] ) && (int) ( $done[ $s ]['fetched'] ?? 0 ) > time() - 0.9 * Scheduler::settings( $profile )[ $kind ] );
 			$own   = array_values( array_diff( $own, $fresh ) );
 			$local = array_merge( $local, array_values( $fresh ) );
 			$cycle = array_merge(
@@ -318,6 +480,7 @@ class Cycle {
 					'sources' => array_merge( $own, $local ),
 					'local'   => $local,
 					'counts'  => array(),
+					'failed'  => array(),
 				)
 			);
 		}
@@ -337,12 +500,7 @@ class Cycle {
 			$result = ( new Fetcher() )->run( $profile, $source, false, array(), $budget, in_array( $source, (array) ( $cycle['local'] ?? array() ), true ) )[0] ?? array( 'status' => 'ok' );
 
 			if ( 'failed' === $result['status'] ) {
-				Scheduler::save_state( $id, $state );
-				Scheduler::failed( $profile, $kind, (string) $result['message'] );
-
-				Progress::finish( $id );
-
-				return array( 'status' => 'failed', 'message' => (string) $result['message'] );
+				$cycle['failed'][ $source ] = (string) $result['message'];
 			}
 
 			if ( 'partial' !== $result['status'] ) {
@@ -358,8 +516,25 @@ class Cycle {
 
 		Scheduler::save_state( $id, $state );
 
-		// The linked sources' values reach the products before they are written (Resolver).
-		if ( ! Resolver::run( $profile, $budget ) ) {
+		$failed = (array) ( $cycle['failed'] ?? array() );
+
+		// A source not called now (its wait, a Retry-After) whose last read failed is still not refreshed.
+		foreach ( array_intersect_key( Faults::failed( $profile ), array_flip( array_merge( $own, (array) ( $cycle['local'] ?? array() ) ) ) ) as $source => $last ) {
+			$failed[ $source ] ??= (string) ( $last['error'] ?? $last['blocked'] );
+		}
+
+		// Nothing of the cycle could be read: nothing to apply, the cycle is tried again with backoff;
+		// paused after MAX_FAILURES only when a source that decides the products is among them.
+		if ( $failed && ! array_diff( array_merge( $own, (array) ( $cycle['local'] ?? array() ) ), array_keys( $failed ) ) ) {
+			Scheduler::failed( $profile, $kind, implode( ' ', $failed ), (bool) array_intersect( Faults::identity( $profile ), array_keys( $failed ) ) );
+			Faults::alert( $profile );
+			Progress::finish( $id );
+
+			return array( 'status' => 'failed', 'message' => implode( ' ', $failed ) );
+		}
+
+		// The linked sources' values and new stock rules reach the rows before they are written.
+		if ( ! self::ready( $profile, $budget ) ) {
 			return array( 'status' => 'continue' );
 		}
 
@@ -391,8 +566,37 @@ class Cycle {
 			return array( 'status' => 'continue', 'counts' => $counts );
 		}
 
-		Scheduler::succeeded( $profile, $kind );
 		Progress::finish( $id );
+
+		if ( $failed ) {
+			$names = implode( ', ', array_map( static fn( $s ) => Progress::label( $sources[ $s ] ), array_keys( $failed ) ) );
+
+			Scheduler::partial( $profile, $kind, array_keys( $failed ) );
+			// The alert names the next attempt, now that it is planned.
+			Faults::alert( $profile );
+			Log::warning(
+				$id,
+				'cycle_partial',
+				/* translators: 1: cycle kind, 2: created, 3: price/stock, 4: content, 5: sources that failed */
+				sprintf( __( 'Ciklus %1$s djelomično gotov: kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d. Nisu osvježeni izvori: %5$s (zadržani su njihovi posljednji valjani podaci).', 'connect-by-code' ), $kind, $counts['created'], $counts['offer'], $counts['content'], $names ),
+				$counts + array( 'failed_sources' => array_keys( $failed ) )
+			);
+
+			/* translators: %s: sources that failed */
+			return array( 'status' => 'done', 'counts' => $counts, 'partial' => array_keys( $failed ), 'message' => sprintf( __( 'Nisu osvježeni izvori: %s.', 'connect-by-code' ), $names ) );
+		}
+
+		Scheduler::succeeded( $profile, $kind );
+
+		if ( $counts['failed'] ) {
+			// Products that could not be written are no successful update: their rows are written again by the next cycle.
+			/* translators: 1: cycle kind, 2: created, 3: price/stock, 4: content, 5: products not written */
+			$message = sprintf( __( 'Ciklus %1$s gotov uz greške: kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d; %5$d proizvoda nije zapisano (razlog je u logu), pokušavaju se ponovno u sljedećem ciklusu.', 'connect-by-code' ), $kind, $counts['created'], $counts['offer'], $counts['content'], $counts['failed'] );
+
+			Log::warning( $id, 'cycle_done', $message, $counts );
+
+			return array( 'status' => 'done', 'counts' => $counts, 'message' => $message );
+		}
 
 		Log::info(
 			$id,

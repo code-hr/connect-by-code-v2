@@ -340,8 +340,9 @@ class Offers {
 	}
 
 	/**
-	 * Why the supplier's offers take no part now: '' (they do), failed (temporary: a blocked source,
-	 * no catalog yet), paused (Lifecycle::withheld()) or refused (licence, currency, removed).
+	 * Why the supplier's offers take no part now: '' (they do), failed (temporary: no catalog yet),
+	 * paused (Lifecycle::withheld()) or refused (licence, currency, removed). A failed source is
+	 * none of these: its last valid offers stay in the choice of the winner.
 	 */
 	private function valid( string $supplier ): string {
 		if ( ! isset( $this->valid[ $supplier ] ) ) {

@@ -21,6 +21,7 @@ use ConnectByCode\Admin\Logo;
 use ConnectByCode\Admin\Source_Edit;
 use ConnectByCode\Admin\Supplier_List;
 use ConnectByCode\Admin\Supplier_Page;
+use ConnectByCode\Import\Faults;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Progress;
@@ -108,6 +109,10 @@ $cbc_decimals   = array(
 								echo esc_html( sprintf( __( 'Povezan s izvorom %1$s: %2$s. Vezu mijenjaš na tabu Mapiranje.', 'connect-by-code' ), Progress::label( (array) $cbc_parent ), Field_Map::link_text( $cbc_source ) ) );
 								?>
 							</p>
+							<?php endif; ?>
+							<?php $cbc_fault = Faults::short( $cbc_profile, $cbc_source['id'] ); ?>
+							<?php if ( '' !== $cbc_fault ) : ?>
+							<p class="supplier__fault"><?php echo esc_html( $cbc_fault ); ?></p>
 							<?php endif; ?>
 						</td>
 						<td>

@@ -31,6 +31,7 @@ use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Profile\Targets;
 use ConnectByCode\Reader\Readers;
 use ConnectByCode\Reader\Xml;
+use ConnectByCode\Schedule\Lock_Lost;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Source\Archive;
 use ConnectByCode\Source\Fetched;
@@ -78,6 +79,7 @@ class Fetcher {
 			$results[] = $this->source( $profile, $source, $state, $force, $files[ $source['id'] ] ?? '', $local );
 
 			Profiles::save_state( $profile->id, $state );
+			self::settle( $profile, $state );
 
 			if ( 'partial' === end( $results )['status'] ) {
 				break;
@@ -87,6 +89,8 @@ class Fetcher {
 		if ( ! self::stale( $profile ) ) {
 			Alerts::clear( $profile->id, 'mapping' );
 		}
+
+		Faults::alert( $profile );
 
 		return $results;
 	}
@@ -115,6 +119,81 @@ class Fetcher {
 		);
 	}
 
+	/**
+	 * Reads that died (a fatal error, a killed process, a restart) are undone: every source still
+	 * marked as being written whose read nobody continues ($live: the sources a cycle or a local
+	 * pass goes on reading) gets back its last valid rows, and its cursor goes. Then settle().
+	 * Only under the supplier's lock (Cycle), so no read of it is running meanwhile.
+	 *
+	 * @param string[] $live Source ids whose read is under way and goes on.
+	 */
+	public static function recover( Profile $profile, array $live ): void {
+		$state = Profiles::state( $profile->id );
+		$dead  = array();
+
+		foreach ( $profile->sources as $source ) {
+			$id = $source['id'];
+
+			if ( ! empty( $state['sources'][ $id ]['writing'] ) && ! in_array( $id, $live, true ) ) {
+				$dead[] = $id;
+			}
+		}
+
+		foreach ( $dead as $id ) {
+			$resume = (array) ( $state['resume'][ $id ] ?? array() );
+
+			Staging::rollback( self::target( $profile, $profile->source_by_id( $id ) ) );
+
+			foreach ( array( 'file' => 'temporary', 'archive' => 'archived' ) as $file => $temporary ) {
+				if ( ! empty( $resume[ $temporary ] ) && '' !== (string) ( $resume[ $file ] ?? '' ) ) {
+					wp_delete_file( (string) $resume[ $file ] );
+				}
+			}
+
+			unset( $state['sources'][ $id ]['writing'], $state['resume'][ $id ] );
+			/* translators: %s: source id */
+			Log::warning( $profile->id, 'read_undone', sprintf( __( 'Izvor %s: obrada je prekinuta prije kraja (greška PHP-a, prekinut proces ili ponovno pokretanje poslužitelja); vraćeni su posljednji valjani podaci, izvor se čita ponovno u sljedećem ciklusu.', 'connect-by-code' ), $id ) );
+		}
+
+		if ( $dead ) {
+			Profiles::save_state( $profile->id, $state );
+		}
+
+		self::settle( $profile, $state );
+	}
+
+	/**
+	 * What follows a read once its state recorded it as done (the commit): its undo set goes and a
+	 * linked source's index keeps only the rows of that read. Done again after a stop in between.
+	 */
+	public static function settle( Profile $profile, array &$state ): void {
+		$done = false;
+
+		foreach ( $profile->sources as $source ) {
+			$own = (array) ( $state['sources'][ $source['id'] ] ?? array() );
+
+			if ( empty( $own['settle'] ) || ! empty( $own['writing'] ) ) {
+				continue;
+			}
+
+			Staging::commit( self::target( $profile, $source ) );
+
+			// A linked source's index keeps only what its last full read has (in parts of a few thousand rows).
+			if ( $source['link'] ) {
+				while ( Staging::prune( Staging::index( $profile->id, $source['id'] ), (int) ( $own['index_run'] ?? 0 ), 5000 ) >= 5000 ) {
+					continue;
+				}
+			}
+
+			unset( $state['sources'][ $source['id'] ]['settle'] );
+			$done = true;
+		}
+
+		if ( $done ) {
+			Profiles::save_state( $profile->id, $state );
+		}
+	}
+
 	private function source( Profile $profile, array $source, array &$state, bool $force, string $file, bool $local ): array {
 		$started = microtime( true );
 		$own     = (array) ( $state['sources'][ $source['id'] ] ?? array() );
@@ -135,9 +214,19 @@ class Fetcher {
 
 		unset( $state['resume'][ $source['id'] ] );
 
+		// A read that stopped before it kept a cursor (it died) is undone before anything else.
+		if ( ! $resume && ! empty( $own['writing'] ) ) {
+			Staging::rollback( self::target( $profile, $source ) );
+			unset( $own['writing'] );
+		}
+
 		// The cursor goes on only in the very file it was taken from.
 		if ( $resume && ( ! is_readable( (string) $resume['file'] ) || Readers::fingerprint( (string) $resume['file'], (int) ( $resume['from']['offset'] ?? 0 ) ) !== ( $resume['print'] ?? '' ) ) ) {
-			$lost   = (int) $resume['lost'] + 1;
+			$lost = (int) $resume['lost'] + 1;
+
+			// What the broken read wrote goes back before anything else is read.
+			Staging::rollback( self::target( $profile, $source ) );
+			unset( $own['writing'] );
 			$resume = null;
 
 			if ( $lost >= self::MAX_LOST ) {
@@ -254,11 +343,31 @@ class Fetcher {
 		$run        = (int) ( $resume['run'] ?? ( $linked ? (int) ( $own['index_run'] ?? 0 ) + 1 : ( $catalog ? (int) $state['run'] + 1 : max( 1, (int) $state['run'] ) ) ) );
 		$normalizer = new Normalizer( $source, $profile );
 		$main       = Profile::main( $profile->sources );
-		$all        = array_merge( ...array_map( static fn( $s ) => ( new Normalizer( $s, $profile ) )->mapped(), $profile->sources ) );
+		// What a row keeps: every source's fields, a linked one's as it gives them (a tree: category_label too).
+		$all        = array_merge( ...array_map( static fn( $s ) => $s['link'] ? Resolver::fields( $s ) : ( new Normalizer( $s, $profile ) )->mapped(), $profile->sources ) );
 		$staging    = $linked
-			? new Staging( Staging::index( $profile->id, $source['id'] ), $source['id'], $run, true, $normalizer->mapped(), '', array(), true )
+			? new Staging( self::target( $profile, $source ), $source['id'], $run, true, $normalizer->mapped(), '', array(), true )
 			: new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped(), $main !== $source['id'] && ! empty( $state['sources'][ $main ]['good_count'] ) ? $main : '', $all );
 		$file       = $fetched->file;
+
+		$staging->guard = true;
+
+		// Marked before the first row changes, durably: a read that dies is undone by the next task (recover()).
+		if ( ! $resume ) {
+			Staging::commit( self::target( $profile, $source ) );
+
+			$own['writing']                    = $run;
+			$state['sources'][ $source['id'] ] = $own;
+			Profiles::save_state( $profile->id, $state );
+		}
+
+		// Whatever stops this read below leaves the rows as they were before it.
+		$undo = static function ( array $failed ) use ( $profile, $source, &$own ): array {
+			Staging::rollback( self::target( $profile, $source ) );
+			unset( $own['writing'] );
+
+			return $failed;
+		};
 
 		if ( $catalog && ! $resume ) {
 			// Taken before reading, so two runs never share a number even when this one fails.
@@ -314,10 +423,13 @@ class Fetcher {
 			}
 
 			$result = array_merge( $result, $staging->finish() );
+		} catch ( Lock_Lost $e ) {
+			// Another job holds the supplier now: nothing undone or saved here; it recovers this read.
+			throw $e;
 		} catch ( \Throwable $e ) {
 			$result = array_merge( $result, $staging->counts );
 
-			return $this->stop( $profile->id, $source, $own, $result, 'read_failed', $e->getMessage() );
+			return $undo( $this->stop( $profile->id, $source, $own, $result, 'read_failed', $e->getMessage() ) );
 		}
 
 		if ( $reader instanceof Xml && $reader->converted ) {
@@ -387,12 +499,12 @@ class Fetcher {
 
 		if ( 0 === $staged ) {
 			// No record at all says why (another path, a message, an empty source); records without a sku are another case.
-			return $this->stop( $profile->id, $source, $own, $result, 'empty_feed', 0 === $result['records'] ? Readers::nothing( $file, $format, (string) $source['record'] ) : __( 'Feed nema nijedan zapis sa šifrom.', 'connect-by-code' ) );
+			return $undo( $this->stop( $profile->id, $source, $own, $result, 'empty_feed', 0 === $result['records'] ? Readers::nothing( $file, $format, (string) $source['record'] ) : __( 'Feed nema nijedan zapis sa šifrom.', 'connect-by-code' ) ) );
 		}
 
 		if ( $last > 0 && $staged < $last * self::MIN_SHARE ) {
 			/* translators: 1: previous count, 2: current count */
-			return $this->stop( $profile->id, $source, $own, $result, 'count_drop', sprintf( __( 'Broj zapisa pao je s %1$d na %2$d. Uvoz je zaustavljen, katalog se ne mijenja dok se feed ne oporavi.', 'connect-by-code' ), $last, $staged ) );
+			return $undo( $this->stop( $profile->id, $source, $own, $result, 'count_drop', sprintf( __( 'Broj zapisa pao je s %1$d na %2$d. Podaci ovog izvora ne mijenjaju se dok se feed ne oporavi.', 'connect-by-code' ), $last, $staged ) ) );
 		}
 
 		if ( isset( $result['joined'] ) ) {
@@ -403,30 +515,26 @@ class Fetcher {
 				/* translators: 1: share now, 2: share of the last good fetch */
 				$why = 0 === $result['joined'] ? __( 'Nijedna šifra ovog izvora ne postoji u glavnom izvoru.', 'connect-by-code' ) : sprintf( __( 'Samo %1$d %% šifri ovog izvora postoji u glavnom izvoru (prije %2$d %%).', 'connect-by-code' ), round( 100 * $share ), round( 100 * $was ) );
 
-				return $this->stop( $profile->id, $source, $own, $result, 'join_drop', $why . ' ' . __( 'Uvoz je zaustavljen i cijene se ne pišu; provjeri ključ spajanja na tabu Mapiranje.', 'connect-by-code' ) );
+				return $undo( $this->stop( $profile->id, $source, $own, $result, 'join_drop', $why . ' ' . __( 'Podaci ovog izvora ne mijenjaju se; provjeri ključ spajanja na tabu Mapiranje.', 'connect-by-code' ) ) );
 			}
 
 			$own['good_join'] = $share;
 		}
 
+		// Done: committed with the state that records it (run()); its undo set and the index's old rows go after that (settle()).
 		$own['good_count'] = $staged;
 		$own['blocked']    = '';
+		$own['settle']     = true;
+		unset( $own['error'], $own['failed'], $own['writing'] );
 
-		// A linked source's index keeps only what this full read has (in parts of a few thousand rows).
 		if ( $linked ) {
 			$own['index_run'] = $run;
-
-			while ( Staging::prune( Staging::index( $profile->id, $source['id'] ), $run, 5000 ) >= 5000 ) {
-				continue;
-			}
 		}
 
 		// The products take the linked values again (Resolver), from this source or through it.
 		if ( $linked || $source['capture'] ) {
 			Resolver::again( $state );
 		}
-
-		Alerts::clear( $profile->id, 'blocked' );
 
 		if ( $catalog ) {
 			$state['good_run'] = $run;
@@ -448,6 +556,11 @@ class Fetcher {
 		return $result;
 	}
 
+	/** Where a source's rows are staged: the supplier's products, or a linked source's own index. */
+	private static function target( Profile $profile, array $source ): string {
+		return $source['link'] ? Staging::index( $profile->id, $source['id'] ) : $profile->id;
+	}
+
 	/**
 	 * A stale source with no kept download: why its new mapping waits for the next fetch.
 	 */
@@ -467,12 +580,11 @@ class Fetcher {
 	private function stop( string $supplier, array $source, array &$own, array $result, string $event, string $message ): array {
 		$message        = Log::mask( $message );
 		$own['blocked'] = $event;
+		$own['error']   = $message;
+		$own['failed']  = (int) ( $own['failed'] ?? 0 ) ?: time();
 
 		// The next fetch downloads the whole feed: a 304 would keep the source blocked forever.
 		unset( $own['etag'], $own['modified'] );
-
-		/* translators: 1: source id, 2: reason */
-		Alerts::set( $supplier, 'blocked', sprintf( __( 'Izvor %1$s je blokiran: %2$s', 'connect-by-code' ), $source['id'], $message ) );
 
 		/* translators: 1: source id, 2: reason */
 		Log::error( $supplier, $event, sprintf( __( 'Izvor %1$s: %2$s', 'connect-by-code' ), $source['id'], $message ) );
