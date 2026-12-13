@@ -246,9 +246,35 @@ Generički, za sve dobavljače, formate, transporte, predloške i vlastite dobav
 
 **Mjerenje (isti stroj, jedan zadatak, kopije ALSO):** katalog + CNET Resource bez pravila (galerija svih URI-ja) 5,4 s, vršna memorija +11,2 MB, staging 24,7 MB; s pravilima (galerija + PDF) 5,9 s, +12,4 MB, staging 13,1 MB. Datoteka s raspršenim zapisima proizvoda (promiješana) je sporija zbog ponovljenog pisanja istih redova u svakoj seriji, i bez pravila: 75,6 s bez pravila, 46,6 s s pravilima (+10,1 MB).
 
-**Ograničenja:** pravila samo za polje koje se iz izvora puni iz jednog ključa; vrijednost ključa je njegova prva vrijednost; tekst bez razlike velikih i malih slova; pregled samo za primjer proizvoda, iz lokalne kopije, do 20 s, bez stabla; sukob polja jedne vrijednosti u izravnom izvoru ne broji se u logu; nema pretvorbi vrijednosti, zamjenskih vrijednosti između izvora, dinamičkih URL-ova, preuzimanja slika ni galerija u WooCommerceu (kasniji koraci).
+**Ograničenja:** pravila samo za polje koje se iz izvora puni iz jednog ključa; vrijednost ključa je njegova prva vrijednost; tekst bez razlike velikih i malih slova; pregled samo za primjer proizvoda, iz lokalne kopije, do 20 s, bez stabla; sukob polja jedne vrijednosti u izravnom izvoru ne broji se u logu; nema zamjenskih vrijednosti između izvora, dinamičkih URL-ova, preuzimanja slika ni galerija u WooCommerceu (kasniji koraci).
 
 Provjera: `tests/manual/korak-8-8-3.sh` (`--also MAPA`: `catalog.xml` i `cnet-resource.zip` ili `cnet-resource-en.txt.zip`), `tests/manual/js.sh`.
+
+## Obrada vrijednosti i mjerne jedinice (od 8.8.4)
+
+Generički, za sve dobavljače, formate i transporte, za predloške i vlastite dobavljače istim mehanizmom: ključevi specifikacije polja koje čita `Normalizer` (pravila 2c, 2l). Postavlja se u modalu Postavke mapiranja (zupčanik uz redak, odjeljak „Obrada vrijednosti”), prikazuju se samo dijelovi koje odredišno polje prima (`Field_Map::shapes()` po vrsti polja iz registra `Profile::targets()`):
+
+| Vrsta polja | Dijelovi |
+|---|---|
+| šifra (`id`) | uklanjanje razmaka, zamjena |
+| tekst | uklanjanje razmaka, zamjena, tekst prije i poslije |
+| HTML, oznake | zamjena, tekst prije i poslije |
+| cijena, broj | decimalni separator, zamjena |
+| težina, dimenzije | decimalni separator, ključ mjerne jedinice, jedinica vrijednosti bez oznake, zamjena |
+| slika, galerija (URL) | adrese fotografija (pune, upisana osnovna adresa, osnovna adresa iz ključa feeda), zamjena |
+
+EAN, zaliha, kategorije, svojstva, izbori, da/ne, e-pošta i klasa dostave nemaju obradu (čitaju se svojim pravilima).
+
+- **Ključevi:** `spaces: "remove"` (svi razmaci, i neprelomni; bez toga tekst se samo obrezuje kao i prije), `replace` `{tekst: zamjena}` (postojeći ključ, i dalje s varijablama profila), `before` / `after` (doslovni tekst, samo uz vrijednost koja nije prazna, i na svaki dio popisa), `decimal` `auto|comma|dot` (ima prednost pred izvorom), `source_unit` (`g`, `dag`, `kg`, `lb`, `oz` / `mm`, `cm`, `dm`, `m`, `in`, `yd`, ili `value`: vrijednost mora navesti jedinicu), `unit` (ključ mjerne jedinice uz vrijednost, npr. `mass/@uom`), `prefix` (osnovna adresa relativnih putanja i naziva datoteka: doslovni `http(s)` URL ili ključ feeda, ključ zapisa ili podatak cijelog feeda iznad zapisa, npr. `/items/@baseURLForPictures`; `""` = samo pune adrese). Ključ bez vlastitog `prefix` koristi `url_base` izvora (MICROLINE); modal prikazuje tu postavku, a ista osnovna adresa ostaje izvoru. Redoslijed: map → nepoznato → zamjena → razmaci → osnovna adresa → predložak → razdvajanje → tekst prije i poslije → čitanje po vrsti polja.
+- **Jedinice:** jedinica navedena u vrijednosti („450 g”, „9,1 kg”) ili u ključu uz vrijednost (`unit`) uvijek ima prednost; inače jedinica izvora; bez nje jedinica trgovine (dosadašnje ponašanje). Sve se pretvara u trenutne jedinice WooCommercea (`woocommerce_weight_unit`, `woocommerce_dimension_unit`). Nepoznata jedinica i vrijednost bez jedinice kad se traži nikad se ne pogađaju.
+- **Integritet:** šifra i EAN ostaju tekst (vodeće nule ostaju; EAN nema obradu). Vrijednost koja se ne može pročitati (nije broj, nepoznata ili nedostajuća jedinica) ostaje izvan zapisa i broji se u logu, pa proizvod zadržava posljednju valjanu vrijednost. URL koji ni s osnovnom adresom nije `http(s)` se ne uvozi.
+- **Spremanje:** `Field_Map::apply()` uzima obradu iz retka samo za dijelove koje polje prima i provjerava je (nepoznat separator, jedinica druge vrste, adresa koja nije `http(s)` odbijaju se uz naziv polja); prazna obrada je uklanja; redak bez obrade (stariji klijent) čuva spremljenu. `Profile` provjerava iste ključeve u svakom profilu. Tablica i dalje pokazuje ključ (nije „više od ključa”). Promjena je u hashu mapiranja i obrađuje se lokalno iz zadržane kopije (`Cycle::refresh()`), bez poziva dobavljaču.
+- **Pregled** (`Probe::value_preview()`, `cbc_wizard_value`): prvi zapis primjera proizvoda (pravilo 2j) iz lokalne kopije izvora, isti `Normalizer` kao uvoz (postavke izvora, osnovna adresa iz ključa ili podataka feeda, jedinica iz ključa): izvorna i konačna vrijednost, jedinica izvora i njezino podrijetlo → WooCommerce jedinica, ili razlog (nepročitljivo, nema zapisa, nema lokalne kopije); do 20 s, ništa ne sprema ni dohvaća. Podaci feeda iznad zapisa (XML) nude se kao ključevi osnovne adrese.
+- **Šifra:** promjena obrade šifre u modalu prikazuje upozorenje da mijenja identitet proizvoda; postojeće šifre i veze ne mijenjaju se automatski.
+
+**Ograničenja:** pregled prikazuje prvi zapis primjera proizvoda u izvoru; podaci feeda iznad zapisa postoje samo u XML-u; obrada vrijedi po ključu (popis s više ključeva: svaki svoju); nema pretvorbi valuta, poreza, zamjenskih izvora ni preuzimanja slika.
+
+Provjera: `tests/manual/korak-8-8-4.sh`, `tests/manual/js.sh`.
 
 ## Engine predložaka: cjeline izvora (od 8.9.1)
 

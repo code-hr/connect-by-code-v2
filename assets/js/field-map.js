@@ -37,10 +37,18 @@
  * is shown and sent (a hidden field is disabled). "Pregledaj rezultat" asks the
  * screen (options.rules) what the rules give the example product; nothing is saved. read() sends a
  * row's rules with it and says what is missing on its field (Record_Rules::check() on the server).
+ * A row whose field's value may be processed (data.shaped, Field_Map::shapes()) has the gear too: the
+ * dialog's Obrada vrijednosti (partials/field-map-value.php) shows only the parts its field takes
+ * (spaces, text before and after, decimal separator, the unit's key and unit of a size by
+ * data.measure, how photo addresses are given, replacements) filled from what the row keeps
+ * (data-fieldmap-value), and the example product's value before and after them, read from its record
+ * in the source's download as the import reads it (options.value, nothing saved); "Način obrade" lists
+ * what is set, and a changed identifier's processing is warned of. "Primijeni postavke" keeps them in the row; read()
+ * sends them with every row of such a field (none set: {}), so taking one off is saved too.
  *
  *     const map = window.cbcFieldMap( root, { join: ( key, links ) => post( 'cbc_wizard_join', … ), rules: ( id, target, key, rules ) => post( 'cbc_wizard_rules', … ), stock: ( id, key, stock ) => post( 'cbc_wizard_stock', … ) } );
  *     map.load( html ); // the tables from cbc_wizard_poll
- *     map.read();       // { id: { keys: { index: { key, as, rules? } }, more: [ { i, key, as, rules? } ], join, stock: { mode, rules } } }; throws one sentence of what is missing (a stock rule without a status, a mapping's rules)
+ *     map.read();       // { id: { keys: { index: { key, as, rules?, value? } }, more: [ { i, key, as, rules?, value? } ], join, stock: { mode, rules } } }; throws one sentence of what is missing (a stock rule without a status, a mapping's rules)
  *
  * Vanilla JS.
  */
@@ -96,6 +104,259 @@
 				}
 			} );
 		};
+
+		/* ---- A mapping's value processing (Field_Map::shapes()) ---- */
+
+		const shaped = ( tr ) => data.shaped[ choice( tr ) ] || [];
+		const valueBox = () => root.querySelector( '[data-value-box]' );
+		// The keys a row keeps of each part (Field_Map::value_of()).
+		const valueKeys = { spaces: [ 'spaces' ], replace: [ 'replace' ], affix: [ 'before', 'after' ], decimal: [ 'decimal' ], unit: [ 'unit', 'unit_key' ], base: [ 'base_mode', 'base' ] };
+		// What a row keeps of its field's parts (another field's are left).
+		const processing = ( tr ) => {
+			const kept = JSON.parse( tr.dataset.fieldmapValue || '{}' );
+			const keys = shaped( tr ).flatMap( ( part ) => valueKeys[ part ] );
+
+			return Object.fromEntries( Object.entries( kept ).filter( ( [ k ] ) => keys.includes( k ) ) );
+		};
+		// Set: something other than the defaults (no unit key and full addresses are no processing).
+		const processed = ( value ) => Object.entries( value ).some( ( [ k, v ] ) => ( 'base_mode' === k ? 'full' !== v : '' !== v && false !== v ) );
+		const keepValue = ( tr, value ) => {
+			if ( Object.keys( value ).length ) {
+				tr.dataset.fieldmapValue = JSON.stringify( value );
+			} else {
+				delete tr.dataset.fieldmapValue;
+			}
+		};
+		// A field of the box that is shown (a hidden one is disabled).
+		const valueField = ( name ) => [ ...valueBox().querySelectorAll( '[data-value-' + name + ']' ) ].find( ( field ) => ! field.disabled );
+		const base = ( value ) => /^https?:\/\/[^\s{}]+$/i.test( value );
+		const optionText = ( select ) => ( select && select.selectedOptions[ 0 ] ? select.selectedOptions[ 0 ].textContent.trim() : '' );
+		let valueTimer = null;
+		let valueAsk = 0;
+
+		/* A replacement's row: the text to find and the text put in its place. */
+		function pairRow( pair ) {
+			const row = cfg( 'div', { class: 'fieldmap__value-pair', 'data-value-pair': '' }, [
+				cfg( 'input', { type: 'text', maxlength: '200', 'aria-label': data.value.from, placeholder: data.value.from, 'data-value-from': '' } ),
+				cfg( 'input', { type: 'text', maxlength: '200', 'aria-label': data.value.to, placeholder: data.value.to, 'data-value-to': '' } ),
+				cfg( 'button', { type: 'button', class: 'btn btn--ghost btn--icon btn--trash', 'aria-label': data.value.remove, 'data-tooltip': data.value.remove, 'data-value-pair-remove': '' } ),
+			] );
+
+			row.querySelector( '[data-value-from]' ).value = pair[ 0 ] || '';
+			row.querySelector( '[data-value-to]' ).value = pair[ 1 ] || '';
+			valueBox().querySelector( '[data-value-pairs]' ).append( row );
+
+			return row;
+		}
+
+		/* A menu of keys (unit, base): the source's keys (the rules' menu of the row's source), then data of the whole feed, the chosen one kept. */
+		function keyMenu( select, tr, extra, chosen ) {
+			const first = select.hasAttribute( 'data-value-unit-key' ) ? [ select.options[ 0 ].cloneNode( true ) ] : [];
+			const template = own( source( tr ), '[data-fieldmap-panel][data-fieldmap-template] [data-rules-key]' );
+			const options = [ ...first, ...( template ? [ ...template.options ].map( ( o ) => o.cloneNode( true ) ) : [] ) ];
+
+			[ ...extra, chosen ].filter( ( path ) => path && ! options.some( ( o ) => o.value === path ) ).forEach( ( path ) => options.push( cfg( 'option', { value: path }, path ) ) );
+			select.replaceChildren( ...options );
+			select.value = chosen && options.some( ( o ) => o.value === chosen ) ? chosen : ( options[ 0 ] ? options[ 0 ].value : '' );
+			repaint( select );
+		}
+
+		/* What the base mode shows: the address typed in, or the key. */
+		function baseShown() {
+			const mode = valueField( 'base-mode' );
+
+			valueBox().querySelectorAll( '[data-value-base-for]' ).forEach( ( part ) => shown( part, !! mode && part.dataset.valueBaseFor === mode.value ) );
+		}
+
+		/* The box for a row: only its field's parts, filled from what the row keeps. */
+		function valueOpen( tr ) {
+			const box = valueBox();
+			const parts = shaped( tr );
+			const value = processing( tr );
+			// A new row of a size: the unit's key beside its key, as saving makes it (Field_Map::build()).
+			const unitKey = undefined === value.unit_key ? ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr.dataset.fieldmapUnit : key( tr ).dataset.fieldmapUnit ) || '' : value.unit_key;
+
+			box.hidden = ! parts.length;
+			box.querySelectorAll( '[data-value-part]' ).forEach( ( part ) => shown( part, parts.includes( part.dataset.valuePart ) && ( ! part.dataset.valueKind || part.dataset.valueKind === data.measure[ choice( tr ) ] ) ) );
+			box.querySelectorAll( '[aria-invalid]' ).forEach( ( field ) => field.removeAttribute( 'aria-invalid' ) );
+			box.querySelector( '[data-value-pairs]' ).replaceChildren();
+			( value.replace || [] ).forEach( pairRow );
+			box.querySelector( '[data-value-spaces]' ).checked = !! value.spaces;
+			box.querySelector( '[data-value-before]' ).value = value.before || '';
+			box.querySelector( '[data-value-after]' ).value = value.after || '';
+			box.querySelector( '[data-value-decimal]' ).value = value.decimal || 'auto';
+			box.querySelectorAll( '[data-value-unit]' ).forEach( ( select ) => ( select.value = value.unit || '' ) );
+			box.querySelector( '[data-value-base-mode]' ).value = value.base_mode || 'full';
+			box.querySelector( '[data-value-base]' ).value = 'manual' === value.base_mode ? value.base || '' : '';
+			keyMenu( box.querySelector( '[data-value-unit-key]' ), tr, [], unitKey );
+			keyMenu( box.querySelector( '[data-value-base-key]' ), tr, [], 'key' === value.base_mode ? value.base : '' );
+			box.querySelectorAll( 'select' ).forEach( repaint );
+			baseShown();
+			box.querySelector( '[data-value-raw]' ).textContent = '…';
+			box.querySelector( '[data-value-final]' ).textContent = '…';
+			// The processing as it was: an identifier's change is warned of.
+			box.dataset.valueStart = JSON.stringify( readValue() );
+			root.querySelector( '[data-fieldmap-dialog-sample]' ).hidden = ! box.hidden;
+			valueShow();
+		}
+
+		/* The box's processing as the row keeps it: only what is shown. */
+		function readValue() {
+			const out = {};
+			const spaces = valueField( 'spaces' );
+			const decimal = valueField( 'decimal' );
+			const unit = valueField( 'unit' );
+			const unitKey = valueField( 'unit-key' );
+			const mode = valueField( 'base-mode' );
+			const pairs = valueBox().querySelector( '[data-value-part="replace"]:not([hidden]) [data-value-pairs]' );
+
+			if ( spaces && spaces.checked ) {
+				out.spaces = true;
+			}
+
+			[ 'before', 'after' ].forEach( ( name ) => {
+				const field = valueField( name );
+
+				if ( field && '' !== field.value ) {
+					out[ name ] = field.value;
+				}
+			} );
+
+			if ( decimal && 'auto' !== decimal.value ) {
+				out.decimal = decimal.value;
+			}
+
+			if ( unit && unit.value ) {
+				out.unit = unit.value;
+			}
+
+			// Always sent for a size: "" takes the key of the unit off.
+			if ( unitKey ) {
+				out.unit_key = unitKey.value;
+			}
+
+			if ( mode ) {
+				out.base_mode = mode.value;
+
+				if ( 'manual' === mode.value ) {
+					out.base = valueField( 'base' ).value.trim();
+				} else if ( 'key' === mode.value ) {
+					out.base = valueField( 'base-key' ).value;
+				}
+			}
+
+			const replace = pairs ? [ ...pairs.querySelectorAll( '[data-value-pair]' ) ].map( ( row ) => [ row.querySelector( '[data-value-from]' ).value, row.querySelector( '[data-value-to]' ).value ] ).filter( ( pair ) => '' !== pair[ 0 ] ) : [];
+
+			if ( replace.length ) {
+				out.replace = replace;
+			}
+
+			return out;
+		}
+
+		/* The processing in words (Način obrade): only what is set. */
+		function valueLines( value ) {
+			const box = valueBox();
+			const lines = [];
+			const say = ( text, what ) => lines.push( text.replace( '%s', what ) );
+
+			if ( value.spaces ) {
+				lines.push( data.value.spaces );
+			}
+
+			if ( value.replace ) {
+				say( data.value.replaced, value.replace.map( ( pair ) => '„' + pair[ 0 ] + '” → ' + ( '' === pair[ 1 ] ? data.value.nothing : '„' + pair[ 1 ] + '”' ) ).join( ', ' ) );
+			}
+
+			if ( value.before ) {
+				say( data.value.before, value.before );
+			}
+
+			if ( value.after ) {
+				say( data.value.after, value.after );
+			}
+
+			if ( value.decimal ) {
+				say( data.value.decimal, optionText( valueField( 'decimal' ) ) );
+			}
+
+			if ( value.unit_key ) {
+				say( data.rules.unit, optionText( valueField( 'unit-key' ) ) );
+			}
+
+			if ( undefined !== value.unit_key ) {
+				say( data.value.unit, optionText( valueField( 'unit' ) ) );
+				say( data.value.shop, data.value.shops[ data.measure[ choice( rowOf() ) ] ] || '' );
+			}
+
+			if ( 'manual' === value.base_mode ) {
+				say( data.value.base_manual, value.base );
+			} else if ( 'key' === value.base_mode ) {
+				say( data.value.base_key, optionText( valueField( 'base-key' ) ) );
+			}
+
+			box.querySelector( '[data-value-identity]' ).hidden = ! ( 'sku' === data.choices[ choice( rowOf() ) ] && JSON.stringify( value ) !== box.dataset.valueStart );
+
+			return lines;
+		}
+
+		/* The example product's value after the box's processing (options.value: its record in the download), a moment after the last change. */
+		function valueShow() {
+			const box = valueBox();
+			const tr = rowOf();
+			const raw = box.querySelector( '[data-value-raw]' );
+			const final = box.querySelector( '[data-value-final]' );
+			const note = box.querySelector( '[data-value-note]' );
+			const say = ( lines, warn ) => {
+				note.replaceChildren( ...lines.map( ( line ) => cfg( 'li', {}, line ) ) );
+				note.hidden = ! lines.length;
+				note.classList.toggle( 'is-warning', !! warn );
+			};
+
+			clearTimeout( valueTimer );
+
+			if ( box.hidden || ! options || ! options.value ) {
+				return;
+			}
+
+			const value = readValue();
+
+			if ( 'manual' === value.base_mode && ! base( value.base ) ) {
+				final.textContent = '—';
+				say( [ data.value.base ], true );
+				return;
+			}
+
+			final.textContent = data.value.loading;
+			valueTimer = setTimeout( () => {
+				const ask = ++valueAsk;
+
+				options.value( source( tr ).dataset.fieldmapSource, choice( tr ), keyPath( tr ), JSON.stringify( value ) )
+					.then( ( result ) => {
+						if ( ask !== valueAsk ) {
+							return;
+						}
+
+						raw.textContent = '' !== result.raw ? result.raw : '—';
+						final.textContent = result.values.length ? result.values.join( ', ' ) : '—';
+						say( result.lines.length || result.values.length || '' === result.raw ? result.lines : [ data.value.empty ], result.warn );
+
+						// Data of the whole feed a base may come from (XML: above the records).
+						if ( result.keys.length ) {
+							const menu = box.querySelector( '[data-value-base-key]' );
+
+							keyMenu( menu, tr, result.keys, menu.value );
+						}
+					} )
+					.catch( ( e ) => {
+						if ( ask === valueAsk ) {
+							raw.textContent = '—';
+							final.textContent = '—';
+							say( [ e.message ], true );
+						}
+					} );
+			}, 300 );
+		}
 
 		/* A row of a rules table (conditions, group keys, sort criteria): its template, cloned. */
 		function ruleRow( panel, kind, values ) {
@@ -178,6 +439,7 @@
 			editing = { tr: tr, panel: panel };
 			dialog.querySelector( '[data-fieldmap-dialog-slot]' ).replaceChildren( panel );
 			dialog.querySelector( '[data-fieldmap-dialog-more]' ).open = false;
+			dialog.querySelector( '[data-fieldmap-dialog-more]' ).hidden = ! ruled( tr );
 			dialog.querySelector( '[data-fieldmap-dialog-what]' ).textContent = data.rules.what.replace( '%1$s', name( tr ) ).replace( '%2$s', as.selectedOptions[ 0 ] ? as.selectedOptions[ 0 ].textContent : '' );
 			dialog.querySelector( '[data-fieldmap-dialog-example]' ).textContent = example ? ( example.dataset.tooltip || example.textContent ).trim() : '—';
 			panel.querySelector( '[data-rules-match]' ).value = filter.match || 'all';
@@ -190,6 +452,7 @@
 			( group.keys || [] ).forEach( ( k ) => ruleRow( panel, 'by', { key: k } ) );
 			( rules.sort || [] ).forEach( ( c ) => ruleRow( panel, 'sort', { key: c.key, type: c.type, times: c.by, dir: c.dir } ) );
 			enhance( panel );
+			valueOpen( tr );
 			refresh( panel );
 
 			if ( dialog.showModal ) {
@@ -207,6 +470,8 @@
 			const tr = editing ? editing.tr : null;
 
 			editing = null;
+			clearTimeout( valueTimer );
+			++valueAsk;
 
 			if ( dialog ) {
 				dialog.querySelector( '[data-fieldmap-dialog-slot]' ).replaceChildren();
@@ -224,14 +489,25 @@
 		/* "Primijeni postavke": the panel's rules, checked, into the row (the form is saved later); a missing part is said in the panel. */
 		function apply() {
 			const panel = editing.panel;
+			const value = readValue();
+
+			// A base address that is not one is said on its field (the server refuses it too).
+			if ( 'manual' === value.base_mode && ! base( value.base ) ) {
+				valueField( 'base' ).setAttribute( 'aria-invalid', 'true' );
+				valueField( 'base' ).focus( { preventScroll: true } );
+				valueShow();
+				return;
+			}
 
 			try {
-				keep( editing.tr, checkPanel( panel ) );
+				keep( editing.tr, ruled( editing.tr ) ? checkPanel( panel ) : {} );
 			} catch ( e ) {
 				root.querySelector( '[data-fieldmap-dialog-more]' ).open = true;
 				say( panel, 'error', [ e.message ] );
 				return;
 			}
+
+			keepValue( editing.tr, value );
 
 			closePanel();
 			gears();
@@ -254,10 +530,9 @@
 				return option ? option.textContent.trim() : String( value );
 			};
 			const lines = [ list ? data.rules.gathers : data.rules.single ];
-
-			if ( tr.dataset.fieldmapUnit ) {
-				lines.push( data.rules.unit.replace( '%s', tr.dataset.fieldmapUnit ) );
-			}
+			// The value's processing as the box has it (none for a field without one).
+			const value = valueBox().hidden ? {} : readValue();
+			const processing = valueLines( value );
 
 			if ( rules.filter ) {
 				lines.push( data.rules.filter.replace( '%s', rules.filter.when.map( ( c ) => [ text( '[data-rules-key]', c.key ), text( '[data-rules-op]', c.op ), [].concat( undefined === c.value ? [] : c.value ).join( ', ' ) ].join( ' ' ).trim() ).join( 'any' === rules.filter.match ? data.rules.or : data.rules.and ) ) );
@@ -275,15 +550,17 @@
 				lines.push( data.rules.pick.replace( '%s', text( '[data-rules-mode]', rules.select.mode ) + ( rules.select.n ? ' (N = ' + rules.select.n + ')' : '' ) ) );
 			}
 
-			if ( list ) {
+			if ( list && ruled( tr ) ) {
 				lines.push( false === rules.unique ? data.rules.repeat : data.rules.unique );
 			}
 
-			const custom = !! ( rules.filter || rules.group || rules.sort || rules.select );
+			const custom = ruled( tr ) && !! ( rules.filter || rules.group || rules.sort || rules.select );
+			const changed = processed( value );
 
-			dialog.querySelector( '[data-fieldmap-dialog-mode]' ).classList.toggle( 'is-custom', custom );
-			dialog.querySelector( '[data-fieldmap-dialog-title]' ).textContent = custom ? data.rules.custom : data.rules.plain;
-			dialog.querySelector( '[data-fieldmap-dialog-lines]' ).replaceChildren( ...( custom ? [] : [ cfg( 'li', {}, data.rules.normal ) ] ), ...lines.map( ( line ) => cfg( 'li', {}, line ) ) );
+			lines.push( ...processing );
+			dialog.querySelector( '[data-fieldmap-dialog-mode]' ).classList.toggle( 'is-custom', custom || changed );
+			dialog.querySelector( '[data-fieldmap-dialog-title]' ).textContent = custom ? data.rules.custom : ( changed ? data.value.title : data.rules.plain );
+			dialog.querySelector( '[data-fieldmap-dialog-lines]' ).replaceChildren( ...( custom || changed ? [] : [ cfg( 'li', {}, data.rules.normal ) ] ), ...lines.map( ( line ) => cfg( 'li', {}, line ) ) );
 		}
 
 		/* The rules as the panel says them, in the form Record_Rules::check() takes; {} for none. */
@@ -359,20 +636,27 @@
 			every().forEach( ( tr ) => {
 				const gear = tr.querySelector( '[data-fieldmap-gear]' );
 
-				if ( ! ruled( tr ) ) {
-					if ( panelOf( tr ) ) {
-						closePanel();
-					}
+				const settings = ruled( tr ) || shaped( tr ).length > 0;
 
+				if ( ! settings && panelOf( tr ) ) {
+					closePanel();
+				}
+
+				if ( ! ruled( tr ) ) {
 					delete tr.dataset.fieldmapRecords;
 				}
 
-				const set = ruled( tr ) && Object.keys( rulesOf( tr ) ).length > 0;
+				// Another field keeps only the processing it takes.
+				keepValue( tr, processing( tr ) );
 
-				gear.hidden = ! ruled( tr );
-				gear.classList.toggle( 'is-active', set );
-				gear.setAttribute( 'aria-label', set ? data.rules.set : data.rules.open );
-				gear.dataset.tooltip = set ? data.rules.set : data.rules.open;
+				const set = ruled( tr ) && Object.keys( rulesOf( tr ) ).length > 0;
+				const changed = processed( processing( tr ) );
+				const text = set ? data.rules.set : ( changed ? data.value.set : data.rules.open );
+
+				gear.hidden = ! settings;
+				gear.classList.toggle( 'is-active', set || changed );
+				gear.setAttribute( 'aria-label', text );
+				gear.dataset.tooltip = text;
 			} );
 		}
 
@@ -972,6 +1256,11 @@
 					const rules = rulesOf( tr );
 					const row = Object.keys( rules ).length ? { as: as, rules: rules } : { as: as };
 
+					// Every row of a field with processing sends it (none: {}), so one taken off is saved.
+					if ( shaped( tr ).length ) {
+						row.value = processing( tr );
+					}
+
 					if ( tr.hasAttribute( 'data-fieldmap-key' ) ) {
 						keys[ tr.dataset.fieldmapKey ] = Object.assign( { key: tr.dataset.fieldmapPath }, row );
 					} else {
@@ -1034,6 +1323,13 @@
 		}
 
 		root.addEventListener( 'change', ( event ) => {
+			// A menu of the processing (decimal separator, unit) says itself by change only.
+			if ( editing && event.target.matches( '[data-value-box] select' ) ) {
+				baseShown();
+				valueShow();
+				describe();
+			}
+
 			const as = event.target.closest( '[data-fieldmap-as]' );
 			const moved = event.target.closest( '[data-fieldmap-more-key]' );
 			const pick = event.target.closest( '[data-fieldmap-join-select]' );
@@ -1125,6 +1421,19 @@
 			const look = event.target.closest( '[data-rules-preview]' );
 			const need = event.target.closest( '[data-fieldmap-need]' );
 			const show = event.target.closest( '[data-fieldmap-filter]' );
+			const pair = event.target.closest( '[data-value-pair-add]' );
+			const unpair = event.target.closest( '[data-value-pair-remove]' );
+
+			if ( pair ) {
+				pairRow( [] ).querySelector( 'input' ).focus();
+			}
+
+			if ( unpair ) {
+				unpair.closest( '[data-value-pair]' ).remove();
+				valueBox().querySelector( '[data-value-pair-add]' ).focus();
+				valueShow();
+				describe();
+			}
 
 			if ( show ) {
 				root.querySelectorAll( '[data-fieldmap-filter]' ).forEach( ( button ) => button.setAttribute( 'aria-pressed', button === show ? 'true' : 'false' ) );
@@ -1210,6 +1519,12 @@
 		root.addEventListener( 'input', ( event ) => {
 			if ( event.target.closest( '[data-fieldmap-search]' ) ) {
 				filter();
+			}
+
+			if ( editing && event.target.closest( '[data-value-box]' ) ) {
+				event.target.removeAttribute( 'aria-invalid' );
+				valueShow();
+				describe();
 			}
 
 			if ( event.target.closest( '[data-fieldmap-rule-value]' ) ) {

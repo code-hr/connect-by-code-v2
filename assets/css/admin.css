@@ -2322,6 +2322,7 @@ body.post-type-product .tablenav .actions {
 }
 
 :where(.cbc) .toggle {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2334,7 +2335,19 @@ body.post-type-product .tablenav .actions {
   display: none;
 }
 :where(.cbc) .toggle input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  border: 0;
+  opacity: 0;
+}
+:where(.cbc) .toggle input:focus-visible ~ span {
+  box-shadow: 0 0 0 3px #fde8e4;
 }
 :where(.cbc) .toggle input:checked ~ span {
   background: #f84525;
@@ -3230,6 +3243,146 @@ body.post-type-product .tablenav .actions {
   color: #333;
   font-size: 14px;
   overflow-wrap: anywhere;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value[hidden] {
+  display: none;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-grid > [hidden] {
+  display: none;
+}
+@media (max-width: 600px) {
+  :where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-check,
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-wide {
+  grid-column: 1/-1;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-check .toggle {
+  gap: 8px;
+  color: #333;
+  font-size: 13px;
+  white-space: normal;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__dialog-sample {
+  display: contents;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__dialog-sample[hidden] {
+  display: none;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .btn--ghost:focus:not(:focus-visible):not(:hover) {
+  border-color: #dcdcde;
+  background: #fff;
+  color: #333;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .btn--ghost:focus-visible {
+  border-color: #f84525;
+  background: #fff;
+  color: #333;
+  box-shadow: 0 0 0 3px #fde8e4;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-field > span {
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-field input[type=text],
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-field input[type=url] {
+  width: 100%;
+  min-height: 36px;
+  margin: 0;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-field .dropdown--select {
+  width: 100%;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-field small {
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-field > .btn {
+  align-self: flex-start;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-pairs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-pairs:empty {
+  display: none;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-result {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f6f7f7;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-result > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-result span {
+  color: #646970;
+  font-size: 12px;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-result strong {
+  color: #333;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-result .fieldmap__value-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  grid-column: 1/-1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-result .fieldmap__value-lines li {
+  margin: 0;
+  color: #646970;
+  font-size: 13px;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-result .fieldmap__value-lines.is-warning li {
+  color: #b32d2e;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-result .fieldmap__value-lines[hidden] {
+  display: none;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__value-grid > .fieldmap__meta {
+  margin: -8px 0 0;
+  font-size: 12px;
+}
+:where(.cbc) .fieldmap .fieldmap__dialog [data-value-identity] .alert {
+  margin: 0;
 }
 :where(.cbc) .fieldmap .fieldmap__dialog .fieldmap__dialog-mode {
   display: flex;

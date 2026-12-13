@@ -326,7 +326,7 @@
 	}
 
 	/* Mapping: every source's, from the template or the suggestion; a new probe starts it again. */
-	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key, links ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: state.token, key: key, links: JSON.stringify( links || {} ) } ), preview: ( id, link ) => window.cbcAdmin.post( 'cbc_wizard_link', { token: state.token, id: id, link: link } ), rules: ( id, target, key, rules ) => window.cbcAdmin.post( 'cbc_wizard_rules', { token: state.token, id: id, target: target, key: key, rules: rules } ), stock: ( id, key, stock ) => window.cbcAdmin.post( 'cbc_wizard_stock', { token: state.token, id: id, key: key, stock: stock } ) } );
+	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key, links ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: state.token, key: key, links: JSON.stringify( links || {} ) } ), preview: ( id, link ) => window.cbcAdmin.post( 'cbc_wizard_link', { token: state.token, id: id, link: link } ), rules: ( id, target, key, rules ) => window.cbcAdmin.post( 'cbc_wizard_rules', { token: state.token, id: id, target: target, key: key, rules: rules } ), value: ( id, target, key, value ) => window.cbcAdmin.post( 'cbc_wizard_value', { token: state.token, id: id, target: target, key: key, value: value } ), stock: ( id, key, stock ) => window.cbcAdmin.post( 'cbc_wizard_stock', { token: state.token, id: id, key: key, stock: stock } ) } );
 
 	function renderFields() {
 		// Only another sample or other sources load the tables again; back and forward keep the choices.

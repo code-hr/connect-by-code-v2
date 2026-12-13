@@ -9,6 +9,7 @@
 
 namespace ConnectByCode\Profile;
 
+use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Record_Rules;
 use ConnectByCode\Import\Stock;
 use ConnectByCode\Source\Sftp;
@@ -373,10 +374,21 @@ class Profile {
 		}
 
 		// Text of the values put in their place (replace: {"<SCI>": "{sci}"}): literal text, or the profile's variables.
+		// The value's other processing (Normalizer): spaces, before and after, decimal, source_unit.
 		$replace = array();
 		$walk    = static function ( $spec ) use ( &$walk, &$replace, $label ): void {
 			if ( ! is_array( $spec ) ) {
 				return;
+			}
+
+			$units = array_merge( ...array_values( array_map( 'array_keys', Normalizer::UNITS ) ) );
+
+			if ( ( isset( $spec['spaces'] ) && 'remove' !== $spec['spaces'] )
+				|| ( isset( $spec['decimal'] ) && ! in_array( $spec['decimal'], self::DECIMALS, true ) )
+				|| ( isset( $spec['source_unit'] ) && ! in_array( strtolower( (string) $spec['source_unit'] ), array_merge( array( '', 'value' ), $units ), true ) )
+				|| array_filter( array_intersect_key( $spec, array( 'before' => 1, 'after' => 1 ) ), static fn( $v ) => ! is_string( $v ) ) ) {
+				/* translators: %s: source label */
+				self::fail( sprintf( __( '%s: obrada vrijednosti nije ispravna (razmaci, tekst prije i poslije, decimalni separator ili mjerna jedinica).', 'connect-by-code' ), $label ) );
 			}
 
 			if ( isset( $spec['replace'] ) ) {

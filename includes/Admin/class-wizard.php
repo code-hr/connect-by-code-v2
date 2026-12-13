@@ -34,7 +34,7 @@ defined( 'ABSPATH' ) || exit;
 class Wizard {
 
 	public static function register(): void {
-		foreach ( array( 'start', 'poll', 'preview', 'categories', 'join', 'link', 'rules', 'stock', 'save' ) as $action ) {
+		foreach ( array( 'start', 'poll', 'preview', 'categories', 'join', 'link', 'rules', 'value', 'stock', 'save' ) as $action ) {
 			add_action( "wp_ajax_cbc_wizard_{$action}", array( self::class, $action ) );
 		}
 	}
@@ -471,6 +471,35 @@ class Wizard {
 			$rules = Record_Rules::check( is_array( $posted ) ? $posted : array(), $keys, Record_Rules::multi( $found ) );
 
 			wp_send_json_success( Probe::rules_text( Probe::rules_preview( $draft, $sources, $id, $target, $path, $rules ) ) );
+		} catch ( \InvalidArgumentException | \RuntimeException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
+		}
+	}
+
+	/**
+	 * AJAX (wizard and the supplier page's mapping): what a mapping's value processing makes of the
+	 * example product's value in the source's download (Probe::value_preview()); nothing is stored,
+	 * staged or fetched.
+	 */
+	public static function value(): void {
+		[ , $draft ] = self::draft();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$id     = sanitize_key( wp_unslash( $_POST['id'] ?? '' ) );
+		$choice = sanitize_text_field( wp_unslash( $_POST['target'] ?? '' ) );
+		$path   = (string) wp_unslash( $_POST['key'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- compared with the source's keys.
+		$posted = json_decode( (string) wp_unslash( $_POST['value'] ?? '' ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read as data, checked in Field_Map::processed().
+		// phpcs:enable
+
+		$sources = self::sources( $draft );
+		$keys    = array_values( array_filter( array_column( (array) ( $draft['probe']['sources'][ $id ]['fields'] ?? array() ), 'path' ), 'is_string' ) );
+
+		if ( 'done' !== $draft['probe']['status'] || ! in_array( $id, array_column( $sources, 'id' ), true ) || ! isset( Field_Map::shapes()[ $choice ] ) || ! in_array( $path, $keys, true ) ) {
+			Admin::fail( __( 'Pregled obrade: odaberi polje s obradom vrijednosti na ključu analiziranog izvora.', 'connect-by-code' ), 400 );
+		}
+
+		try {
+			wp_send_json_success( Probe::value_preview( $draft, $sources, $id, (string) Field_Map::choices()[ $choice ]['field'], $path, is_array( $posted ) ? $posted : array() ) );
 		} catch ( \InvalidArgumentException | \RuntimeException $e ) {
 			Admin::fail( $e->getMessage(), 400 );
 		}

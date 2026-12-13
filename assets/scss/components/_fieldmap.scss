@@ -597,6 +597,176 @@
                 overflow-wrap: anywhere;
             }
 
+            // Obrada vrijednosti: only the parts of the row's field, then the example before and after.
+            .fieldmap__value {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+
+                &[hidden] {
+                    display: none;
+                }
+            }
+
+            .fieldmap__value-grid {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 16px;
+
+                > [hidden] {
+                    display: none;
+                }
+
+                @media (max-width: 600px) {
+                    grid-template-columns: minmax(0, 1fr);
+                }
+            }
+
+            .fieldmap__value-check,
+            .fieldmap__value-wide {
+                grid-column: 1 / -1;
+            }
+
+            .fieldmap__value-check .toggle {
+                gap: 8px;
+                color: $heading;
+                font-size: 13px;
+                white-space: normal;
+            }
+
+            .fieldmap__dialog-sample {
+                display: contents;
+
+                &[hidden] {
+                    display: none;
+                }
+            }
+
+            // No WordPress blue after a click; the keyboard's focus stays visible.
+            .btn--ghost:focus:not(:focus-visible):not(:hover) {
+                border-color: $border-button;
+                background: $white;
+                color: $heading;
+            }
+
+            .btn--ghost:focus-visible {
+                border-color: $brand;
+                background: $white;
+                color: $heading;
+                box-shadow: 0 0 0 3px $brand-soft;
+            }
+
+            .fieldmap__value-field {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                min-width: 0;
+
+                > span {
+                    color: $heading;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+
+                input[type="text"],
+                input[type="url"] {
+                    width: 100%;
+                    min-height: 36px;
+                    margin: 0;
+                }
+
+                .dropdown--select {
+                    width: 100%;
+                }
+
+                small {
+                    color: $text;
+                    font-size: 12px;
+                }
+
+                > .btn {
+                    align-self: flex-start;
+                }
+            }
+
+            .fieldmap__value-pairs {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+
+                &:empty {
+                    display: none;
+                }
+            }
+
+            .fieldmap__value-pair {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+                align-items: center;
+                gap: 8px;
+            }
+
+            .fieldmap__value-result {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 8px 16px;
+                padding: 12px 14px;
+                border-radius: $radius;
+                background: $surface;
+
+                > div {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 4px;
+                    min-width: 0;
+                }
+
+                span {
+                    color: $text;
+                    font-size: 12px;
+                }
+
+                strong {
+                    color: $heading;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow-wrap: anywhere;
+                }
+
+                .fieldmap__value-lines {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 4px;
+                    grid-column: 1 / -1;
+                    margin: 0;
+                    padding: 0;
+                    list-style: none;
+
+                    li {
+                        margin: 0;
+                        color: $text;
+                        font-size: 13px;
+                    }
+
+                    &.is-warning li {
+                        color: $danger-dark;
+                    }
+
+                    &[hidden] {
+                        display: none;
+                    }
+                }
+            }
+
+            .fieldmap__value-grid > .fieldmap__meta {
+                margin: -8px 0 0;
+                font-size: 12px;
+            }
+
+            [data-value-identity] .alert {
+                margin: 0;
+            }
+
             .fieldmap__dialog-mode {
                 display: flex;
                 flex-direction: column;

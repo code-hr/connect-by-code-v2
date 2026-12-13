@@ -24,14 +24,19 @@
  *   first          lists only: take the first of the paths that has values (a fallback)
  *   map            {"value": result, "Dovoljno*": true, "*": false}; keys may use * and ?
  *   unknown        values that mean "not known"
- *   prefix         literal or path (/items/@baseURLForPictures) put before relative URLs; the
- *                  source's url_base does the same for every photo field (a property of the feed)
+ *   prefix         a literal http(s) address or a key of the feed (of the record, or above it:
+ *                  /items/@baseURLForPictures) put before relative URLs; the source's url_base does the
+ *                  same for every photo key without its own prefix ("" is none: full addresses only)
  *   template       "https://x/{value}?sci={sci}": profile variables, then other keys of the record
  *                  ("{naziv} {boja}")
  *   replace        {"<SCI>": "{sci}"}: text inside the value put in its place, literal or the profile's
  *                  variables (a feed's own placeholder for the customer's code); a variable without a
  *                  value leaves the text as it is. The source's replace does the same for a key's
  *                  values ({"DatasheetUrl": {…}}) whatever field the key is mapped to.
+ *   spaces         "remove": every space inside the value taken out ("1 234 567" → "1234567"); without
+ *                  it text is trimmed as its type reads it
+ *   before, after  literal text put before and after each value that is not empty (text fields)
+ *   decimal        numbers: the field's decimal separator (auto, comma, dot) over the source's
  *   split          separator for category levels, e.g. " - "
  *   vat_included   cost includes VAT; vat_rate is a number or a path (also per source), the shop's
  *                  standard rate without one (Pricing::vat()). Only here is VAT taken off a cost.
@@ -45,7 +50,7 @@
  * msrp follows the source's msrp_vat_included (true or false). Without it msrp is not stored.
  *   suffix         sku only: a spec whose value is appended, e.g. {"path": "@isKit", "map": {"true": "#kit", "*": ""}}
  *   name, value    attributes only: paths to the pair inside the repeated element
- *   unit           attributes {path, label, unit} and sizes {path, unit}: the path of the value's unit;
+ *   unit           attributes {path, label, unit} and sizes {path, unit}: the key of the value's unit;
  *                  an attribute reads "2 year" (its text keeps the unit)
  *   source_unit    sizes: the unit of values that do not say one (g, kg…), or "value": every value
  *                  must say it ("9100 g"); without both the shop's unit
@@ -97,6 +102,9 @@ class Normalizer {
 			'yd' => 0.9144,
 		),
 	);
+
+	/** @var array<string, array{0: string, 1: string, 2: string}> The last size read, by field: its unit, where it came from (value, key, source, shop), the shop's unit. */
+	public array $units = array();
 
 	/** @var array<string, array{count: int, examples: string[]}> Unknown stock values by why (Stock::why()). */
 	public array $unknown = array();
@@ -392,7 +400,7 @@ class Normalizer {
 	}
 
 	/**
-	 * Values of a spec after map, unknown, prefix, template and split.
+	 * Values of a spec after map, unknown, replace, spaces, prefix, template, split, before and after.
 	 *
 	 * @param mixed $spec A field spec.
 	 * @param bool  $all  Every value of every path (lists); otherwise the first path that has one.
@@ -455,6 +463,10 @@ class Normalizer {
 				$value = strtr( $value, $this->pairs( (array) $spec['replace'] ) );
 			}
 
+			if ( 'remove' === ( $spec['spaces'] ?? '' ) ) {
+				$value = (string) preg_replace( '/[\s\x{00A0}\x{202F}]+/u', '', $value );
+			}
+
 			if ( isset( $spec['prefix'] ) ) {
 				$value = $this->absolute( $node, $value, (string) $spec['prefix'] );
 			}
@@ -464,12 +476,12 @@ class Normalizer {
 				$value = (string) preg_replace_callback( '/\{([^{}\s]+)\}/', static fn( $m ) => trim( (string) ( $node->values( $m[1] )[0] ?? '' ) ), $value );
 			}
 
-			if ( isset( $spec['split'] ) && '' !== (string) $spec['split'] ) {
-				array_push( $out, ...array_map( 'trim', explode( (string) $spec['split'], $value ) ) );
-				continue;
-			}
+			$pieces = isset( $spec['split'] ) && '' !== (string) $spec['split'] ? array_map( 'trim', explode( (string) $spec['split'], $value ) ) : array( $value );
 
-			$out[] = $value;
+			// Text before and after a value: only a value there is (an empty one stays empty).
+			foreach ( $pieces as $piece ) {
+				$out[] = '' === trim( $piece ) ? $piece : ( $spec['before'] ?? '' ) . $piece . ( $spec['after'] ?? '' );
+			}
 		}
 
 		return $out;
@@ -682,26 +694,40 @@ class Normalizer {
 		return reset( $fits )->slug;
 	}
 
-	/** A relative URL with its base put before it (literal, or a path of the feed); others as they are. */
+	/**
+	 * A relative URL with its base put before it, others as they are. The base: a literal http(s)
+	 * address, or a key of the feed (of the record, or above it: /items/@baseURLForPictures); an
+	 * older literal the record has no key of stays literal.
+	 */
 	private function absolute( Node_Interface $node, string $value, string $base ): string {
 		if ( '' === $value || '' === $base || preg_match( '#^https?://#i', $value ) ) {
 			return $value;
 		}
 
-		$base = preg_match( '#^[/@]#', $base ) ? (string) ( $node->values( $base )[0] ?? '' ) : $base;
+		if ( ! preg_match( '#^https?://#i', $base ) ) {
+			$found = (string) ( $node->values( $base )[0] ?? '' );
+			$base  = '' !== $found || preg_match( '#^[/@]#', $base ) ? $found : $base;
+		}
 
 		return '' === $base ? $value : rtrim( $base, '/' ) . '/' . ltrim( $value, '/' );
 	}
 
-	/** @return string[] The valid URLs of a spec (relative ones from the source's url_base), each once, in feed order. */
+	/**
+	 * @return string[] The valid URLs of a spec, each once, in feed order: relative ones from the key's
+	 *                  own base (prefix; "" none) or else the source's url_base.
+	 */
 	private function images( Node_Interface $node, $spec ): array {
 		$urls = array();
 
-		foreach ( $this->raw( $node, $spec, true ) as $url ) {
-			$url = str_replace( ' ', '%20', $this->absolute( $node, trim( (string) $url ), $this->url_base ) );
+		foreach ( is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec ) as $item ) {
+			$base = is_array( $item ) && array_key_exists( 'prefix', $item ) ? '' : $this->url_base;
 
-			if ( preg_match( '#^https?://[^\s]+$#i', $url ) ) {
-				$urls[ $url ] = true;
+			foreach ( $this->raw( $node, $item, true ) as $url ) {
+				$url = str_replace( ' ', '%20', $this->absolute( $node, trim( (string) $url ), $base ) );
+
+				if ( preg_match( '#^https?://[^\s]+$#i', $url ) ) {
+					$urls[ $url ] = true;
+				}
 			}
 		}
 
@@ -755,6 +781,7 @@ class Normalizer {
 		$shop  = strtolower( (string) get_option( 'weight' === $kind ? 'woocommerce_weight_unit' : 'woocommerce_dimension_unit', 'weight' === $kind ? 'kg' : 'cm' ) );
 		$given = is_array( $spec ) ? strtolower( (string) ( $spec['source_unit'] ?? '' ) ) : '';
 		$unit  = '';
+		$from  = 'value';
 		$m     = array();
 
 		if ( is_string( $value ) ) {
@@ -766,6 +793,7 @@ class Normalizer {
 		}
 
 		if ( '' === $unit && is_array( $spec ) && isset( $spec['unit'] ) ) {
+			$from = 'key';
 			$unit = strtolower( trim( (string) ( $node->values( (string) $spec['unit'] )[0] ?? '' ), " .\t" ) );
 
 			if ( '' === $unit ) {
@@ -779,7 +807,10 @@ class Normalizer {
 			}
 
 			$unit = '' !== $given ? $given : $shop;
+			$from = '' !== $given ? 'source' : 'shop';
 		}
+
+		$this->units[ $field ] = array( $unit, $from, $shop );
 
 		$number = is_string( $value ) ? $this->decimal( '' === ( $m[1] ?? '' ) ? $value : $m[1], $field ) : ( is_numeric( $value ) ? (float) $value : null );
 
@@ -799,8 +830,9 @@ class Normalizer {
 	}
 
 	/**
-	 * Reads a decimal with comma or dot. In auto mode 1,234 and 1.234 cannot be told apart: they are
-	 * read as decimals and counted, so the profile can set decimal: comma or dot.
+	 * Reads a decimal with comma or dot (the field's decimal, else the source's). In auto mode 1,234 and
+	 * 1.234 cannot be told apart: they are read as decimals and counted, so the profile can set decimal:
+	 * comma or dot.
 	 */
 	public function decimal( string $value, string $field = '' ): ?float {
 		$clean = preg_replace( '/[^\d,.\-]/', '', $value );
@@ -811,7 +843,7 @@ class Normalizer {
 
 		$comma = strrpos( $clean, ',' );
 		$dot   = strrpos( $clean, '.' );
-		$mode  = $this->decimal;
+		$mode  = (string) ( is_array( $this->fields[ $field ] ?? null ) ? ( $this->fields[ $field ]['decimal'] ?? $this->decimal ) : $this->decimal );
 
 		if ( 'auto' === $mode ) {
 			if ( false !== $comma && false !== $dot ) {

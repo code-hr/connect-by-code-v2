@@ -35,6 +35,7 @@
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Record_Rules;
 use ConnectByCode\Import\Stock;
 use ConnectByCode\Profile\Profile;
@@ -51,6 +52,35 @@ class Field_Map {
 	private const NUMERIC = array( 'int', 'decimal' );
 
 	private const SIZES = array( 'weight', 'length', 'width', 'height' );
+
+	/**
+	 * What a value may get in Postavke mapiranja (Normalizer), by the type of its field: spaces taken
+	 * out, text replaced, text before and after, the decimal separator, the unit of the source, the
+	 * base address of relative URLs. A type without one (EAN, stock, categories, attributes, choices)
+	 * has none: its value is read as it is.
+	 */
+	private const SHAPES = array(
+		'id'        => array( 'spaces', 'replace' ),
+		'text'      => array( 'spaces', 'replace', 'affix' ),
+		'html'      => array( 'replace', 'affix' ),
+		'tags'      => array( 'replace', 'affix' ),
+		'price'     => array( 'decimal', 'replace' ),
+		'number'    => array( 'decimal', 'replace' ),
+		'weight'    => array( 'decimal', 'unit', 'replace' ),
+		'dimension' => array( 'decimal', 'unit', 'replace' ),
+		'url'       => array( 'base', 'replace' ),
+		'urls'      => array( 'base', 'replace' ),
+	);
+
+	/** The spec keys of each part of SHAPES (Normalizer). */
+	private const PARTS = array(
+		'spaces'  => array( 'spaces' ),
+		'replace' => array( 'replace' ),
+		'affix'   => array( 'before', 'after' ),
+		'decimal' => array( 'decimal' ),
+		'unit'    => array( 'source_unit', 'unit' ),
+		'base'    => array( 'prefix' ),
+	);
 
 	/**
 	 * The choices of "Uvozi kao" from the fields' registry with the shop's targets (Profile::targets( true )),
@@ -169,6 +199,7 @@ class Field_Map {
 				'as'      => '',
 				'keep'    => '',
 				'rules'   => array(),
+				'value'   => array(),
 			),
 			$keys
 		);
@@ -176,15 +207,15 @@ class Field_Map {
 		$rules  = array();
 		$more   = array();
 		// The first choice of a key is its row, any other one a row of its own under the table.
-		$assign = static function ( ?int $i, string $as, string $keep = '', array $rules = array() ) use ( &$rows, &$more ): void {
+		$assign = static function ( ?int $i, string $as, string $keep = '', array $rules = array(), array $value = array() ) use ( &$rows, &$more ): void {
 			if ( null === $i ) {
 				return;
 			}
 
 			if ( '' === $rows[ $i ]['as'] ) {
-				$rows[ $i ] = array_merge( $rows[ $i ], array( 'as' => $as, 'keep' => $keep, 'rules' => $rules ) );
+				$rows[ $i ] = array_merge( $rows[ $i ], array( 'as' => $as, 'keep' => $keep, 'rules' => $rules, 'value' => $value ) );
 			} else {
-				$more[] = array_merge( $rows[ $i ], array( 'i' => $i, 'as' => $as, 'keep' => $keep, 'rules' => $rules ) );
+				$more[] = array_merge( $rows[ $i ], array( 'i' => $i, 'as' => $as, 'keep' => $keep, 'rules' => $rules, 'value' => $value ) );
 			}
 		};
 
@@ -209,7 +240,7 @@ class Field_Map {
 
 			if ( null !== $picks ) {
 				foreach ( $picks as [ $i, $choice ] ) {
-					$assign( $i, $choice, '', self::rules_of( $fields[ $target ] ?? null ) );
+					$assign( $i, $choice, '', self::rules_of( $fields[ $target ] ?? null ), self::value_of( $target, $fields[ $target ] ?? null, $keys[ $i ]['path'] ?? '', (string) ( $source['url_base'] ?? '' ) ) );
 				}
 				continue;
 			}
@@ -384,7 +415,8 @@ class Field_Map {
 			$keys   = self::keys( $old, $found[ $id ] ?? array() );
 			$was    = self::groups( $old, $keys );
 			$rules  = array();
-			$chosen = self::chosen( (array) ( $posted[ $id ] ?? array() ), $keys, $id === $main, $rules );
+			$shaped = array();
+			$chosen = self::chosen( (array) ( $posted[ $id ] ?? array() ), $keys, $id === $main, $rules, $shaped );
 			$fields = array();
 
 			foreach ( self::fields( $old ) as $target ) {
@@ -405,6 +437,13 @@ class Field_Map {
 			foreach ( $fields as $target => $spec ) {
 				if ( is_array( $chosen[ $target ] ?? null ) ) {
 					$fields[ $target ] = self::with_rules( (string) $target, $spec, $rules[ $target ] ?? array(), $keys, $names[ $id ] );
+				}
+			}
+
+			// And with the value's processing its rows sent (Postavke mapiranja); a row that sent none keeps the spec's.
+			foreach ( $shaped as $target => $by_key ) {
+				if ( isset( $fields[ $target ] ) ) {
+					$fields[ $target ] = self::with_value( (string) $target, $fields[ $target ], $by_key, $keys, (string) ( $source['url_base'] ?? '' ) );
 				}
 			}
 
@@ -925,8 +964,10 @@ class Field_Map {
 		}
 
 		$i    = self::find( $spec['path'], $keys );
-		// The mapping's rules and a value's text put in its place (replace) stay with the key: the table shows the key.
-		$rest = array_diff_key( $spec, array( 'path' => 1, 'records' => 1, 'replace' => 1 ) );
+		// The mapping's rules, a value's text put in its place (replace) and the value's processing its field takes
+		// (SHAPES: the dialog shows it) stay with the key: the table shows the key.
+		$own  = array_fill_keys( array_merge( array( 'path', 'records', 'replace' ), self::spec_keys( $target ) ), 1 );
+		$rest = array_diff_key( $spec, $own );
 
 		if ( null === $i || ! $rest ) {
 			return $i;
@@ -934,7 +975,6 @@ class Field_Map {
 
 		$plain = match ( true ) {
 			'sku' === $target                          => array( 'suffix' ) === array_keys( $rest ),
-			in_array( $target, self::SIZES, true )     => array( 'unit' ) === array_keys( $rest ) && self::unit( $keys[ $i ], $keys ) === $rest['unit'],
 			'brand' === $target                        => array( 'taxonomies' ) === array_keys( $rest ) && taxonomy_exists( 'product_brand' ) && array( 'product_brand' ) === $rest['taxonomies'],
 			default                                    => false,
 		};
@@ -948,10 +988,11 @@ class Field_Map {
 	 *
 	 * @param array $posted keys (index → key, as, rules), more, join.
 	 * @param array $rules  Gets the rules a row sent, by target (none: the row has none).
+	 * @param array $values Gets the value's processing a row sent, by target and key index (none: not sent).
 	 * @return array<string, array|string> Per target its picks sorted, or "keep".
 	 * @throws \InvalidArgumentException When the keys changed, a choice is locked or a field is on two keys.
 	 */
-	private static function chosen( array $posted, array $keys, bool $main, array &$rules = array() ): array {
+	private static function chosen( array $posted, array $keys, bool $main, array &$rules = array(), array &$values = array() ): array {
 		$out  = array();
 		$used = array();
 		$rows = array();
@@ -1011,6 +1052,10 @@ class Field_Map {
 
 				if ( ! empty( $choice['rules'] ) && is_array( $choice['rules'] ) ) {
 					$rules[ $target ] = $choice['rules'];
+				}
+
+				if ( isset( $choice['value'] ) && is_array( $choice['value'] ) ) {
+					$values[ $target ][ (int) $i ] = $choice['value'];
 				}
 			}
 		}
@@ -1151,6 +1196,223 @@ class Field_Map {
 		}
 
 		return $checked ? array_merge( is_string( $spec ) ? array( 'path' => $spec ) : $spec, array( 'records' => $checked ) ) : $spec;
+	}
+
+	/**
+	 * The parts of SHAPES each choice's field takes, for the dialog: choice => parts. A choice without
+	 * one is left out.
+	 *
+	 * @return array<string, string[]>
+	 */
+	public static function shapes(): array {
+		$out = array();
+
+		foreach ( self::choices() as $id => $choice ) {
+			if ( self::shape( $choice['field'] ) ) {
+				$out[ $id ] = self::shape( $choice['field'] );
+			}
+		}
+
+		return $out;
+	}
+
+	/** @return string[] The parts of SHAPES a field takes (categories, attributes and stock have their own settings). */
+	private static function shape( string $target ): array {
+		return in_array( $target, array( 'category_path', 'category_label', 'attributes', 'stock', 'in_stock' ), true ) ? array() : self::SHAPES[ Profile::targets( true )[ $target ]['type'] ?? '' ] ?? array();
+	}
+
+	/** @return string[] The spec keys of the parts a field takes. */
+	private static function spec_keys( string $target ): array {
+		return array_merge( array(), ...array_map( static fn( $part ) => self::PARTS[ $part ], self::shape( $target ) ) );
+	}
+
+	/** A literal base address of relative URLs: http(s), without spaces. */
+	private static function base( $prefix ): bool {
+		return is_string( $prefix ) && (bool) preg_match( '#^https?://[^\s{}]+$#i', $prefix );
+	}
+
+	/**
+	 * The value's processing of one key's spec, as the dialog shows it: spaces, replace (pairs),
+	 * before, after, decimal, unit (of values without one), unit_key (the key of the unit beside the
+	 * value; always given for a size: "" is none), base_mode (full, manual, key) and base: the key's
+	 * own base, else the source's url_base (MICROLINE: a key above the records). Only what the
+	 * field takes.
+	 *
+	 * @param mixed $spec The field's spec (a list: the item of that key).
+	 */
+	private static function value_of( string $target, $spec, $path, string $url_base = '' ): array {
+		$items = is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
+		$item  = current( array_filter( $items, static fn( $s ) => ( is_array( $s ) ? ( $s['path'] ?? null ) : $s ) === $path ) );
+		$parts = self::shape( $target );
+
+		if ( false === $item || ! $parts ) {
+			return array();
+		}
+
+		$item = is_array( $item ) ? $item : array( 'path' => $item );
+		$base = array_key_exists( 'prefix', $item ) ? (string) $item['prefix'] : $url_base;
+		$out  = array_filter(
+			array(
+				'spaces'    => in_array( 'spaces', $parts, true ) && 'remove' === ( $item['spaces'] ?? '' ),
+				'replace'   => in_array( 'replace', $parts, true ) && isset( $item['replace'] ) ? array_map( null, array_map( 'strval', array_keys( (array) $item['replace'] ) ), array_values( (array) $item['replace'] ) ) : array(),
+				'before'    => in_array( 'affix', $parts, true ) ? (string) ( $item['before'] ?? '' ) : '',
+				'after'     => in_array( 'affix', $parts, true ) ? (string) ( $item['after'] ?? '' ) : '',
+				'decimal'   => in_array( 'decimal', $parts, true ) ? (string) ( $item['decimal'] ?? '' ) : '',
+				'unit'      => in_array( 'unit', $parts, true ) ? strtolower( (string) ( $item['source_unit'] ?? '' ) ) : '',
+				'base_mode' => in_array( 'base', $parts, true ) && '' !== $base ? ( self::base( $base ) ? 'manual' : 'key' ) : '',
+				'base'      => in_array( 'base', $parts, true ) ? $base : '',
+			)
+		);
+
+		return in_array( 'unit', $parts, true ) ? $out + array( 'unit_key' => is_string( $item['unit'] ?? null ) ? $item['unit'] : '' ) : $out;
+	}
+
+	/**
+	 * A spec with the value's processing its rows sent: only the parts its field takes, each checked;
+	 * a part left empty is taken off, a spec of nothing but its path is the path again. In a list each
+	 * key's item gets its row's; a key a row did not send keeps its own, and a size's unit key stays
+	 * as it is when the row does not send one (unit_key).
+	 *
+	 * @param mixed  $spec     The field's spec.
+	 * @param array  $by_key   The processing sent, by key index.
+	 * @param string $url_base The source's base of relative URLs: a key's base the same as it is not kept.
+	 * @return mixed The spec.
+	 * @throws \InvalidArgumentException When a part is not valid.
+	 */
+	private static function with_value( string $target, $spec, array $by_key, array $keys, string $url_base = '' ) {
+		$parts = self::shape( $target );
+
+		if ( ! $parts ) {
+			return $spec;
+		}
+
+		$one = static function ( $item ) use ( $target, $parts, $by_key, $keys, $url_base ) {
+			$path  = is_array( $item ) ? ( $item['path'] ?? null ) : $item;
+			$value = is_string( $path ) ? ( $by_key[ self::find( $path, $keys ) ?? -1 ] ?? null ) : null;
+
+			if ( ! is_array( $value ) ) {
+				return $item;
+			}
+
+			$strip = array_diff( self::spec_keys( $target ), array_key_exists( 'unit_key', $value ) ? array() : array( 'unit' ) );
+			$item  = array_diff_key( is_array( $item ) ? $item : array( 'path' => $item ), array_flip( $strip ) );
+
+			foreach ( self::value( $target, $parts, $value, $keys, $url_base ) as $key => $set ) {
+				$item[ $key ] = $set;
+			}
+
+			return array( 'path' ) === array_keys( $item ) ? $item['path'] : $item;
+		};
+
+		return is_array( $spec ) && array_is_list( $spec ) ? array_map( $one, $spec ) : $one( $spec );
+	}
+
+	/**
+	 * The spec keys of a row's processing (Normalizer), checked: what is not set is left out.
+	 *
+	 * @param string[] $parts The parts the field takes.
+	 * @return array<string, mixed>
+	 * @throws \InvalidArgumentException When a part is not valid.
+	 */
+	private static function value( string $target, array $parts, array $value, array $keys, string $url_base ): array {
+		$out  = array();
+		$fail = static function ( string $why ) use ( $target ): void {
+			/* translators: 1: a field of the shop, 2: what is wrong */
+			throw new \InvalidArgumentException( sprintf( __( 'Obrada vrijednosti za „%1$s”: %2$s', 'connect-by-code' ), self::name( $target ), $why ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		};
+		// Text as typed, its spaces too (" cm"); no markup, no line breaks.
+		$text  = static fn( $v ) => mb_substr( str_replace( array( '<', '>', "\r", "\n", "\t" ), '', wp_check_invalid_utf8( is_scalar( $v ) ? (string) $v : '' ) ), 0, 200 );
+		$paths = array_values( array_filter( array_column( $keys, 'path' ), 'is_string' ) );
+
+		if ( in_array( 'spaces', $parts, true ) && ! empty( $value['spaces'] ) ) {
+			$out['spaces'] = 'remove';
+		}
+
+		if ( in_array( 'replace', $parts, true ) ) {
+			$pairs = array();
+
+			foreach ( array_slice( (array) ( $value['replace'] ?? array() ), 0, 20 ) as $pair ) {
+				$from = $text( $pair[0] ?? '' );
+
+				if ( '' !== $from ) {
+					$pairs[ $from ] = $text( $pair[1] ?? '' );
+				}
+			}
+
+			if ( $pairs ) {
+				$out['replace'] = $pairs;
+			}
+		}
+
+		if ( in_array( 'affix', $parts, true ) ) {
+			$out += array_filter( array( 'before' => $text( $value['before'] ?? '' ), 'after' => $text( $value['after'] ?? '' ) ), 'strlen' );
+		}
+
+		$decimal = (string) ( $value['decimal'] ?? 'auto' );
+
+		if ( in_array( 'decimal', $parts, true ) && 'auto' !== $decimal && '' !== $decimal ) {
+			if ( ! in_array( $decimal, Profile::DECIMALS, true ) ) {
+				$fail( __( 'decimalni separator nije poznat.', 'connect-by-code' ) );
+			}
+
+			$out['decimal'] = $decimal;
+		}
+
+		if ( in_array( 'unit', $parts, true ) ) {
+			$unit = strtolower( (string) ( $value['unit'] ?? '' ) );
+			$key  = (string) ( $value['unit_key'] ?? '' );
+
+			if ( '' !== $unit ) {
+				if ( 'value' !== $unit && ! isset( Normalizer::UNITS[ Profile::targets( true )[ $target ]['type'] ][ $unit ] ) ) {
+					$fail( __( 'mjerna jedinica nije poznata.', 'connect-by-code' ) );
+				}
+
+				$out['source_unit'] = $unit;
+			}
+
+			if ( '' !== $key ) {
+				if ( ! in_array( $key, $paths, true ) ) {
+					$fail( __( 'ključ mjerne jedinice nije ključ ovog izvora.', 'connect-by-code' ) );
+				}
+
+				$out['unit'] = $key;
+			}
+		}
+
+		if ( in_array( 'base', $parts, true ) ) {
+			$mode = (string) ( $value['base_mode'] ?? ( empty( $value['base'] ) ? 'full' : 'manual' ) );
+			$base = 'full' === $mode ? '' : trim( (string) ( $value['base'] ?? '' ) );
+
+			if ( 'manual' === $mode && ! self::base( $base ) ) {
+				$fail( __( 'osnovna adresa mora početi s http:// ili https:// i ne smije imati razmake.', 'connect-by-code' ) );
+			}
+
+			// A key of the record, or data of the whole feed above the records (/items/@baseURLForPictures).
+			if ( 'key' === $mode && ! in_array( $base, $paths, true ) && ! preg_match( '#^/[^\s{}]+$#', $base ) ) {
+				$fail( __( 'odaberi ključ feeda koji sadrži osnovnu adresu.', 'connect-by-code' ) );
+			}
+
+			if ( ! in_array( $mode, array( 'full', 'manual', 'key' ), true ) ) {
+				$fail( __( 'način osnovne adrese nije poznat.', 'connect-by-code' ) );
+			}
+
+			// The source's base (url_base) stays the source's; another one, or none, is the key's own.
+			if ( $base !== $url_base ) {
+				$out['prefix'] = 'manual' === $mode ? esc_url_raw( $base ) : $base;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * One key's spec with a row's processing, for the dialog's preview (Probe::value_preview()).
+	 *
+	 * @param array[] $keys The source's keys (path).
+	 * @throws \InvalidArgumentException When a part is not valid.
+	 */
+	public static function processed( string $target, string $path, array $value, array $keys, string $url_base ) {
+		return self::with_value( $target, $path, array( (int) self::find( $path, $keys ) => $value ), $keys, $url_base );
 	}
 
 	/** The rules of a spec (Record_Rules), or none. */

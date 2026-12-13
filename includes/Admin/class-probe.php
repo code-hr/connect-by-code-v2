@@ -42,6 +42,7 @@ use ConnectByCode\Import\Stock;
 use ConnectByCode\Import\Tree;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Reader\Readers;
+use ConnectByCode\Reader\Xml_Node;
 use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
@@ -1963,6 +1964,51 @@ class Probe {
 	}
 
 	/**
+	 * What a preview of the example product reads in a source (rules_preview(), value_preview()):
+	 * the source as the import reads it (its defaults, the mapping on screen), the example product,
+	 * the source's download and the hashes of the product's identifiers there (its sku, or the
+	 * values its link reaches).
+	 *
+	 * @return array{0: array, 1: array, 2: string, 3: array<string, int>}
+	 * @throws \RuntimeException When there is no example, no download or no identifier.
+	 */
+	private static function example_of( array $draft, array $sources, string $id ): array {
+		$sources = self::identified( $draft, $sources );
+		$by      = array_column( $sources, null, 'id' );
+		$main    = $by[ Profile::main( $sources ) ];
+		$source  = self::layout( $draft, array_merge( array( 'decimal' => 'auto' ), self::profile( $draft )->source_by_id( $id ) ?? array(), $by[ $id ] ) );
+		$item    = $draft['probe']['example']['pool'][0] ?? null;
+		$file    = (string) ( $draft['files'][ $id ] ?? '' );
+
+		if ( ! $item || '' === (string) $item['sku'] ) {
+			throw new \RuntimeException( __( 'Primjer proizvoda još nije pronađen: pregled nije moguć dok se izvori ne analiziraju.', 'connect-by-code' ) );
+		}
+
+		if ( ! is_readable( $file ) ) {
+			/* translators: %s: source name */
+			throw new \RuntimeException( sprintf( __( 'Izvor %s nema valjanu lokalnu kopiju: pregled nije moguć dok se izvor ne preuzme i analizira.', 'connect-by-code' ), Progress::label( $source ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		if ( Profile::PATH === ( $source['fields']['sku'] ?? '' ) || ! isset( $source['fields']['sku'] ) ) {
+			throw new \RuntimeException( __( 'Ovaj izvor nema identifikator proizvoda za pregled: odaberi ga u mapiranju.', 'connect-by-code' ) );
+		}
+
+		$look = empty( $source['link'] )
+			? array( self::hash( (string) $item['sku'] ) => 0 )
+			: self::named(
+				array(
+					'pool'  => array( array( 'sku' => $item['sku'], 'values' => (array) $item['main'] ) ),
+					'found' => array_map( static fn( $f ) => array( 0 => (array) $f ), (array) $item['found'] ),
+				),
+				$main,
+				$sources,
+				$source
+			);
+
+		return array( $source, $item, $file, $look );
+	}
+
+	/**
 	 * What a mapping's rules (Record_Rules) give the example product (examples()) before they are
 	 * saved: its records in this source (by the source's identifier, or the values its link reaches,
 	 * as the example finds them), how many pass the filter, the groups, the records selected and the
@@ -1975,41 +2021,11 @@ class Probe {
 	 * @throws \RuntimeException When there is no example, no download, or the time ran out.
 	 */
 	public static function rules_preview( array $draft, array $sources, string $id, string $target, string $path, array $rules ): array {
-		$until   = microtime( true ) + self::PREVIEW;
-		$late    = __( 'Pregled pravila traje predugo za ovu datoteku. Spremi mapiranje: pravila se primjenjuju u lokalnoj obradi izvora.', 'connect-by-code' );
-		$sources = self::identified( $draft, $sources );
-		$by      = array_column( $sources, null, 'id' );
-		$main    = $by[ Profile::main( $sources ) ];
-		// The source as the import reads it (its defaults), with the mapping on screen.
-		$source  = self::layout( $draft, array_merge( array( 'decimal' => 'auto' ), self::profile( $draft )->source_by_id( $id ) ?? array(), $by[ $id ] ) );
-		$item    = $draft['probe']['example']['pool'][0] ?? null;
-		$file    = (string) ( $draft['files'][ $id ] ?? '' );
+		$until = microtime( true ) + self::PREVIEW;
+		$late  = __( 'Pregled pravila traje predugo za ovu datoteku. Spremi mapiranje: pravila se primjenjuju u lokalnoj obradi izvora.', 'connect-by-code' );
 
-		if ( ! $item || '' === (string) $item['sku'] ) {
-			throw new \RuntimeException( __( 'Primjer proizvoda još nije pronađen: pregled pravila nije moguć dok se izvori ne analiziraju.', 'connect-by-code' ) );
-		}
+		[ $source, $item, $file, $look ] = self::example_of( $draft, $sources, $id );
 
-		if ( ! is_readable( $file ) ) {
-			/* translators: %s: source name */
-			throw new \RuntimeException( sprintf( __( 'Izvor %s nema valjanu lokalnu kopiju: pregled pravila nije moguć dok se izvor ne preuzme i analizira.', 'connect-by-code' ), Progress::label( $source ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
-		}
-
-		if ( Profile::PATH === ( $source['fields']['sku'] ?? '' ) || ! isset( $source['fields']['sku'] ) ) {
-			throw new \RuntimeException( __( 'Ovaj izvor nema identifikator proizvoda za pregled: odaberi ga u mapiranju.', 'connect-by-code' ) );
-		}
-
-		// The product's records here: its sku (the main source, or one joined by it), or the values its link reaches.
-		$look = empty( $source['link'] )
-			? array( self::hash( (string) $item['sku'] ) => 0 )
-			: self::named(
-				array(
-					'pool'  => array( array( 'sku' => $item['sku'], 'values' => (array) $item['main'] ) ),
-					'found' => array_map( static fn( $f ) => array( 0 => (array) $f ), (array) $item['found'] ),
-				),
-				$main,
-				$sources,
-				$source
-			);
 		$norm = new Normalizer( array_merge( $source, array( 'fields' => array( 'sku' => $source['fields']['sku'], $target => array( 'path' => $path, 'records' => $rules ) ) ) ), self::profile( $draft ) );
 		$out  = array( 'sku' => (string) $item['sku'], 'records' => 0, 'passed' => 0 );
 		$all  = array();
@@ -2076,6 +2092,108 @@ class Probe {
 			'lines'  => $lines,
 			'values' => $p['values'],
 			'warn'   => ! $p['records'] || $p['conflict'] || ! $p['values'],
+		);
+	}
+
+	/**
+	 * What a mapping's value processing makes of the example product's value ("Obrada vrijednosti" in
+	 * Postavke mapiranja), read as the import reads it: the product's first record in the source's
+	 * download, the same Normalizer with the source's settings (decimal, replace by key, url_base) and
+	 * the key's spec with the processing (Field_Map::processed()), so a base or a unit from another key
+	 * of the record or from data of the whole feed counts as it does in the import. Never a guess: a
+	 * value that cannot be read says why (the product then keeps its value), a product without a
+	 * record here says so. Read within PREVIEW seconds; nothing is stored, staged or fetched.
+	 *
+	 * @param array[] $sources The sources (identified() gives every other one its identifier).
+	 * @param array   $value   The processing as the dialog sends it.
+	 * @return array{raw: string, values: string[], lines: string[], warn: bool, keys: string[]} keys: data of the whole feed (XML) a base may come from.
+	 * @throws \RuntimeException|\InvalidArgumentException When there is no example, no download, no record, the time ran out or the processing is not valid.
+	 */
+	public static function value_preview( array $draft, array $sources, string $id, string $target, string $path, array $value ): array {
+		$until = microtime( true ) + self::PREVIEW;
+		$late  = __( 'Pregled traje predugo za ovu datoteku. Spremi mapiranje: obrada se primjenjuje u lokalnoj obradi izvora.', 'connect-by-code' );
+
+		[ $source, $item, $file, $look ] = self::example_of( $draft, $sources, $id );
+
+		$keys    = array_map( static fn( $f ) => array( 'path' => $f['path'], 'label' => is_string( $f['path'] ) ? $f['path'] : '' ), (array) ( $draft['probe']['sources'][ $id ]['fields'] ?? array() ) );
+		$spec    = Field_Map::processed( $target, $path, $value, $keys, (string) ( $source['url_base'] ?? '' ) );
+		$type    = Profile::targets( true )[ $target ]['type'] ?? 'text';
+		$profile = self::profile( $draft );
+		// The product's records are found by the source's own identifier (a processed sku is the field shown).
+		$find = new Normalizer( array_merge( $source, array( 'fields' => array( 'sku' => $source['fields']['sku'] ) ) ), $profile );
+		$norm = new Normalizer( array_merge( $source, array( 'fields' => 'sku' === $target ? array( 'sku' => $spec ) : array( 'sku' => $source['fields']['sku'], $target => $spec ) ) ), $profile );
+		$read = 0;
+		$node = null;
+
+		foreach ( $look ? Readers::make( $source['format'] )->records( $file, $source ) : array() as $one ) {
+			self::deadline( $until, ++$read, $late );
+
+			$record = $find->normalize( $one );
+
+			if ( null !== $record && isset( $look[ self::hash( (string) $record['sku'] ) ] ) ) {
+				$node = $one;
+				break;
+			}
+		}
+
+		if ( null === $node ) {
+			/* translators: %s: the example product's sku */
+			throw new \RuntimeException( sprintf( __( 'Primjer proizvoda (šifra %s) nema zapis u ovom izvoru: pregled nije moguć.', 'connect-by-code' ), $item['sku'] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		$out    = (array) $norm->normalize( $node );
+		$result = $out[ $target ] ?? null;
+		$lines  = array();
+		$item   = is_array( $spec ) ? $spec : array( 'path' => $spec );
+		$first  = static fn( string $key ) => (string) ( $node->values( $key )[0] ?? '' );
+
+		if ( in_array( $type, array( 'weight', 'dimension' ), true ) && isset( $norm->units[ $target ] ) ) {
+			[ $unit, $from, $shop ] = $norm->units[ $target ];
+			$where                  = array(
+				'value'  => __( 'navedena u vrijednosti', 'connect-by-code' ),
+				/* translators: %s: key of the unit */
+				'key'    => sprintf( __( 'iz ključa %s', 'connect-by-code' ), (string) ( $item['unit'] ?? '' ) ),
+				'source' => __( 'odabrana za vrijednosti bez oznake', 'connect-by-code' ),
+				'shop'   => __( 'vrijednost je nema, pa vrijedi jedinica trgovine', 'connect-by-code' ),
+			);
+			/* translators: 1: source unit, 2: where it comes from, 3: the shop's unit */
+			$lines[] = sprintf( __( 'Jedinica izvora: %1$s (%2$s) → WooCommerce: %3$s.', 'connect-by-code' ), $unit, $where[ $from ], $shop );
+		}
+
+		if ( in_array( $type, array( 'url', 'urls' ), true ) ) {
+			$base = array_key_exists( 'prefix', $item ) ? (string) $item['prefix'] : (string) ( $source['url_base'] ?? '' );
+
+			if ( '' !== $base && ! preg_match( '#^https?://#i', $base ) ) {
+				$found   = $first( $base );
+				/* translators: 1: key, 2: its value */
+				$lines[] = '' === $found ? sprintf( __( 'Ključ osnovne adrese %s nema vrijednost u ovom zapisu.', 'connect-by-code' ), $base ) : sprintf( __( 'Osnovna adresa iz ključa %1$s: %2$s', 'connect-by-code' ), $base, $found );
+			}
+
+			if ( null === $result && '' !== $first( $path ) ) {
+				$lines[] = __( 'Ni s osnovnom adresom nije puna adresa (http:// ili https://): ne uvozi se.', 'connect-by-code' );
+			}
+		}
+
+		if ( isset( $norm->skipped[ $target ] ) ) {
+			$lines[] = match ( (string) array_key_first( $norm->skipped[ $target ] ) ) {
+				'no_unit' => __( 'Vrijednost nema mjernu jedinicu, a postavka je traži: ne upisuje se, proizvod zadržava postojeću vrijednost.', 'connect-by-code' ),
+				'unit'    => __( 'Mjerna jedinica nije poznata: vrijednost se ne upisuje, proizvod zadržava postojeću vrijednost.', 'connect-by-code' ),
+				default   => __( 'Vrijednost nije valjan broj: ne upisuje se, proizvod zadržava postojeću vrijednost.', 'connect-by-code' ),
+			};
+		} elseif ( isset( $norm->ambiguous[ $target ] ) ) {
+			$lines[] = __( 'Iz vrijednosti se ne vidi je li separator decimalni ili separator tisućica: odaberi decimalni separator.', 'connect-by-code' );
+		}
+
+		$unit   = in_array( $type, array( 'weight', 'dimension' ), true ) ? ' ' . ( $norm->units[ $target ][2] ?? '' ) : '';
+		$values = null === $result || '' === $result || array() === $result ? array() : array_map( static fn( $v ) => ( is_float( $v ) || is_int( $v ) ? wc_format_localized_decimal( (string) $v ) . $unit : (string) $v ), is_array( $result ) ? array_values( $result ) : array( $result ) );
+		$raw    = $first( $path ) . ( isset( $item['unit'] ) && '' !== $first( (string) $item['unit'] ) ? ' (' . $first( (string) $item['unit'] ) . ')' : '' );
+
+		return array(
+			'raw'    => $raw,
+			'values' => $values,
+			'lines'  => $lines,
+			'warn'   => isset( $norm->skipped[ $target ] ) || isset( $norm->ambiguous[ $target ] ) || ( in_array( $type, array( 'url', 'urls' ), true ) && null === $result && '' !== $first( $path ) ),
+			'keys'   => $node instanceof Xml_Node ? $node->above() : array(),
 		);
 	}
 

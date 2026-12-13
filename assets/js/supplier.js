@@ -92,7 +92,7 @@
 	if ( mapping ) {
 		const post = window.cbcAdmin.post;
 		let token = mapping.dataset.token;
-		const map = window.cbcFieldMap( mapping.querySelector( '[data-fieldmap]' ), { join: ( key, links ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: token, key: key, links: JSON.stringify( links || {} ) } ), preview: ( id, link ) => window.cbcAdmin.post( 'cbc_wizard_link', { token: token, id: id, link: link } ), rules: ( id, target, key, rules ) => window.cbcAdmin.post( 'cbc_wizard_rules', { token: token, id: id, target: target, key: key, rules: rules } ), stock: ( id, key, stock ) => window.cbcAdmin.post( 'cbc_wizard_stock', { token: token, id: id, key: key, stock: stock } ) } );
+		const map = window.cbcFieldMap( mapping.querySelector( '[data-fieldmap]' ), { join: ( key, links ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: token, key: key, links: JSON.stringify( links || {} ) } ), preview: ( id, link ) => window.cbcAdmin.post( 'cbc_wizard_link', { token: token, id: id, link: link } ), rules: ( id, target, key, rules ) => window.cbcAdmin.post( 'cbc_wizard_rules', { token: token, id: id, target: target, key: key, rules: rules } ), value: ( id, target, key, value ) => window.cbcAdmin.post( 'cbc_wizard_value', { token: token, id: id, target: target, key: key, value: value } ), stock: ( id, key, stock ) => window.cbcAdmin.post( 'cbc_wizard_stock', { token: token, id: id, key: key, stock: stock } ) } );
 		const text = JSON.parse( mapping.querySelector( '[data-supplier-mapping-text]' ).textContent );
 		const box = mapping.querySelector( '[data-supplier-sample-box]' );
 		const title = box.querySelector( '[data-supplier-sample-title]' );

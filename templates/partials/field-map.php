@@ -44,6 +44,42 @@ $cbc_map_data    = array(
 	// Choices whose mapping takes rules (Record_Rules), those of a list (unique), and the rules' texts.
 	'ruled'    => array_keys( array_filter( $cbc_map_choices, static fn( $t ) => ! in_array( $t['field'], Record_Rules::NOT, true ) ) ),
 	'lists'    => array_keys( array_filter( $cbc_map_choices, static fn( $t ) => Record_Rules::multi( Profile::targets( true )[ $t['field'] ] ?? array() ) ) ),
+	// Choices whose value may be processed (Field_Map::shapes(): the parts by the field's type), the kind of a size, and the texts.
+	'shaped'   => Field_Map::shapes(),
+	'measure'  => array_map( static fn( $t ) => Profile::targets( true )[ $t['field'] ]['type'], array_filter( $cbc_map_choices, static fn( $t ) => in_array( Profile::targets( true )[ $t['field'] ]['type'] ?? '', array( 'weight', 'dimension' ), true ) ) ),
+	'value'    => array(
+		'from'    => __( 'Zamijeni', 'connect-by-code' ),
+		'to'      => __( 'Sa', 'connect-by-code' ),
+		'remove'  => __( 'Ukloni zamjenu', 'connect-by-code' ),
+		'base'    => __( 'Osnovna adresa mora početi s http:// ili https:// i ne smije imati razmake.', 'connect-by-code' ),
+		'empty'   => __( 'Prazno: polje se ne upisuje iz ove vrijednosti.', 'connect-by-code' ),
+		'loading' => __( 'Računam…', 'connect-by-code' ),
+		'title'       => __( 'Obrađena vrijednost', 'connect-by-code' ),
+		'set'         => __( 'Postavke mapiranja (obrada vrijednosti)', 'connect-by-code' ),
+		// The processing in words (Način obrade).
+		'spaces'      => __( 'Uklanjaju se svi razmaci.', 'connect-by-code' ),
+		/* translators: %s: the replacements */
+		'replaced'    => __( 'Zamjena: %s.', 'connect-by-code' ),
+		'nothing'     => __( '(prazno)', 'connect-by-code' ),
+		/* translators: %s: text */
+		'before'      => __( 'Tekst prije vrijednosti: „%s”.', 'connect-by-code' ),
+		/* translators: %s: text */
+		'after'       => __( 'Tekst poslije vrijednosti: „%s”.', 'connect-by-code' ),
+		/* translators: %s: the separator */
+		'decimal'     => __( 'Decimalni separator: %s.', 'connect-by-code' ),
+		/* translators: %s: a unit */
+		'unit'        => __( 'Vrijednost bez oznake jedinice: %s.', 'connect-by-code' ),
+		/* translators: %s: the shop's unit */
+		'shop'        => __( 'Pretvara se u WooCommerce jedinicu: %s.', 'connect-by-code' ),
+		'shops'       => array(
+			'weight'    => (string) get_option( 'woocommerce_weight_unit', 'kg' ),
+			'dimension' => (string) get_option( 'woocommerce_dimension_unit', 'cm' ),
+		),
+		/* translators: %s: an address */
+		'base_manual' => __( 'Osnovna adresa: %s.', 'connect-by-code' ),
+		/* translators: %s: a key */
+		'base_key'    => __( 'Osnovna adresa iz ključa: %s.', 'connect-by-code' ),
+	),
 	'rules'    => array(
 		'open'    => __( 'Postavke mapiranja', 'connect-by-code' ),
 		'set'     => __( 'Postavke mapiranja (napredna obrada zapisa)', 'connect-by-code' ),

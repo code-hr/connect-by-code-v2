@@ -40,6 +40,11 @@ class Xml_Node implements Node_Interface {
 		return $values;
 	}
 
+	/** @return string[] The paths of the attributes above the record (data of the whole feed: /items/@baseURLForPictures). */
+	public function above(): array {
+		return array_keys( $this->above );
+	}
+
 	public function has( string $path ): bool {
 		if ( 0 === strpos( $path, '/' ) ) {
 			return array_key_exists( $path, $this->above );

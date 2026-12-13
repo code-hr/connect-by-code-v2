@@ -118,8 +118,9 @@ $cbc_gear = static function (): void {
 	<?php
 };
 
-// A row's saved rules, for field-map.js.
-$cbc_rules_attr = static fn( array $key ): string => empty( $key['rules'] ) ? '' : ' data-fieldmap-records="' . esc_attr( (string) wp_json_encode( $key['rules'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"';
+// A row's saved rules and value processing, for field-map.js.
+$cbc_rules_attr = static fn( array $key ): string => ( empty( $key['rules'] ) ? '' : ' data-fieldmap-records="' . esc_attr( (string) wp_json_encode( $key['rules'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"' )
+	. ( empty( $key['value'] ) ? '' : ' data-fieldmap-value="' . esc_attr( (string) wp_json_encode( $key['value'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"' );
 
 // An example: a long one cut, whole in its tooltip.
 $cbc_example = static function ( string $example ): void {
@@ -340,8 +341,11 @@ $cbc_saved_rules = array_filter( $cbc_map, static fn( $src ) => ! empty( $src['r
 		<button type="button" class="confirm__close" aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>" data-fieldmap-dialog-cancel></button>
 		<h2 id="cbc-fieldmap-dialog-title"><?php echo esc_html__( 'Postavke mapiranja', 'connect-by-code' ); ?></h2>
 		<p class="fieldmap__meta fieldmap__dialog-what" data-fieldmap-dialog-what></p>
-		<h5><?php echo esc_html__( 'Primjer izvorne vrijednosti', 'connect-by-code' ); ?></h5>
-		<div class="fieldmap__dialog-example" data-fieldmap-dialog-example></div>
+		<div class="fieldmap__dialog-sample" data-fieldmap-dialog-sample>
+			<h5><?php echo esc_html__( 'Primjer izvorne vrijednosti', 'connect-by-code' ); ?></h5>
+			<div class="fieldmap__dialog-example" data-fieldmap-dialog-example></div>
+		</div>
+		<?php require __DIR__ . '/field-map-value.php'; ?>
 		<h5><?php echo esc_html__( 'Način obrade', 'connect-by-code' ); ?></h5>
 		<div class="fieldmap__dialog-mode" data-fieldmap-dialog-mode>
 			<strong data-fieldmap-dialog-title></strong>
