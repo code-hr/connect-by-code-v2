@@ -236,7 +236,7 @@
 	}
 
 	/* Mapping: every source's, from the template or the suggestion; a new probe starts it again. */
-	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key, links ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: state.token, key: key, links: JSON.stringify( links || {} ) } ), preview: ( id, link ) => window.cbcAdmin.post( 'cbc_wizard_link', { token: state.token, id: id, link: link } ) } );
+	const map = window.cbcFieldMap( $( '[data-fieldmap]' ), { join: ( key, links ) => window.cbcAdmin.settled( 'cbc_wizard_join', { token: state.token, key: key, links: JSON.stringify( links || {} ) } ), preview: ( id, link ) => window.cbcAdmin.post( 'cbc_wizard_link', { token: state.token, id: id, link: link } ), rules: ( id, target, key, rules ) => window.cbcAdmin.post( 'cbc_wizard_rules', { token: state.token, id: id, target: target, key: key, rules: rules } ) } );
 
 	function renderFields() {
 		// Only another sample or other sources load the tables again; back and forward keep the choices.

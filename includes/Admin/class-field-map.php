@@ -35,6 +35,7 @@
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Import\Record_Rules;
 use ConnectByCode\Import\Stock;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Targets;
@@ -167,6 +168,7 @@ class Field_Map {
 				'with'    => null === $k['unit'] ? '' : $keys[ $k['unit'] ]['label'],
 				'as'      => '',
 				'keep'    => '',
+				'rules'   => array(),
 			),
 			$keys
 		);
@@ -174,15 +176,15 @@ class Field_Map {
 		$rules  = array();
 		$more   = array();
 		// The first choice of a key is its row, any other one a row of its own under the table.
-		$assign = static function ( ?int $i, string $as, string $keep = '' ) use ( &$rows, &$more ): void {
+		$assign = static function ( ?int $i, string $as, string $keep = '', array $rules = array() ) use ( &$rows, &$more ): void {
 			if ( null === $i ) {
 				return;
 			}
 
 			if ( '' === $rows[ $i ]['as'] ) {
-				$rows[ $i ] = array_merge( $rows[ $i ], array( 'as' => $as, 'keep' => $keep ) );
+				$rows[ $i ] = array_merge( $rows[ $i ], array( 'as' => $as, 'keep' => $keep, 'rules' => $rules ) );
 			} else {
-				$more[] = array_merge( $rows[ $i ], array( 'i' => $i, 'as' => $as, 'keep' => $keep ) );
+				$more[] = array_merge( $rows[ $i ], array( 'i' => $i, 'as' => $as, 'keep' => $keep, 'rules' => $rules ) );
 			}
 		};
 
@@ -207,7 +209,7 @@ class Field_Map {
 
 			if ( null !== $picks ) {
 				foreach ( $picks as [ $i, $choice ] ) {
-					$assign( $i, $choice );
+					$assign( $i, $choice, '', self::rules_of( $fields[ $target ] ?? null ) );
 				}
 				continue;
 			}
@@ -336,7 +338,8 @@ class Field_Map {
 			$old    = (array) $source['fields'];
 			$keys   = self::keys( $old, $found[ $id ] ?? array() );
 			$was    = self::groups( $old, $keys );
-			$chosen = self::chosen( (array) ( $posted[ $id ] ?? array() ), $keys, $id === $main );
+			$rules  = array();
+			$chosen = self::chosen( (array) ( $posted[ $id ] ?? array() ), $keys, $id === $main, $rules );
 			$fields = array();
 
 			foreach ( self::fields( $old ) as $target ) {
@@ -350,6 +353,13 @@ class Field_Map {
 					$fields += self::specs( $old, $target );
 				} elseif ( $picks ) {
 					$fields += self::build( $target, $picks, $keys );
+				}
+			}
+
+			// Each mapping with the rules its row sent (Record_Rules), checked against the source's keys.
+			foreach ( $fields as $target => $spec ) {
+				if ( is_array( $chosen[ $target ] ?? null ) ) {
+					$fields[ $target ] = self::with_rules( (string) $target, $spec, $rules[ $target ] ?? array(), $keys, $names[ $id ] );
 				}
 			}
 
@@ -722,7 +732,7 @@ class Field_Map {
 		}
 
 		$i    = self::find( $spec['path'], $keys );
-		$rest = array_diff_key( $spec, array( 'path' => 1 ) );
+		$rest = array_diff_key( $spec, array( 'path' => 1, 'records' => 1 ) );
 
 		if ( null === $i || ! $rest ) {
 			return $i;
@@ -742,11 +752,12 @@ class Field_Map {
 	 * Picks from what was posted for one source: the keys' rows, then the rows added under the
 	 * table (more: each names its key by index, i), then the identifier (join).
 	 *
-	 * @param array $posted keys (index → key, as), more, join.
+	 * @param array $posted keys (index → key, as, rules), more, join.
+	 * @param array $rules  Gets the rules a row sent, by target (none: the row has none).
 	 * @return array<string, array|string> Per target its picks sorted, or "keep".
 	 * @throws \InvalidArgumentException When the keys changed, a choice is locked or a field is on two keys.
 	 */
-	private static function chosen( array $posted, array $keys, bool $main ): array {
+	private static function chosen( array $posted, array $keys, bool $main, array &$rules = array() ): array {
 		$out  = array();
 		$used = array();
 		$rows = array();
@@ -802,6 +813,10 @@ class Field_Map {
 
 			if ( 'keep' !== ( $out[ $target ] ?? null ) ) {
 				$out[ $target ][] = array( (int) $i, $as );
+
+				if ( ! empty( $choice['rules'] ) && is_array( $choice['rules'] ) ) {
+					$rules[ $target ] = $choice['rules'];
+				}
 			}
 		}
 
@@ -897,6 +912,55 @@ class Field_Map {
 		}
 
 		return array( 'stock' => 'quantity' === $mode && ! $rules ? $path : array( 'path' => $path, 'mode' => $mode, 'rules' => $rules ) );
+	}
+
+	/**
+	 * A mapping's spec with the rules its row sent (Record_Rules::check() against the source's keys):
+	 * none leaves the spec as it was without rules (a key alone is its path again, so a mapping
+	 * without rules is the JSON it always was). Rules go only with a field that takes them, filled
+	 * from one key of this source.
+	 *
+	 * @param mixed $spec  The built or kept spec.
+	 * @param mixed $rules As posted.
+	 * @return mixed The spec.
+	 * @throws \InvalidArgumentException When the rules are not valid for this field and source.
+	 */
+	private static function with_rules( string $target, $spec, $rules, array $keys, string $source ) {
+		$found = Profile::targets( true )[ $target ] ?? array();
+		$fail  = static function ( string $why ) use ( $target, $source ): void {
+			/* translators: 1: a field of the shop, 2: source name, 3: what is wrong */
+			throw new \InvalidArgumentException( sprintf( __( 'Pravila obrade za „%1$s” (izvor %2$s): %3$s.', 'connect-by-code' ), self::name( $target ), $source, $why ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		};
+
+		if ( is_array( $spec ) && ! array_is_list( $spec ) ) {
+			unset( $spec['records'] );
+			$spec = array( 'path' ) === array_keys( $spec ) ? $spec['path'] : $spec;
+		}
+
+		if ( empty( $rules ) ) {
+			return $spec;
+		}
+
+		if ( in_array( $target, Record_Rules::NOT, true ) || ! $found ) {
+			$fail( __( 'ovo polje nema pravila obrade', 'connect-by-code' ) );
+		}
+
+		if ( ! is_string( $spec ) && ! is_string( $spec['path'] ?? null ) ) {
+			$fail( __( 'pravila vrijede za polje koje se iz ovog izvora puni iz jednog ključa', 'connect-by-code' ) );
+		}
+
+		try {
+			$checked = Record_Rules::check( $rules, array_values( array_filter( array_column( $keys, 'path' ), 'is_string' ) ), Record_Rules::multi( $found ) );
+		} catch ( \InvalidArgumentException $e ) {
+			$fail( $e->getMessage() );
+		}
+
+		return $checked ? array_merge( is_string( $spec ) ? array( 'path' => $spec ) : $spec, array( 'records' => $checked ) ) : $spec;
+	}
+
+	/** The rules of a spec (Record_Rules), or none. */
+	private static function rules_of( $spec ): array {
+		return is_array( $spec ) && ! array_is_list( $spec ) ? (array) ( $spec['records'] ?? array() ) : array();
 	}
 
 	/**

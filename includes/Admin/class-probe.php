@@ -36,6 +36,7 @@ namespace ConnectByCode\Admin;
 use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Detector;
 use ConnectByCode\Import\Normalizer;
+use ConnectByCode\Import\Record_Rules;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\Import\Stock;
 use ConnectByCode\Import\Tree;
@@ -1916,11 +1917,128 @@ class Probe {
 		return Tree::build( self::tree_nodes( $draft, $source, $until ), $source['tree'], $names );
 	}
 
-	/** Ends a reading of link_preview() whose time ran out: a clear error, never a part of the result. */
-	private static function deadline( float $until, int $read ): void {
+	/** Ends a reading of a preview whose time ran out: a clear error, never a part of the result. */
+	private static function deadline( float $until, int $read, string $message = '' ): void {
 		if ( $until && 0 === $read % self::CHECK && microtime( true ) > $until ) {
-			throw new \RuntimeException( __( 'Pregled veze traje predugo za ove datoteke. Spremi vezu: rezultat se vidi nakon obrade izvora.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+			throw new \RuntimeException( '' !== $message ? $message : __( 'Pregled veze traje predugo za ove datoteke. Spremi vezu: rezultat se vidi nakon obrade izvora.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 		}
+	}
+
+	/**
+	 * What a mapping's rules (Record_Rules) give the example product (examples()) before they are
+	 * saved: its records in this source (by the source's identifier, or the values its link reaches,
+	 * as the example finds them), how many pass the filter, the groups, the records selected and the
+	 * field's values, chosen as the import chooses them (Normalizer, Record_Rules). Only that product,
+	 * never the catalog; read from the source's download within PREVIEW seconds (longer is a clear
+	 * error, never a part); nothing is stored, staged or fetched.
+	 *
+	 * @param array[] $sources The sources (identified() gives every other one its identifier).
+	 * @param array   $rules   Checked rules (Record_Rules::check()).
+	 * @throws \RuntimeException When there is no example, no download, or the time ran out.
+	 */
+	public static function rules_preview( array $draft, array $sources, string $id, string $target, string $path, array $rules ): array {
+		$until   = microtime( true ) + self::PREVIEW;
+		$late    = __( 'Pregled pravila traje predugo za ovu datoteku. Spremi mapiranje: pravila se primjenjuju u lokalnoj obradi izvora.', 'connect-by-code' );
+		$sources = self::identified( $draft, $sources );
+		$by      = array_column( $sources, null, 'id' );
+		$main    = $by[ Profile::main( $sources ) ];
+		// The source as the import reads it (its defaults), with the mapping on screen.
+		$source  = self::layout( $draft, array_merge( array( 'decimal' => 'auto' ), self::profile( $draft )->source_by_id( $id ) ?? array(), $by[ $id ] ) );
+		$item    = $draft['probe']['example']['pool'][0] ?? null;
+		$file    = (string) ( $draft['files'][ $id ] ?? '' );
+
+		if ( ! $item || '' === (string) $item['sku'] ) {
+			throw new \RuntimeException( __( 'Primjer proizvoda još nije pronađen: pregled pravila nije moguć dok se izvori ne analiziraju.', 'connect-by-code' ) );
+		}
+
+		if ( ! is_readable( $file ) ) {
+			/* translators: %s: source name */
+			throw new \RuntimeException( sprintf( __( 'Izvor %s nema valjanu lokalnu kopiju: pregled pravila nije moguć dok se izvor ne preuzme i analizira.', 'connect-by-code' ), Progress::label( $source ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+		}
+
+		if ( Profile::PATH === ( $source['fields']['sku'] ?? '' ) || ! isset( $source['fields']['sku'] ) ) {
+			throw new \RuntimeException( __( 'Ovaj izvor nema identifikator proizvoda za pregled: odaberi ga u mapiranju.', 'connect-by-code' ) );
+		}
+
+		// The product's records here: its sku (the main source, or one joined by it), or the values its link reaches.
+		$look = empty( $source['link'] )
+			? array( self::hash( (string) $item['sku'] ) => 0 )
+			: self::named(
+				array(
+					'pool'  => array( array( 'sku' => $item['sku'], 'values' => (array) $item['main'] ) ),
+					'found' => array_map( static fn( $f ) => array( 0 => (array) $f ), (array) $item['found'] ),
+				),
+				$main,
+				$sources,
+				$source
+			);
+		$norm = new Normalizer( array_merge( $source, array( 'fields' => array( 'sku' => $source['fields']['sku'], $target => array( 'path' => $path, 'records' => $rules ) ) ) ), self::profile( $draft ) );
+		$out  = array( 'sku' => (string) $item['sku'], 'records' => 0, 'passed' => 0 );
+		$all  = array();
+		$read = 0;
+
+		foreach ( $look ? Readers::make( $source['format'] )->records( $file, $source ) : array() as $node ) {
+			self::deadline( $until, ++$read, $late );
+
+			$record = $norm->normalize( $node );
+
+			if ( null === $record || ! isset( $look[ self::hash( (string) $record['sku'] ) ] ) ) {
+				continue;
+			}
+
+			$cands = (array) ( $record['_rec'][ $id ][ $target ] ?? array() );
+
+			++$out['records'];
+			$out['passed'] += count( $cands );
+			array_push( $all, ...$cands );
+		}
+
+		$run                   = Record_Rules::run( $rules, $all );
+		[ $value, $conflict ]  = Record_Rules::result( $rules, $run['kept'], Record_Rules::multi( Profile::targets( true )[ $target ] ?? array() ) );
+
+		return $out + array(
+			'grouped'  => ! empty( $rules['group'] ),
+			'groups'   => $run['groups'],
+			'skipped'  => $run['skipped'],
+			'selected' => count( $run['kept'] ),
+			'values'   => null === $value ? array() : array_map( static fn( $v ) => is_scalar( $v ) ? (string) $v : (string) wp_json_encode( $v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), is_array( $value ) && array_is_list( $value ) ? $value : array( $value ) ),
+			'conflict' => $conflict,
+		);
+	}
+
+	/**
+	 * The sentences of rules_preview() for the mapping: what it is of (the example product only), the
+	 * counts, and the values (or why there are none).
+	 *
+	 * @return array{lines: string[], values: string[], warn: bool}
+	 */
+	public static function rules_text( array $p ): array {
+		/* translators: %s: the example product's sku */
+		$lines = array( sprintf( __( 'Pregled za primjer proizvoda (šifra %s): samo zapisi tog proizvoda u ovom izvoru, ne cijeli katalog.', 'connect-by-code' ), $p['sku'] ) );
+		/* translators: 1: records of the product, 2: records after the filter */
+		$lines[] = sprintf( __( 'Zapisa prije filtriranja: %1$s; nakon filtriranja: %2$s.', 'connect-by-code' ), number_format_i18n( $p['records'] ), number_format_i18n( $p['passed'] ) );
+
+		if ( $p['grouped'] ) {
+			/* translators: 1: groups, 2: records left out without a value of a group key */
+			$lines[] = sprintf( __( 'Grupa: %1$s; preskočeno bez vrijednosti ključa grupiranja: %2$s.', 'connect-by-code' ), number_format_i18n( $p['groups'] ), number_format_i18n( $p['skipped'] ) );
+		}
+
+		/* translators: %s: records selected */
+		$lines[] = sprintf( __( 'Odabrano zapisa: %s.', 'connect-by-code' ), number_format_i18n( $p['selected'] ) );
+
+		if ( ! $p['records'] ) {
+			$lines[] = __( 'Primjer proizvoda nema zapis u ovom izvoru.', 'connect-by-code' );
+		} elseif ( $p['conflict'] ) {
+			$lines[] = __( 'Odabrani zapisi daju različite vrijednosti, a polje prima jednu: vrijednost se ne upisuje (nijedna se ne bira nasumično). Suzi filtar ili odaberi jedan zapis.', 'connect-by-code' );
+		} elseif ( ! $p['values'] ) {
+			$lines[] = __( 'Nijedan zapis ne zadovoljava pravila: valjan prazan rezultat (polje dobiva što daje zapis bez vrijednosti).', 'connect-by-code' );
+		}
+
+		return array(
+			'lines'  => $lines,
+			'values' => $p['values'],
+			'warn'   => ! $p['records'] || $p['conflict'] || ! $p['values'],
+		);
 	}
 
 	/**

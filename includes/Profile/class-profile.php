@@ -9,6 +9,7 @@
 
 namespace ConnectByCode\Profile;
 
+use ConnectByCode\Import\Record_Rules;
 use ConnectByCode\Import\Stock;
 use ConnectByCode\Source\Sftp;
 use ConnectByCode\Support\Log;
@@ -274,6 +275,31 @@ class Profile {
 				Stock::check( (array) ( $source['fields']['stock']['rules'] ?? array() ) );
 			} catch ( \InvalidArgumentException $e ) {
 				self::fail( $label . ': ' . $e->getMessage() );
+			}
+		}
+
+		// A mapping's rules (records, Record_Rules): checked as they are kept; none left is no rules. A field of the shop is
+		// checked as a list here (its type is the shop's: Field_Map::apply() checks it with the shop's targets).
+		foreach ( $source['fields'] as $field => $spec ) {
+			if ( ! is_array( $spec ) || ! array_key_exists( 'records', $spec ) ) {
+				continue;
+			}
+
+			if ( in_array( $field, Record_Rules::NOT, true ) || array_is_list( $spec ) || ! is_string( $spec['path'] ?? null ) ) {
+				/* translators: 1: source label, 2: field */
+				self::fail( sprintf( __( '%1$s: polje %2$s ne može imati pravila obrade (pravila vrijede za polje koje se puni iz jednog ključa).', 'connect-by-code' ), $label, $field ) );
+			}
+
+			try {
+				$rules = Record_Rules::check( $spec['records'], array(), Record_Rules::multi( self::targets()[ $field ] ?? array( 'gather' => true ) ) );
+			} catch ( \InvalidArgumentException $e ) {
+				self::fail( $label . ' (' . $field . '): ' . $e->getMessage() );
+			}
+
+			if ( $rules ) {
+				$source['fields'][ $field ]['records'] = $rules;
+			} else {
+				unset( $source['fields'][ $field ]['records'] );
 			}
 		}
 

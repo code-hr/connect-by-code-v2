@@ -59,6 +59,7 @@ namespace ConnectByCode\Import;
 
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Targets;
+use ConnectByCode\Reader\Array_Node;
 use ConnectByCode\Reader\Node_Interface;
 
 defined( 'ABSPATH' ) || exit;
@@ -128,6 +129,12 @@ class Normalizer {
 	/** @var array A hierarchy (Profile tree): id, parent and name keys; empty for other sources. */
 	private array $tree;
 
+	/** The source's id: its candidates are kept under it (_rec). */
+	private string $source;
+
+	/** @var array<string, array> The rules of its mappings that have them (Record_Rules), by field. */
+	private array $rules = array();
+
 	public function __construct( array $source, private Profile $profile ) {
 		$this->fields   = $source['fields'];
 		$this->targets  = Profile::targets( (bool) array_filter( array_map( 'strval', array_keys( $this->fields ) ), array( Targets::class, 'is' ) ) );
@@ -139,6 +146,13 @@ class Normalizer {
 		$this->stock    = isset( $this->fields['stock'] ) ? Stock::spec( $this->fields['stock'] ) : null;
 		$this->capture  = (array) ( $source['capture'] ?? array() );
 		$this->tree     = (array) ( $source['tree'] ?? array() );
+		$this->source   = (string) ( $source['id'] ?? '' );
+
+		foreach ( $this->fields as $field => $spec ) {
+			if ( is_array( $spec ) && ! empty( $spec['records'] ) ) {
+				$this->rules[ (string) $field ] = (array) $spec['records'];
+			}
+		}
 	}
 
 	/**
@@ -151,7 +165,7 @@ class Normalizer {
 			$fields[] = 'in_stock';
 		}
 
-		return array_merge( $fields, null === $this->stock ? array() : array( 'stock_status', 'stock_raw' ), $this->capture ? array( '_link' ) : array(), $this->tree ? array( '_tree' ) : array() );
+		return array_merge( $fields, null === $this->stock ? array() : array( 'stock_status', 'stock_raw' ), $this->capture ? array( '_link' ) : array(), $this->tree ? array( '_tree' ) : array(), $this->rules ? array( '_rec' ) : array() );
 	}
 
 	/**
@@ -176,74 +190,13 @@ class Normalizer {
 				continue;
 			}
 
-			switch ( $this->types[ $field ] ?? 'text' ) {
-				case 'id':
-					break;
-				case 'gtin':
-					$ean           = preg_replace( '/\D/', '', $this->text( $node, $field ) );
-					$out[ $field ] = in_array( strlen( $ean ), array( 8, 12, 13, 14 ), true ) ? $ean : '';
-					break;
-				case 'html':
-					$out[ $field ] = $this->text( $node, $field );
-					break;
-				case 'price':
-				case 'weight':
-				case 'dimension':
-					$value = 'price' === $this->types[ $field ] ? $this->number( $node, $field ) : $this->size( $node, $field, $spec );
-
-					// A value that cannot be read stays out: the row and the product keep the last one.
-					if ( false !== $value ) {
-						$out[ $field ] = $value;
-					}
-					break;
-				case 'quantity':
-					$out = null === $this->stock ? array_merge( $out, array( 'stock' => $this->stock( $node ) ) ) : array_merge( $out, $this->quantity( $node ) );
-					break;
-				case 'availability':
-					$out[ $field ] = self::boolean( $this->raw( $node, $spec )[0] ?? null );
-					break;
-				case 'urls':
-				case 'url':
-					$urls = $this->images( $node, $spec );
-
-					// The first mapping (images) stays as it was; the new photo fields leave out what has no URL.
-					if ( 'images' === $field || $urls ) {
-						$out[ $field ] = 'url' === $this->types[ $field ] ? $urls[0] : $urls;
-					}
-					break;
-				case 'levels':
-					$out[ $field ] = array_values( array_filter( array_map( array( self::class, 'plain' ), $this->raw( $node, $spec, true ) ) ) );
-					break;
-				case 'pairs':
-					$out[ $field ] = $this->attributes( $node, $spec );
-					break;
-				case 'tags':
-					$tags = $this->tags( $node, $field );
-
-					if ( $tags ) {
-						$out[ $field ] = $tags;
-					}
-					break;
-				case 'number':
-				case 'email':
-				case 'choice':
-				case 'bool':
-					$value = $this->typed( $node, $field, $this->types[ $field ] );
-
-					if ( false !== $value ) {
-						$out[ $field ] = $value;
-					}
-					break;
-				case 'shipping':
-					$value = $this->shipping( $node, $field );
-
-					if ( false !== $value ) {
-						$out[ $field ] = $value;
-					}
-					break;
-				default:
-					$out[ $field ] = self::plain( $this->text( $node, $field ) );
+			// A mapping with rules (Record_Rules): this record is a candidate of the field, chosen with the product's others.
+			if ( isset( $this->rules[ $field ] ) ) {
+				$out['_rec'][ $this->source ][ $field ] = $this->candidate( $node, (string) $field, $spec );
+				continue;
 			}
+
+			$out = $this->read( $node, (string) $field, $spec, $out );
 		}
 
 		if ( in_array( 'stock', array_keys( $this->fields ), true ) && null === ( $out['in_stock'] ?? null ) ) {
@@ -260,6 +213,125 @@ class Normalizer {
 		// A tree's record: its parent's id and its name, as read (Tree checks and joins them).
 		if ( $this->tree ) {
 			$out['_tree'] = array( self::plain( (string) ( $node->values( $this->tree['parent'] )[0] ?? '' ) ), self::plain( (string) ( $node->values( $this->tree['name'] )[0] ?? '' ) ) );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * One field of a record into $out, as its type reads it (a value that cannot be read stays out).
+	 *
+	 * @param mixed $spec The field's spec.
+	 */
+	private function read( Node_Interface $node, string $field, $spec, array $out ): array {
+		switch ( $this->types[ $field ] ?? 'text' ) {
+			case 'id':
+				break;
+			case 'gtin':
+				$ean           = preg_replace( '/\D/', '', $this->text( $node, $field ) );
+				$out[ $field ] = in_array( strlen( $ean ), array( 8, 12, 13, 14 ), true ) ? $ean : '';
+				break;
+			case 'html':
+				$out[ $field ] = $this->text( $node, $field );
+				break;
+			case 'price':
+			case 'weight':
+			case 'dimension':
+				$value = 'price' === $this->types[ $field ] ? $this->number( $node, $field ) : $this->size( $node, $field, $spec );
+
+				// A value that cannot be read stays out: the row and the product keep the last one.
+				if ( false !== $value ) {
+					$out[ $field ] = $value;
+				}
+				break;
+			case 'quantity':
+				$out = null === $this->stock ? array_merge( $out, array( 'stock' => $this->stock( $node ) ) ) : array_merge( $out, $this->quantity( $node ) );
+				break;
+			case 'availability':
+				$out[ $field ] = self::boolean( $this->raw( $node, $spec )[0] ?? null );
+				break;
+			case 'urls':
+			case 'url':
+				$urls = $this->images( $node, $spec );
+
+				// The first mapping (images) stays as it was; the new photo fields leave out what has no URL.
+				if ( 'images' === $field || $urls ) {
+					$out[ $field ] = 'url' === $this->types[ $field ] ? $urls[0] : $urls;
+				}
+				break;
+			case 'levels':
+				$out[ $field ] = array_values( array_filter( array_map( array( self::class, 'plain' ), $this->raw( $node, $spec, true ) ) ) );
+				break;
+			case 'pairs':
+				$out[ $field ] = $this->attributes( $node, $spec );
+				break;
+			case 'tags':
+				$tags = $this->tags( $node, $field );
+
+				if ( $tags ) {
+					$out[ $field ] = $tags;
+				}
+				break;
+			case 'number':
+			case 'email':
+			case 'choice':
+			case 'bool':
+				$value = $this->typed( $node, $field, $this->types[ $field ] );
+
+				if ( false !== $value ) {
+					$out[ $field ] = $value;
+				}
+				break;
+			case 'shipping':
+				$value = $this->shipping( $node, $field );
+
+				if ( false !== $value ) {
+					$out[ $field ] = $value;
+				}
+				break;
+			default:
+				$out[ $field ] = self::plain( $this->text( $node, $field ) );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * A record as a candidate of a mapping with rules: [] when the filter leaves it out, otherwise
+	 * one candidate: the field's value as read() reads it (null: none), then the values of the keys
+	 * grouping and sorting need (Record_Rules::value()).
+	 *
+	 * @param mixed $spec The field's spec.
+	 */
+	private function candidate( Node_Interface $node, string $field, $spec ): array {
+		$rules = $this->rules[ $field ];
+
+		if ( ! Record_Rules::passes( $rules, $node ) ) {
+			return array();
+		}
+
+		$read = $this->read( $node, $field, $spec, array() );
+
+		return array( array_merge( array( $read[ $field ] ?? null ), array_map( static fn( $key ) => Record_Rules::value( $node, $key ), Record_Rules::keys( $rules ) ) ) );
+	}
+
+	/**
+	 * The mappings with rules: per field its rules, whether it takes a list, and what a product
+	 * whose records give none gets (read() of a record without the key: '' for text, nothing for a
+	 * photo, so a valid empty result is what an empty value always was).
+	 *
+	 * @return array<string, array{rules: array, gather: bool, blank: array}>
+	 */
+	public function ruled(): array {
+		$out   = array();
+		$empty = new Array_Node( array() );
+
+		foreach ( $this->rules as $field => $rules ) {
+			$out[ $field ] = array(
+				'rules'  => $rules,
+				'gather' => Record_Rules::multi( $this->targets[ $field ] ?? array() ),
+				'blank'  => $this->read( $empty, (string) $field, $this->fields[ $field ], array() ),
+			);
 		}
 
 		return $out;

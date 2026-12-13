@@ -195,4 +195,9 @@
     .btn--networking::before {
         @include glyph($glyph-networking, 16px);
     }
+
+    // A mapping's rules (the gear of a mapping row).
+    .btn--settings::before {
+        @include glyph($glyph-generic, 16px);
+    }
 }

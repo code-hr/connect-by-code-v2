@@ -21,10 +21,16 @@
  * starts the rules again: a status from what the key's values suggest (data-fieldmap-suggest), a
  * quantity without rules. A rule without a status is said before sending (read() throws, its row
  * focused); the server checks them all (Stock::check(), Field_Map::apply()).
+ * A row whose field takes rules (data.ruled) has a gear (data-fieldmap-gear): it opens the mapping's
+ * rules under the row (partials/field-map-rules.php: filter, grouping, sorting, selection, unique),
+ * filled from what the row keeps (data-fieldmap-records) and read back into it when it closes; only
+ * what the choices need is shown and sent (a hidden field is disabled). "Pregledaj rezultat" asks the
+ * screen (options.rules) what the rules give the example product; nothing is saved. read() sends a
+ * row's rules with it and says what is missing on its field (Record_Rules::check() on the server).
  *
- *     const map = window.cbcFieldMap( root, { join: ( key, links ) => post( 'cbc_wizard_join', … ) } );
+ *     const map = window.cbcFieldMap( root, { join: ( key, links ) => post( 'cbc_wizard_join', … ), rules: ( id, target, key, rules ) => post( 'cbc_wizard_rules', … ) } );
  *     map.load( html ); // the tables from cbc_wizard_poll
- *     map.read();       // { id: { keys: { index: { key, as } }, more: [ { i, key, as } ], join, stock: { mode, rules } } }; throws one sentence of what is missing (or a stock rule without a status)
+ *     map.read();       // { id: { keys: { index: { key, as, rules? } }, more: [ { i, key, as, rules? } ], join, stock: { mode, rules } } }; throws one sentence of what is missing (a stock rule without a status, a mapping's rules)
  *
  * Vanilla JS.
  */
@@ -54,6 +60,291 @@
 		const links = () => Object.fromEntries( [ ...root.querySelectorAll( '[data-fieldmap-source] [data-link]' ) ].filter( ( box ) => box.cbcLink ).map( ( box ) => [ box.closest( '[data-fieldmap-source]' ).dataset.fieldmapSource, box.cbcLink() ] ) );
 
 		let examples = null;
+
+		/* ---- A mapping's rules (Record_Rules) ---- */
+
+		const panelOf = ( tr ) => ( tr.nextElementSibling && tr.nextElementSibling.matches( '[data-fieldmap-panel]:not([data-fieldmap-template])' ) ? tr.nextElementSibling : null );
+		const ruled = ( tr ) => data.ruled.includes( choice( tr ) );
+		const keyPath = ( tr ) => ( tr.hasAttribute( 'data-fieldmap-key' ) ? tr.dataset.fieldmapPath : key( tr ).dataset.fieldmapPath );
+		const repaint = ( select ) => select.dispatchEvent( new Event( 'cbc-paint' ) );
+		const shown = ( node, on ) => {
+			// Hidden is disabled: it is neither sent nor checked.
+			node.hidden = ! on;
+			[ ...node.querySelectorAll( 'select, input' ) ].filter( ( field ) => ! field.closest( '[data-fieldmap-template]' ) ).forEach( ( field ) => {
+				field.disabled = ! on;
+				if ( 'SELECT' === field.tagName ) {
+					repaint( field );
+				}
+			} );
+		};
+
+		/* A row of a rules table (conditions, group keys, sort criteria): its template, cloned. */
+		function ruleRow( panel, kind, values ) {
+			const template = panel.querySelector( '[data-rules-' + kind + '][data-fieldmap-template]' );
+			const tr = template.cloneNode( true );
+
+			tr.removeAttribute( 'data-fieldmap-template' );
+			tr.hidden = false;
+			tr.querySelectorAll( 'select, input' ).forEach( ( field ) => {
+				field.disabled = false;
+			} );
+			Object.keys( values || {} ).forEach( ( name ) => {
+				const field = tr.querySelector( '[data-rules-' + name + ']' );
+
+				if ( field && undefined !== values[ name ] ) {
+					field.value = values[ name ];
+				}
+			} );
+			template.before( tr );
+			enhance( tr );
+
+			return tr;
+		}
+
+		/* What the panel's choices need is shown: the value of a condition, grouping, N, the second key of a product, unique for a list. */
+		function refresh( panel ) {
+			const tr = panel.previousElementSibling;
+			const grouped = panel.querySelector( '[data-rules-group]' ).checked;
+			const mode = panel.querySelector( '[data-rules-mode]' );
+
+			panel.querySelectorAll( '[data-rules-when]:not([data-fieldmap-template])' ).forEach( ( row ) => {
+				const op = row.querySelector( '[data-rules-op]' ).value;
+				const value = row.querySelector( '[data-rules-value]' );
+				const none = 'empty' === op || 'not_empty' === op;
+
+				value.hidden = none;
+				value.disabled = none;
+				value.placeholder = 'in' === op || 'not_in' === op ? data.rules.list : '';
+			} );
+			panel.querySelectorAll( '[data-rules-sort]:not([data-fieldmap-template])' ).forEach( ( row ) => {
+				shown( row.querySelector( '[data-rules-by-cell]' ).firstElementChild, 'product' === row.querySelector( '[data-rules-type]' ).value );
+			} );
+			shown( panel.querySelector( '[data-rules-group-box]' ), grouped );
+			mode.querySelectorAll( '[data-rules-grouped]' ).forEach( ( option ) => {
+				option.disabled = ! grouped;
+			} );
+
+			if ( ! grouped && mode.selectedOptions[ 0 ] && mode.selectedOptions[ 0 ].hasAttribute( 'data-rules-grouped' ) ) {
+				mode.value = 'all';
+			}
+
+			repaint( mode );
+			shown( panel.querySelector( '[data-rules-n-box]' ), mode.value.endsWith( '_n' ) );
+			shown( panel.querySelector( '[data-rules-unique-box]' ), data.lists.includes( choice( tr ) ) );
+		}
+
+		/* The panel under a row, filled from the rules it keeps. */
+		function openPanel( tr ) {
+			const template = source( tr ).querySelector( '[data-fieldmap-panel][data-fieldmap-template]' );
+			const panel = template.cloneNode( true );
+			const rules = JSON.parse( tr.dataset.fieldmapRecords || '{}' );
+			const filter = rules.filter || {};
+			const group = rules.group || {};
+			const select = rules.select || {};
+
+			panel.removeAttribute( 'data-fieldmap-template' );
+			panel.hidden = false;
+			panel.querySelectorAll( 'select, input' ).forEach( ( field ) => {
+				field.disabled = !! field.closest( '[data-fieldmap-template]' );
+			} );
+			tr.after( panel );
+			panel.querySelector( '[data-rules-match]' ).value = filter.match || 'all';
+			panel.querySelector( '[data-rules-group]' ).checked = !! ( group.keys && group.keys.length );
+			panel.querySelector( '[data-rules-empty]' ).value = group.empty || 'keep';
+			panel.querySelector( '[data-rules-mode]' ).value = select.mode || 'all';
+			panel.querySelector( '[data-rules-n]' ).value = select.n || 1;
+			panel.querySelector( '[data-rules-unique]' ).checked = false !== rules.unique;
+			( filter.when || [] ).forEach( ( c ) => ruleRow( panel, 'when', { key: c.key, op: c.op, value: [].concat( undefined === c.value ? '' : c.value ).join( ', ' ) } ) );
+			( group.keys || [] ).forEach( ( k ) => ruleRow( panel, 'by', { key: k } ) );
+			( rules.sort || [] ).forEach( ( c ) => ruleRow( panel, 'sort', { key: c.key, type: c.type, times: c.by, dir: c.dir } ) );
+			enhance( panel );
+			refresh( panel );
+			tr.querySelector( '[data-fieldmap-gear]' ).setAttribute( 'aria-expanded', 'true' );
+
+			return panel;
+		}
+
+		/* The rules as the panel says them, in the form Record_Rules::check() takes; {} for none. */
+		function readPanel( panel ) {
+			const tr = panel.previousElementSibling;
+			const live = ( kind ) => [ ...panel.querySelectorAll( '[data-rules-' + kind + ']:not([data-fieldmap-template])' ) ];
+			const out = {};
+			const when = live( 'when' ).map( ( row ) => {
+				const op = row.querySelector( '[data-rules-op]' ).value;
+				const value = row.querySelector( '[data-rules-value]' ).value;
+				const one = { key: row.querySelector( '[data-rules-key]' ).value, op: op };
+
+				if ( 'in' === op || 'not_in' === op ) {
+					one.value = value.split( ',' ).map( ( v ) => v.trim() ).filter( Boolean );
+				} else if ( 'empty' !== op && 'not_empty' !== op ) {
+					one.value = value;
+				}
+
+				return one;
+			} );
+			const sort = live( 'sort' ).map( ( row ) => {
+				const type = row.querySelector( '[data-rules-type]' ).value;
+				const one = { key: row.querySelector( '[data-rules-key]' ).value, type: type, dir: row.querySelector( '[data-rules-dir]' ).value };
+
+				if ( 'product' === type ) {
+					one.by = row.querySelector( '[data-rules-times]' ).value;
+				}
+
+				return one;
+			} );
+			const mode = panel.querySelector( '[data-rules-mode]' ).value;
+
+			if ( when.length ) {
+				out.filter = { match: panel.querySelector( '[data-rules-match]' ).value, when: when };
+			}
+
+			if ( panel.querySelector( '[data-rules-group]' ).checked && live( 'by' ).length ) {
+				out.group = { keys: live( 'by' ).map( ( row ) => row.querySelector( '[data-rules-key]' ).value ), empty: panel.querySelector( '[data-rules-empty]' ).value };
+			}
+
+			if ( sort.length ) {
+				out.sort = sort;
+			}
+
+			if ( 'all' !== mode ) {
+				out.select = { mode: mode };
+
+				if ( mode.endsWith( '_n' ) ) {
+					out.select.n = Number( panel.querySelector( '[data-rules-n]' ).value );
+				}
+			}
+
+			if ( data.lists.includes( choice( tr ) ) && ! panel.querySelector( '[data-rules-unique]' ).checked ) {
+				out.unique = false;
+			}
+
+			return out;
+		}
+
+		/* A row's rules: its open panel's, else what it keeps; none for a field without rules. */
+		const rulesOf = ( tr ) => {
+			if ( ! ruled( tr ) ) {
+				return {};
+			}
+
+			return panelOf( tr ) ? readPanel( panelOf( tr ) ) : JSON.parse( tr.dataset.fieldmapRecords || '{}' );
+		};
+
+		/* The panel goes, its rules stay in the row. */
+		function closePanel( tr ) {
+			const panel = panelOf( tr );
+
+			if ( panel ) {
+				keep( tr, readPanel( panel ) );
+				panel.remove();
+			}
+
+			tr.querySelector( '[data-fieldmap-gear]' ).setAttribute( 'aria-expanded', 'false' );
+		}
+
+		const keep = ( tr, rules ) => {
+			if ( Object.keys( rules ).length ) {
+				tr.dataset.fieldmapRecords = JSON.stringify( rules );
+			} else {
+				delete tr.dataset.fieldmapRecords;
+			}
+		};
+
+		/* The gear of every row: shown for a field that takes rules, active while the row has some. */
+		function gears() {
+			every().forEach( ( tr ) => {
+				const gear = tr.querySelector( '[data-fieldmap-gear]' );
+
+				if ( ! ruled( tr ) ) {
+					if ( panelOf( tr ) ) {
+						panelOf( tr ).remove();
+					}
+
+					delete tr.dataset.fieldmapRecords;
+					gear.setAttribute( 'aria-expanded', 'false' );
+				} else if ( panelOf( tr ) ) {
+					refresh( panelOf( tr ) );
+				}
+
+				const set = ruled( tr ) && Object.keys( rulesOf( tr ) ).length > 0;
+
+				gear.hidden = ! ruled( tr );
+				gear.classList.toggle( 'is-active', set );
+				gear.setAttribute( 'aria-label', set ? data.rules.set : data.rules.open );
+				gear.dataset.tooltip = set ? data.rules.set : data.rules.open;
+			} );
+		}
+
+		/* What the panel misses before it is sent, said on its field: throws one sentence. */
+		function checkPanel( panel ) {
+			const rules = readPanel( panel );
+			const say = ( text, field ) => {
+				const shownField = field.closest( '[data-cbc-select]' );
+
+				( shownField ? shownField.querySelector( '.dropdown__trigger' ) : field ).focus( { preventScroll: true } );
+				throw new Error( text );
+			};
+			const bad = [ ...panel.querySelectorAll( '[data-rules-when]:not([data-fieldmap-template])' ) ].find( ( row ) => {
+				const op = row.querySelector( '[data-rules-op]' ).value;
+				const value = row.querySelector( '[data-rules-value]' ).value.trim();
+
+				return ( [ 'gt', 'gte', 'lt', 'lte', 'num_eq', 'num_ne' ].includes( op ) && ! /^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test( value ) ) || ( [ 'in', 'not_in' ].includes( op ) && ! value );
+			} );
+
+			if ( bad ) {
+				say( [ 'in', 'not_in' ].includes( bad.querySelector( '[data-rules-op]' ).value ) ? data.rules.value : data.rules.number, bad.querySelector( '[data-rules-value]' ) );
+			}
+
+			if ( rules.select && ! rules.sort ) {
+				say( data.rules.sort, panel.querySelector( '[data-rules-add="sort"]' ) );
+			}
+
+			if ( rules.select && rules.select.mode.startsWith( 'group_' ) && ! rules.group ) {
+				say( data.rules.group, panel.querySelector( '[data-rules-add="by"]' ) );
+			}
+
+			if ( rules.select && rules.select.mode.endsWith( '_n' ) && ! ( Number.isInteger( rules.select.n ) && rules.select.n >= 1 && rules.select.n <= 1000 ) ) {
+				say( data.rules.n, panel.querySelector( '[data-rules-n]' ) );
+			}
+
+			return rules;
+		}
+
+		/* "Pregledaj rezultat": the example product's counts and values (options.rules), in an alert. */
+		function preview( panel, button ) {
+			const tr = panel.previousElementSibling;
+			const slot = panel.querySelector( '[data-rules-result]' );
+			const show = ( type, lines, values ) => {
+				const list = values && values.length ? [ cfg( 'p', {}, data.rules.values ), cfg( 'ul', { class: 'fieldmap__values' }, values.map( ( v ) => cfg( 'li', {}, v ) ) ) ] : [];
+
+				slot.replaceChildren( cfg( 'div', { class: 'alert' + ( 'info' === type ? '' : ' alert--' + type ), role: 'info' === type ? 'status' : 'alert' }, [
+					cfg( 'span', { class: 'alert__icon', 'aria-hidden': 'true' } ),
+					cfg( 'div', { class: 'fieldmap__lines' }, lines.map( ( line ) => cfg( 'p', {}, line ) ).concat( list ) ),
+				] ) );
+				slot.hidden = false;
+			};
+			let rules;
+
+			try {
+				rules = checkPanel( panel );
+			} catch ( e ) {
+				show( 'error', [ e.message ] );
+				return;
+			}
+
+			if ( ! options || ! options.rules ) {
+				return;
+			}
+
+			button.disabled = true;
+			show( 'info', [ data.rules.loading ] );
+			options.rules( source( tr ).dataset.fieldmapSource, data.choices[ choice( tr ) ], keyPath( tr ), JSON.stringify( rules ) )
+				.then( ( result ) => show( result.warn ? 'warning' : 'info', result.lines, result.values ) )
+				.catch( ( e ) => show( 'error', [ e.message ] ) )
+				.finally( () => ( button.disabled = false ) );
+		}
+
+		const cfg = ( tag, attrs, children ) => window.cbcAdmin.el( tag, attrs, children );
 
 		// "Pregledaj vezu" of a source's link (admin.js link()): the screen's request (options.preview).
 		root.addEventListener( 'cbc:link-preview', ( event ) => {
@@ -198,6 +489,7 @@
 
 			root.querySelectorAll( '[data-fieldmap-as]' ).forEach( ( select ) => select.dispatchEvent( new Event( 'cbc-paint' ) ) );
 			stock();
+			gears();
 		}
 
 		/* The stock block of each source: shown with "Količina", the chosen key's values, the mode's lines. */
@@ -375,10 +667,13 @@
 						return;
 					}
 
+					const rules = panelOf( tr ) ? checkPanel( panelOf( tr ) ) : rulesOf( tr );
+					const row = Object.keys( rules ).length ? { as: as, rules: rules } : { as: as };
+
 					if ( tr.hasAttribute( 'data-fieldmap-key' ) ) {
-						keys[ tr.dataset.fieldmapKey ] = { key: tr.dataset.fieldmapPath, as: as };
+						keys[ tr.dataset.fieldmapKey ] = Object.assign( { key: tr.dataset.fieldmapPath }, row );
 					} else {
-						more.push( { i: Number( key( tr ).value ), key: key( tr ).dataset.fieldmapPath, as: as } );
+						more.push( Object.assign( { i: Number( key( tr ).value ), key: key( tr ).dataset.fieldmapPath }, row ) );
 					}
 
 					filled.add( target( as ) );
@@ -439,6 +734,15 @@
 			const moved = event.target.closest( '[data-fieldmap-more-key]' );
 			const pick = event.target.closest( '[data-fieldmap-join-select]' );
 			const mode = event.target.closest( '[data-fieldmap-stock-mode]' );
+			const panel = event.target.closest( '[data-fieldmap-panel]' );
+
+			// A rules panel: what its choices need is shown, an earlier preview no longer holds.
+			if ( panel ) {
+				refresh( panel );
+				panel.querySelector( '[data-rules-result]' ).hidden = true;
+				gears();
+				return;
+			}
 
 			// Another mode: its rules start again (a status from the values of its key, a quantity without).
 			if ( mode ) {
@@ -480,6 +784,48 @@
 			const remove = event.target.closest( '[data-fieldmap-more-remove]' );
 			const rule = event.target.closest( '[data-fieldmap-rule-add]' );
 			const drop = event.target.closest( '[data-fieldmap-rule-remove]' );
+			const gear = event.target.closest( '[data-fieldmap-gear]' );
+			const more = event.target.closest( '[data-rules-add]' );
+			const less = event.target.closest( '[data-rules-remove]' );
+			const look = event.target.closest( '[data-rules-preview]' );
+
+			if ( gear ) {
+				const tr = gear.closest( live );
+
+				if ( panelOf( tr ) ) {
+					closePanel( tr );
+				} else {
+					openPanel( tr );
+				}
+
+				gears();
+			}
+
+			if ( more ) {
+				const panel = more.closest( '[data-fieldmap-panel]' );
+				const row = ruleRow( panel, more.dataset.rulesAdd, 'sort' === more.dataset.rulesAdd ? { dir: 'desc' } : {} );
+
+				refresh( panel );
+				panel.querySelector( '[data-rules-result]' ).hidden = true;
+				gears();
+				( row.querySelector( '[data-cbc-select] .dropdown__trigger' ) || row.querySelector( 'select, input' ) ).focus();
+			}
+
+			// A rule's row goes; the focus returns to its table's add button.
+			if ( less ) {
+				const panel = less.closest( '[data-fieldmap-panel]' );
+				const add = less.closest( 'fieldset' ).querySelector( '[data-rules-add]' );
+
+				less.closest( 'tr' ).remove();
+				refresh( panel );
+				panel.querySelector( '[data-rules-result]' ).hidden = true;
+				gears();
+				add.focus();
+			}
+
+			if ( look ) {
+				preview( look.closest( '[data-fieldmap-panel]' ), look );
+			}
 
 			if ( rule ) {
 				ruleAdd( rule.closest( '[data-fieldmap-stock]' ), { op: '=', value: '', status: '' } ).querySelector( '[data-fieldmap-rule-value]' ).focus();
@@ -501,7 +847,13 @@
 			if ( remove ) {
 				const section = source( remove );
 
-				remove.closest( '[data-fieldmap-more]' ).remove();
+				const row = remove.closest( '[data-fieldmap-more]' );
+
+				if ( panelOf( row ) ) {
+					panelOf( row ).remove();
+				}
+
+				row.remove();
 				sync();
 				section.querySelector( '[data-fieldmap-more-add]' ).focus();
 			}
@@ -516,6 +868,10 @@
 
 				[ ...source( search ).querySelectorAll( '[data-fieldmap-key]' ) ].forEach( ( tr ) => {
 					tr.hidden = !! term && ! ( tr.cells[ 0 ].textContent + ' ' + tr.cells[ 1 ].textContent ).toLowerCase().includes( term );
+
+					if ( panelOf( tr ) ) {
+						panelOf( tr ).hidden = tr.hidden;
+					}
 				} );
 			}
 		} );

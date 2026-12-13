@@ -17,6 +17,9 @@
  * (Brojčana količina / Samo status zalihe), what the sample holds of the chosen key
  * (data-fieldmap-values, one block per key, with the rules a status starts with) and the rules
  * table Operator | Vrijednost dobavljača | WooCommerce status | Radnja ("Dodaj vrijednost").
+ * A mapped row whose field takes rules (Record_Rules) has a gear (data-fieldmap-gear) that opens its
+ * rules under the row (partials/field-map-rules.php, one template per source; the row keeps what it
+ * has in data-fieldmap-records); a row with rules shows the gear as active.
  * With the sample's example product (data-fieldmap-examples) every table shows the same product;
  * field-map.js fills the examples from it (a key the product lacks "—"; another source by its chosen
  * identifier, or why it has none).
@@ -99,6 +102,16 @@ $cbc_select = static function ( array $src, array $key, string $label ) use ( $c
 	</select>
 	<?php
 };
+
+// The gear of a row: its mapping's rules (field-map.js shows it for a field that takes them).
+$cbc_gear = static function (): void {
+	?>
+	<button type="button" class="btn btn--ghost btn--icon btn--settings" aria-label="<?php echo esc_attr__( 'Pravila obrade', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Pravila obrade', 'connect-by-code' ); ?>" aria-expanded="false" data-fieldmap-gear hidden></button>
+	<?php
+};
+
+// A row's saved rules, for field-map.js.
+$cbc_rules_attr = static fn( array $key ): string => empty( $key['rules'] ) ? '' : ' data-fieldmap-records="' . esc_attr( (string) wp_json_encode( $key['rules'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"';
 
 // An example: a long one cut, whole in its tooltip.
 $cbc_example = static function ( string $example ): void {
@@ -269,20 +282,25 @@ foreach ( $cbc_map as $cbc_src ) :
 			foreach ( $cbc_order as $cbc_i ) :
 				$cbc_key = $cbc_src['keys'][ $cbc_i ];
 				?>
-			<tr data-fieldmap-key="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>"<?php echo '' !== $cbc_key['with'] ? ' data-fieldmap-unit="' . esc_attr( $cbc_key['with'] ) . '"' : ''; ?>>
+			<tr data-fieldmap-key="<?php echo (int) $cbc_i; ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>"<?php echo '' !== $cbc_key['with'] ? ' data-fieldmap-unit="' . esc_attr( $cbc_key['with'] ) . '"' : ''; ?><?php echo $cbc_rules_attr( $cbc_key ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_rules_attr. ?>>
 				<th><?php echo esc_html( $cbc_key['name'] ); ?></th>
 				<td class="fieldmap__example"><?php $cbc_example( $cbc_key['example'] ); ?></td>
-				<?php /* translators: %s: feed key */ ?>
-				<td><?php $cbc_select( $cbc_src, $cbc_key, sprintf( __( 'Uvozi %s kao', 'connect-by-code' ), $cbc_key['name'] ) ); ?></td>
+				<td>
+					<div class="fieldmap__choice">
+						<?php /* translators: %s: feed key */ ?>
+						<?php $cbc_select( $cbc_src, $cbc_key, sprintf( __( 'Uvozi %s kao', 'connect-by-code' ), $cbc_key['name'] ) ); ?>
+						<?php $cbc_gear(); ?>
+					</div>
+				</td>
 			</tr>
 			<?php endforeach; ?>
 			<?php
 			// A key's further choices, and the template of a new one (field-map.js clones it).
 			foreach ( array_merge( $cbc_src['more'], array( null ) ) as $cbc_key ) :
 				$cbc_new = null === $cbc_key;
-				$cbc_key = $cbc_key ?? array_merge( reset( $cbc_plain ) ?: array(), array( 'i' => '', 'as' => '', 'keep' => '', 'example' => '', 'pairs' => false ) );
+				$cbc_key = $cbc_key ?? array_merge( reset( $cbc_plain ) ?: array(), array( 'i' => '', 'as' => '', 'keep' => '', 'example' => '', 'pairs' => false, 'rules' => array() ) );
 				?>
-			<tr data-fieldmap-more="<?php echo esc_attr( (string) $cbc_key['i'] ); ?>"<?php echo $cbc_new ? ' data-fieldmap-template hidden' : ''; ?>>
+			<tr data-fieldmap-more="<?php echo esc_attr( (string) $cbc_key['i'] ); ?>"<?php echo $cbc_new ? ' data-fieldmap-template hidden' : ''; ?><?php echo $cbc_rules_attr( $cbc_key ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_rules_attr. ?>>
 				<th>
 					<select data-fieldmap-more-key aria-label="<?php echo esc_attr__( 'Ključ u feedu', 'connect-by-code' ); ?>"<?php echo $cbc_new ? ' disabled' : ''; ?>>
 						<?php foreach ( $cbc_plain as $cbc_i => $cbc_k ) : ?>
@@ -294,11 +312,17 @@ foreach ( $cbc_map as $cbc_src ) :
 				<td>
 					<div class="fieldmap__choice">
 						<?php $cbc_select( $cbc_src, $cbc_key, __( 'Uvozi kao', 'connect-by-code' ) ); ?>
+						<?php $cbc_gear(); ?>
 						<button type="button" class="btn btn--ghost btn--icon btn--trash" aria-label="<?php echo esc_attr__( 'Ukloni polje', 'connect-by-code' ); ?>" data-tooltip="<?php echo esc_attr__( 'Ukloni polje', 'connect-by-code' ); ?>" data-fieldmap-more-remove></button>
 					</div>
 				</td>
 			</tr>
 			<?php endforeach; ?>
+			<?php
+			// The rules of a mapping, opened under its row (field-map.js clones it).
+			$cbc_rule_keys = array_column( array_filter( $cbc_plain, static fn( $k ) => ! $k['pairs'] ), 'name', 'label' );
+			include __DIR__ . '/field-map-rules.php';
+			?>
 		</tbody>
 	</table>
 	<p class="fieldmap__add">

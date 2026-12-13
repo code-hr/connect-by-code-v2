@@ -10,6 +10,11 @@
  * their values to the rows of the products that name them. Repeated records of one identifier that
  * give one field different values mark it as conflicting (_conflict): such a value is never chosen.
  *
+ * A mapping with rules (Record_Rules) keeps its candidates in the row (_rec: by source and field):
+ * repeated rows of one sku add theirs, only what can still be selected stays (keep() is the same for
+ * any split of the rows), and the field's value is chosen from them; an index keeps the candidates of
+ * each identifier, and Resolver chooses a product's value from those of every record it reaches.
+ *
  * A read writes as it goes, so before a batch changes rows, what they were goes into the read's undo
  * set ($guard, undo()): rows of cbc_feed itself, written first and once per sku (INSERT IGNORE), so
  * they survive a fatal error, a killed process or a restart. A read that fails (broken, empty, a
@@ -64,8 +69,9 @@ class Staging {
 	 * @param string   $main     The main source, when this is another one: counts its skus the main source has (joined).
 	 * @param string[] $all      Fields any source of the supplier maps: a field no source maps any more leaves the row.
 	 * @param bool     $strict   A linked source's index: repeated records of one identifier mark different values as conflicting.
+	 * @param array    $ruled    The source's mappings with rules (Normalizer::ruled()).
 	 */
-	public function __construct( private string $supplier, private string $source, private int $run, private bool $catalog, private array $fields, private string $main = '', private array $all = array(), private bool $strict = false ) {
+	public function __construct( private string $supplier, private string $source, private int $run, private bool $catalog, private array $fields, private string $main = '', private array $all = array(), private bool $strict = false, private array $ruled = array() ) {
 		if ( $strict ) {
 			$this->fields[] = '_conflict';
 		}
@@ -114,6 +120,19 @@ class Staging {
 			$existing[ $row['sku'] ] = $row;
 		}
 
+		// A read of a source with rules goes on in another task: skus its earlier tasks wrote are in
+		// the read's undo set, so their candidates add up as in one task (keep() of the parts).
+		if ( $this->ruled && $this->guard ) {
+			$fresh = array_values( array_filter( array_map( 'strval', $skus ), fn( $sku ) => ! isset( $this->touched[ $sku ] ) ) );
+
+			if ( $fresh ) {
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table name and placeholders are ours.
+				foreach ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT sku FROM {$table} WHERE supplier = %s AND sku IN (" . implode( ',', array_fill( 0, count( $fresh ), '%s' ) ) . ')', self::undo( $this->supplier ), ...$fresh ) ) as $sku ) {
+					$this->touched[ (string) $sku ] = true;
+				}
+			}
+		}
+
 		$write = array();
 		$touch = array();
 		$undo  = array();
@@ -133,6 +152,7 @@ class Staging {
 			}
 
 			$links = (array) ( $data['_link'] ?? array() );
+			$recs  = (array) ( $data['_rec'] ?? array() );
 
 			// A sku seen again in this run (rows split across batches) adds to what it wrote before.
 			if ( isset( $this->touched[ $sku ] ) ) {
@@ -144,12 +164,20 @@ class Staging {
 				if ( isset( $record['_link'] ) ) {
 					$data['_link'] = array_merge( $links, $record['_link'] );
 				}
+
+				// Each source's candidates are its own: this read's replace what it kept before.
+				if ( ! $this->strict ) {
+					unset( $recs[ $this->source ] );
+					$recs += (array) ( $record['_rec'] ?? array() );
+					$data['_rec'] = $recs;
+				}
 			}
 
+			$data        = $this->choose( $data );
 			$data['sku'] = $sku;
 
-			// Unchanged only with the same bookkeeping too: the records it names of linked sources, conflicts, a tree's parent and name.
-			$book             = array( '_link' => 1, '_conflict' => 1, '_tree' => 1 );
+			// Unchanged only with the same bookkeeping too: the records it names of linked sources, conflicts, a tree's parent and name, candidates.
+			$book             = array( '_link' => 1, '_conflict' => 1, '_tree' => 1, '_rec' => 1 );
 			$known            = in_array( $this->source, (array) ( $was['_sources'] ?? array() ), true ) && array_intersect_key( $data, $book ) == array_intersect_key( $was, $book ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- the same lists, whatever the key order.
 			$data['_sources'] = array_values( array_unique( array_merge( (array) ( $data['_sources'] ?? array() ), array( $this->source ) ) ) );
 
@@ -190,7 +218,8 @@ class Staging {
 		$this->buffer = array();
 
 		if ( $this->guard ) {
-			$keep = array_intersect_key( $undo, array_flip( array_merge( array_column( $write, 0 ), array_column( array_filter( $existing, static fn( $r ) => in_array( (int) $r['id'], $touch, true ) ), 'sku' ) ) ) );
+			// With rules every sku read goes in (also an unchanged one): it is how a later task knows this read had it.
+			$keep = $this->ruled ? $undo : array_intersect_key( $undo, array_flip( array_merge( array_column( $write, 0 ), array_column( array_filter( $existing, static fn( $r ) => in_array( (int) $r['id'], $touch, true ) ), 'sku' ) ) ) );
 			$now  = current_time( 'mysql', true );
 
 			// Before the rows change, and kept only if not kept yet: the undo set holds the rows as they were before this read.
@@ -203,6 +232,39 @@ class Staging {
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- ids are integers.
 			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET run = %d WHERE id IN (" . implode( ',', $touch ) . ')', $this->run ) );
 		}
+	}
+
+	/**
+	 * A row's candidates of the source's mappings with rules cut to what can still be selected, and
+	 * (a product's row) each field's value chosen from them: a list or the one value they give; none
+	 * given is what a record without the key gives (Normalizer::ruled() blank); values that disagree
+	 * leave the field out of the row, so the product keeps its own (never one chosen at random).
+	 */
+	private function choose( array $data ): array {
+		foreach ( $this->ruled as $field => $r ) {
+			$kept = Record_Rules::keep( $r['rules'], (array) ( $data['_rec'][ $this->source ][ $field ] ?? array() ) );
+
+			$data['_rec'][ $this->source ][ $field ] = $kept;
+
+			if ( $this->strict ) {
+				continue;
+			}
+
+			[ $value, $conflict ] = Record_Rules::result( $r['rules'], $kept, $r['gather'] );
+
+			// The value comes only from the candidates: what an earlier read gave goes first.
+			unset( $data[ $field ] );
+
+			if ( ! $conflict ) {
+				$data = null === $value ? array_merge( $data, $r['blank'] ) : array_merge( $data, array( $field => $value ) );
+			}
+		}
+
+		if ( array() === ( $data['_rec'] ?? null ) ) {
+			unset( $data['_rec'] );
+		}
+
+		return $data;
 	}
 
 	/**
@@ -543,6 +605,16 @@ class Staging {
 		$gather = Profile::fields( 'gather' );
 
 		foreach ( $record as $field => $value ) {
+			// Candidates of mappings with rules add up; choose() keeps what can still be selected.
+			if ( '_rec' === $field ) {
+				foreach ( (array) $value as $source => $by ) {
+					foreach ( (array) $by as $name => $cands ) {
+						$into['_rec'][ $source ][ $name ] = array_merge( (array) ( $into['_rec'][ $source ][ $name ] ?? array() ), (array) $cands );
+					}
+				}
+				continue;
+			}
+
 			if ( '_link' === $field ) {
 				foreach ( (array) $value as $id => $keys ) {
 					$into['_link'][ $id ] = Normalizer::keys( array_merge( (array) ( $into['_link'][ $id ] ?? array() ), (array) $keys ) );

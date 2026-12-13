@@ -346,8 +346,8 @@ class Fetcher {
 		// What a row keeps: every source's fields, a linked one's as it gives them (a tree: category_label too).
 		$all        = array_merge( ...array_map( static fn( $s ) => $s['link'] ? Resolver::fields( $s ) : ( new Normalizer( $s, $profile ) )->mapped(), $profile->sources ) );
 		$staging    = $linked
-			? new Staging( self::target( $profile, $source ), $source['id'], $run, true, $normalizer->mapped(), '', array(), true )
-			: new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped(), $main !== $source['id'] && ! empty( $state['sources'][ $main ]['good_count'] ) ? $main : '', $all );
+			? new Staging( self::target( $profile, $source ), $source['id'], $run, true, $normalizer->mapped(), '', array(), true, $normalizer->ruled() )
+			: new Staging( $profile->id, $source['id'], $run, $catalog, $normalizer->mapped(), $main !== $source['id'] && ! empty( $state['sources'][ $main ]['good_count'] ) ? $main : '', $all, false, $normalizer->ruled() );
 		$file       = $fetched->file;
 
 		$staging->guard = true;

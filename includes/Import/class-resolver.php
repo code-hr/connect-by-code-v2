@@ -27,6 +27,7 @@ namespace ConnectByCode\Import;
 use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Profile\Targets;
 use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
@@ -236,6 +237,22 @@ class Resolver {
 		$clashed  = array();
 
 		foreach ( self::fields( $source ) as $field ) {
+			$rules = (array) ( is_array( $source['fields'][ $field ] ?? null ) ? ( $source['fields'][ $field ]['records'] ?? array() ) : array() );
+
+			// A mapping with rules (Record_Rules): chosen from the candidates of every record the product reaches, as one set.
+			if ( $rules ) {
+				$cands             = array_merge( array(), ...array_map( static fn( $r ) => (array) ( $r['_rec'][ $source['id'] ][ $field ] ?? array() ), $records ) );
+				[ $value, $clash ] = Record_Rules::result( $rules, Record_Rules::keep( $rules, $cands ), Record_Rules::multi( Profile::targets( Targets::is( (string) $field ) )[ $field ] ?? array() ) );
+
+				if ( $clash ) {
+					$conflict  = true;
+					$clashed[] = (string) $field;
+				} elseif ( null !== $value ) {
+					$out[ $field ] = $value;
+				}
+				continue;
+			}
+
 			$list   = self::gathers( (string) $field );
 			$seen   = array();
 			$merged = array();

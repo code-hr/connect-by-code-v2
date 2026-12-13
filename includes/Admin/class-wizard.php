@@ -14,6 +14,7 @@
 namespace ConnectByCode\Admin;
 
 use ConnectByCode\Import\Offers;
+use ConnectByCode\Import\Record_Rules;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\License\License;
 use ConnectByCode\Profile\Profile;
@@ -32,7 +33,7 @@ defined( 'ABSPATH' ) || exit;
 class Wizard {
 
 	public static function register(): void {
-		foreach ( array( 'start', 'poll', 'preview', 'join', 'link', 'save' ) as $action ) {
+		foreach ( array( 'start', 'poll', 'preview', 'join', 'link', 'rules', 'save' ) as $action ) {
 			add_action( "wp_ajax_cbc_wizard_{$action}", array( self::class, $action ) );
 		}
 	}
@@ -332,6 +333,38 @@ class Wizard {
 			unset( $source );
 
 			wp_send_json_success( Probe::preview_text( Probe::link_preview( $draft, $sources, $id ) ) );
+		} catch ( \InvalidArgumentException | \RuntimeException $e ) {
+			Admin::fail( $e->getMessage(), 400 );
+		}
+	}
+
+	/**
+	 * AJAX (wizard and the supplier page's mapping): what a mapping's rules give the example product
+	 * (Probe::rules_preview()), from the draft's downloads; nothing is stored, staged or fetched.
+	 */
+	public static function rules(): void {
+		[ , $draft ] = self::draft();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in ajax_guard().
+		$id     = sanitize_key( wp_unslash( $_POST['id'] ?? '' ) );
+		$target = sanitize_text_field( wp_unslash( $_POST['target'] ?? '' ) );
+		$path   = (string) wp_unslash( $_POST['key'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- compared with the source's keys.
+		$posted = json_decode( (string) wp_unslash( $_POST['rules'] ?? '' ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read as data, checked in Record_Rules::check().
+		// phpcs:enable
+
+		$sources = self::sources( $draft );
+		$by      = array_column( $sources, null, 'id' );
+		$keys    = array_values( array_filter( array_column( (array) ( $draft['probe']['sources'][ $id ]['fields'] ?? array() ), 'path' ), 'is_string' ) );
+		$found   = Profile::targets( true )[ $target ] ?? null;
+
+		if ( 'done' !== $draft['probe']['status'] || ! isset( $by[ $id ] ) || ! in_array( $path, $keys, true ) || null === $found || in_array( $target, Record_Rules::NOT, true ) ) {
+			Admin::fail( __( 'Pregled pravila: odaberi polje s pravilima na ključu analiziranog izvora.', 'connect-by-code' ), 400 );
+		}
+
+		try {
+			$rules = Record_Rules::check( is_array( $posted ) ? $posted : array(), $keys, Record_Rules::multi( $found ) );
+
+			wp_send_json_success( Probe::rules_text( Probe::rules_preview( $draft, $sources, $id, $target, $path, $rules ) ) );
 		} catch ( \InvalidArgumentException | \RuntimeException $e ) {
 			Admin::fail( $e->getMessage(), 400 );
 		}

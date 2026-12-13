@@ -5,7 +5,9 @@
 // Another source than the main one has its product identifier, one dropdown, above the table; a
 // long table gets a search. Under the table of the source with "Količina", its stock: the mode, what
 // the sample holds of the key, and a table of rules (operator, value, status, remove). Every table's
-// examples are of one product (field-map.js).
+// examples are of one product (field-map.js). A mapped row whose field takes rules has a gear beside
+// its dropdown (active while the row has rules) that opens its rules in a row under it: filter,
+// grouping, sorting, selection, unique and the example's preview, each a small titled part.
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -232,6 +234,149 @@
                     .dropdown--select {
                         flex: 1;
                         min-width: 0;
+                    }
+
+                    .btn--settings {
+                        &[hidden] {
+                            display: none;
+                        }
+
+                        &.is-active {
+                            border-color: $brand;
+                            color: $brand;
+                        }
+                    }
+                }
+
+                // A mapping's rules, in a row under it.
+                .fieldmap__panel {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 14px;
+                    margin: 4px 0 8px;
+                    padding: 14px;
+                    border: 1px solid $border;
+                    border-radius: $radius-small;
+                    background: $surface-head;
+
+                    [hidden] {
+                        display: none;
+                    }
+
+                    .fieldmap__meta {
+                        margin: 0;
+                        color: $text;
+                        font-size: 12px;
+                    }
+
+                    .fieldmap__part {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 8px;
+                        min-width: 0;
+                        margin: 0;
+                        padding: 0;
+                        border: none;
+
+                        legend {
+                            margin-bottom: 6px;
+                            padding: 0;
+                            color: $heading;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+
+                        .fieldmap__part-body {
+                            display: flex;
+                            flex-direction: column;
+                            gap: 8px;
+                        }
+
+                        .fieldmap__line {
+                            display: flex;
+                            flex-wrap: wrap;
+                            align-items: center;
+                            gap: 8px;
+
+                            > .dropdown--select {
+                                width: auto;
+                                min-width: 260px;
+                            }
+
+                            input[type="number"] {
+                                width: 90px;
+                            }
+                        }
+
+                        .fieldmap__rules {
+                            margin-bottom: 0;
+                            table-layout: fixed;
+                            background: $white;
+
+                            tr > :nth-child(1) {
+                                width: auto;
+                            }
+
+                            tr > :nth-child(3) {
+                                width: auto;
+                            }
+
+                            tr > :last-child {
+                                width: 70px;
+                            }
+
+                            input[type="text"] {
+                                width: 100%;
+                            }
+
+                            .dropdown--select {
+                                width: 100%;
+                            }
+                        }
+
+                        .fieldmap__rules--filter {
+                            tr > :nth-child(2) {
+                                width: 200px;
+                            }
+                        }
+
+                        .fieldmap__rules--sort {
+                            tr > :nth-child(2) {
+                                width: 200px;
+                            }
+
+                            tr > :nth-child(4) {
+                                width: 130px;
+                            }
+                        }
+                    }
+
+                    .fieldmap__preview {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: flex-start;
+                        gap: 8px;
+
+                        .alert {
+                            align-self: stretch;
+                            margin: 0;
+                        }
+
+                        .fieldmap__lines {
+                            p {
+                                margin: 0 0 4px;
+                            }
+                        }
+
+                        .fieldmap__values {
+                            margin: 4px 0 0 18px;
+                            list-style: disc;
+                            overflow-wrap: anywhere;
+
+                            li {
+                                margin: 0;
+                            }
+                        }
                     }
                 }
 
