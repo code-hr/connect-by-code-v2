@@ -22,7 +22,8 @@ use ConnectByCode\Profile\Profile;
 defined( 'ABSPATH' ) || exit;
 
 $cbc_offers     = Offers::licensed( License::allows_offers() );
-$cbc_rule       = $cbc_offers ? $cbc_rules->data['winner_rule'] : 'price';
+$cbc_stored     = (string) $cbc_rules->data['winner_rule'];
+$cbc_rule       = ( ! $cbc_offers && 'priority' === $cbc_stored ) ? 'price' : $cbc_stored;
 $cbc_pricing    = $cbc_rules->pricing();
 $cbc_shop_cur   = Rules::shop_currency();
 $cbc_currencies = Pricing::currencies( $cbc_profile->id, $cbc_profile->currency, $cbc_rules );
@@ -50,6 +51,16 @@ $cbc_levels     = array(
 				<input type="radio" name="winner_rule" value="price" <?php checked( $cbc_rule, 'price' ); ?>>
 				<span><strong><?php echo esc_html__( 'Najniža nabavna cijena', 'connect-by-code' ); ?></strong>
 				<small><?php echo esc_html__( 'Od ponuda na zalihi pobjeđuje najjeftinija; kod iste cijene viši prioritet.', 'connect-by-code' ); ?></small></span>
+			</label>
+			<label class="pick__option">
+				<input type="radio" name="winner_rule" value="dearest" <?php checked( $cbc_rule, 'dearest' ); ?>>
+				<span><strong><?php echo esc_html__( 'Najviša nabavna cijena', 'connect-by-code' ); ?></strong>
+				<small><?php echo esc_html__( 'Od ponuda na zalihi pobjeđuje najskuplja; kod iste cijene viši prioritet.', 'connect-by-code' ); ?></small></span>
+			</label>
+			<label class="pick__option">
+				<input type="radio" name="winner_rule" value="most_stock" <?php checked( $cbc_rule, 'most_stock' ); ?>>
+				<span><strong><?php echo esc_html__( 'Najveća zaliha', 'connect-by-code' ); ?></strong>
+				<small><?php echo esc_html__( 'Od ponuda na zalihi pobjeđuje najveća brojčana količina. Status bez količine ne dobiva izmišljen broj.', 'connect-by-code' ); ?></small></span>
 			</label>
 			<label class="pick__option<?php echo $cbc_offers ? '' : ' is-disabled'; ?>">
 				<input type="radio" name="winner_rule" value="priority" <?php checked( $cbc_rule, 'priority' ); ?> <?php disabled( ! $cbc_offers ); ?>>

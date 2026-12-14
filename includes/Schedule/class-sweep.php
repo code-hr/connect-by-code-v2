@@ -98,6 +98,14 @@ final class Sweep {
 			return;
 		}
 
+		// A migrated supplier writes nothing to products until the shop confirms the differences.
+		if ( \ConnectByCode\Migration\Gate::of( $supplier ) ) {
+			self::save( $supplier, null );
+			Log::warning( $supplier, 'migration_gate', __( 'Pravila proizvoda nisu primijenjena: migracija čeka potvrdu razlika.', 'connect-by-code' ) );
+
+			return;
+		}
+
 		$lock = new Lock( $supplier );
 
 		// Never against half written staging: a read that died is undone, one under way is waited for.

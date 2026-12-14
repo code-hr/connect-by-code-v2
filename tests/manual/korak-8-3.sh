@@ -163,7 +163,8 @@ try {
 		'bez PDV-a'             => array( 'price', '125' ),
 		's PDV-om 25'           => array( array( 'path' => 'price', 'vat_included' => true, 'vat_rate' => 25 ), '100' ),
 		's PDV-om iz ključa 13' => array( array( 'path' => 'price', 'vat_included' => true, 'vat_rate' => 'pdv' ), '110.6195' ),
-		'stopa trgovine'        => array( array( 'path' => 'price', 'vat_included' => true ), (string) round( 125 / ( 1 + Pricing::vat() / 100 ), 4 ) ),
+		// Since 8.8.6 the supplier's VAT is never assumed (not the shop's either): no rate, no cost.
+		's PDV-om bez stope'    => array( array( 'path' => 'price', 'vat_included' => true ), 'nema' ),
 	);
 	$k = 0;
 	foreach ( $vat as $label => [ $spec, $expected ] ) {
@@ -173,9 +174,9 @@ try {
 		$check( "nabavna {$label}", $expected, $val( $row( $vid, 'CBC-TEST-K83-V1' ), 'cost' ) );
 	}
 	$check( 'stopa iz ključa koji nedostaje: cijena se ne upisuje, upozorenje', 'nema/da', $val( $row( 'test-k83-vat3', 'CBC-TEST-K83-V2' ), 'cost' ) . '/' . ( str_contains( $log( 'test-k83-vat3' ), 'nema stope PDV-a' ) ? 'da' : 'ne' ) );
-	$save( 'test-k83-msrp', array( 'sku' => 'code', 'name' => 'name', 'cost' => array( 'path' => 'price', 'vat_included' => true, 'vat_rate' => 25 ), 'msrp' => 'mpc', 'stock' => 'qty' ), array( 'msrp_vat_included' => true ) );
+	$save( 'test-k83-msrp', array( 'sku' => 'code', 'name' => 'name', 'cost' => array( 'path' => 'price', 'vat_included' => true, 'vat_rate' => 25 ), 'msrp' => 'mpc', 'stock' => 'qty' ), array( 'msrp_vat_included' => true, 'vat_rate' => 25 ) );
 	$fetch( 'test-k83-msrp', $item( 'CBC-TEST-K83-V1', '<price>125</price><mpc>250</mpc><qty>1</qty>' ) );
-	$check( 'PDV se uklanja jednom; preporučena cijena kao prije (250 s PDV-om → 200)', '100/200', $val( $row( 'test-k83-msrp', 'CBC-TEST-K83-V1' ), 'cost' ) . '/' . $val( $row( 'test-k83-msrp', 'CBC-TEST-K83-V1' ), 'msrp' ) );
+	$check( 'PDV se uklanja jednom; preporučena cijena uz stopu izvora (250 s PDV-om 25 → 200)', '100/200', $val( $row( 'test-k83-msrp', 'CBC-TEST-K83-V1' ), 'cost' ) . '/' . $val( $row( 'test-k83-msrp', 'CBC-TEST-K83-V1' ), 'msrp' ) );
 
 	echo "== 11. Zaliha (postojeća pravila)\n";
 	$id = 'test-k83-stock';
@@ -207,7 +208,7 @@ try {
 	$check( 'ponovno učitano: isti izbori', 'sku/name/cost/stock/brand/weight/length/gallery+gallery', implode( '/', array_map( static fn( $l ) => $html['feed']['keys'][ $html['feed']['by'][ $l ] ]['as'], array( 'code', 'name', 'price', 'avail', 'brand', 'mass', 'len' ) ) ) . '/' . $html['feed']['keys'][ $html['feed']['by']['img'] ]['as'] . '+' . ( $again['more'][0]['as'] ?? $html['feed']['keys'][ $html['feed']['by']['img2'] ]['as'] ) );
 	$check( 'spremanje bez izmjena (kroz HTML obrasca) daje isti JSON', 'isto', wp_json_encode( $fields ) === wp_json_encode( Field_Map::apply( array( $saved ), $found, json_decode( cbc_test_field_map_post( $html ), true ) )[0]['fields'] ) ? 'isto' : 'različito' );
 	$raw = Field_Map::html( array( $again ) );
-	$check( 'nema naprednih postavki: bez zupčanika, zamjenskih ključeva, pretvorbi, napomena; tri stupca', 'ne/ne/ne/ne/3', implode( '/', array_map( static fn( $s ) => str_contains( $raw, $s ) ? 'da' : 'ne', array( 'fieldmap__advanced', 'gear', 'fallback', 'prema predlošku' ) ) ) . '/' . $html['feed']['keys'][ $html['feed']['by']['code'] ]['cells'] );
+	$check( 'napredne postavke zatvorene (8.9.4), zupčanik samo otvara Postavke mapiranja (8.8.3); bez zamjenskih ključeva i napomena u tablici; tri stupca', 'ne/ne/ne/3', implode( '/', array_map( static fn( $s ) => str_contains( $raw, $s ) ? 'da' : 'ne', array( 'fallback', 'prema predlošku' ) ) ) . '/' . ( preg_match( '#<details[^>]*\sopen#', $raw ) ? 'da' : 'ne' ) . '/' . $html['feed']['keys'][ $html['feed']['by']['code'] ]['cells'] );
 	$bad = static function ( array $change ) use ( $saved, $found, $html ): string {
 		try {
 			Field_Map::apply( array( $saved ), $found, json_decode( cbc_test_field_map_post( $html, array( 'feed' => $change ) ), true ) );
@@ -222,7 +223,7 @@ try {
 	$rhtml = Field_Map::html( array( $rview ) );
 	$rout  = Field_Map::apply( array( $rich ), $found, json_decode( cbc_test_field_map_post( cbc_test_field_map( $rhtml ), array( 'feed' => array( 'avail' => 'stock' ) ) ), true ) )[0]['fields'];
 	// 8.7.4: saving no longer drops a rule (identity, cost VAT, a value map) while its key keeps the field; another key does not take it.
-	$check( 'spremljena pravila izvan jednostavnog mapiranja: navedena u upozorenju, u tablici polje; ostaju dok je odabran isti ključ', '3/da/{"sku":{"paths":["code","alt"],"template":"K83-{value}"},"name":"name","cost":{"path":"price","vat_included":true,"vat_rate":"pdv"},"brand":{"path":"brand","map":{"acme":"ACME"}},"stock":"avail"}', count( $rview['rules'] ) . '/' . ( str_contains( $rhtml, 'data-fieldmap-rules' ) ? 'da' : 'ne' ) . '/' . wp_json_encode( $rout ) );
+	$check( 'spremljena pravila izvan jednostavnog mapiranja (šifra iz dva ključa, zamjena vrijednosti; PDV nabavne je od 8.8.6 dio Postavki mapiranja): navedena u upozorenju, u tablici polje; ostaju dok je odabran isti ključ', '2/da/{"sku":{"paths":["code","alt"],"template":"K83-{value}"},"name":"name","cost":{"path":"price","vat_included":true,"vat_rate":"pdv"},"brand":{"path":"brand","map":{"acme":"ACME"}},"stock":"avail"}', count( $rview['rules'] ) . '/' . ( str_contains( $rhtml, 'data-fieldmap-rules' ) ? 'da' : 'ne' ) . '/' . wp_json_encode( $rout ) );
 	$rout  = Field_Map::apply( array( $rich ), $found, json_decode( cbc_test_field_map_post( cbc_test_field_map( $rhtml ), array( 'feed' => array( 'price' => '', 'pdv' => 'cost', 'brand' => '', 'avail' => 'stock' ) ) ), true ) )[0]['fields'];
 	$check( 'pravilo ne prelazi na drugi ključ; Ne uvozi ga uklanja', 'pdv/nema', wp_json_encode( $rout['cost'] ?? null, JSON_UNESCAPED_SLASHES ) === '"pdv"' ? 'pdv/' . ( isset( $rout['brand'] ) ? 'ima' : 'nema' ) : wp_json_encode( $rout ) );
 
@@ -257,8 +258,16 @@ try {
 			$out = $e->getMessage();
 		}
 		if ( 'msan' === $tid ) {
-			// 8.7.4: MSAN's levels are a status whose rules only the user can give.
-			$check( 'predložak msan: bez pravila mapiranja; samo status zalihe bez pravila ne sprema se dok korisnik ne odredi pravila', '0/odbijeno', count( $rules ) . '/' . ( is_string( $out ) && str_contains( $out, 'Samo status zalihe' ) ? 'odbijeno' : wp_json_encode( $out ) ) );
+			// The optional specs source stays off. Stock rules are the template's: 0 out, 1–3 in, 4 unnamed.
+			$settled = Profile::settle( $tpl );
+			$views   = array_map( static fn( $s ) => Field_Map::view( $s, array(), $s['id'] === Profile::main( $settled['sources'] ) ), $settled['sources'] );
+			$rules   = array_merge( ...array_column( $views, 'rules' ) );
+			try {
+				$out = Field_Map::apply( $settled['sources'], array(), json_decode( cbc_test_field_map_post( cbc_test_field_map( Field_Map::html( $views ) ) ), true ) );
+			} catch ( \InvalidArgumentException $e ) {
+				$out = $e->getMessage();
+			}
+			$check( 'predložak msan: bez pravila izvan tablice; status 0 i 1–3, spremanje bez izmjena daje isti JSON', '0/isto', count( $rules ) . '/' . ( is_array( $out ) && wp_json_encode( $out ) === wp_json_encode( $settled['sources'] ) ? 'isto' : ( is_string( $out ) ? $out : 'različito' ) ) );
 			continue;
 		}
 		$check( "predložak {$tid}: bez pravila, spremanje bez izmjena daje isti JSON", '0/isto', count( $rules ) . '/' . ( wp_json_encode( $out ) === wp_json_encode( $tpl['sources'] ) ? 'isto' : 'različito' ) );
@@ -300,7 +309,7 @@ try {
 exit( $fails ? 1 : 0 );
 PHP
 
-wp --path="$WP_ROOT" eval-file "$WORK/k83.php" "$WORK" "$RESET" 2>&1 | tee "$WORK/out.txt"
+wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" eval-file "$WORK/k83.php" "$WORK" "$RESET" 2>&1 | tee "$WORK/out.txt"
 CODE=${PIPESTATUS[0]}
 OK=$(grep -c '^OK' "$WORK/out.txt")
 FAIL=$(grep -c '^FAIL' "$WORK/out.txt")

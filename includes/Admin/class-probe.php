@@ -303,7 +303,9 @@ class Probe {
 			}
 
 			$draft += array( 'built' => array(), 'errors' => array(), 'sets' => array(), 'fetched' => array(), 'matches' => array() );
-			$budget = new Budget();
+			// A template lists a switched-off group with the others: nothing reads or fetches it (Profile::settle()).
+			$draft['profile'] = Profile::settle( (array) ( $draft['profile'] ?? array() ) );
+			$budget           = new Budget();
 
 			$budget->lock = $lock;
 			unset( $draft['probe']['at'] );

@@ -17,14 +17,28 @@ $cbc_license    = isset( $cbc_license ) && is_array( $cbc_license ) ? $cbc_licen
 $cbc_expired    = ! empty( $cbc_license['is_expired'] );
 $cbc_days_left  = (int) ( $cbc_license['days_left'] ?? 0 );
 $cbc_used       = (int) ( $cbc_license['suppliers_used'] ?? 0 );
-$cbc_limit      = (int) ( $cbc_license['suppliers_limit'] ?? 0 );
+$cbc_limit      = array_key_exists( 'suppliers_limit', $cbc_license ) ? $cbc_license['suppliers_limit'] : 0;
 $cbc_key        = (string) ( $cbc_license['key'] ?? '' );
 $cbc_new_key    = (string) ( $cbc_license['new_key_url'] ?? admin_url( 'admin.php?page=connect-by-code-license&cbc_new_key=1' ) );
 $cbc_expires    = (string) ( $cbc_license['expires_label'] ?? '—' );
 $cbc_post       = admin_url( 'admin-post.php' );
 $cbc_hero_img   = is_readable( CBC_PATH . 'assets/img/licenca.webp' ) ? CBC_URL . 'assets/img/licenca.webp' : '';
 $cbc_products   = post_type_exists( 'product' ) ? admin_url( 'edit.php?post_type=product' ) : admin_url( 'admin.php?page=connect-by-code' );
-$cbc_foot_state = $cbc_limit <= 0 ? 'info' : ( $cbc_used >= $cbc_limit ? 'error' : 'ok' );
+$cbc_foot_state = null === $cbc_limit ? 'ok' : ( $cbc_limit <= 0 ? 'info' : ( $cbc_used >= $cbc_limit ? 'error' : 'ok' ) );
+$cbc_state      = (string) ( $cbc_license['state'] ?? '' );
+$cbc_badge      = array(
+	'suspended' => __( 'Suspendirana', 'connect-by-code' ),
+	'blocked'   => __( 'Domena blokirana', 'connect-by-code' ),
+)[ $cbc_state ] ?? ( $cbc_expired ? ( ! empty( $cbc_license['unverified'] ) ? __( 'Nije potvrđena', 'connect-by-code' ) : __( 'Istekla', 'connect-by-code' ) ) : __( 'Aktivna', 'connect-by-code' ) );
+$cbc_refresh    = static function ( string $class ) use ( $cbc_post ): void {
+	?>
+	<form method="post" action="<?php echo esc_url( $cbc_post ); ?>">
+		<input type="hidden" name="action" value="cbc_license_refresh">
+		<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
+		<button class="<?php echo esc_attr( $class ); ?>" type="submit"><?php echo esc_html__( 'Osvježi', 'connect-by-code' ); ?></button>
+	</form>
+	<?php
+};
 
 if ( ! empty( $cbc_license['show_activate_form'] ) ) {
 	$cbc_head_title    = 'Connect by CODE.';
@@ -61,8 +75,12 @@ if ( ! empty( $cbc_license['show_activate_form'] ) ) {
 					<div class="license__activate">
 						<h2><?php echo esc_html__( 'Aktiviraj licencu', 'connect-by-code' ); ?></h2>
 						<p><?php echo esc_html__( 'Unesi svoj licencni ključ kako bi aktivirao Connect by CODE. i omogućio sinkronizaciju, mapiranja i podršku.', 'connect-by-code' ); ?></p>
+						<div data-cbc-save-error hidden></div>
 						<form method="post" action="<?php echo esc_url( $cbc_post ); ?>">
-							<input type="hidden" name="action" value="cbc_license_activate">
+							<input type="hidden" name="action" value="cbc_license_activate" data-cbc-keep>
+							<?php if ( ! empty( $cbc_license['force_new_key'] ) ) : ?>
+							<input type="hidden" name="cbc_new_key" value="1">
+							<?php endif; ?>
 							<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
 							<label for="cbc_license_key"><?php echo esc_html__( 'Licencni ključ', 'connect-by-code' ); ?></label>
 							<input type="text" id="cbc_license_key" name="cbc_license_key" value="<?php echo esc_attr( (string) ( $cbc_license['posted_key'] ?? '' ) ); ?>"
@@ -106,7 +124,35 @@ if ( ! empty( $cbc_license['show_activate_form'] ) ) {
 
 				<hr class="wp-header-end">
 
-				<?php if ( $cbc_expired ) : ?>
+				<?php
+				$cbc_alert_type    = 'error';
+				$cbc_alert_message = (string) ( $cbc_license['refresh_alert'] ?? '' );
+				include CBC_PATH . 'templates/partials/alert.php';
+
+				if ( ! empty( $cbc_license['refreshed'] ) ) {
+					$cbc_alert_type    = 'success';
+					$cbc_alert_message = __( 'Licenca je osvježena. Prava vrijede odmah.', 'connect-by-code' );
+					include CBC_PATH . 'templates/partials/alert.php';
+				}
+				?>
+
+				<?php if ( '' !== $cbc_state ) : ?>
+				<div class="license__banner is-expired">
+					<div>
+						<strong><?php echo esc_html( 'suspended' === $cbc_state ? __( 'Licenca je suspendirana', 'connect-by-code' ) : __( 'Licenca ne vrijedi za ovu domenu', 'connect-by-code' ) ); ?></strong>
+						<span><?php echo esc_html__( 'Sinkronizacija je pauzirana. Proizvodi i postavke u trgovini ostaju. Za pomoć se javi na info@code.hr.', 'connect-by-code' ); ?></span>
+					</div>
+					<?php $cbc_refresh( 'btn btn--primary' ); ?>
+				</div>
+				<?php elseif ( $cbc_expired && ! empty( $cbc_license['unverified'] ) ) : ?>
+				<div class="license__banner is-expired">
+					<div>
+						<strong><?php echo esc_html__( 'Licenca nije potvrđena', 'connect-by-code' ); ?></strong>
+						<span><?php echo esc_html__( 'Poslužitelj licence ne odgovara više od 7 dana. Sinkronizacija je pauzirana dok se licenca ponovno ne potvrdi. Proizvodi u trgovini ostaju.', 'connect-by-code' ); ?></span>
+					</div>
+					<?php $cbc_refresh( 'btn btn--primary' ); ?>
+				</div>
+				<?php elseif ( $cbc_expired ) : ?>
 				<div class="license__banner is-expired">
 					<div>
 						<strong><?php echo esc_html__( 'Licenca je istekla', 'connect-by-code' ); ?></strong>
@@ -120,8 +166,12 @@ if ( ! empty( $cbc_license['show_activate_form'] ) ) {
 						<strong><?php echo esc_html__( 'Licenca je aktivna', 'connect-by-code' ); ?></strong>
 						<span>
 							<?php
-							/* translators: %s: expiry date */
-							echo esc_html( sprintf( __( 'Vaša Connect by CODE. licenca je aktivna. Ističe %s', 'connect-by-code' ), $cbc_expires ) );
+							if ( ! empty( $cbc_license['lifetime'] ) ) {
+								echo esc_html__( 'Vaša Connect by CODE. licenca je aktivna i ne istječe.', 'connect-by-code' );
+							} else {
+								/* translators: %s: expiry date */
+								echo esc_html( sprintf( __( 'Vaša Connect by CODE. licenca je aktivna. Ističe %s', 'connect-by-code' ), $cbc_expires ) );
+							}
 							?>
 						</span>
 					</div>
@@ -134,7 +184,7 @@ if ( ! empty( $cbc_license['show_activate_form'] ) ) {
 						<ul class="license__facts">
 							<li class="license__fact">
 								<span><?php echo esc_html__( 'Status', 'connect-by-code' ); ?></span>
-								<strong class="license__badge<?php echo $cbc_expired ? ' is-expired' : ''; ?>"><?php echo esc_html( $cbc_expired ? __( 'Istekla', 'connect-by-code' ) : __( 'Aktivna', 'connect-by-code' ) ); ?></strong>
+								<strong class="license__badge<?php echo $cbc_expired ? ' is-expired' : ''; ?>"><?php echo esc_html( $cbc_badge ); ?></strong>
 							</li>
 							<li class="license__fact license__fact--key">
 								<span><?php echo esc_html__( 'Ključ', 'connect-by-code' ); ?></span>
@@ -173,6 +223,7 @@ if ( ! empty( $cbc_license['show_activate_form'] ) ) {
 						</ul>
 						<div class="license__actions">
 							<a class="btn btn--ghost btn--update" href="<?php echo esc_url( $cbc_new_key ); ?>"><?php echo esc_html__( 'Promijeni licencu', 'connect-by-code' ); ?></a>
+							<?php $cbc_refresh( 'btn btn--link' ); ?>
 							<form method="post" action="<?php echo esc_url( $cbc_post ); ?>">
 								<input type="hidden" name="action" value="cbc_license_deactivate">
 								<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>

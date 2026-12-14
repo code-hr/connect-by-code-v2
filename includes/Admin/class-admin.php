@@ -37,13 +37,14 @@ class Admin {
 	private const LICENSE_PAGE = 'connect-by-code-license';
 
 	/** Error codes the license page can show after a redirect. */
-	private const LICENSE_ERRORS = array( 'empty', 'invalid', 'expired', 'site', 'local', 'public', 'offline', 'site_url', 'hub_offline', 'hub_url', 'hub_status' );
+	private const LICENSE_ERRORS = array( 'empty', 'invalid', 'expired', 'suspended', 'blocked', 'revoked', 'site', 'local', 'public', 'offline', 'dropped' );
 
 	public function register(): void {
 		add_action( 'admin_menu', array( $this, 'register_menu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_post_cbc_license_activate', array( $this, 'activate_license' ) );
 		add_action( 'admin_post_cbc_license_deactivate', array( $this, 'deactivate_license' ) );
+		add_action( 'admin_post_cbc_license_refresh', array( $this, 'refresh_license' ) );
 
 		Supplier_List::register();
 		Wizard::register();
@@ -52,6 +53,7 @@ class Admin {
 		Supplier_Page::register();
 		Settings_Page::register();
 		Access::register();
+		Product_Lock::register();
 	}
 
 	public static function url( string $page = self::PAGE, array $args = array() ): string {
@@ -148,6 +150,7 @@ class Admin {
 			'posted_key'    => '' !== $error ? License::take_posted_key() : '',
 			'force_new_key' => isset( $_GET['cbc_new_key'] ),
 			'flash'         => isset( $_GET['cbc_activated'] ),
+			'refreshed'     => isset( $_GET['cbc_refreshed'] ),
 		);
 		// phpcs:enable
 
@@ -163,12 +166,26 @@ class Admin {
 		$result = License::connect( $key );
 
 		if ( is_wp_error( $result ) ) {
+			// admin.js keeps the form as sent; without it the key comes back after the redirect.
+			if ( self::kept() ) {
+				self::refuse( new Invalid_Field( $result->get_error_message(), 'cbc_license_key' ), '', '' );
+			}
+
 			License::remember_posted_key( $key );
-			wp_safe_redirect( License::page_url( array( 'cbc_error' => $result->get_error_code() ) ) );
+			wp_safe_redirect( License::page_url( array( 'cbc_error' => $result->get_error_code() ) + ( empty( $_POST['cbc_new_key'] ) ? array() : array( 'cbc_new_key' => '1' ) ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
 			exit;
 		}
 
-		wp_safe_redirect( License::page_url( array( 'cbc_activated' => '1' ) ) );
+		self::done( License::page_url( array( 'cbc_activated' => '1' ) ) );
+	}
+
+	/** "Osvježi": the site's answer now; new rights apply at once. */
+	public function refresh_license(): void {
+		self::guard( self::ADMIN );
+
+		$code = License::refresh( true );
+
+		wp_safe_redirect( License::page_url( '' === $code ? array( 'cbc_refreshed' => '1' ) : array( 'cbc_error' => $code ) ) );
 		exit;
 	}
 

@@ -241,7 +241,10 @@ function cbc_test_field_map( string $html ): array {
 				'options' => array_map( static fn( $o ) => $o->getAttribute( 'value' ), iterator_to_array( $xp->query( './/option', $select ) ) ),
 				// The row shows only the key, its example and the choice: nothing under the menu.
 				'cells'   => $xp->query( './*', $tr )->length,
-				'extra'   => $xp->query( './td[last()]/*[not(self::select)]', $tr )->length,
+				// The gear (Postavke mapiranja, 8.8.3) and an added row's remove button are the row's own, no note (since 8.9.4 in div.fieldmap__choice).
+				'extra'   => $xp->query( './td[last()]/*[not(contains(@class,"fieldmap__choice"))] | ./td[last()]/div[contains(@class,"fieldmap__choice")]/*[not(self::select)][not(@data-fieldmap-gear)][not(contains(@class,"btn--trash"))]', $tr )->length,
+				// The row's record rules as saved (field-map.js rulesOf(): sent with the row).
+				'rules'   => (array) json_decode( $tr->getAttribute( 'data-fieldmap-records' ) ?: '[]', true ),
 			);
 		}
 
@@ -257,6 +260,7 @@ function cbc_test_field_map( string $html ): array {
 				'example' => $text( $xp->query( './td', $tr )->item( 0 ) ),
 				'as'      => $option->getAttribute( 'value' ),
 				'text'    => $text( $option ),
+				'rules'   => (array) json_decode( $tr->getAttribute( 'data-fieldmap-records' ) ?: '[]', true ),
 			);
 		}
 
@@ -283,8 +287,37 @@ function cbc_test_field_map( string $html ): array {
 			);
 		}
 
+		// The source's link as admin.js cbcLink() reads its component: source, own key, linked key (a
+		// composite key's parts for a tree's full path) and the tree when it is on.
+		$box_l = $xp->query( './/*[@data-link]', $section )->item( 0 );
+		$link  = null;
+
+		if ( $box_l ) {
+			$sel   = static fn( $select ) => $select ? ( $xp->query( './/option[@selected]', $select )->item( 0 ) ?? $xp->query( './/option', $select )->item( 0 ) ) : null;
+			$path  = static fn( $select ) => (string) $sel( $select )?->getAttribute( 'data-link-path' );
+			$one   = static fn( string $q ) => $xp->query( $q, $box_l )->item( 0 );
+			$from  = (string) $sel( $one( './/select[@data-link-source]' ) )?->getAttribute( 'value' );
+			$own   = $path( $one( './/select[@data-link-key]' ) );
+			$parts = '' !== $from ? $one( './/*[@data-link-parts="' . $from . '"]' ) : null;
+			$on    = $one( './/input[@data-link-tree-on]' );
+			$link  = array(
+				'source' => $from,
+				'to'     => '' === $from ? '' : ( '#path' === $own && $parts ? array_values( array_filter( array_map( $path, iterator_to_array( $xp->query( './/select[@data-link-part-key]', $parts ) ) ) ) ) : $path( $one( './/select[@data-link-to="' . $from . '"]' ) ) ),
+				'key'    => $own,
+				'tree'   => '' !== $from && $on && $on->hasAttribute( 'checked' ) ? array(
+					'id'     => $path( $one( './/select[@data-link-tree-key="id"]' ) ),
+					'parent' => $path( $one( './/select[@data-link-tree-key="parent"]' ) ),
+					'name'   => $path( $one( './/select[@data-link-tree-key="name"]' ) ),
+					'root'   => (string) $sel( $one( './/select[@data-link-tree-root]' ) )?->getAttribute( 'value' ),
+					'drop'   => (bool) $one( './/input[@data-link-tree-drop][@checked]' ),
+					'label'  => (bool) $one( './/input[@data-link-tree-label][@checked]' ),
+				) : null,
+			);
+		}
+
 		$out[ $section->getAttribute( 'data-fieldmap-source' ) ] = array(
 			'main'   => $section->hasAttribute( 'data-fieldmap-main' ),
+			'link'   => $link,
 			'keys'   => $keys,
 			'more'   => $more,
 			'add'    => (bool) $xp->query( '//*[@data-fieldmap-more-add]' )->length,
@@ -325,16 +358,16 @@ function cbc_test_field_map_post( array $map, array $change = array() ): string 
 		$keys = array();
 
 		foreach ( $source['keys'] as $i => $key ) {
-			$keys[ $i ] = array( 'key' => $key['label'], 'as' => $key['as'] );
+			$keys[ $i ] = array( 'key' => $key['label'], 'as' => $key['as'] ) + array_filter( array( 'rules' => $key['rules'] ?? array() ) );
 		}
 
 		foreach ( $change[ $id ] ?? array() as $label => $to ) {
-			if ( ! in_array( $label, array( 'join', 'more', 'category', 'stock' ), true ) ) {
+			if ( ! in_array( $label, array( 'join', 'more', 'category', 'stock', 'link' ), true ) ) {
 				$keys[ $source['by'][ $label ] ] = array_merge( array( 'key' => $label ), is_array( $to ) ? $to : array( 'as' => $to ) );
 			}
 		}
 
-		$more = array_map( static fn( $m ) => array( 'i' => $m['i'], 'key' => $m['label'], 'as' => $m['as'] ), $source['more'] ?? array() );
+		$more = array_map( static fn( $m ) => array( 'i' => $m['i'], 'key' => $m['label'], 'as' => $m['as'] ) + array_filter( array( 'rules' => $m['rules'] ?? array() ) ), $source['more'] ?? array() );
 
 		foreach ( $change[ $id ]['more'] ?? array() as $row ) {
 			$more[] = array( 'i' => $source['by'][ $row['key'] ] ) + $row;
@@ -357,6 +390,8 @@ function cbc_test_field_map_post( array $map, array $change = array() ): string 
 				'join'     => (string) ( $change[ $id ]['join'] ?? $source['join'] ?? '' ),
 				'category' => $change[ $id ]['category'] ?? null,
 				'stock'    => false === $now ? null : ( $change[ $id ]['stock'] ?? $stock ),
+				// The link goes with every source that has its component, as field-map.js read() sends it.
+				'link'     => $change[ $id ]['link'] ?? $source['link'] ?? null,
 			),
 			static fn( $v ) => null !== $v
 		);

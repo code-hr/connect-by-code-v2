@@ -9,6 +9,13 @@
       "hint": "Slike, dugi opisi i hrvatski nazivi kategorija s ALSO SFTP poslužitelja (zasebna prijava uz CNET ugovor).",
       "optional": true,
       "enabled": false
+    },
+    "pieces": {
+      "label": "Brojčana zaliha",
+      "toggle": "Koristi količine iz stock.txt",
+      "hint": "Datoteka stock.txt (ProductID i AvailableQuantity, stupci odvojeni tabulatorom). ALSO šalje najviše 10, što znači 10 ili više. Dok je uključeno, status kataloga se ne koristi za zalihu. Isključeno: ostaje samo status Raspoloživo / Na upit.",
+      "optional": true,
+      "enabled": false
     }
   },
   "vars": {
@@ -132,6 +139,23 @@
       "link": { "source": "apoc_en", "to": "CategoryIDN" },
       "tree": { "id": "CategoryIDN", "parent": "ParentCategoryIDN", "name": "CategoryText", "root": "empty", "drop": true, "label": true },
       "fields": { "sku": "CategoryIDN" }
+    },
+    {
+      "id": "stock",
+      "name": "Količine (stock.txt)",
+      "group": "pieces",
+      "role": "price_stock",
+      "transport": "sftp",
+      "url": "sftp://{sftp_host}:{sftp_port}/stock.txt",
+      "auth": { "type": "basic", "user": "{sftp_user}", "pass": "{sftp_pass}" },
+      "format": "csv",
+      "delimiter": "\t",
+      "min_interval": 1800,
+      "link": { "source": "catalog", "to": "BrojArtikla" },
+      "fields": {
+        "sku": "ProductID",
+        "stock": "AvailableQuantity"
+      }
     }
   ]
 }

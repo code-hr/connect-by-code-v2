@@ -316,6 +316,16 @@ class Applier {
 			}
 		}
 
+		if ( $link ) {
+			$guard = Product_Writer::guarded( (int) $link['product_id'] );
+
+			if ( '' !== $guard ) {
+				$this->skip( $guard );
+
+				return null;
+			}
+		}
+
 		if ( ! $listed ) {
 			if ( ! $offer || ! $link || self::GONE === $row['offer_applied'] ) {
 				return null;
@@ -349,7 +359,7 @@ class Applier {
 				return $done;
 			}
 
-			if ( $content && $row['content_hash'] !== $row['content_applied'] && (int) $link['owner'] ) {
+			if ( $content && $row['content_hash'] !== $row['content_applied'] && (int) $link['owner'] && ! Product_Writer::prices_only( $id ) ) {
 				$writer->update_content( $id, $data );
 				++$this->counts['content'];
 			}
@@ -383,6 +393,12 @@ class Applier {
 		// No new product or link while a source that decides which products there are failed.
 		if ( $this->hold ) {
 			$this->skip( 'held' );
+
+			return null;
+		}
+
+		if ( \ConnectByCode\Migration\Hold::blocks( $profile->id, $sku ) ) {
+			$this->skip( 'migration_hold' );
 
 			return null;
 		}
@@ -490,7 +506,27 @@ class Applier {
 			return 'out_of_stock';
 		}
 
+		// A missing URL in the feed, not a download that failed later (Images keeps the product).
+		if ( ! empty( $this->settings['skip_no_image'] ) && ! self::photo( $data ) ) {
+			return 'no_image';
+		}
+
 		return '';
+	}
+
+	/** The feed names a photo. An empty value is not the same as a download that has not finished. */
+	private static function photo( array $data ): bool {
+		if ( is_string( $data['image'] ?? null ) && '' !== trim( $data['image'] ) ) {
+			return true;
+		}
+
+		foreach ( array( 'gallery', 'images' ) as $key ) {
+			if ( is_array( $data[ $key ] ?? null ) && array() !== $data[ $key ] ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private function skip( string $reason ): void {

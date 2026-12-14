@@ -62,6 +62,8 @@ global $wpdb;
 [ $work, $reset ] = $args;
 
 require_once CBC_PATH . 'tests/admin-harness.php';
+// The product rules as their defaults in this process (the shop may skip new products without stock); nothing is written.
+add_filter( 'option_cbc_settings', static fn( $value ) => array_merge( is_array( $value ) ? $value : array(), ConnectByCode\Support\Settings::PRODUCT ) );
 
 $fails = 0;
 $check = static function ( string $label, $expected, $actual ) use ( &$fails ): void {
@@ -165,7 +167,8 @@ $woo   = static function ( int $product ) use ( $wpdb ): string {
 };
 $hidden = static fn( int $product ) => has_term( 'outofstock', 'product_visibility', $product ) ? 'skriven' : 'vidljiv';
 $logged = static fn( string $id, string $event ) => (string) $wpdb->get_var( $wpdb->prepare( "SELECT GROUP_CONCAT(message SEPARATOR ' | ') FROM {$wpdb->prefix}cbc_log WHERE supplier = %s AND event = %s", $id, $event ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-$tpl   = Wizard::templates();
+// The templates as the wizard starts them: optional groups closed by default (8.9.1) are not part of them.
+$tpl   = array_map( array( \ConnectByCode\Profile\Profile::class, 'settle' ), Wizard::templates() );
 $scan  = static function ( string $tid, string $sid, string $name ) use ( $tpl, $fx ): array {
 	$source  = current( array_filter( $tpl[ $tid ]['sources'], static fn( $s ) => $s['id'] === $sid ) );
 	$source  = array_merge( array_diff_key( $source, array( 'cert' => 1 ) ), array( 'transport' => 'file', 'url' => '', 'path' => $fx . $name ) );
@@ -196,7 +199,7 @@ try {
 	$check( 'MSAN ProductAvailability: razine 0–4 s brojem zapisa; prijedlog za status bez pretpostavljenog statusa', '0,1,2,3,4/' . array_sum( $ms['values'] ) . '/0', implode( ',', array_keys( $ms['values'] ) ) . '/' . $ms['records'] . '/' . count( array_filter( array_column( Stock::suggest( $ms ), 'status' ) ) ) );
 	$view = Field_Map::view( current( array_filter( $tpl['msan']['sources'], static fn( $s ) => 'prices' === $s['id'] ) ), array( 'values' => array( 'ProductAvailability' => $ms ), 'fields' => ( new Detector() )->detect( $fx . 'msan-prices.xml' )['fields'] ), false );
 	$html = cbc_test_field_map( Field_Map::html( array( $view ) ) );
-	$check( 'blok zalihe: samo status, pravilo po razini (status bira korisnik), cijeli izvor (bez oznake „dio feeda”)', 'status/5/ne', ( $html['prices']['stock']['mode'] ?? '' ) . '/' . count( $html['prices']['stock']['rules'] ?? array() ) . '/' . $yn( str_contains( $html['prices']['values']['ProductAvailability']['text'] ?? '', 'samo dio feeda' ) ) );
+	$check( 'blok zalihe: samo status, pravila predloška 0 i 1–3 (4 nije pravilo), cijeli izvor (bez oznake „dio feeda”)', 'status/4/ne', ( $html['prices']['stock']['mode'] ?? '' ) . '/' . count( $html['prices']['stock']['rules'] ?? array() ) . '/' . $yn( str_contains( $html['prices']['values']['ProductAvailability']['text'] ?? '', 'samo dio feeda' ) ) );
 
 	echo "== 2. Brojčana količina (posebne vrijednosti, nepoznato)\n";
 	$qid   = 'test-k874-q';
@@ -355,9 +358,10 @@ try {
 	$mfiles = array( 'catalog' => $fx . 'msan-products.xml', 'prices' => $fx . 'msan-prices.xml' );
 	Profiles::save( array( 'id' => 'test-k874-msan', 'name' => 'CBC test K874 MSAN', 'sources' => array_map( static fn( $s ) => array_merge( array_diff_key( $s, array( 'cert' => 1 ) ), array( 'transport' => 'file', 'url' => '', 'path' => $mfiles[ $s['id'] ], 'min_interval' => 0 ) ), $tpl['msan']['sources'] ) ) );
 	( new Fetcher() )->run( Profiles::get( 'test-k874-msan' ), '', true, $mfiles );
-	$check( 'MSAN predložak (status bez pravila): razine nepoznate, nijedna dostupna, log traži pravila', '30/0/da', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_feed WHERE supplier = 'test-k874-msan' AND data LIKE '%\"stock_status\":\"unknown\"%'" ) . '/' . (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_feed WHERE supplier = 'test-k874-msan' AND data LIKE '%\"in_stock\":true%'" ) . '/' . $yn( str_contains( $logged( 'test-k874-msan', 'unknown_stock' ), 'broj bez pravila' ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	$check( 'MSAN predložak: 0 nedostupno, 1–3 dostupno (18), status 4 nepoznat (7) i u logu', '7/18/da', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_feed WHERE supplier = 'test-k874-msan' AND data LIKE '%\"stock_status\":\"unknown\"%'" ) . '/' . (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_feed WHERE supplier = 'test-k874-msan' AND data LIKE '%\"in_stock\":true%'" ) . '/' . $yn( str_contains( $logged( 'test-k874-msan', 'unknown_stock' ), 'broj bez pravila' ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	$check( 'ASBIS, MUK: obična količina bez otvorenih vrijednosti u uzorku', '0/0', count( Stock::open( Stock::spec( 'AVAIL' ), $as ) ) . '/' . count( Stock::open( Stock::spec( 'zaloga' ), $mu ) ) );
-	$check( 'ALSO predložak (samo status bez pravila): obje vrijednosti čekaju pravila korisnika', '2', count( Stock::open( Stock::spec( $tpl['also']['sources'][0]['fields']['stock'] ), $al ) ) );
+	// Since 8.8.5 the template has a rule for both statuses of the real catalog (conservative default).
+	$check( 'ALSO predložak (pravilo za Raspoloživo i Na upit): nijedna vrijednost ne čeka pravilo', '0', count( Stock::open( Stock::spec( $tpl['also']['sources'][0]['fields']['stock'] ), $al ) ) );
 	$check( 'MICROLINE predložak bez otvorenih vrijednosti; obična količina bi ostavila 64', '0/64', count( Stock::open( Stock::spec( $tpl['microline']['sources'][1]['fields']['stock'] ), $q ) ) . '/' . count( Stock::open( Stock::spec( '@quantityAvailable' ), $q ) ) );
 
 	echo "== 11. Uzorak nastao prije 8.7.7.1 (pročitan djelomično): ponovna analiza iz lokalnih datoteka, bez dohvata\n";
@@ -425,7 +429,7 @@ try {
 exit( $fails ? 1 : 0 );
 PHP
 
-wp --path="$WP_ROOT" eval-file "$WORK/k874.php" "$WORK" "$RESET" 2>&1 | tee "$WORK/out.txt"
+wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" eval-file "$WORK/k874.php" "$WORK" "$RESET" 2>&1 | tee "$WORK/out.txt"
 CODE=${PIPESTATUS[0]}
 OK=$(grep -c '^OK' "$WORK/out.txt")
 FAIL=$(grep -c '^FAIL' "$WORK/out.txt")

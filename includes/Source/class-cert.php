@@ -48,6 +48,7 @@ class Cert implements Source_Interface {
 				$url,
 				array(
 					'timeout'   => (int) $source['timeout'],
+					'headers'   => Http::extra( (array) ( $source['auth'] ?? array() ), $profile ),
 					'etag'      => (string) ( $state['etag'] ?? '' ),
 					'modified'  => (string) ( $state['modified'] ?? '' ),
 					'cert'      => array(

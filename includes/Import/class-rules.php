@@ -38,7 +38,7 @@ class Rules {
 	public const SEPARATOR = ' > ';
 
 	/** Rules for the offer that goes on a product several suppliers share (Offers). */
-	public const WINNER_RULES = array( 'price', 'priority' );
+	public const WINNER_RULES = array( 'price', 'dearest', 'most_stock', 'priority' );
 
 	/** @var array{unmapped: string, default_margin: ?float, categories: array, excluded: array, brands: array, skus: array, mirrored: array, winner_rule: string, priority: int, enabled: bool, offer_interval: int, content_interval: int, pricing: array, rates: array} */
 	public array $data;

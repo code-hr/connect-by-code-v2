@@ -52,6 +52,8 @@ class Withdrawal {
 	public static function start( string $supplier, string $action = '' ): void {
 		$label  = Profiles::all()[ $supplier ]['name'] ?? $supplier;
 		$action = in_array( $action, Settings::SITUATIONS['removed'], true ) ? $action : Settings::for( $supplier )['removed'];
+		// Migrated and never confirmed: V2 has not written these products, so removing it leaves them as they are.
+		$action = \ConnectByCode\Migration\Gate::of( $supplier ) ? 'keep' : $action;
 
 		Profiles::delete( $supplier );
 		Lifecycle::withhold( $supplier, false );

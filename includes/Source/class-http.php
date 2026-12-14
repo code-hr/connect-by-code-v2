@@ -45,6 +45,7 @@ class Http implements Source_Interface {
 			array(
 				'timeout'  => (int) $source['timeout'],
 				'auth'     => $this->auth( $source['auth'], $profile ),
+				'headers'  => self::extra( (array) ( $source['auth'] ?? array() ), $profile ),
 				'etag'     => (string) ( $state['etag'] ?? '' ),
 				'modified' => (string) ( $state['modified'] ?? '' ),
 				'into'     => (string) ( $state['into'] ?? '' ),
@@ -78,7 +79,9 @@ class Http implements Source_Interface {
 		}
 
 		// A streamed body is written as received, so ask for it uncompressed.
-		$headers = array( 'Accept-Encoding' => 'identity' );
+		// Caller headers go first. Transport headers below replace them, so a profile cannot
+		// set Host, Range or the validators that keep a resumed download on one file version.
+		$headers = array_merge( is_array( $args['headers'] ?? null ) ? $args['headers'] : array(), array( 'Accept-Encoding' => 'identity' ) );
 
 		if ( ! empty( $args['auth'] ) ) {
 			$headers['Authorization'] = $args['auth'];
@@ -349,6 +352,63 @@ class Http implements Source_Interface {
 	 */
 	public static function ca_bundle(): string {
 		return (string) apply_filters( 'cbc_ca_bundle', ABSPATH . WPINC . '/certificates/ca-bundle.crt' );
+	}
+
+	/** Header names a profile must not set. Transport and forwarding headers stay with this class. */
+	private const FORBIDDEN_HEADERS = array(
+		'accept-encoding',
+		'connection',
+		'content-length',
+		'content-encoding',
+		'cookie',
+		'expect',
+		'forwarded',
+		'host',
+		'if-modified-since',
+		'if-none-match',
+		'if-range',
+		'keep-alive',
+		'proxy-authorization',
+		'proxy-connection',
+		'range',
+		'set-cookie',
+		'te',
+		'trailer',
+		'transfer-encoding',
+		'upgrade',
+		'via',
+		'x-forwarded-for',
+		'x-forwarded-host',
+		'x-forwarded-proto',
+		'x-real-ip',
+	);
+
+	/** Whether a profile may send this header name. */
+	public static function allowed_header( string $name ): bool {
+		return 1 === preg_match( '/^[A-Za-z0-9-]{1,64}$/', $name ) && ! in_array( strtolower( $name ), self::FORBIDDEN_HEADERS, true );
+	}
+
+	/**
+	 * Headers configured on the source (Authorization, X-API-Key, or another allowed name).
+	 * The value is secret: it is masked in logs and never written by this method.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function extra( array $auth, Profile $profile ): array {
+		if ( 'header' !== ( $auth['type'] ?? '' ) ) {
+			return array();
+		}
+
+		$name  = trim( (string) ( $auth['name'] ?? '' ) );
+		$value = $profile->expand( (string) ( $auth['value'] ?? '' ), true );
+
+		if ( ! self::allowed_header( $name ) || '' === $value ) {
+			return array();
+		}
+
+		Log::secret( $value );
+
+		return array( $name => $value );
 	}
 
 	private function auth( array $auth, Profile $profile ): string {

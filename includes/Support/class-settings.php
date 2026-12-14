@@ -52,6 +52,7 @@ final class Settings {
 	public const PRODUCT = array(
 		'create'            => true,
 		'skip_out_of_stock' => false,
+		'skip_no_image'     => false,
 		'backorder'         => true,
 		'status'            => 'publish',
 		'adopt'             => 'none',
@@ -82,7 +83,7 @@ final class Settings {
 
 	/** Which keys each tab saves; a tab never touches another's. */
 	private const KEYS = array(
-		'products' => array( 'create', 'skip_out_of_stock', 'backorder', 'status', 'adopt', 'out_of_stock', 'gone', 'excluded', 'paused', 'removed' ),
+		'products' => array( 'create', 'skip_out_of_stock', 'skip_no_image', 'backorder', 'status', 'adopt', 'out_of_stock', 'gone', 'excluded', 'paused', 'removed' ),
 		'prices'   => array( 'margin', 'winner_rule' ),
 		'sync'     => array( 'offer_interval', 'content_interval' ),
 		'advanced' => array( 'erase' ),
@@ -216,6 +217,7 @@ final class Settings {
 		switch ( $key ) {
 			case 'create':
 			case 'skip_out_of_stock':
+			case 'skip_no_image':
 			case 'backorder':
 			case 'erase':
 				return in_array( $text, array( '1', 'true', 'on', 'yes' ), true );
@@ -240,7 +242,7 @@ final class Settings {
 				$allowed = self::ADOPT;
 				break;
 			case 'winner_rule':
-				$allowed = array( 'price', 'priority' );
+				$allowed = array( 'price', 'dearest', 'most_stock', 'priority' );
 				break;
 			default:
 				$allowed = self::SITUATIONS[ $key ] ?? array();

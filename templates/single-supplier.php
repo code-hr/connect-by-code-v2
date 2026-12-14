@@ -20,6 +20,7 @@ use ConnectByCode\Admin\Admin;
 use ConnectByCode\Admin\Supplier_List;
 use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Import\Rules;
+use ConnectByCode\Migration\Gate;
 use ConnectByCode\Profile\Profile;
 
 defined( 'ABSPATH' ) || exit;
@@ -60,7 +61,8 @@ $cbc_alerts = array(
 			'adopt'   => __( 'Povezivanje je potvrđeno: proizvodi trgovine povezuju se u sljedećem ciklusu uvoza.', 'connect-by-code' ),
 		)[ $cbc_saved ] ?? __( 'Spremljeno. Cijene i kategorije se preračunavaju u sljedećem ciklusu cijena i zaliha.', 'connect-by-code' ),
 	),
-	array( 'success', 'paused' === $cbc_done ? __( 'Dobavljač je pauziran: raspored je isključen.', 'connect-by-code' ) : ( 'resumed' === $cbc_done ? __( 'Dobavljač opet radi po rasporedu.', 'connect-by-code' ) : '' ) ),
+	array( 'success', 'paused' === $cbc_done ? __( 'Dobavljač je pauziran: raspored je isključen.', 'connect-by-code' ) : ( 'resumed' === $cbc_done ? __( 'Dobavljač opet radi po rasporedu.', 'connect-by-code' ) : ( 'released' === $cbc_done ? __( 'Razlike su potvrđene. Raspored se uključuje zasebno, na kartici Raspored.', 'connect-by-code' ) : '' ) ) ),
+	array( 'warning', implode( ' ', Gate::of( $cbc_supplier_id ) ) ),
 );
 ?>
 <div class="wrap cbc" data-cbc-root data-cbc-reload>
@@ -90,6 +92,14 @@ $cbc_alerts = array(
 				?>
 				<div data-cbc-save-error hidden></div>
 
+				<?php if ( Gate::of( $cbc_supplier_id ) && current_user_can( Admin::ADMIN ) ) : ?>
+				<form method="post" action="<?php echo esc_url( $cbc_post_url ); ?>" class="panel__row">
+					<input type="hidden" name="action" value="cbc_migration_release">
+					<input type="hidden" name="cbc_supplier" value="<?php echo esc_attr( $cbc_supplier_id ); ?>">
+					<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
+					<button type="submit" class="btn btn--ghost"><?php echo esc_html__( 'Potvrđujem razlike i želim uključiti sinkronizaciju', 'connect-by-code' ); ?></button>
+				</form>
+				<?php endif; ?>
 				<?php include CBC_PATH . 'templates/partials/progress.php'; ?>
 				<?php include CBC_PATH . "templates/single-supplier/{$cbc_supplier_tab}.php"; ?>
 

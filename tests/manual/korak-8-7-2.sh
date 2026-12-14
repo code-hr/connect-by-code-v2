@@ -108,7 +108,8 @@ $log_file = ini_get( 'error_log' );
 $log_size = $log_file && is_file( $log_file ) ? filesize( $log_file ) : 0;
 $recent   = wp_json_encode( get_option( 'cbc_recent' ) );
 $secret   = 'K872-TAJNA-' . wp_generate_password( 8, false );
-$template = Wizard::templates()['microline'];
+// The template as the wizard starts it: optional groups closed by default (8.9.1) are not part of it.
+$template = \ConnectByCode\Profile\Profile::settle( Wizard::templates()['microline'] );
 $xpath    = static function ( string $html ): DOMXPath {
 	$doc = new DOMDocument();
 	libxml_use_internal_errors( true );
@@ -129,13 +130,14 @@ try {
 	$xp   = $xpath( (string) ob_get_clean() );
 	$box  = $xp->query( '//fieldset[@data-wizard-form="test-k872-microline"]' )->item( 0 );
 	$q    = static fn( string $path ) => $box ? $xp->query( $path, $box ) : new ArrayIterator( array() );
-	$check( 'jedan blok: dobavljač, naslov, objašnjenje, polja, sigurnosna napomena', 'da/' . $template['name'] . '/Pristupni podaci/da/2/da', $yn( $box && str_contains( $box->getAttribute( 'class' ), 'wizard__creds' ) ) . '/' . $text( $q( './/*[contains(@class,"wizard__creds-supplier")]' )->item( 0 ) ) . '/' . $text( $q( './/h3' )->item( 0 ) ) . '/' . $yn( str_contains( $text( $q( './/*[contains(@class,"wizard__creds-head")]/p' )->item( 0 ) ), $template['name'] ) ) . '/' . $q( './/input[starts-with(@name,"values[")]' )->length . '/' . $yn( $q( './/p[contains(@class,"wizard__note")]' )->length ) );
-	$labels = array_map( static fn( $l ) => trim( str_replace( '*', '', $l->textContent ) ), iterator_to_array( $q( './/div[contains(@class,"wizard__field")]/label' ) ) );
-	$check( 'kratki nazivi polja', 'URL kataloga/URL cjenika', implode( '/', $labels ) );
-	$help = implode( ' ', array_map( static fn( $p ) => $p->textContent, iterator_to_array( $q( './/div[contains(@class,"wizard__field")]/p' ) ) ) );
+	// Since 8.9.3 (rule 2n): the form of the picked template (logo, name, description, fields), the note under every form.
+	$check( 'jedan blok: obrazac, naziv dobavljača, opis, polja, sigurnosna napomena', 'da/' . $template['name'] . '/da/2/da', $yn( $box && str_contains( $box->getAttribute( 'class' ), 'wizard__fields' ) ) . '/' . $text( $q( './/*[contains(@class,"wizard__form-head")]//h3' )->item( 0 ) ) . '/' . $yn( '' !== $text( $q( './/*[contains(@class,"wizard__form-head")]//p' )->item( 0 ) ) ) . '/' . $q( './/input[starts-with(@name,"values[")]' )->length . '/' . $yn( $q( './/p[contains(@class,"wizard__note")]' )->length ) );
+	$labels = array_map( static fn( $l ) => trim( str_replace( '*', '', $l->textContent ) ), iterator_to_array( $q( './/div[contains(@class,"connect__field")]/label' ) ) );
+	$check( 'kratki nazivi polja', 'URL kataloga/URL cijena i zaliha', implode( '/', $labels ) );
+	$help = implode( ' ', array_map( static fn( $p ) => $p->textContent, iterator_to_array( $q( './/div[contains(@class,"connect__field")]/p' ) ) ) );
 	$check( 'tehnički detalji u pomoći ispod polja (ItemListAndData.ashx, PriceList.ashx, customerKey, password)', 'da', $yn( str_contains( $help, 'ItemListAndData.ashx' ) && str_contains( $help, 'PriceList.ashx' ) && str_contains( $help, 'customerKey' ) && str_contains( $help, 'password' ) ) );
-	$check( 'polja su tajna (password), bez vrijednosti', 'password,password/0', implode( ',', array_map( static fn( $i ) => $i->getAttribute( 'type' ), iterator_to_array( $q( './/input[starts-with(@name,"values[")]' ) ) ) ) . '/' . $q( './/input[@value]' )->length );
-	$check( 'napomena vlastitog izvora zasebno, skrivena dok nije odabran', '1/da', $xp->query( '//p[@data-wizard-note]' )->length . '/' . $yn( $xp->query( '//p[@data-wizard-note][@hidden]' )->length ) );
+	$check( 'polja su tajna (password), bez vrijednosti', 'password,password/0', implode( ',', array_map( static fn( $i ) => $i->getAttribute( 'type' ), iterator_to_array( $q( './/input[starts-with(@name,"values[")]' ) ) ) ) . '/' . $q( './/input[starts-with(@name,"values[")][@value!=""]' )->length );
+	$check( 'sigurnosna napomena i uz obrazac vlastitog dobavljača', 1, $xp->query( '//fieldset[@data-wizard-form="custom"]//p[contains(@class,"wizard__note")]' )->length );
 	$long = array();
 	foreach ( Wizard::templates() as $id => $tpl ) {
 		foreach ( (array) ( $tpl['vars'] ?? array() ) as $var => $def ) {
@@ -192,14 +194,20 @@ try {
 	echo "== Mapiranje MICROLINE: zaglavlja, identifikator, naziv iz jednog izvora, bez naprednih postavki\n";
 	$html = (string) ( $probe['map'] ?? '' );
 	$xp   = $xpath( $html );
-	$sec  = static fn( string $id ) => $xp->query( '//section[@data-fieldmap-source="' . $id . '"]' )->item( 0 );
-	$head = static fn( string $id ) => $text( $xp->query( './/header//h3', $sec( $id ) )->item( 0 ) ) . '|' . $text( $xp->query( './/*[contains(@class,"fieldmap__meta")]', $sec( $id ) )->item( 0 ) ) . '|' . $yn( str_contains( $text( $xp->query( './/*[contains(@class,"fieldmap__count")]', $sec( $id ) )->item( 0 ) ), 'zapis' ) );
+	// Since 8.9.4 the sources are in the closed advanced settings, each with its role, format and record count.
+	$sec  = static fn( string $id ) => $xp->query( '//details[@data-fieldmap-source="' . $id . '"]' )->item( 0 );
+	$head = static function ( string $id ) use ( $xp, $sec, $text, $yn ): string {
+		$meta = $text( $xp->query( './summary/*[contains(@class,"fieldmap__meta")]', $sec( $id ) )->item( 0 ) );
+
+		return $text( $xp->query( './summary/h3', $sec( $id ) )->item( 0 ) ) . '|' . implode( ' · ', array_slice( explode( ' · ', $meta ), 0, 2 ) ) . '|' . $yn( str_contains( $meta, 'zapis' ) );
+	};
 	$check( 'zaglavlje izvora: naziv, uloga · format, broj zapisa', 'katalog|Glavni izvor · XML|da/cjenik|Dodatni izvor · XML|da', $head( 'catalog' ) . '/' . $head( 'prices' ) );
 	$join = $xp->query( './/*[@data-fieldmap-join]', $sec( 'prices' ) )->item( 0 );
 	$pick = $xp->query( './/select[@data-fieldmap-join-select]/option[@selected]', $join )->item( 0 );
-	$check( 'dodatni izvor: samo „Identifikator proizvoda” s ključevima izvora, odabran key; bez „Uredi vezu” i objašnjenja', 'Identifikator proizvoda/key/0/ne', $text( $xp->query( './/label/span', $join )->item( 0 ) ) . '/' . $text( $pick ) . '/' . $xp->query( './/*[@data-fieldmap-join-change or @data-fieldmap-joined or @data-fieldmap-join-rule]', $sec( 'prices' ) )->length . '/' . $yn( str_contains( $html, 'prema predlošku' ) || str_contains( $html, 'Uredi vezu' ) ) );
+	// Since 8.7.7.9 the identifier is the key of the link component (link to the main SKU by default).
+	$check( 'dodatni izvor: „Ključ ovog izvora” s ključevima izvora, odabran key; bez „Uredi vezu” i objašnjenja', 'Ključ ovog izvora/key/0/ne', $text( $xp->query( './/label[.//select[@data-link-key]]/span', $join )->item( 0 ) ) . '/' . $text( $pick ) . '/' . $xp->query( './/*[@data-fieldmap-join-change or @data-fieldmap-joined or @data-fieldmap-join-rule]', $sec( 'prices' ) )->length . '/' . $yn( str_contains( $html, 'prema predlošku' ) || str_contains( $html, 'Uredi vezu' ) ) );
 	$check( 'naziv samo iz kataloga (cjenik: Ne uvozi), bez upozorenja o sukobu ni pravilima', 'name/ne/da/0', ( cbc_test_field_map( $html )['catalog']['keys'][ cbc_test_field_map( $html )['catalog']['by']['name'] ]['as'] ?? '-' ) . '/' . $yn( (bool) ( cbc_test_field_map( $html )['prices']['keys'][ cbc_test_field_map( $html )['prices']['by']['name'] ?? -1 ]['as'] ?? '' ) ) . '/' . $yn( (bool) $xp->query( '//*[@data-fieldmap-dupes][@hidden]' )->length ) . '/' . $xp->query( '//*[@data-fieldmap-rules]' )->length );
-	$check( 'bez naprednih postavki: nema zatvorenog dijela, stavki ni napomena ispod izbornika', '0/0', $xp->query( '//details' )->length . '/' . $xp->query( '//*[@data-fieldmap-extra or @data-fieldmap-advanced or @data-fieldmap-shared]' )->length );
+	$check( 'izvori u jednim zatvorenim naprednim postavkama (8.9.4); bez stavki ni napomena ispod izbornika', '1/0/0', $xp->query( '//details[@data-fieldmap-advanced]' )->length . '/' . $xp->query( '//details[@data-fieldmap-advanced][@open]' )->length . '/' . $xp->query( '//*[@data-fieldmap-extra or @data-fieldmap-shared]' )->length );
 
 	$map     = cbc_test_field_map( $html );
 	$found   = array_map( static fn( $s ) => $s['fields'], $draft['probe']['sources'] );
@@ -229,7 +237,7 @@ try {
 	$saved = Probe::load( $token )['probe']['sources'];
 	$check( 'zadnje uspješno čitanje zapamćeno za spremanje (kategorije kataloga)', 'da/0', $yn( count( $saved['catalog']['categories'] ?? array() ) > 0 ) . '/' . count( $saved['prices']['categories'] ?? array() ) );
 	$out = array_column( Field_Map::apply( $sources, $found, json_decode( cbc_test_field_map_post( $map, $swap ), true ) ), 'fields', 'id' );
-	$check( 'zamjena u JSON-u: katalog [type, subType], cjenik bez kategorija; pravilo #kit ostaje, naziv samo iz kataloga', '["type","subType"]/-/' . wp_json_encode( $template['sources'][1]['fields']['sku'] ) . '/name/-', wp_json_encode( $out['catalog']['category_path'] ?? null ) . '/' . ( isset( $out['prices']['category_path'] ) ? 'da' : '-' ) . '/' . wp_json_encode( $out['prices']['sku'] ?? null ) . '/' . ( $out['catalog']['name'] ?? '-' ) . '/' . ( $out['prices']['name'] ?? '-' ) );
+	$check( 'zamjena u JSON-u: katalog [type, subType], cjenik bez kategorija; pravilo #kit ostaje, naziv samo iz kataloga', '["type","subType"]/-/' . wp_json_encode( $template['sources'][1]['fields']['sku'] ) . '/name/-', wp_json_encode( $out['catalog']['category_path'] ?? null ) . '/' . ( isset( $out['prices']['category_path'] ) ? 'da' : '-' ) . '/' . wp_json_encode( $out['prices']['sku'] ?? null ) . '/' . ( $out['catalog']['name']['path'] ?? $out['catalog']['name'] ?? '-' ) . '/' . ( $out['prices']['name'] ?? '-' ) );
 	$back = $preview( array() );
 	$check( 'povratak na predložak (bez ispravka): opet kategorije iz cjenika', '200/da/0', $back['status'] . '/' . $from( $roots( $back, 'prices' ), $groups ) . '/' . count( $roots( $back, 'catalog' ) ) );
 	$check( 'ponovna čitanja bez poziva dobavljaču (zadnji pozivi nepromijenjeni)', 'isti', wp_json_encode( get_option( 'cbc_recent' ) ) === $recent ? 'isti' : 'promijenjen' );

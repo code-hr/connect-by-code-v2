@@ -108,6 +108,8 @@ class Wizard {
 		}
 
 		$data = self::templates()[ $pick ] ?? null;
+		// Only Quick Connect templates start a supplier ("quick": false, e.g. MUK, is a custom supplier).
+		$data = false === ( $data['quick'] ?? true ) ? null : $data;
 
 		if ( 'custom' === $pick ) {
 			$name = sanitize_text_field( $posted['name'] ?? '' );
@@ -684,7 +686,10 @@ class Wizard {
 
 		// The values a new supplier starts with (Postavke); the sources' own minimum still wins.
 		$start                      = Settings::all();
-		$rules->data['winner_rule'] = Offers::licensed( License::allows_offers() ) ? $start['winner_rule'] : 'price';
+		$start_rule                 = (string) $start['winner_rule'];
+		$rules->data['winner_rule'] = in_array( $start_rule, array( 'dearest', 'most_stock' ), true ) || Offers::licensed( License::allows_offers() )
+			? ( in_array( $start_rule, Rules::WINNER_RULES, true ) ? $start_rule : 'price' )
+			: 'price';
 		$rules->data['pricing']     = array_intersect_key( (array) $start['pricing'], Pricing::NONE );
 		$rules->save();
 		Scheduler::save_settings(

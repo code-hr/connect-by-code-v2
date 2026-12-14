@@ -65,6 +65,14 @@ $cbc_adopt = array(
 		</div>
 		<div class="panel__row">
 			<label class="toggle">
+				<input type="checkbox" name="skip_no_image" value="1" <?php checked( $cbc_rule_values['skip_no_image'] ); ?>>
+				<span></span>
+				<?php echo esc_html__( 'Preskoči nove proizvode bez fotografije', 'connect-by-code' ); ?>
+			</label>
+			<p><?php echo esc_html__( 'Samo pri stvaranju, i samo kad feed nema adresu fotografije. Neuspješno preuzimanje u pozadini nije isto što i nepostojanje fotografije. Postojeći proizvodi bez slike ostaju.', 'connect-by-code' ); ?></p>
+		</div>
+		<div class="panel__row">
+			<label class="toggle">
 				<input type="checkbox" name="backorder" value="1" <?php checked( $cbc_rule_values['backorder'] ); ?>>
 				<span></span>
 				<?php echo esc_html__( 'Uvozi proizvode po narudžbi', 'connect-by-code' ); ?>

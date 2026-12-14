@@ -121,7 +121,7 @@
 	 */
 	( function () {
 		const url = new URL( window.location.href );
-		const once = [ 'cbc_done', 'cbc_count', 'cbc_saved', 'cbc_cleaned', 'cbc_activated', 'cbc_error' ].filter( ( key ) => url.searchParams.has( key ) );
+		const once = [ 'cbc_done', 'cbc_count', 'cbc_saved', 'cbc_cleaned', 'cbc_activated', 'cbc_refreshed', 'cbc_error', 'cbc_imported' ].filter( ( key ) => url.searchParams.has( key ) );
 
 		if ( once.length ) {
 			once.forEach( ( key ) => url.searchParams.delete( key ) );

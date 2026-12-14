@@ -66,6 +66,8 @@ global $wpdb;
 
 require_once $args[2] . '/tests/admin-harness.php';
 require_once $args[2] . '/tests/private-dir.php';
+// The shop's own product rules (Postavke → Proizvodi) never count: for this process the defaults (filter, nothing written).
+add_filter( 'option_cbc_settings', static fn( $value ) => array_merge( is_array( $value ) ? $value : array(), ConnectByCode\Support\Settings::PRODUCT ) );
 cbc_test_private_dir( $args[1] . '/private' );
 
 $phase  = $args[0];
@@ -385,11 +387,11 @@ switch ( $phase ) {
 		$check( 'prijedlog po nazivu i primjeru (barkod ostaje korisniku); kategorija nije izbor, bez napomene u retku', 'sku//name/cost/stock//0', implode( '/', array_map( $as, array( 'sifra', 'barkod', 'naziv', 'nabavna_cijena', 'kolicina', 'kategorija' ) ) ) . '/' . ( $keys[ $by['kategorija'] ?? -1 ]['extra'] ?? '-' ) );
 		// 17 fixed choices, then those of this shop's plugins and settings (Targets), in their groups.
 		$shop_choices = array_filter( \ConnectByCode\Admin\Field_Map::choices(), static fn( $c ) => 'core' !== $c['kind'] );
-		$check( 'izbornik "Uvozi kao": Ne uvozi, 17 stalnih opcija (bez internih: razine kategorija, rezervni opis) i ' . count( $shop_choices ) . ' iz trgovine', ( 18 + count( $shop_choices ) ) . '/', count( $keys[0]['options'] ?? array() ) . '/' . ( $keys[0]['options'][0] ?? '-' ) );
+		$check( 'izbornik "Uvozi kao": Ne uvozi, 19 stalnih opcija (s preporučenom cijenom i valutom od 8.8.6; bez internih: razine kategorija, rezervni opis) i ' . count( $shop_choices ) . ' iz trgovine', ( 20 + count( $shop_choices ) ) . '/', count( $keys[0]['options'] ?? array() ) . '/' . ( $keys[0]['options'][0] ?? '-' ) );
 		// Groups by WooCommerce's own names, in the admin's language.
 		$check( 'izbornik iz registra ciljeva, po skupinama WooCommercea', implode( ',', array_unique( array_merge( array( __( 'Inventory', 'woocommerce' ), __( 'Product', 'woocommerce' ), 'Podaci ponude (Connect by CODE.)', __( 'Shipping', 'woocommerce' ), __( 'Images', 'woocommerce' ) . ' (uvoz u pripremi)', __( 'Attributes', 'woocommerce' ) ), array_column( $shop_choices, 'group' ) ) ) ), preg_match( '#<select data-fieldmap-as.*?</select>#s', (string) ( $probe['map'] ?? '' ), $m ) && preg_match_all( '#<optgroup label="([^"]+)"#', $m[0], $g ) ? implode( ',', $g[1] ) : '-' );
-		$check( 'retci samo ključ, primjer i izbor: bez postavki i napomena, bez naprednih postavki', '3/0/ne', implode( ',', array_unique( array_column( $keys, 'cells' ) ) ) . '/' . array_sum( array_column( $keys, 'extra' ) ) . '/' . ( str_contains( (string) ( $probe['map'] ?? '' ), 'fieldmap__advanced' ) || str_contains( (string) ( $probe['map'] ?? '' ), 'data-fieldmap-opt' ) ? 'da' : 'ne' ) );
-		$check( 'bez pretraživanja do 15 ključeva; broj zapisa uz izvor', 'ne/4 zapisa', ( ( $map['feed']['search'] ?? true ) ? 'da' : 'ne' ) . '/' . ( $map['feed']['count'] ?? '' ) );
+		$check( 'retci samo ključ, primjer i izbor (uz zupčanik postavki, 8.8.3): bez napomena; napredne postavke zatvorene (8.9.4)', '3/0/ne', implode( ',', array_unique( array_column( $keys, 'cells' ) ) ) . '/' . array_sum( array_column( $keys, 'extra' ) ) . '/' . ( preg_match( '#<details[^>]*\sopen#', (string) ( $probe['map'] ?? '' ) ) || str_contains( (string) ( $probe['map'] ?? '' ), 'data-fieldmap-opt' ) ? 'da' : 'ne' ) );
+		$check( 'pretraga ključeva (uvijek od 8.9.4); broj zapisa uz izvor', 'da/da', ( ( $map['feed']['search'] ?? false ) ? 'da' : 'ne' ) . '/' . ( str_contains( (string) ( $map['feed']['count'] ?? '' ), '4 zapisa' ) ? 'da' : 'ne' ) );
 		$pick    = static fn( array $change ) => cbc_test_field_map_post( $map, array( 'feed' => $change ) );
 		$recent  = wp_json_encode( get_option( 'cbc_recent' ) );
 		$r       = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => $pick( array( 'nabavna_cijena' => '' ) ) ), $admin, true );
@@ -432,7 +434,7 @@ switch ( $phase ) {
 		$check( 'marže stabla brendova iz čarobnjaka: brend 0 % (eksplicitno), brend u kategoriji 7 %, nepoznat redak ne', '0/0.07/1', wp_json_encode( $bm['margin'] ?? null ) . '/' . implode( ',', array_column( $bm['categories'] ?? array(), 'margin' ) ) . '/' . count( Rules::for( $profile )->data['brands'] ?? array() ) );
 		$check( 'nepoznata isključena kategorija se ne sprema', 0, $profile ? count( Rules::for( $profile )->data['excluded'] ) : -1 );
 		$check( 'raspored uključen', 'da', $profile && Scheduler::settings( $profile )['enabled'] ? 'da' : 'ne' );
-		$check( 'nacrt i datoteka uzorka obrisani', 'ne/ne', ( false !== get_transient( Probe::DRAFT . $token ) ? 'da' : 'ne' ) . '/' . ( file_exists( "{$work}/probe.json" ) ? 'da' : 'ne' ) );
+		$check( 'nacrt obrisan; datoteka operatera ostaje (plugin briše samo svoje datoteke)', 'ne/da', ( false !== get_transient( Probe::DRAFT . $token ) ? 'da' : 'ne' ) . '/' . ( file_exists( "{$work}/probe.json" ) ? 'da' : 'ne' ) );
 		$check( 'drugo spremanje istim tokenom', 410, $save( array( 'margin' => '25', 'categories' => $cats ) )['status'] );
 		$info( sprintf( 'izvršeno zadataka Action Schedulera: %d', $run_ours() ) );
 		$check( 'prvi uvoz: proizvodi u trgovini', 4, count( array_filter( array_map( $product, array( 'CBC-TEST-UI-W1', 'CBC-TEST-UI-W2', 'CBC-TEST-UI-W3', 'CBC-TEST-UI-W4' ) ) ) ) );
@@ -468,17 +470,8 @@ switch ( $phase ) {
 		$check( 'šifra sa sufiksom kompleta: samo naziv polja SKU na svom ključu, bez pravila u sučelju', 'sku/' . __( 'SKU', 'woocommerce' ) . '/0/', ( $key( '@key' )['as'] ?? '' ) . '/' . ( $key( '@key' )['text'] ?? '' ) . '/' . ( $key( '@key' )['extra'] ?? '-' ) . '/' . ( $map['feed']['rules'] ?? '-' ) );
 		$check( 'kategorija: dvije razine na dva ključa, Ne uvozi bez napomene', '//0/0/@group,@subType', ( $key( '@group' )['as'] ?? '' ) . '/' . ( $key( '@subType' )['as'] ?? '' ) . '/' . ( $key( '@group' )['extra'] ?? '-' ) . '/' . ( $key( '@subType' )['extra'] ?? '-' ) . '/' . implode( ',', $probe['category'][0]['levels'] ?? array( '-' ) ) );
 		$check( 'zaliha: obična Količina; dostupnost nije mapirana', 'stock/' . __( 'Quantity', 'woocommerce' ) . '/', ( $key( '@quantityAvailable' )['as'] ?? '' ) . '/' . ( $key( '@quantityAvailable' )['text'] ?? '' ) . '/' . ( $key( '@availability' )['as'] ?? '-' ) );
-		$check( 'povezani ključevi na vrhu, ostali ispod', 'da', ( static function ( array $order, array $keys ): bool {
-			$seen = false;
-			foreach ( $order as $i ) {
-				if ( '' === $keys[ $i ]['as'] ) {
-					$seen = true;
-				} elseif ( $seen ) {
-					return false;
-				}
-			}
-			return true;
-		} )( $map['feed']['order'] ?? array(), $keys ) ? 'da' : 'ne' );
+		// Since 8.9.4 one table in the feed's order: filters Svi / Mapirani / Nemapirani find the mapped keys.
+		$check( 'filtri Svi / Mapirani / Nemapirani uz tablicu', 'all,mapped,unmapped', preg_match_all( '#data-fieldmap-filter="([a-z]+)"#', (string) ( $probe['map'] ?? '' ), $fm_m ) ? implode( ',', $fm_m[1] ) : '-' );
 		$check( 'primjer vrijednosti uz ključ', 'CBC-TEST-UI-T1', $key( '@key' )['example'] ?? '' );
 		$check( 'ključ se prikazuje bez "@", šalje se putanja', 'key/@key', ( $key( '@key' )['name'] ?? '' ) . '/' . ( $key( '@key' )['label'] ?? '' ) );
 		$check( 'nijedan prikazani ključ ne počinje s "@"', 0, count( array_filter( $keys, static fn( $k ) => str_starts_with( $k['name'], '@' ) ) ) );
@@ -510,7 +503,7 @@ switch ( $phase ) {
 		Wizard::render();
 		$html = (string) ob_get_clean();
 		$steps = \ConnectByCode\Import\Offers::licensed( \ConnectByCode\License\License::allows_brand_margin() ) ? 'source,connect,mapping,categories,brands,summary' : 'source,connect,mapping,categories,summary';
-		$check( 'koraci iz zajedničke definicije (marže po brendu prema licenci), redom i numerirani', $steps . '/' . implode( ',', range( 1, substr_count( $steps, ',' ) + 1 ) ), ( preg_match_all( '#data-step="([a-z]+)" data-wizard-panel>#', $html, $m ) ? implode( ',', $m[1] ) : '-' ) . '/' . ( preg_match_all( '#wizard__step-num">(\d+)<#', $html, $m ) ? implode( ',', $m[1] ) : '-' ) );
+		$check( 'koraci iz zajedničke definicije (marže po brendu prema licenci), redom; numerirani bez zaslona povezivanja (dio koraka 1, pravilo 2n)', $steps . '/' . implode( ',', range( 1, substr_count( $steps, ',' ) ) ), ( preg_match_all( '#data-step="([a-z]+)" data-wizard-panel>#', $html, $m ) ? implode( ',', $m[1] ) : '-' ) . '/' . ( preg_match_all( '#wizard__step-num">(\d+)<#', $html, $m ) ? implode( ',', $m[1] ) : '-' ) );
 		$check( 'korak 3: prazna komponenta mapiranja čeka probu (tablice stižu iz polla)', 'da/0/name,cost,stock', ( str_contains( $html, 'data-fieldmap>' ) ? 'da' : 'ne' ) . '/' . substr_count( $html, 'data-fieldmap-source=' ) . '/' . implode( ',', ( preg_match( '#<script type="application/json" data-fieldmap-data>(.*?)</script>#s', $html, $m ) ? json_decode( $m[1], true ) : array() )['required'] ?? array() ) );
 		$wdata = preg_match( '#<script type="application/json" data-wizard-data>(.*?)</script>#s', $html, $m ) ? json_decode( $m[1], true ) : array();
 		$check( 'povezivanje: bez prikaza uzorka (nema tablice proizvoda ni teksta uzorka)', 'ne/ne', ( isset( $wdata['text']['kept'] ) || isset( $wdata['text']['products'] ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, 'data-wizard-result' ) ? 'da' : 'ne' ) );
@@ -520,7 +513,7 @@ switch ( $phase ) {
 		$check( 'predlošci MSAN i ALSO se mogu odabrati ili su već dodani', 2, count( array_filter( array( 'msan', 'also' ), static fn( $id ) => str_contains( $html, 'name="template" value="' . $id . '"' ) || isset( Profiles::all()[ $id ] ) ) ) );
 		$check( 'vrste vlastitog izvora (SFTP uvijek, bez cURL-a)', 'http/ftp/sftp:da/cert', implode( '/', array_map( static fn( $t ) => 'sftp' === $t ? 'sftp:' . ( preg_match( '#<option value="sftp"(?! disabled)#', $html ) ? 'da' : 'ne' ) : ( str_contains( $html, '<option value="' . $t . '"' ) ? $t : '-' ), array( 'http', 'ftp', 'sftp', 'cert' ) ) ) );
 		$added = array_intersect_key( Wizard::templates(), Profiles::all() );
-		$check( 'dodani predlošci se ne mogu odabrati (samo u retku "Već dodano")', count( $added ), count( array_filter( $added, static fn( $tpl, $id ) => ! str_contains( $html, 'name="template" value="' . $id . '"' ) && preg_match( $item( $tpl['name'] ) . '</span>#', $html ), ARRAY_FILTER_USE_BOTH ) ) );
+		$check( 'dodani predlošci se ne mogu odabrati (u istom retku, onemogućeni, 8.7.7.8a)', count( $added ), count( array_filter( $added, static fn( $tpl, $id ) => (bool) preg_match( '#name="template" value="' . preg_quote( $id, '#' ) . '"[^>]*disabled#', $html ), ARRAY_FILTER_USE_BOTH ) ) );
 		$check( 'tajna u HTML-u čarobnjaka', 'nema', str_contains( $html, $secret ) ? 'postoji' : 'nema' );
 		break;
 
@@ -764,7 +757,7 @@ switch ( $phase ) {
 PHP
 
 php_phase() {
-	wp --path="$WP_ROOT" eval-file "$PHP_FILE" "$1" "$WORK" "$PLUGIN" "${2:-0}" 2>&1 | tee -a "$OUT"
+	wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" eval-file "$PHP_FILE" "$1" "$WORK" "$PLUGIN" "${2:-0}" 2>&1 | tee -a "$OUT"
 	return "${PIPESTATUS[0]}"
 }
 

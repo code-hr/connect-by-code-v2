@@ -482,7 +482,7 @@ try {
 	$msn = $make( 'msan' );
 	$mc  = $read( $msn, 'catalog', 'msan-products.xml' );
 	$check( 'MSAN: opis iz MarketingDescription, prazan → TechnicalDescription', 'Marketinški opis 1./Tehnički opis 3.', ( $mc['TST-0001']['description'] ?? '-' ) . '/' . ( $mc['TST-0003']['description'] ?? '-' ) );
-	$check( 'MSAN: zaliha samo status bez pravila (razine nepotvrđene), certifikat i PIN zajednički', '0/{cert}/{cert}', count( (array) ( $msn->source_by_id( 'prices' )['fields']['stock']['rules'] ?? array( 1 ) ) ) . '/' . $msn->source_by_id( 'catalog' )['cert']['file'] . '/' . $msn->source_by_id( 'prices' )['cert']['file'] );
+	$check( 'MSAN: status 0 nedostupno i 1–3 dostupno (4 nije pravilo), certifikat i PIN zajednički', '4/{cert}/{cert}', count( (array) ( $msn->source_by_id( 'prices' )['fields']['stock']['rules'] ?? array() ) ) . '/' . $msn->source_by_id( 'catalog' )['cert']['file'] . '/' . $msn->source_by_id( 'prices' )['cert']['file'] );
 
 	$also = $make( 'also' );
 	$check( 'ALSO bez dodatnih podataka: jedan izvor, opis i slika iz kataloga (kandidati isključene cjeline preskočeni)', 'catalog/Opis/image', implode( ',', array_column( $also->sources, 'id' ) ) . '/' . ( Profile::own( $also->sources[0] )['description']['path'] ?? '-' ) . '/' . ( Profile::own( $also->sources[0] )['image']['path'] ?? '-' ) );

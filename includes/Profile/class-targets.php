@@ -9,8 +9,9 @@
  *   meta:<meta key>       a product meta key a plugin registers for products (register_post_meta), or
  *                         one the filter cbc_meta_targets allows; never a protected (_) or our own key
  *
- * Taxonomies, ACF fields and meta keys are extended mapping (License::allows_extended_targets());
- * attributes are on every plan.
+ * Taxonomies, ACF fields and meta keys are rights of the signed license (License::allows_plugin_taxonomies(),
+ * allows_acf(), allows_meta()); attributes are on every plan. A target the license no longer allows
+ * stays in the mapping and is not written (Product_Writer), until the license allows it again.
  *
  * Labels and groups are the shop's own: an attribute's label, a taxonomy's registered labels, an
  * ACF field's label, a meta key's description. A taxonomy is grouped under the plugin that
@@ -77,7 +78,7 @@ class Targets {
 		self::$licence ??= array(
 			'acf'        => Offers::licensed( License::allows_acf() ),
 			'taxonomies' => Offers::licensed( License::allows_plugin_taxonomies() ),
-			'meta'       => Offers::licensed( License::allows_extended_targets() ),
+			'meta'       => Offers::licensed( License::allows_meta() ),
 		);
 
 		return self::$licence[ $target['license'] ] ?? true;

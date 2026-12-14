@@ -297,9 +297,10 @@ switch ( $phase ) {
 		$row = (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$feed} WHERE supplier = %s AND sku = %s", 'test-k8-msan', 'TST-0001' ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$check( 'mapiranje po specifikaciji: naziv, brend, kategorija u dvije razine, PartNo, slika proizvoda', 'Lenovo testni proizvod 1/Lenovo/Računalo > Prijenosnik/PN-LEN-001/da', implode( '/', array( $row['name'] ?? '', $row['brand'] ?? '', implode( ' > ', (array) ( $row['category_path'] ?? array() ) ), $row['attributes']['PartNo'] ?? '', '' !== ( $row['image'] ?? '' ) ? 'da' : 'ne' ) ) );
 		$row3 = (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$feed} WHERE supplier = %s AND sku = %s", 'test-k8-msan', 'TST-0003' ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$check( 'opis iz jednog ključa (marketinški; prazan ostaje prazan, bez rezervnog tehničkog); kategorija bez " - " ostaje jedna razina', 'Marketinški opis 1.//Miš', ( $row['description'] ?? '' ) . '/' . ( $row3['description'] ?? '' ) . '/' . implode( ' > ', (array) ( $row3['category_path'] ?? array() ) ) );
-		// 8.7.4: the template does not know what MSAN's levels mean: without the user's rules a level is unknown (never sold).
-		$check( 'nabavna = ProductPartnerPrice; razina 1 bez pravila nepoznata (nije dostupna), vrijednost dobavljača sačuvana', '291.53//ne/unknown/1', ( $row['cost'] ?? '' ) . '/' . ( $row['stock'] ?? '' ) . '/' . ( ! empty( $row['in_stock'] ) ? 'da' : 'ne' ) . '/' . ( $row['stock_status'] ?? '' ) . '/' . ( $row['stock_raw'] ?? '' ) );
+		// Since 8.8.5 the template's description falls back to TechnicalDescription when MarketingDescription is empty.
+		$check( 'opis: marketinški, a bez njega tehnički (zamjenska vrijednost predloška); kategorija bez " - " ostaje jedna razina', 'Marketinški opis 1./Tehnički opis 3./Miš', ( $row['description'] ?? '' ) . '/' . ( $row3['description'] ?? '' ) . '/' . implode( ' > ', (array) ( $row3['category_path'] ?? array() ) ) );
+		// The template: 0 is unavailable, 1–3 are available, as a status (no quantity). Level 4 has no rule.
+		$check( 'nabavna = ProductPartnerPrice; razina 1 je dostupna (status, bez količine), vrijednost dobavljača sačuvana', '291.53//da/instock/1', ( $row['cost'] ?? '' ) . '/' . ( $row['stock'] ?? '' ) . '/' . ( ! empty( $row['in_stock'] ) ? 'da' : 'ne' ) . '/' . ( $row['stock_status'] ?? '' ) . '/' . ( $row['stock_raw'] ?? '' ) );
 		$check( 'privremene datoteke certifikata obrisane', (int) file_get_contents( "{$work}/temps" ), $temps() );
 		foreach ( $stored as $label => [ $file, $pass ] ) {
 			$p = $msan( 'test-k8-msan', array( 'cert' => $file, 'cert_pin' => $pass ) );
@@ -357,8 +358,9 @@ switch ( $phase ) {
 		[ $g ] = $fetch( $ftp( "ftp://localhost:{$ports[1]}/nema.xml" ) );
 		$check( 'datoteka ne postoji', 'Datoteka ne postoji', str_contains( $g->error, 'ne postoji' ) ? 'Datoteka ne postoji' : $g->error );
 		if ( is_file( $fx . 'microline-price-full.xml' ) ) {
-			[ $g, $cut ] = $fetch( $ftp( "ftp://localhost:{$ports[1]}/big.xml" ), array( 'max_bytes' => 200000 ) );
-			$check( 'proba reže veliku datoteku', 'ok/kraće', $g->status . '/' . ( $cut > 0 && $cut < filesize( $fx . 'microline-price-full.xml' ) ? 'kraće' : $cut ) );
+			// Rule 2g: a large file is always downloaded whole, never cut.
+			[ $g, $whole ] = $fetch( $ftp( "ftp://localhost:{$ports[1]}/big.xml" ) );
+			$check( 'velika datoteka preuzima se cijela', 'ok/' . filesize( $fx . 'microline-price-full.xml' ), $g->status . '/' . $whole . $g->error );
 		}
 		foreach ( array( '127.0.0.1', '10.1.2.3', '169.254.169.254' ) as $ip ) {
 			[ $g ] = $fetch( $ftp( "ftp://{$ip}:{$ports[1]}/msan-products.xml" ) );
@@ -458,7 +460,8 @@ switch ( $phase ) {
 			preg_match( '#name="values\[cert_pin\]"(?![^>]*required)#', $form ) ? 'pin' : '-',
 			str_contains( $form, 'value="' . $default . '/GetProductsList.aspx"' ) && str_contains( $form, 'value="' . $default . '/GetProductsPriceList.aspx"' ) ? 'zadana' : '-',
 		) ) );
-		$check( 'predložak MSAN: "Treba" bez adrese servisa', 'da', str_contains( $html, 'Treba: klijentski certifikat (.p12 ili PEM) i PIN ili zaporku' ) ? 'da' : 'ne' );
+		// Since 8.9.3 the Quick Connect form asks only for what MSAN gives: the two addresses, the certificate and its PIN.
+		$check( 'predložak MSAN: samo adrese, certifikat i PIN, bez adrese servisa', 'catalog_url,price_url,cert,cert_pin', preg_match_all( '#name="values\[([a-z_]+)\]"#', $form, $fm_v ) ? implode( ',', array_unique( $fm_v[1] ) ) : '-' );
 		if ( isset( Profiles::all()['msan'] ) ) {
 			$skip( 'MSAN bez adrese u čarobnjaku: MSAN je već dodan u ovaj shop' );
 		} else {
@@ -480,13 +483,14 @@ switch ( $phase ) {
 			$check( 'MSAN korak 3: tablice obaju izvora, katalog je glavni', 'catalog,prices/da/ne', implode( ',', array_keys( $map ) ) . '/' . ( ( $map['catalog']['main'] ?? false ) ? 'da' : 'ne' ) . '/' . ( ( $map['prices']['main'] ?? true ) ? 'da' : 'ne' ) );
 			$cat = current( array_filter( (array) ( $data['category'] ?? array() ), static fn( $c ) => 'catalog' === $c['id'] ) ) ?: array();
 			$check( 'MSAN korak 3: izbori predloška (šifra, nabavna, zaliha); kategorija s " - " za korak Kategorije i marže, bez napomene u retku', 'sku/cost/stock//0/ProductType/ - ', implode( '/', array( $key( 'catalog', 'ProductCode' )['as'] ?? '-', $key( 'prices', 'ProductPartnerPrice' )['as'] ?? '-', $key( 'prices', 'ProductAvailability' )['as'] ?? '-', $key( 'catalog', 'ProductType' )['as'] ?? '-', $key( 'catalog', 'ProductType' )['extra'] ?? '-', implode( ',', $cat['levels'] ?? array( '-' ) ), $cat['split'] ?? '-' ) ) );
-			$check( 'MSAN korak 3: cjenik spojen preko identifikatora ProductCode (jedan izbornik, bez pitanja), bez opcije Šifra', 'ProductCode/Identifikator proizvoda/ne/0', ( $map['prices']['name'] ?? '' ) . '/' . ( $map['prices']['label'] ?? '' ) . '/' . ( ( $map['prices']['ask'] ?? true ) ? 'da' : 'ne' ) . '/' . count( array_filter( $map['prices']['keys'] ?? array(), static fn( $k ) => in_array( 'sku', $k['options'], true ) ) ) );
-			$check( 'MSAN korak 3: zaliha je Količina, samo status; pravilo za svaku razinu iz uzorka, bez pretpostavljenog statusa', __( 'Quantity', 'woocommerce' ) . '/status/0,1,2,3,4/' . '/ne', ( $key( 'prices', 'ProductAvailability' )['text'] ?? '' ) . '/' . ( $map['prices']['stock']['mode'] ?? '' ) . '/' . implode( ',', ( static function ( array $v ) { sort( $v ); return $v; } )( array_column( $map['prices']['stock']['rules'] ?? array(), 'value' ) ) ) . '/' . implode( '', array_column( $map['prices']['stock']['rules'] ?? array(), 'status' ) ) . '/' . ( '' !== ( $map['prices']['rules'] ?? '' ) ? 'da' : 'ne' ) );
-			$check( 'MSAN korak 3: nepovezani ključevi cjenika ispod povezanih', 'ProductListPrice,RecommendedRetailPrice', implode( ',', array_map( static fn( $i ) => $map['prices']['keys'][ $i ]['label'], array_slice( $map['prices']['order'] ?? array(), -2 ) ) ) );
+			$check( 'MSAN korak 3: cjenik spojen preko identifikatora ProductCode (jedan izbornik, bez pitanja), bez opcije Šifra', 'ProductCode/Ključ ovog izvora/ne/0', ( $map['prices']['name'] ?? '' ) . '/' . ( $map['prices']['label'] ?? '' ) . '/' . ( ( $map['prices']['ask'] ?? true ) ? 'da' : 'ne' ) . '/' . count( array_filter( $map['prices']['keys'] ?? array(), static fn( $k ) => in_array( 'sku', $k['options'], true ) ) ) );
+			$check( 'MSAN korak 3: zaliha je Količina, samo status; 0 nedostupno, 1–3 dostupno, status 4 nije pravilo', __( 'Quantity', 'woocommerce' ) . '/status/0,1,2,3/outofstockinstockinstockinstock/ne', ( $key( 'prices', 'ProductAvailability' )['text'] ?? '' ) . '/' . ( $map['prices']['stock']['mode'] ?? '' ) . '/' . implode( ',', ( static function ( array $v ) { sort( $v ); return $v; } )( array_column( $map['prices']['stock']['rules'] ?? array(), 'value' ) ) ) . '/' . implode( '', array_column( $map['prices']['stock']['rules'] ?? array(), 'status' ) ) . '/' . ( '' !== ( $map['prices']['rules'] ?? '' ) ? 'da' : 'ne' ) );
+			// Since 8.9.4 one table with the filters Svi / Mapirani / Nemapirani instead of an order.
+			$check( 'MSAN korak 3: nemapirani ključevi cjenika (Ne uvozi) i filtri uz tablicu', '//all,mapped,unmapped', ( $key( 'prices', 'ProductListPrice' )['as'] ?? '-' ) . '/' . ( $key( 'prices', 'RecommendedRetailPrice' )['as'] ?? '-' ) . '/' . ( preg_match_all( '#data-fieldmap-filter="([a-z]+)"#', (string) ( $data['map'] ?? '' ), $fm_m ) ? implode( ',', $fm_m[1] ) : '-' ) );
 			$seen = $hits( 'https' );
 			$prev = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => cbc_test_field_map_post( $map ) ), $admin, true );
-			$check( 'MSAN: razine bez odabranog statusa ne prolaze (korisnik ih mora potvrditi)', '400/da', $prev['status'] . '/' . ( str_contains( (string) ( $prev['json']['data']['message'] ?? '' ), 'odaberi WooCommerce status' ) ? 'da' : 'ne' ) );
-			// The user's decision (the plugin never guesses it): 0 not available, 1 to 4 in stock.
+			$check( 'MSAN: predložak prolazi bez pravila za status 4 (ostaje nepoznat, nikad dostupan)', '200', (string) $prev['status'] );
+			// The user may still decide otherwise (the template does not): 0 not available, 1 and above in stock.
 			$levels = array( array( 'op' => '=', 'value' => '0', 'status' => 'outofstock' ), array( 'op' => '>=', 'value' => '1', 'status' => 'instock' ) );
 			$prev   = cbc_test_call( array( Wizard::class, 'preview' ), array( 'token' => $token, 'mapping' => cbc_test_field_map_post( $map, array( 'prices' => array( 'stock' => array( 'mode' => 'status', 'rules' => $levels ) ) ) ) ), $admin, true );
 			$check( 'MSAN ponovno čitanje zadržanih uzoraka: oba izvora, bez novog poziva', '200/30/30/0', $prev['status'] . '/' . ( $prev['json']['data']['sources']['catalog']['records'] ?? 0 ) . '/' . ( $prev['json']['data']['sources']['prices']['records'] ?? 0 ) . '/' . ( $hits( 'https' ) - $seen ) );
@@ -536,7 +540,7 @@ switch ( $phase ) {
 		$html = (string) ob_get_clean();
 		$_GET = array();
 		$check( 'forma šalje datoteke, polje za certifikat', 'da/da', ( str_contains( $html, 'enctype="multipart/form-data"' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, 'name="cbc_cert[cert][]" type="file" accept=".p12,.pfx,.pem,.crt,.key" multiple' ) ? 'da' : 'ne' ) );
-		$check( 'prikazan rok certifikata, bez PIN-a i imena datoteke', 'da/ne/ne', ( str_contains( $html, 'vrijedi do' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, $pin ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, $name ) ? 'da' : 'ne' ) );
+		$check( 'prikazan rok certifikata, bez PIN-a i imena datoteke', 'da/ne/ne', ( false !== stripos( $html, 'vrijedi do' ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, $pin ) ? 'da' : 'ne' ) . '/' . ( str_contains( $html, $name ) ? 'da' : 'ne' ) );
 		$check( 'prijenos u tablici izvora', 'da', str_contains( $html, 'HTTPS + certifikat' ) ? 'da' : 'ne' );
 		$form  = static fn( array $values ) => cbc_test_call( array( Supplier_Page::class, 'save' ), array( 'cbc_supplier' => 'test-k8-msan', 'cbc_section' => 'connection', 'values' => $values ), $admin, true );
 		$error = static fn() => (string) get_transient( 'cbc_supplier_error_' . $admin );
@@ -617,7 +621,7 @@ switch ( $phase ) {
 			$first   = ( new Fetcher() )->run( $profile );
 			$check( 'MSAN: ponovna proba i prvi uvoz bez novih poziva', 'ok:30/ok:30 / ukupno 2 zahtjeva', implode( '/', array_map( static fn( $r ) => $r['status'] . ':' . ( $r['records'] ?? 0 ), $first ) ) . ' / ukupno ' . ( $hits( 'https' ) - $before ) . ' zahtjeva' );
 			$row = (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$feed} WHERE supplier = %s AND sku = %s", 'test-k8-limit', 'TST-0001' ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			$check( 'MSAN: uvoz iz preuzetog ima cijenu i razinu zalihe dobavljača (status čeka pravila)', 'da/da/unknown', ( isset( $row['cost'] ) ? 'da' : 'ne' ) . '/' . ( isset( $row['stock_raw'] ) ? 'da' : 'ne' ) . '/' . ( $row['stock_status'] ?? '' ) );
+			$check( 'MSAN: uvoz iz preuzetog ima cijenu i razinu 1 dostupnu (status, bez količine)', 'da/da/instock', ( isset( $row['cost'] ) ? 'da' : 'ne' ) . '/' . ( isset( $row['stock_raw'] ) ? 'da' : 'ne' ) . '/' . ( $row['stock_status'] ?? '' ) );
 			$check( 'preuzeto se čuva šifrirano (2) i ostaje nakon prvog uvoza (2)', '2/2', ( $kept1 - $kept0 ) . '/' . ( $kept() - $kept0 ) );
 			Profiles::delete( 'test-k8-limit' );
 		} else {
@@ -699,7 +703,7 @@ fi
 
 # Local HTTPS that demands a client certificate signed by the test CA.
 if command -v openssl >/dev/null 2>&1 && ! port_busy "$CERT_PORT" && [ -f "$WORK/www/GetProductsList.aspx" ]; then
-	(cd "$WORK/www" && exec openssl s_server -accept "$CERT_PORT" -cert ../certs/server.pem -key ../certs/server.key -CAfile ../certs/ca.pem -Verify 1 -verify_return_error -WWW > ../s_server.log 2>&1) &
+	(cd "$WORK/www" && exec openssl s_server -accept "127.0.0.1:$CERT_PORT" -cert ../certs/server.pem -key ../certs/server.key -CAfile ../certs/ca.pem -Verify 1 -verify_return_error -WWW > ../s_server.log 2>&1) &
 	SERVER_PID=$!
 	disown "$SERVER_PID" 2>/dev/null
 	sleep 1
@@ -730,7 +734,7 @@ if ( '/fail' === $path ) {
 ROUTER
 : > "$WORK/http/hits.log"
 if ! port_busy "$HTTP_PORT" && [ -f "$WORK/http/feed.xml" ]; then
-	php -S "localhost:$HTTP_PORT" "$WORK/http/router.php" >/dev/null 2>&1 &
+	php -S "127.0.0.1:$HTTP_PORT" "$WORK/http/router.php" >/dev/null 2>&1 &
 	HTTP_PID=$!
 	disown "$HTTP_PID" 2>/dev/null
 	sleep 1
@@ -747,8 +751,8 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && ! port_bu
 fi
 
 if [ "$DOCKER" = 1 ]; then
-	docker create --name cbc-k8-ftp -p "$FTP_PORT:21" -p 21000-21005:21000-21005 -e USERS="cbc|Ftp-K8-tajna|/home/cbc" -e ADDRESS=127.0.0.1 -e MIN_PORT=21000 -e MAX_PORT=21005 delfer/alpine-ftp-server >/dev/null
-	docker create --name cbc-k8-ftps -p "$FTPS_PORT:21" -p 21010-21015:21010-21015 -e USERS="cbc|Ftp-K8-tajna|/home/cbc" -e ADDRESS=127.0.0.1 -e MIN_PORT=21010 -e MAX_PORT=21015 -e TLS_CERT=/etc/cbc/server.pem -e TLS_KEY=/etc/cbc/server.key -e CONF_require_ssl_reuse=NO delfer/alpine-ftp-server >/dev/null
+	docker create --name cbc-k8-ftp -p "127.0.0.1:$FTP_PORT:21" -p 127.0.0.1:21000-21005:21000-21005 -e USERS="cbc|Ftp-K8-tajna|/home/cbc" -e ADDRESS=127.0.0.1 -e MIN_PORT=21000 -e MAX_PORT=21005 delfer/alpine-ftp-server >/dev/null
+	docker create --name cbc-k8-ftps -p "127.0.0.1:$FTPS_PORT:21" -p 127.0.0.1:21010-21015:21010-21015 -e USERS="cbc|Ftp-K8-tajna|/home/cbc" -e ADDRESS=127.0.0.1 -e MIN_PORT=21010 -e MAX_PORT=21015 -e TLS_CERT=/etc/cbc/server.pem -e TLS_KEY=/etc/cbc/server.key -e CONF_require_ssl_reuse=NO delfer/alpine-ftp-server >/dev/null
 	docker cp "$WORK/certs/." cbc-k8-ftps:/etc/cbc >/dev/null
 	docker start cbc-k8-ftp cbc-k8-ftps >/dev/null
 	sleep 3

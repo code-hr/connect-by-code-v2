@@ -103,6 +103,7 @@ class Profiles {
 
 		update_option( self::PROFILES, $profiles, false );
 		delete_option( self::STATE . $id );
+		\ConnectByCode\Migration\Gate::clear( $id );
 		Rules::delete( $id );
 		Scheduler::forget( $id );
 		Lock::forget( $id );
@@ -161,7 +162,7 @@ class Profiles {
 			return Offers::dev() ? '' : __( 'Za dodavanje dobavljača aktiviraj licencu.', 'connect-by-code' );
 		}
 
-		if ( count( self::all() ) >= License::suppliers_limit() ) {
+		if ( ! License::allows_suppliers( count( self::all() ) + 1 ) ) {
 			/* translators: %d: number of suppliers */
 			return sprintf( __( 'Plan licence dopušta %d dobavljača i svi su dodani. Za novog obriši jednog od postojećih ili prijeđi na veći plan.', 'connect-by-code' ), License::suppliers_limit() );
 		}
@@ -180,7 +181,7 @@ class Profiles {
 
 		$position = array_search( $profile->id, array_keys( self::all() ), true );
 
-		if ( false === $position || $position >= License::suppliers_limit() ) {
+		if ( false === $position || ! License::allows_suppliers( $position + 1 ) ) {
 			/* translators: %d: number of suppliers */
 			return sprintf( __( 'Plan licence dopušta %d dobavljača; ovaj je izvan ograničenja.', 'connect-by-code' ), License::suppliers_limit() );
 		}

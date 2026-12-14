@@ -36,6 +36,10 @@ $cbc_levels = array(
 	<?php
 	// Warnings first, under the shell's alerts; products without an offer with the current count and the way to Postavke.
 	foreach ( Alerts::all()[ $cbc_supplier_id ] ?? array() as $cbc_code => $cbc_alert ) {
+		if ( 'migration' === $cbc_code ) {
+			continue; // The page header already lists every migration difference.
+		}
+
 		$cbc_alert_type = 'warning';
 		[ $cbc_alert_title, $cbc_alert_message ] = 'lifecycle' === $cbc_code ? Lifecycle::notice( Lifecycle::orphan_count( $cbc_supplier_id ) ) : array( '', $cbc_alert['message'] );
 		$cbc_alert_url   = 'lifecycle' === $cbc_code ? Supplier_Page::url( $cbc_supplier_id, 'settings' ) . '#cbc-supplier-effect' : '';

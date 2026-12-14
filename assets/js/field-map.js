@@ -66,6 +66,9 @@
 		const choice = ( tr ) => tr.querySelector( '[data-fieldmap-as]' ).value;
 		const sectionOf = ( id ) => root.querySelector( '[data-fieldmap-source="' + id + '"]' );
 		const source = ( node ) => sectionOf( node.closest( '[data-fieldmap-of]' ).dataset.fieldmapOf );
+		const roleOf = ( id ) => ( root.querySelector( '[data-fieldmap-source="' + id + '"]' ) || {} ).dataset.fieldmapRole || '';
+		// Catalog status already stored beside a source that already supplies the quantity.
+		const stockKept = ( pick, all ) => 'stock' === pick.field && pick.tr.hasAttribute( 'data-fieldmap-stock-kept' ) && all.some( ( other ) => other !== pick && 'stock' === other.field && other.tr.hasAttribute( 'data-fieldmap-stock-kept' ) && ( 'catalog' === roleOf( pick.source ) ) !== ( 'catalog' === roleOf( other.source ) ) );
 		const own = ( section, selector ) => root.querySelector( selector + of( section ) );
 		const label = ( section ) => section.querySelector( 'h3' ).textContent.trim();
 		// A source only for the categories' hierarchy or names is in the table only when its toggle in Napredne postavke asks.
@@ -1189,7 +1192,7 @@
 			const mine = source( tr );
 
 			return all.find( ( pick ) => {
-				if ( pick.tr === tr || ! pick.value || pick.field !== field ) {
+				if ( pick.tr === tr || ! pick.value || pick.field !== field || ( 'stock' === field && stockKept( { tr: tr, field: field, source: mine }, all ) && stockKept( pick, all ) ) ) {
 					return false;
 				}
 
@@ -1217,7 +1220,7 @@
 				return data.parts.twice.replace( '%1$s', data.labels[ twice.field ] || twice.field ).replace( '%2$s', name( pair[ 0 ].tr ) ).replace( '%3$s', name( pair[ 1 ].tr ) );
 			}
 
-			all.filter( ( pick ) => pick.value && 'sku' !== pick.field && ! data.gather.includes( pick.field ) ).forEach( ( pick ) => {
+			all.filter( ( pick ) => pick.value && 'sku' !== pick.field && ! data.gather.includes( pick.field ) && ! stockKept( pick, all ) ).forEach( ( pick ) => {
 				( by[ pick.field ] = by[ pick.field ] || new Set() ).add( label( pick.source ) );
 			} );
 

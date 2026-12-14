@@ -280,7 +280,8 @@ try {
 	$check( 'predložak u čarobnjaku: Uredi bez izmjena čuva izvor (adresa {base}…, pravila, mapiranje), spajanje ostaje', '200/done/da/ok', $r['status'] . '/' . $d['probe']['status'] . '/' . ( $sort( $by( $d['profile']['sources'] )['catalog'] ) === $sort( $tpl['sources'][0] ) ? 'da' : 'ne' ) . '/' . ( $d['probe']['sources'][ $x ]['join_check']['status'] ?? '-' ) );
 	$save = cbc_test_call( array( Wizard::class, 'save' ), array( 'token' => $token, 'margin' => '20', 'unmapped' => 'mirror', 'categories' => '[]', 'excluded' => '[]', 'mapping' => cbc_test_field_map_post( cbc_test_field_map( (string) $poll( $token )['map'] ) ), 'run' => '' ), $admin, true );
 	$saved = Profiles::all()['test-k82-tpl'] ?? array( 'sources' => array() );
-	$check( 'spremljeno: šifra predloška ista, require_sources predloška, dodani izvor sa svojim ključem', '200/da/catalog/artikl', $save['status'] . ( $save['json']['data']['message'] ?? '' ) . '/' . ( ( $by( $saved['sources'] )['catalog']['fields']['sku'] ?? null ) === array( 'path' => 'code' ) ? 'da' : 'ne' ) . '/' . implode( ',', (array) ( $saved['require_sources'] ?? array() ) ) . '/' . ( $by( $saved['sources'] )[ $x ]['fields']['sku'] ?? '-' ) );
+	// A spec with only its path is saved as the key itself (the same mapping).
+	$check( 'spremljeno: šifra predloška ista, require_sources predloška, dodani izvor sa svojim ključem', '200/da/catalog/artikl', $save['status'] . ( $save['json']['data']['message'] ?? '' ) . '/' . ( in_array( $by( $saved['sources'] )['catalog']['fields']['sku'] ?? null, array( 'code', array( 'path' => 'code' ) ), true ) ? 'da' : 'ne' ) . '/' . implode( ',', (array) ( $saved['require_sources'] ?? array() ) ) . '/' . ( $by( $saved['sources'] )[ $x ]['fields']['sku'] ?? '-' ) );
 
 	echo "== 7., 8., 11. Postojeći dobavljač s proizvodima: kartica Povezivanje\n";
 	$id = 'test-k82-jedan';
@@ -415,7 +416,7 @@ try {
 	$files = static fn() => md5( implode( '', array_map( 'md5_file', glob( CBC_PATH . 'profiles/*.json' ) ) ) );
 	$was   = $files();
 	$tpls  = Wizard::templates();
-	$fake  = array( 'catalog_url' => 'https://b2b.example.invalid/a?USERNAME=u&PASSWORD=tajna1', 'price_url' => 'https://b2b.example.invalid/b?USERNAME=u&PASSWORD=tajna2', 'url' => 'https://b2b.example.invalid/c?_auth=tajna3', 'cert' => 'cbc-test-cert', 'cert_pin' => 'tajna4' );
+	$fake  = array( 'catalog_url' => 'https://b2b.example.invalid/a?USERNAME=u&PASSWORD=tajna1', 'price_url' => 'https://b2b.example.invalid/b?USERNAME=u&PASSWORD=tajna2', 'url' => 'https://b2b.example.invalid/c?_auth=tajna3', 'cert' => 'cbc-test-cert', 'cert_pin' => 'tajna4', 'sftp_host' => 'sftp.example.invalid', 'sftp_port' => '22', 'sftp_user' => 'kupac', 'sftp_pass' => 'tajna5', 'sci' => 'tajna6' );
 	$same  = array();
 	foreach ( $tpls as $tid => $tdata ) {
 		$values = array_intersect_key( $fake, (array) $tdata['vars'] );
@@ -431,10 +432,10 @@ try {
 	$check( 'MSAN: obrazac kaže da katalog dijeli pristupne podatke s cjenikom, bez tajni', 'da/ne', ( str_contains( $form['shared'], Progress::label( $msan['sources'][1] ) ) ? 'da' : 'ne' ) . '/' . ( str_contains( wp_json_encode( $form ), 'tajna' ) || str_contains( wp_json_encode( $form ), 'cbc-test-cert' ) ? 'da' : 'ne' ) );
 	[ $m2, $v2 ] = Source_Edit::build( $msan, $mv, 'catalog', array( 'transport' => 'cert', 'url' => 'https://b2b.example.invalid/novi/Katalog.aspx', 'format' => 'xml', 'record' => '/NewDataSet/Table' ) );
 	$m2s = $by( $m2['sources'] );
-	$check( 'MSAN: nova adresa kataloga u vlastitoj varijabli; cjenik i dijeljeni certifikat netaknuti', '{catalog_url}/{base_url}/GetProductsPriceList.aspx/{cert}/{cert}/da/da/da', $m2s['catalog']['url'] . '/' . $m2s['prices']['url'] . '/' . $m2s['catalog']['cert']['file'] . '/' . $m2s['prices']['cert']['file'] . '/' . ( ! empty( $m2['vars']['catalog_url']['secret'] ) && isset( $m2['vars']['base_url'] ) ? 'da' : 'ne' ) . '/' . ( 'https://b2b.example.invalid/novi/Katalog.aspx' === $v2['catalog_url'] && 'cbc-test-cert' === $v2['cert'] ? 'da' : 'ne' ) . '/' . ( $sort( $m2s['catalog']['fields'] ) === $sort( $msan['sources'][0]['fields'] ) && $m2s['catalog']['min_interval'] === $msan['sources'][0]['min_interval'] ? 'da' : 'ne' ) );
+	$check( 'MSAN: nova adresa kataloga u vlastitoj varijabli; cjenik i dijeljeni certifikat netaknuti', '{catalog_url}/{price_url}/{cert}/{cert}/da/da/da', $m2s['catalog']['url'] . '/' . $m2s['prices']['url'] . '/' . $m2s['catalog']['cert']['file'] . '/' . $m2s['prices']['cert']['file'] . '/' . ( isset( $m2['vars']['catalog_url'], $m2['vars']['price_url'] ) ? 'da' : 'ne' ) . '/' . ( 'https://b2b.example.invalid/novi/Katalog.aspx' === $v2['catalog_url'] && 'cbc-test-cert' === $v2['cert'] ? 'da' : 'ne' ) . '/' . ( $sort( $m2s['catalog']['fields'] ) === $sort( $msan['sources'][0]['fields'] ) && $m2s['catalog']['min_interval'] === $msan['sources'][0]['min_interval'] ? 'da' : 'ne' ) );
 	[ $m3, $v3 ] = Source_Edit::build( $msan, $mv, 'prices', array( 'transport' => 'cert', 'url' => '', 'format' => 'xml', 'record' => '/NewDataSet/Table', 'cert' => 'Tk9WSQ==', 'cert_pin' => '1234' ) );
 	$m3s = $by( $m3['sources'] );
-	$check( 'MSAN: novi certifikat samo za cjenik; katalog i dalje dijeli stari', '{prices_cert}/{cert}/{base_url}/GetProductsPriceList.aspx/cbc-test-cert/Tk9WSQ==', $m3s['prices']['cert']['file'] . '/' . $m3s['catalog']['cert']['file'] . '/' . $m3s['prices']['url'] . '/' . $v3['cert'] . '/' . $v3['prices_cert'] );
+	$check( 'MSAN: novi certifikat samo za cjenik; katalog i dalje dijeli stari', '{prices_cert}/{cert}/{price_url}/cbc-test-cert/Tk9WSQ==', $m3s['prices']['cert']['file'] . '/' . $m3s['catalog']['cert']['file'] . '/' . $m3s['prices']['url'] . '/' . $v3['cert'] . '/' . $v3['prices_cert'] );
 	[ $m4, $v4 ] = Source_Edit::build( $msan, $mv, 'catalog', array( 'transport' => 'http', 'url' => 'https://b2b.example.invalid/javni.xml', 'format' => 'xml', 'record' => '/NewDataSet/Table' ) );
 	$check( 'MSAN: katalog prebačen na URL; certifikat ostaje jer ga koristi cjenik', 'ne/da/da', ( isset( $by( $m4['sources'] )['catalog']['cert'] ) ? 'da' : 'ne' ) . '/' . ( isset( $m4['vars']['cert'], $v4['cert'] ) ? 'da' : 'ne' ) . '/' . ( isset( $by( $m4['sources'] )['prices']['cert'] ) ? 'da' : 'ne' ) );
 	$asbis       = $tpls['asbis'];
@@ -550,7 +551,7 @@ try {
 exit( $fails ? 1 : 0 );
 PHP
 
-wp --path="$WP_ROOT" eval-file "$WORK/k82.php" "$WORK" "$PORT" "$RESET" 2>&1 | tee "$WORK/out.txt"
+wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" eval-file "$WORK/k82.php" "$WORK" "$PORT" "$RESET" 2>&1 | tee "$WORK/out.txt"
 OK=$(grep -c '^OK' "$WORK/out.txt")
 FAIL=$(grep -c '^FAIL' "$WORK/out.txt")
 if [ "$FAIL" -eq 0 ] && [ "$OK" -gt 0 ]; then

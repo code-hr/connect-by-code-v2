@@ -30,6 +30,7 @@ class Uninstall {
 			as_unschedule_all_actions( '', array(), self::GROUP );
 		}
 
+		wp_clear_scheduled_hook( License\License::HOOK );
 		Schema::drop();
 		Admin\Access::forget();
 

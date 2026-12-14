@@ -333,4 +333,4 @@ try {
 $finish();
 PHP
 
-wp --path="$WP_ROOT" eval-file "$PHP_FILE" "$RESET"
+wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" eval-file "$PHP_FILE" "$RESET"

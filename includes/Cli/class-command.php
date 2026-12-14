@@ -16,6 +16,7 @@ use ConnectByCode\Import\Identity;
 use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Offer_Writer;
 use ConnectByCode\Import\Offers;
+use ConnectByCode\Migration\Gate;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Lock;
@@ -200,6 +201,8 @@ class Command {
 			WP_CLI::error( sprintf( __( 'Profil "%s" ne postoji. Uvezite ga s wp cbc profile import.', 'connect-by-code' ), $args[0] ) );
 		}
 
+		self::gated( $profile->id );
+
 		$files = array();
 
 		foreach ( array_filter( explode( ',', (string) ( $assoc_args['file'] ?? '' ) ) ) as $pair ) {
@@ -288,6 +291,7 @@ class Command {
 	 */
 	public function apply( array $args, array $assoc_args ): void {
 		$profile         = self::profile( $args[0] );
+		self::gated( $profile->id );
 		$applier         = new Applier();
 		$applier->budget = self::locked( $profile, (int) $assoc_args['seconds'] > 0 ? (int) $assoc_args['seconds'] : INF );
 
@@ -472,5 +476,14 @@ class Command {
 
 	public static function json( $data ): string {
 		return (string) wp_json_encode( $data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+	}
+
+	/** A migrated supplier waits for the shop's confirmation here as in every cycle (Gate). */
+	private static function gated( string $id ): void {
+		$reasons = Gate::of( $id );
+
+		if ( $reasons ) {
+			WP_CLI::error( __( 'Migracija čeka potvrdu razlika na stranici dobavljača: ', 'connect-by-code' ) . implode( ' ', $reasons ) );
+		}
 	}
 }

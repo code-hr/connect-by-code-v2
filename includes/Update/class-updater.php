@@ -1,7 +1,9 @@
 <?php
 /**
- * Tells WordPress about a newer plugin zip on connect.code.hr.
+ * Tells WordPress about a newer plugin zip on connect.code.hr (the same site as the license).
  *
+ * V2 asks for its own channel (channel=2) and takes only a V2 version (MAJOR and later): V1 shops,
+ * which ask without a channel, never get V2 on their own, and a V2 shop is never offered V1.
  * Does not send the license key.
  *
  * @package ConnectByCode
@@ -16,6 +18,10 @@ class Updater {
 	private const TRANSIENT = 'cbc_plugin_update';
 
 	private const ENDPOINT = 'https://connect.code.hr/wp-json/cbc/v1/plugin';
+
+	/** The channel V2 asks for, and the first version it takes. */
+	private const CHANNEL = '2';
+	private const MAJOR   = '2.0.0';
 
 	private const ICON = 'https://connect.code.hr/wp-content/themes/connect-by-code/assets/images/plugin-icon.svg';
 
@@ -143,7 +149,13 @@ class Updater {
 		}
 
 		$response = wp_remote_get(
-			add_query_arg( 'version', rawurlencode( CBC_VERSION ), self::ENDPOINT ),
+			add_query_arg(
+				array(
+					'version' => rawurlencode( CBC_VERSION ),
+					'channel' => self::CHANNEL,
+				),
+				self::ENDPOINT
+			),
 			array( 'timeout' => 10 )
 		);
 
@@ -178,7 +190,7 @@ class Updater {
 			$data['icon']         = esc_url_raw( (string) ( $body['icon'] ?? '' ) );
 		}
 
-		if ( '' === $data['version'] || ! self::package_allowed( $data['download'] ) ) {
+		if ( '' === $data['version'] || version_compare( $data['version'], self::MAJOR, '<' ) || ! self::package_allowed( $data['download'] ) ) {
 			set_site_transient( self::TRANSIENT, $empty, HOUR_IN_SECONDS );
 			self::$did_fetch = true;
 			self::$fetched   = null;

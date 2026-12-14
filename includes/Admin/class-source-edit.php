@@ -177,6 +177,9 @@ class Source_Edit {
 			'record'    => $record,
 		) + $rest;
 
+		// No file of a ZIP and no path to the records (found when read) are no keys, so an unchanged source is the same JSON.
+		$source = array_diff_key( $source, array_filter( array_intersect_key( $source, array( 'entry' => 1, 'record' => 1 ) ), static fn( $v ) => '' === $v ) );
+
 		// CSV separator and encoding, the wait for data: as chosen, the default ('' or auto) is none.
 		foreach ( array( 'delimiter' => Profile::DELIMITERS, 'encoding' => Profile::ENCODINGS ) as $key => $allowed ) {
 			if ( isset( $posted[ $key ] ) ) {
@@ -251,6 +254,31 @@ class Source_Edit {
 		} elseif ( '' === $user && $auth && null === self::user( $old, $vars, $values ) ) {
 			// A user the form could not show stays when the field is left empty.
 			$user = $value( (string) $auth['user'] );
+		}
+
+		if ( 'http' === $transport && 'header' === (string) ( $posted['http_auth'] ?? '' ) && ! $same ) {
+			$name = trim( (string) ( $posted['header_name'] ?? '' ) );
+			$name = '' !== $name ? $name : (string) ( $auth['name'] ?? '' );
+
+			if ( ! \ConnectByCode\Source\Http::allowed_header( $name ) ) {
+				Admin::fail( __( 'Naziv zaglavlja nije dopušten. Transportna zaglavlja (Host, Content-Length, Range i slična) nisu dostupna.', 'connect-by-code' ), 400, 'header_name' );
+			}
+
+			$typed_header = (string) ( $posted['header_value'] ?? '' );
+			$kept         = 'header' === ( $auth['type'] ?? '' ) ? (string) ( $auth['value'] ?? '' ) : '';
+
+			if ( '' === $typed_header && '' === $kept ) {
+				Admin::fail( __( 'Upiši vrijednost zaglavlja.', 'connect-by-code' ), 400, 'header_value' );
+			}
+
+			$var                    = $slot( $kept, 'header_value' );
+			$values[ $var ]         = '' !== $typed_header ? $typed_header : $value( $kept );
+			$source['auth']         = array(
+				'type'  => 'header',
+				'name'  => $name,
+				'value' => '{' . $var . '}',
+			);
+			$user                   = '';
 		}
 
 		$key   = 'sftp' === $transport ? (string) base64_decode( (string) ( $posted['key'] ?? '' ), true ) : ''; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
@@ -387,7 +415,8 @@ class Source_Edit {
 			'host'      => $net ? (string) ( $address['host'] ?? '' ) : '',
 			'port'      => $net && isset( $address['port'] ) ? (string) $address['port'] : '',
 			'tls'       => 'ftps' === ( $address['scheme'] ?? '' ) ? 'ftps' : 'ftp',
-			'http_auth' => ! empty( $source['auth'] ) ? 'pass' : 'none',
+			'http_auth' => 'header' === ( $source['auth']['type'] ?? '' ) ? 'header' : ( ! empty( $source['auth'] ) ? 'pass' : 'none' ),
+			'header_name' => 'header' === ( $source['auth']['type'] ?? '' ) ? (string) ( $source['auth']['name'] ?? '' ) : '',
 			'sftp_auth' => 'key' === ( $source['auth']['type'] ?? '' ) ? 'key' : 'pass',
 			'shared'    => implode( ', ', array_map( array( Progress::class, 'label' ), array_filter( $data['sources'], static fn( $s ) => $s['id'] !== $id && array_intersect( $mine, self::uses( array( $s ) ) ) ) ) ),
 		);
@@ -410,8 +439,9 @@ class Source_Edit {
 			'pass'     => __( 'Lozinka', 'connect-by-code' ),
 			'cert'     => __( 'Klijentski certifikat (.p12 ili PEM datoteke)', 'connect-by-code' ),
 			'cert_pin' => __( 'PIN certifikata ili zaporka ključa', 'connect-by-code' ),
-			'key'      => __( 'Privatni SSH ključ', 'connect-by-code' ),
-			'key_pass' => __( 'Zaporka privatnog ključa', 'connect-by-code' ),
+			'key'          => __( 'Privatni SSH ključ', 'connect-by-code' ),
+			'key_pass'     => __( 'Zaporka privatnog ključa', 'connect-by-code' ),
+			'header_value' => __( 'Vrijednost HTTP zaglavlja', 'connect-by-code' ),
 		);
 
 		return $labels[ $var ] . ( '' !== $prefix && '' !== $name ? ' · ' . $name : '' );

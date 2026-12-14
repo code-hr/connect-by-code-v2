@@ -196,8 +196,9 @@ $cbc_modes = array(
 				'show'    => 'http',
 				'wide'    => true,
 				'options' => array(
-					'none' => __( 'Bez prijave', 'connect-by-code' ),
-					'pass' => __( 'Korisničko ime i lozinka', 'connect-by-code' ),
+					'none'   => __( 'Bez prijave', 'connect-by-code' ),
+					'pass'   => __( 'Korisničko ime i lozinka', 'connect-by-code' ),
+					'header' => __( 'Zaglavlje (Authorization, API ključ)', 'connect-by-code' ),
 				),
 			)
 		);
@@ -214,6 +215,18 @@ $cbc_modes = array(
 					'pass' => __( 'Lozinka', 'connect-by-code' ),
 					'key'  => __( 'Privatni ključ', 'connect-by-code' ),
 				),
+			)
+		);
+		$cbc_field( 'header_name', __( 'Naziv zaglavlja', 'connect-by-code' ), array( 'show' => 'http', 'auth' => 'header', 'placeholder' => 'Authorization' ) );
+		$cbc_field(
+			'header_value',
+			__( 'Vrijednost zaglavlja', 'connect-by-code' ),
+			array(
+				'type'        => 'password',
+				'show'        => 'http',
+				'auth'        => 'header',
+				'placeholder' => __( 'Prazno ostavlja spremljenu vrijednost', 'connect-by-code' ),
+				'hint'        => __( 'Sprema se šifrirano, u sučelju je maskirana i ne ulazi u logove.', 'connect-by-code' ),
 			)
 		);
 		$cbc_field( 'user', __( 'Korisničko ime', 'connect-by-code' ), array( 'show' => 'http ftp sftp', 'auth' => 'pass key', 'own' => true ) );

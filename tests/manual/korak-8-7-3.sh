@@ -110,28 +110,32 @@ $stock = static fn( array $sources ) => array_map( static fn( $s ) => array_diff
 $row   = static fn( string $id, string $sku ) => (array) json_decode( (string) $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$wpdb->prefix}cbc_feed WHERE supplier = %s AND sku = %s", $id, $sku ) ), true ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 try {
-	echo "== Jednostavna tablica: bez naprednih postavki i tehničkog teksta (svi predlošci)\n";
+	echo "== Jednostavna tablica: napredne postavke zatvorene, bez tehničkog teksta (svi predlošci)\n";
 	$choices = Field_Map::choices();
 	foreach ( Wizard::templates() as $tid => $tpl ) {
+		// As the wizard starts it: optional groups as the template says (Profile::settle()).
+		$tpl = Profile::settle( $tpl );
 		$v    = $views( $tpl['sources'] );
 		$html = Field_Map::html( $v );
-		preg_match_all( '#<option value="([^"]+)"[^>]*>([^<]*)</option>#', $html, $m, PREG_SET_ORDER );
+		// The rows' menus only (data-fieldmap-as): the modal's menus list source keys and their own choices.
+		preg_match_all( '#<select data-fieldmap-as[^>]*>(.*?)</select>#s', $html, $menus );
+		preg_match_all( '#<option value="([^"]+)"[^>]*>([^<]*)</option>#', implode( '', $menus[1] ), $m, PREG_SET_ORDER );
 		$dirty = array_filter( $m, static fn( $o ) => isset( $choices[ $o[1] ] ) && html_entity_decode( $o[2] ) !== $choices[ $o[1] ]['label'] );
-		$extra = array_filter( array( 'fieldmap__advanced', 'data-fieldmap-extra', 'data-fieldmap-opt', 'fieldmap__note', 'gear', 'prema predlošku', 'Uredi vezu', '<details' ), static fn( $s ) => str_contains( $html, $s ) );
+		// Since 8.9.4 sources, links and trees are in Napredne postavke and the gear opens Postavke mapiranja (8.8.3): closed, never open by themselves.
+		$extra = array_filter( array( 'data-fieldmap-extra', 'data-fieldmap-opt', 'fieldmap__note', 'prema predlošku', 'Uredi vezu' ), static fn( $s ) => str_contains( $html, $s ) );
+		$extra = array_merge( $extra, preg_match( '#<details[^>]*\sopen#', $html ) ? array( 'otvoreno' ) : array() );
 		$rules = array_merge( ...array_column( $v, 'rules' ) );
-		$check( "{$tid}: bez naprednih postavki, napomena i „prema predlošku”; nazivi izbora kao u registru; bez sukoba", '-/0/', ( implode( ',', $extra ) ?: '-' ) . '/' . count( $dirty ) . '/' . Field_Map::dupes( $v ) );
+		$check( "{$tid}: napredne postavke zatvorene, bez napomena i „prema predlošku”; nazivi izbora kao u registru; bez sukoba", '-/0/', ( implode( ',', $extra ) ?: '-' ) . '/' . count( $dirty ) . '/' . Field_Map::dupes( $v ) );
 		$out = $apply( $tpl['sources'], array() );
 		if ( 'msan' === $tid ) {
-			// 8.7.4: MSAN's levels are a status the user gives rules to; with them the rest is the same JSON.
-			$own = $apply( $tpl['sources'], array(), array( 'prices' => array( 'stock' => array( 'mode' => 'status', 'rules' => array( array( 'op' => '>=', 'value' => '1', 'status' => 'instock' ), array( 'op' => '=', 'value' => '0', 'status' => 'outofstock' ) ) ) ) ) );
-			$check( 'msan: bez pravila izvan tablice; status bez pravila odbijen, s pravilima korisnika ostalo isti JSON', '0/odbijeno/isto', count( $rules ) . '/' . ( is_string( $out ) && str_contains( $out, 'Samo status zalihe' ) ? 'odbijeno' : 'prihvaćeno' ) . '/' . ( is_array( $own ) && $stock( $own ) === $stock( $tpl['sources'] ) ? 'isto' : 'različito' ) );
+			$check( 'msan: bez pravila izvan tablice; status 0 i 1–3, spremanje bez izmjena daje isti JSON', '0/isto', count( $rules ) . '/' . ( is_array( $out ) && wp_json_encode( $out ) === wp_json_encode( $tpl['sources'] ) ? 'isto' : ( is_string( $out ) ? $out : 'različito' ) ) );
 			continue;
 		}
 		$check( "{$tid}: bez pravila izvan tablice, spremanje bez izmjena daje isti JSON", '0/isto', count( $rules ) . '/' . ( is_array( $out ) && wp_json_encode( $out ) === wp_json_encode( $tpl['sources'] ) ? 'isto' : 'različito' ) );
 	}
 
 	echo "== MICROLINE iz lokalnih uzoraka: mapiranje, identifikator, #kit\n";
-	$ml    = Wizard::templates()['microline'];
+	$ml    = Profile::settle( Wizard::templates()['microline'] );
 	$files = array( 'catalog' => $fx . 'microline-catalog.xml', 'prices' => $fx . 'microline-price-full.xml' );
 	$found = array();
 	foreach ( $ml['sources'] as $s ) {
@@ -151,7 +155,7 @@ try {
 	$twice = $apply( $ml['sources'], $found, array( 'prices' => array( 'name' => 'name' ) ) );
 	$check( 'naziv i u cjeniku: odbijeno, poruka s izvorom kataloga', 'odbijeno/da', ( is_string( $twice ) ? 'odbijeno' : 'prihvaćeno' ) . '/' . $yn( is_string( $twice ) && str_contains( $twice, Field_Map::view( $ml['sources'][0], array(), true )['label'] ) ) );
 	$same = $apply( $ml['sources'], $found, array( 'catalog' => array( 'more' => array( array( 'key' => 'name', 'as' => 'short_description' ) ) ) ) );
-	$check( 'isti ključ u dva polja (naziv i kratki opis): prihvaćeno', 'name/name', is_array( $same ) ? $same[0]['fields']['name'] . '/' . $same[0]['fields']['short_description'] : $same );
+	$check( 'isti ključ u dva polja (naziv i kratki opis): prihvaćeno', 'name/name', is_array( $same ) ? ( $same[0]['fields']['name']['path'] ?? $same[0]['fields']['name'] ) . '/' . $same[0]['fields']['short_description'] : $same );
 	$single = $apply( $ml['sources'], $found, array( 'catalog' => array( 'gtin' => 'stock' ) ) );
 	$check( 'Količina u katalogu i u cjeniku: odbijeno (zaliha je jedno polje)', 'odbijeno', is_string( $single ) ? 'odbijeno' : 'prihvaćeno' );
 	$multi = $apply( $ml['sources'], $found, array( 'catalog' => array( 'pictureURL' => 'gallery' ), 'prices' => array( '@itemTypeKey' => 'gallery' ) ) );

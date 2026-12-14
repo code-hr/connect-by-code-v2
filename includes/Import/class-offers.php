@@ -8,8 +8,11 @@
  *
  * An offer takes part when its supplier may be applied now (Profiles::refuse), it has a cost and
  * its supplier has a margin for it. Order, the same inputs always giving the same winner:
- *   price     in stock first, then on backorder, lower cost, higher priority, supplier added earlier, sku
- *   priority  in stock first, then on backorder, higher priority, lower cost, supplier added earlier, sku
+ *   price      in stock first, then on backorder, lower cost, higher priority, supplier added earlier, sku
+ *   dearest    in stock first, then on backorder, higher cost, higher priority, supplier added earlier, sku
+ *   most_stock in stock first, then on backorder, a known quantity (higher wins; a status without a
+ *              quantity is not given a number), higher priority, supplier added earlier, sku
+ *   priority   in stock first, then on backorder, higher priority, lower cost, supplier added earlier, sku
  * Costs are compared in the shop's currency (a supplier in another currency by its exchange rate).
  * In stock is what the supplier says now: a quantity above 0 or the status "instock"; an unknown
  * value never is. The product takes the winner's quantity, or its status without one (Offer_Writer).
@@ -173,6 +176,12 @@ class Offers {
 			return array();
 		}
 
+		$guard = Product_Writer::guarded( $id );
+
+		if ( '' !== $guard ) {
+			return array( 'skip' => $guard );
+		}
+
 		$adopt = Settings::for( $profile->id )['adopt'];
 
 		return 'none' === $adopt ? array( 'skip' => 'exists' ) : array( 'id' => $id, 'owner' => 'full' === $adopt, 'as' => 'linked', 'adopted' => true );
@@ -245,9 +254,14 @@ class Offers {
 		$owner = current( array_filter( $offers, static fn( $l ) => (int) $l['owner'] ) );
 		$rule  = 'price';
 
-		if ( $this->choice && $offers ) {
-			$rule = (string) ( $this->rules( $this->ruler( $offers ) )?->data['winner_rule'] ?? 'price' );
-			$rule = in_array( $rule, Rules::WINNER_RULES, true ) ? $rule : 'price';
+		if ( $offers ) {
+			$stored = (string) ( $this->rules( $this->ruler( $offers ) )?->data['winner_rule'] ?? 'price' );
+			$stored = in_array( $stored, Rules::WINNER_RULES, true ) ? $stored : 'price';
+
+			// Priority is the plan's choice. Cheapest, dearest and most stock are the V1 rules and stay.
+			if ( 'priority' !== $stored || $this->choice ) {
+				$rule = $stored;
+			}
 		}
 
 		foreach ( $offers as &$offer ) {
@@ -263,6 +277,7 @@ class Offers {
 			$offer['_backorder'] = null === $offer['stock'] && 'onbackorder' === $offer['_status'];
 			$offer['_unknown']   = 'unknown' === ( $data['stock_status'] ?? null );
 			$offer['_priority']  = (int) ( $rules?->data['priority'] ?? 0 );
+			$offer['_qty']       = null === $offer['stock'] ? null : (int) $offer['stock'];
 			$offer['_rule']      = $rule;
 			$offer['_out']       = '';
 			$offer['_why']       = $rules ? $this->valid( $offer['supplier'] ) : 'refused';
@@ -291,7 +306,22 @@ class Offers {
 	}
 
 	private function sort_key( array $o ): array {
-		return array( '' !== $o['_out'], ! $o['_stock'], ! $o['_backorder'], 'priority' === $o['_rule'] ? -$o['_priority'] : 0, (float) $o['_cost'], -$o['_priority'], $this->order[ $o['supplier'] ] ?? PHP_INT_MAX, (string) $o['sku'] );
+		$cost = (float) $o['_cost'];
+		$qty  = $o['_qty'] ?? null;
+		$rule = (string) $o['_rule'];
+
+		return array(
+			'' !== $o['_out'],
+			! $o['_stock'],
+			! $o['_backorder'],
+			'priority' === $rule ? -$o['_priority'] : 0,
+			'most_stock' === $rule ? ( null === $qty ? 1 : 0 ) : 0,
+			'most_stock' === $rule ? -( null === $qty ? 0 : max( 0, (int) $qty ) ) : 0,
+			'dearest' === $rule ? -$cost : ( 'most_stock' === $rule ? 0 : $cost ),
+			-$o['_priority'],
+			$this->order[ $o['supplier'] ] ?? PHP_INT_MAX,
+			(string) $o['sku'],
+		);
 	}
 
 	/**
@@ -302,11 +332,16 @@ class Offers {
 			return __( 'jedina valjana ponuda', 'connect-by-code' );
 		}
 
+		$cost = abs( (float) $won['_cost'] - (float) $next['_cost'] ) >= 0.00005;
+		$price = 'dearest' === $won['_rule']
+			? __( 'najviša nabavna cijena', 'connect-by-code' )
+			: ( $won['_stock'] ? __( 'najniža cijena uz zalihu', 'connect-by-code' ) : __( 'najniža cijena (nitko nema zalihu)', 'connect-by-code' ) );
 		$steps = array(
 			array( $won['_stock'] !== $next['_stock'], __( 'jedina uz zalihu', 'connect-by-code' ) ),
 			array( $won['_backorder'] !== $next['_backorder'], __( 'jedina po narudžbi (nitko nema zalihu)', 'connect-by-code' ) ),
 			array( 'priority' === $won['_rule'] && $won['_priority'] !== $next['_priority'], __( 'viši prioritet', 'connect-by-code' ) ),
-			array( abs( (float) $won['_cost'] - (float) $next['_cost'] ) >= 0.00005, $won['_stock'] ? __( 'najniža cijena uz zalihu', 'connect-by-code' ) : __( 'najniža cijena (nitko nema zalihu)', 'connect-by-code' ) ),
+			array( 'most_stock' === $won['_rule'] && ( $won['_qty'] ?? null ) !== ( $next['_qty'] ?? null ) && null !== ( $won['_qty'] ?? null ), __( 'najveća brojčana zaliha', 'connect-by-code' ) ),
+			array( 'most_stock' !== $won['_rule'] && $cost, $price ),
 			array( $won['_priority'] !== $next['_priority'], __( 'neodlučeno → viši prioritet', 'connect-by-code' ) ),
 			array( $won['supplier'] !== $next['supplier'], __( 'neodlučeno → ranije dodan dobavljač', 'connect-by-code' ) ),
 		);

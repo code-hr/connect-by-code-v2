@@ -351,6 +351,12 @@ class Cycle {
 			$profile = null;
 		}
 
+		$blocked = $profile ? \ConnectByCode\Migration\Gate::of( $profile->id ) : array();
+
+		if ( $blocked ) {
+			return array_merge( $out, array( 'message' => implode( ' ', $blocked ) ) );
+		}
+
 		if ( ! $profile || ! in_array( $kind, Scheduler::KINDS, true ) ) {
 			Scheduler::forget( $supplier, false );
 

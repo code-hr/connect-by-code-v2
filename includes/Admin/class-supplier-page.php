@@ -54,8 +54,22 @@ class Supplier_Page {
 
 	public static function register(): void {
 		add_action( 'admin_post_cbc_supplier_save', array( self::class, 'save' ) );
+		add_action( 'admin_post_cbc_migration_release', array( self::class, 'release' ) );
 		add_action( 'wp_ajax_cbc_supplier_sample', array( self::class, 'sample' ) );
 		add_action( 'wp_ajax_cbc_supplier_categories', array( self::class, 'categories' ) );
+	}
+
+	/** The shop confirmed the listed differences. The schedule stays as it is. */
+	public static function release(): void {
+		Admin::guard( Admin::ADMIN );
+
+		$id = sanitize_key( wp_unslash( $_POST['cbc_supplier'] ?? '' ) );
+
+		if ( Profiles::get( $id ) ) {
+			\ConnectByCode\Migration\Gate::clear( $id );
+		}
+
+		Admin::done( self::url( $id, 'summary', array( 'cbc_done' => 'released' ) ) );
 	}
 
 	public static function url( string $id, string $tab = 'summary', array $args = array() ): string {
@@ -851,7 +865,8 @@ class Supplier_Page {
 		$rules = Rules::for( $profile );
 		$rule  = sanitize_key( $post['winner_rule'] ?? 'price' );
 
-		$rules->data['winner_rule'] = in_array( $rule, Rules::WINNER_RULES, true ) && ( 'price' === $rule || Offers::licensed( License::allows_offers() ) ) ? $rule : 'price';
+		$open                       = in_array( $rule, array( 'dearest', 'most_stock' ), true ) || Offers::licensed( License::allows_offers() );
+		$rules->data['winner_rule'] = in_array( $rule, Rules::WINNER_RULES, true ) && ( 'price' === $rule || $open ) ? $rule : 'price';
 		$rules->data['priority']    = Offers::licensed( License::allows_offers() ) ? max( -100, min( 100, (int) ( $post['priority'] ?? 0 ) ) ) : $rules->data['priority'];
 		$rules->save();
 	}

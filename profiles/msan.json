@@ -22,6 +22,15 @@
       "label": "PIN"
     }
   },
+  "groups": {
+    "specs": {
+      "label": "Tehničke specifikacije",
+      "toggle": "Poveži tehničke specifikacije",
+      "hint": "GetProductsSpecification: naziv i vrijednost svojstva po retku, spojeno po šifri. Vrijednost je tekst ćelije. Ugniježđeni popis Value unutar jedne ćelije ostaje taj tekst.",
+      "optional": true,
+      "enabled": false
+    }
+  },
   "require_sources": [
     "catalog"
   ],
@@ -72,7 +81,24 @@
       "fields": {
         "sku": "ProductCode",
         "cost": "ProductPartnerPrice",
-        "stock": { "path": "ProductAvailability", "mode": "status", "rules": [] }
+        "stock": { "path": "ProductAvailability", "mode": "status", "rules": [ { "op": "=", "value": "0", "status": "outofstock" }, { "op": "=", "value": "1", "status": "instock" }, { "op": "=", "value": "2", "status": "instock" }, { "op": "=", "value": "3", "status": "instock" } ] }
+      }
+    },
+    {
+      "id": "specs",
+      "name": "Tehničke specifikacije",
+      "group": "specs",
+      "role": "price_stock",
+      "transport": "cert",
+      "url": "https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsSpecification.aspx",
+      "cert": { "file": "{cert}", "pin": "{cert_pin}" },
+      "format": "xml",
+      "record": "/NewDataSet/Table",
+      "min_interval": 3600,
+      "link": { "source": "catalog", "to": "ProductCode" },
+      "fields": {
+        "sku": "ProductCode",
+        "attributes": { "path": ".", "name": "SpecificationItemName", "value": "SpecificationItemValues", "to": "attributes" }
       }
     }
   ]

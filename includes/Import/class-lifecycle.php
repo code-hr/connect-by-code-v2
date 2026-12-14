@@ -99,10 +99,11 @@ final class Lifecycle {
 			return;
 		}
 
-		$now = self::read( array_keys( $plan ) );
+		$now  = self::read( array_keys( $plan ) );
+		$gate = array_flip( \ConnectByCode\Migration\Gate::products( array_keys( $plan ) ) );
 
 		foreach ( $plan as $id => [ $situation, $supplier, $action ] ) {
-			if ( ! isset( $now[ $id ] ) ) {
+			if ( ! isset( $now[ $id ] ) || isset( $gate[ (int) $id ] ) || Product_Writer::locked( (int) $id ) ) {
 				continue;
 			}
 

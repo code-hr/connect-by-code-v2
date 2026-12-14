@@ -552,7 +552,7 @@ exit( $fails ? 1 : 0 );
 PHP
 
 cd "$WP_ROOT" || exit 2
-OUT="$(wp eval-file "$WORK/k882.php" "$WORK" "$RESET" "$ALSO" 2>&1)"
+OUT="$(wp --require="$PLUGIN/tests/shop-neutral.php" eval-file "$WORK/k882.php" "$WORK" "$RESET" "$ALSO" 2>&1)"
 CODE=$?
 OK=$(printf '%s\n' "$OUT" | grep -c '^OK ')
 FAIL=$(printf '%s\n' "$OUT" | grep -c '^FAIL ')

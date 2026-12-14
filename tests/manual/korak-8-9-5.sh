@@ -62,7 +62,8 @@ try {
 	foreach ( array( 'microline', 'asbis' ) as $real ) {
 		if ( Profiles::get( $real ) ) {
 			$units = Connection::units( Profiles::get( $real ) );
-			$check( "{$real}: cjeline", 'Katalog proizvoda,Cijene i zalihe', implode( ',', array_column( $units, 'name' ) ) );
+			// The optional group MICROLINE got in 8.8.7 is offered while the profile does not have it yet (8.9.5).
+			$check( "{$real}: cjeline", 'Katalog proizvoda,Cijene i zalihe' . ( 'microline' === $real ? ',Dodatni podaci o proizvodima' : '' ), implode( ',', array_column( $units, 'name' ) ) );
 		}
 	}
 	if ( Profiles::get( 'also' ) ) {
@@ -75,7 +76,7 @@ try {
 	}
 	if ( Profiles::get( 'msan' ) ) {
 		$units = Connection::units( Profiles::get( 'msan' ) );
-		$check( 'msan: jedna cjelina Pristupni podaci', 'Pristupni podaci', implode( ',', array_column( $units, 'name' ) ) );
+		$check( 'msan: pristupni podaci i neobavezne tehničke specifikacije', 'Pristupni podaci,Tehničke specifikacije', implode( ',', array_column( $units, 'name' ) ) );
 		$check( 'msan: polja jednom', 'catalog_url,price_url,cert,cert_pin', implode( ',', array_column( $units[0]['sections'][0]['vars'], 'name' ) ) );
 		$check( 'msan: zasebni statusi', 'Katalog proizvoda,Cijene i zalihe', implode( ',', array_column( $units[0]['parts'], 'name' ) ) );
 	}
@@ -87,7 +88,8 @@ try {
 	$off = Connection::switch( 'also', $old, array( 'extra' => false ) );
 	$on  = Connection::switch( 'also', $old, array( 'extra' => true ) );
 	$check( 'isključeno: profil bez promjene', 'da', $off === Profile::settle( $old ) ? 'da' : 'ne' );
-	$check( 'uključeno: izvori predloška dodani iza postojećih', implode( ',', array_column( $tpl['sources'], 'id' ) ), implode( ',', array_column( $on['sources'], 'id' ) ) );
+	$extra_ids = array_column( array_filter( $tpl['sources'], static fn( $s ) => in_array( (string) ( $s['group'] ?? '' ), array( '', 'extra' ), true ) ), 'id' );
+	$check( 'uključeno: izvori predloška dodani iza postojećih', implode( ',', $extra_ids ), implode( ',', array_column( $on['sources'], 'id' ) ) );
 	$check( 'uključeno: postojeći izvor isti', 'da', $on['sources'][0] === $old['sources'][0] ? 'da' : 'ne' );
 	$check( 'uključeno: varijable grupe', 'da', ! array_diff( array_keys( $tpl['vars'] ), array_keys( $on['vars'] ) ) ? 'da' : 'ne' );
 	$check( 'uključeno: grupa uključena', 'da', Profile::on( $on['groups']['extra'] ) ? 'da' : 'ne' );

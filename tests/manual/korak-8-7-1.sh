@@ -144,7 +144,7 @@ $pid    = static fn( string $id, string $sku ) => (int) $wpdb->get_var( $wpdb->p
 $scan   = static fn( array $keys ) => array_map( static fn( $p, $e ) => array( 'path' => $p, 'examples' => array( $e ), 'kind' => 'text' ), array_keys( $keys ), array_values( $keys ) );
 $keys   = array( 'code' => 'K1', 'name' => 'Stol', 'price' => '10', 'qty' => '3', 'marka' => 'Acme', 'grupa' => 'Namještaj', 'podgrupa' => 'Stolovi' );
 $src    = array( 'id' => 'feed', 'role' => 'catalog', 'format' => 'xml', 'fields' => array( 'sku' => 'code', 'name' => 'name', 'cost' => 'price', 'stock' => 'qty', 'brand' => 'marka', 'category_path' => array( 'grupa', 'podgrupa' ) ) );
-$map    = static fn( array $sources, array $scans ) => cbc_test_field_map( Field_Map::html( array_map( static fn( $s ) => Field_Map::view( $s, array( 'fields' => $scans[ $s['id'] ] ), $s['id'] === Profile::main( $sources ), 'saved' ), $sources ) ) );
+$map    = static fn( array $sources, array $scans ) => cbc_test_field_map( Field_Map::html( array_map( static fn( $s ) => Field_Map::view( $s, array( 'fields' => $scans[ $s['id'] ] ), $s['id'] === Profile::main( $sources ) ), $sources ) ) );
 $post   = static fn( array $sources, array $scans, array $change ) => Field_Map::apply( $sources, $scans, json_decode( cbc_test_field_map_post( $map( $sources, $scans ), $change ), true ) );
 $refuse = static function ( callable $fn ): string {
 	try {
@@ -339,7 +339,7 @@ try {
 exit( $fails ? 1 : 0 );
 PHP
 
-wp --path="$WP_ROOT" eval-file "$WORK/k871.php" "$WORK" "$RESET" 2>&1 | tee "$WORK/out.txt"
+wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" eval-file "$WORK/k871.php" "$WORK" "$RESET" 2>&1 | tee "$WORK/out.txt"
 CODE=${PIPESTATUS[0]}
 OK=$(grep -c '^OK' "$WORK/out.txt")
 FAIL=$(grep -c '^FAIL' "$WORK/out.txt")

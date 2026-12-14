@@ -152,8 +152,8 @@ switch ( $phase ) {
 		// Natural schedule (2h1): from the last successful download; without one, soon with a little jitter.
 		$check( 'termin ponude od zadnjeg uspješnog dohvata', 'da', abs( Scheduler::pending( $id, 'offer' ) - Scheduler::due( Profiles::get( $id ), 'offer' ) ) <= Scheduler::RECOVERY ? 'da' : 'ne' );
 
-		// The offer cycle is due now; the content cycle stays where it is.
-		Scheduler::at( $id, 'offer', time() - 1 );
+		// The offer cycle becomes due only in the process that runs it next (a web request of the shop
+		// would otherwise take it, without this check's filters); the content cycle stays where it is.
 		break;
 
 	case 'after-as':
@@ -175,7 +175,19 @@ switch ( $phase ) {
 		$check( 'ciklus ponude gotov (cycle_done u logu)', 1, $var( "SELECT COUNT(*) FROM {$log} WHERE supplier = '{$id}' AND event = 'cycle_done' AND message LIKE 'Ciklus offer %'" ) );
 		$check( 'kreirano proizvoda', $expected, $var( "SELECT COUNT(*) FROM {$links} l JOIN {$wpdb->posts} p ON p.ID = l.product_id WHERE l.supplier = '{$id}' AND l.owner = 1 AND p.post_status = 'publish'" ) );
 		$fs1 = (int) $var( "SELECT product_id FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" );
-		$check( 'cijena = nabavna × 1,2 (CBC-TEST-FS-1)', 'da', $fs1 > 0 && (float) $var( "SELECT cost FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" ) > 0 && abs( (float) get_post_meta( $fs1, '_regular_price', true ) - round( (float) $var( "SELECT cost FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" ) * 1.2, 2 ) ) < 0.011 ? 'da' : 'ne' );
+		// A web request of the shop (Async Request, WP-Cron) may take the due cycle: it prices with the
+		// shop's own tax entry, not this check's filters (tests/shop-neutral.php). Read here, nothing written.
+		$web = (bool) array_filter( $done, static fn( $a ) => (bool) array_filter( ActionScheduler::logger()->get_logs( $a ), static fn( $l ) => str_contains( $l->get_message(), 'Async Request' ) || str_contains( $l->get_message(), 'WP Cron' ) ) );
+		$tax = 1.0;
+		if ( $web ) {
+			foreach ( array( 'pre_option_woocommerce_calc_taxes', 'pre_option_woocommerce_prices_include_tax', 'option_cbc_settings', 'woocommerce_find_rates' ) as $hook ) {
+				remove_all_filters( $hook );
+			}
+			wp_cache_flush();
+			$tax = 1 + ConnectByCode\Import\Pricing::vat() / 100;
+		}
+		$info( 'ciklus izvršio ' . ( $web ? 'web zahtjev trgovine (porez trgovine ×' . $tax . ')' : 'proces provjere' ) );
+		$check( 'cijena = nabavna × 1,2 (uz porez trgovine ako je ciklus izvršio web zahtjev) (CBC-TEST-FS-1)', 'da', $fs1 > 0 && (float) $var( "SELECT cost FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" ) > 0 && abs( (float) get_post_meta( $fs1, '_regular_price', true ) - round( (float) $var( "SELECT cost FROM {$links} WHERE supplier = '{$id}' AND sku = 'CBC-TEST-FS-1'" ) * 1.2 * $tax, 2 ) ) < 0.011 ? 'da' : 'ne' );
 		$check( 'zadnji ciklus ponude zapisan', 'da', $state['offer']['last'] > time() - 600 ? 'da' : 'ne' );
 		$check( 'sljedeći ciklus ponude zakazan (oko 1 h)', 'da', Scheduler::pending( $id, 'offer' ) > time() + 60 ? 'da' : 'ne' );
 		$check( 'lock otpušten', 0, Lock::until( $id ) );
@@ -257,7 +269,7 @@ switch ( $phase ) {
 PHP
 
 php_phase() {
-	wp --path="$WP_ROOT" eval-file "$PHP_FILE" "$@" 2>&1 | tee -a "$OUT"
+	wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" eval-file "$PHP_FILE" "$@" 2>&1 | tee -a "$OUT"
 	return "${PIPESTATUS[0]}"
 }
 
@@ -286,16 +298,17 @@ case $? in
 esac
 
 # Only the temporary supplier's due cycle runs here: a real supplier's cycle due at this moment is left to its own schedule.
-wp --path="$WP_ROOT" eval 'foreach ( as_get_scheduled_actions( array( "hook" => "cbc_cycle", "args" => array( $args[0], "offer" ), "status" => ActionScheduler_Store::STATUS_PENDING, "date" => gmdate( "Y-m-d H:i:s" ), "date_compare" => "<=" ), "ids" ) as $action ) { ActionScheduler::runner()->process_action( $action, "WP CLI" ); }' "$SUPPLIER" >/dev/null 2>&1
+# WP-CLI 2.12 rejects a positional argument after wp eval, so the supplier id is part of the code.
+wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" eval "ConnectByCode\\Schedule\\Scheduler::at( '${SUPPLIER}', 'offer', time() - 1 ); foreach ( as_get_scheduled_actions( array( 'hook' => 'cbc_cycle', 'args' => array( '${SUPPLIER}', 'offer' ), 'status' => ActionScheduler_Store::STATUS_PENDING, 'date' => gmdate( 'Y-m-d H:i:s' ), 'date_compare' => '<=' ), 'ids' ) as \$action ) { ActionScheduler::runner()->process_action( \$action, 'WP CLI' ); }" >/dev/null 2>&1
 php_phase after-as "$WORK/snapshot"
 
 for n in 1 2 3 4 5; do
-	wp --path="$WP_ROOT" cbc run "$SUPPLIER" >/dev/null 2>&1
+	wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" cbc run "$SUPPLIER" >/dev/null 2>&1
 	result "wp cbc run s neispravnim feedom ($n.) izlazni kod" 1 $?
 done
 php_phase paused "$WORK/snapshot"
 
-wp --path="$WP_ROOT" cbc run "$SUPPLIER" >/dev/null 2>&1
+wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" cbc run "$SUPPLIER" >/dev/null 2>&1
 result "wp cbc run s ispravnim feedom izlazni kod" 0 $?
 php_phase recovered "$WORK/snapshot"
 

@@ -105,6 +105,19 @@ class Offer_Writer {
 			return $result;
 		}
 
+		// A product the shop locked is never written, whichever path queued it (one query per batch).
+		$queued = implode( ',', array_map( 'intval', array_keys( $this->queue ) ) );
+		$locked = $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = 'yes' AND post_id IN ({$queued})", Product_Writer::LOCKED ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integers.
+
+		// Nor one a supplier with unconfirmed migration differences links or holds (shared SKU).
+		foreach ( array_merge( $locked, \ConnectByCode\Migration\Gate::products( array_keys( $this->queue ) ) ) as $id ) {
+			unset( $this->queue[ (int) $id ] );
+		}
+
+		if ( ! $this->queue ) {
+			return $result;
+		}
+
 		$ids     = array_keys( $this->queue );
 		$list    = implode( ',', array_map( 'intval', $ids ) );
 		$current = $this->current( $list );

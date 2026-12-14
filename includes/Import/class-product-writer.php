@@ -30,6 +30,12 @@ class Product_Writer {
 
 	public const OWNER_META = '_cbc_supplier';
 
+	/** The shop asked that imports leave this product completely alone (V1 meta, kept). */
+	public const LOCKED = '_cbc_locked';
+
+	/** Price and stock still move. Name, text and images stay. V1 wrote both yes and 1. */
+	public const PRICES_ONLY = '_cbc_prices_only';
+
 	/** The local attributes the supplier's properties wrote last (their keys): only those are replaced. */
 	public const ATTRS_META = '_cbc_attributes';
 
@@ -184,6 +190,50 @@ class Product_Writer {
 	 *
 	 * @return array{0: int, 1: string} Product id (0: none) and creator.
 	 */
+	/** Imports must not change a product the shop locked. */
+	public static function locked( int $id ): bool {
+		return $id > 0 && 'yes' === (string) get_post_meta( $id, self::LOCKED, true );
+	}
+
+	/** Content stays; price and stock still follow the supplier. */
+	public static function prices_only( int $id ): bool {
+		if ( self::locked( $id ) ) {
+			return false;
+		}
+
+		return in_array( (string) get_post_meta( $id, self::PRICES_ONLY, true ), array( 'yes', '1' ), true );
+	}
+
+	/**
+	 * Why this product must not be written or duplicated, or ''.
+	 * A variation, a variable parent and a grouped product are left as the shop saved them.
+	 */
+	public static function guarded( int $id ): string {
+		if ( self::locked( $id ) ) {
+			return 'locked';
+		}
+
+		if ( \ConnectByCode\Migration\Gate::products( array( $id ) ) ) {
+			return 'migration';
+		}
+
+		$type = function_exists( 'get_post_type' ) ? (string) get_post_type( $id ) : '';
+
+		if ( 'product_variation' === $type ) {
+			return 'variation';
+		}
+
+		if ( function_exists( 'wc_get_product' ) ) {
+			$product = wc_get_product( $id );
+
+			if ( $product instanceof \WC_Product && in_array( $product->get_type(), array( 'variable', 'variation', 'grouped' ), true ) ) {
+				return 'variation';
+			}
+		}
+
+		return '';
+	}
+
 	public function find_sku( string $sku ): array {
 		$id = (int) wc_get_product_id_by_sku( $sku );
 

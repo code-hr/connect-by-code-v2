@@ -148,9 +148,18 @@ class Profile {
 		}
 
 		$sources = array();
+		// A source of a group that is off is not read, even while the template still lists it with the others.
+		$parked  = array();
 
 		foreach ( (array) ( $data['sources'] ?? array() ) as $source ) {
-			$sources[] = self::source( is_array( $source ) ? $source : array(), $profile );
+			$built = self::source( is_array( $source ) ? $source : array(), $profile );
+			$group = $built['group'];
+
+			if ( '' !== $group && isset( $profile->groups[ $group ] ) && ! self::on( $profile->groups[ $group ] ) ) {
+				$parked[] = $built;
+			} else {
+				$sources[] = $built;
+			}
 		}
 
 		if ( ! $sources ) {
@@ -159,8 +168,6 @@ class Profile {
 
 		// The sources a group that is off holds: checked as sources (a mapping waits for the group: no
 		// identifier yet is no error), never read; nothing that is on may need one.
-		$parked = array();
-
 		foreach ( $data['groups'] ?? array() as $group ) {
 			foreach ( (array) ( $group['sources'] ?? array() ) as $source ) {
 				$source           = is_array( $source ) ? $source : array();
@@ -191,6 +198,20 @@ class Profile {
 
 		if ( count( array_unique( array_column( $sources, 'id' ) ) ) !== count( $sources ) ) {
 			self::fail( __( 'Izvori u profilu moraju imati različite id-eve.', 'connect-by-code' ) );
+		}
+
+		// One stock field for the supplier. A dedicated source (not the catalog) supplies it while
+		// that source is on; the catalog mapping stays stored and returns when the source is off.
+		$stocked = array_filter( $sources, static fn( $s ) => isset( $s['fields']['stock'] ) && 'catalog' !== $s['role'] );
+
+		if ( $stocked && count( array_filter( $sources, static fn( $s ) => isset( $s['fields']['stock'] ) ) ) > 1 ) {
+			foreach ( $sources as &$source ) {
+				if ( 'catalog' === $source['role'] ) {
+					unset( $source['fields']['stock'] );
+				}
+			}
+
+			unset( $source );
 		}
 
 		// Catalog sources run first: they decide the run and create rows that price sources update.

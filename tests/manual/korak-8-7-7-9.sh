@@ -113,6 +113,10 @@ $clean     = static function () use ( $wpdb, $feed, &$kept_keys, &$tokens ): voi
 		$d = get_transient( Probe::DRAFT . $token );
 		is_array( $d ) && Probe::forget( $token, $d );
 	}
+	// The user's sample pointers of the test supplier (the sample and the last valid one kept meanwhile).
+	foreach ( array( '', 'kept_' ) as $kind ) {
+		delete_transient( 'cbc_sample_' . $kind . get_current_user_id() . '_test-k8779-s' );
+	}
 	foreach ( array_keys( Profiles::all() ) as $pid ) {
 		if ( str_starts_with( (string) $pid, 'test-k8779' ) ) {
 			while ( Staging::forget( (string) $pid, 5000 ) ) {
@@ -390,7 +394,8 @@ try {
 	$tokens[] = $second;
 	as_unschedule_all_actions( Probe::HOOK, array( $second ) );
 	$nd = get_transient( Probe::DRAFT . $second );
-	$check( 'novi uzorak: stari nacrt zamijenjen, nespremljeni izvor ostaje u novom (na čekanju, testira se ponovno)', 'ne/catalog,text/text/text', $yn( false !== get_transient( Probe::DRAFT . $first ) ) . '/' . implode( ',', array_column( (array) ( $nd['profile']['sources'] ?? array() ), 'id' ) ) . '/' . implode( ',', (array) ( $nd['pending'] ?? array() ) ) . '/' . implode( ',', (array) ( $nd['built'] ?? array() ) ) );
+	// Since 8.9 "Osvježi uzorak" keeps the last valid (done) sample until the new one is done (Supplier_Page::sample_draft()).
+	$check( 'novi uzorak: stari valjani nacrt čuva se dok novi ne završi, nespremljeni izvor ostaje u novom (na čekanju, testira se ponovno)', 'da/catalog,text/text/text', $yn( false !== get_transient( Probe::DRAFT . $first ) ) . '/' . implode( ',', array_column( (array) ( $nd['profile']['sources'] ?? array() ), 'id' ) ) . '/' . implode( ',', (array) ( $nd['pending'] ?? array() ) ) . '/' . implode( ',', (array) ( $nd['built'] ?? array() ) ) );
 	$check( 'spremljeni profil se ne mijenja', 'catalog', implode( ',', array_column( Profiles::all()['test-k8779-s']['sources'], 'id' ) ) );
 
 	echo "== 7a. SFTP: prijava ključem bez datoteke ključa odbija se isto pri uređivanju i dodavanju\n";

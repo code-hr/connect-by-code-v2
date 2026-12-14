@@ -305,7 +305,7 @@ $cbc_saved_rules = array_filter( $cbc_map, static fn( $src ) => ! empty( $src['r
 					continue;
 				}
 				?>
-		<tr data-fieldmap-key="<?php echo (int) $cbc_i; ?>" data-fieldmap-of="<?php echo esc_attr( $cbc_src['id'] ); ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>"<?php echo '' !== $cbc_key['with'] ? ' data-fieldmap-unit="' . esc_attr( $cbc_key['with'] ) . '"' : ''; ?><?php echo $cbc_key['pairs'] ? ' data-fieldmap-pairs' : ''; ?><?php echo $cbc_rules_attr( $cbc_key ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_rules_attr. ?>>
+		<tr data-fieldmap-key="<?php echo (int) $cbc_i; ?>" data-fieldmap-of="<?php echo esc_attr( $cbc_src['id'] ); ?>" data-fieldmap-path="<?php echo esc_attr( $cbc_key['label'] ); ?>"<?php echo '' !== $cbc_key['with'] ? ' data-fieldmap-unit="' . esc_attr( $cbc_key['with'] ) . '"' : ''; ?><?php echo $cbc_key['pairs'] ? ' data-fieldmap-pairs' : ''; ?><?php echo 'stock' === $cbc_key['as'] ? ' data-fieldmap-stock-kept' : ''; ?><?php echo $cbc_rules_attr( $cbc_key ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_rules_attr. ?>>
 			<th>
 				<span class="fieldmap__key"><?php echo esc_html( $cbc_key['name'] ); ?></span>
 				<?php if ( $cbc_many ) : ?>
@@ -479,7 +479,7 @@ foreach ( $cbc_map as $cbc_src ) :
 		<span class="fieldmap__meta fieldmap__total"><?php echo esc_html( sprintf( _n( '%s izvor', '%s izvora', count( $cbc_map ), 'connect-by-code' ), number_format_i18n( count( $cbc_map ) ) ) ); ?></span>
 	</summary>
 	<?php foreach ( $cbc_map as $cbc_src ) : ?>
-	<details class="fieldmap__source" data-fieldmap-source="<?php echo esc_attr( $cbc_src['id'] ); ?>"<?php echo $cbc_src['main'] ? ' data-fieldmap-main' : ''; ?><?php echo $cbc_src['reference'] ? ' data-fieldmap-reference' : ''; ?>>
+	<details class="fieldmap__source" data-fieldmap-source="<?php echo esc_attr( $cbc_src['id'] ); ?>" data-fieldmap-role="<?php echo esc_attr( (string) ( $cbc_src['role'] ?? '' ) ); ?>"<?php echo $cbc_src['main'] ? ' data-fieldmap-main' : ''; ?><?php echo $cbc_src['reference'] ? ' data-fieldmap-reference' : ''; ?>>
 		<summary class="fieldmap__head">
 			<h3><?php echo esc_html( $cbc_src['label'] ); ?></h3>
 			<span class="fieldmap__meta">

@@ -205,7 +205,7 @@ try {
 	};
 	$html = $page( 'products' );
 	$check( 'pet tabova kao na stranici dobavljača, aktivni označen', '5/products', substr_count( $html, 'data-settings-tab=' ) . '/' . ( preg_match( '#data-settings-tab="(\w+)" aria-current="page"#', $html, $m ) ? $m[1] : '-' ) );
-	$check( 'Proizvodi: novi proizvodi, pet situacija, proizvodi trgovine (bez „bez fotografije”)', 'da/5/3/ne', $yn( str_contains( $html, 'name="create"' ) && str_contains( $html, 'name="skip_out_of_stock"' ) && str_contains( $html, 'name="backorder"' ) && str_contains( $html, 'name="status"' ) ) . '/' . preg_match_all( '#name="(out_of_stock|gone|excluded|paused|removed)"#', $html ) . '/' . substr_count( $html, 'name="adopt"' ) . '/' . $yn( str_contains( mb_strtolower( $html ), 'fotografij' ) ) );
+	$check( 'Proizvodi: novi proizvodi, pet situacija, proizvodi trgovine, preskoči bez fotografije', 'da/5/3/da', $yn( str_contains( $html, 'name="create"' ) && str_contains( $html, 'name="skip_out_of_stock"' ) && str_contains( $html, 'name="backorder"' ) && str_contains( $html, 'name="status"' ) ) . '/' . preg_match_all( '#name="(out_of_stock|gone|excluded|paused|removed)"#', $html ) . '/' . substr_count( $html, 'name="adopt"' ) . '/' . $yn( str_contains( $html, 'name="skip_no_image"' ) ) );
 	$check( 'statusi novih proizvoda (WordPress)', 'publish,draft,pending,private', implode( ',', preg_match( '#name="status"[^>]*>(.*?)</select>#s', $html, $m ) && preg_match_all( '#value="(\w+)"#', $m[1], $v ) ? $v[1] : array() ) );
 	$check( 'zadano: smeće nije odabrano nijednom pravilu, zadrži samo kod pauze', 'unavailable/unavailable/unavailable/keep/unavailable', implode( '/', array_map( static fn( $k ) => Settings::PRODUCT[ $k ], array( 'out_of_stock', 'gone', 'excluded', 'paused', 'removed' ) ) ) );
 	$prices = $page( 'prices' );
@@ -321,9 +321,10 @@ try {
 	$check( 'kategorija ponovno uključena: objavljen, na zalihi', 'publish/instock', $state( 'L3' ) );
 	$own( 'test-k875-l', array( 'gone' => 'trash' ) );
 	$snap = implode( ',', array_map( $state, array( 'L1', 'L2', 'L3', 'L4', 'L5' ) ) );
-	$fetch( 'test-k875-l', $item( 'L5' ) );
+	// Since 8.8.2 a blocked source does not stop the apply: the read is refused (count_drop) and its rows stay.
+	$f = $fetch( 'test-k875-l', $item( 'L5' ) );
 	$r = $apply( 'test-k875-l' );
-	$check( 'neuspješan/nepotpun dohvat (pad 5 → 1): uvoz odbijen, ništa ne nestaje ni u smeće', 'da/' . $snap, $yn( '' !== $r['error'] ) . '/' . implode( ',', array_map( $state, array( 'L1', 'L2', 'L3', 'L4', 'L5' ) ) ) );
+	$check( 'neuspješan/nepotpun dohvat (pad 5 → 1): izvor blokiran, ništa ne nestaje ni u smeće', 'da/' . $snap, $yn( 'failed' === ( $f['status'] ?? '' ) && str_contains( (string) ( $f['message'] ?? '' ), '5' ) ) . '/' . implode( ',', array_map( $state, array( 'L1', 'L2', 'L3', 'L4', 'L5' ) ) ) );
 
 	echo "== 5. Pauza i uklanjanje dobavljača\n";
 	$save( 'test-k875-p' );
@@ -487,9 +488,9 @@ try {
 	$check( 'uspješan potpun dohvat: 100 bez zalihe i 70 nestalih odmah prema pravilu (skica), 30 ostaje', '170/30/ne', ( $drafts['draft'] ?? 0 ) . '/' . ( $drafts['publish'] ?? 0 ) . '/' . $yn( isset( Alerts::all()['test-k875-g']['lifecycle'] ) ) );
 	$r = $run( 'test-k875-g', $g200( static fn( $i ) => $item( sprintf( 'G%03d', $i ) ) ) );
 	$check( 'sve se vratilo: 200 objavljeno, na zalihi', 200, count( array_filter( range( 1, 200 ), static fn( $i ) => 'publish/instock' === $state( sprintf( 'G%03d', $i ) ) ) ) );
-	$fetch( 'test-k875-g', $g200( static fn( $i ) => $i > 60 ? '' : $item( sprintf( 'G%03d', $i ) ) ) );
+	$f = $fetch( 'test-k875-g', $g200( static fn( $i ) => $i > 60 ? '' : $item( sprintf( 'G%03d', $i ) ) ) );
 	$r = $apply( 'test-k875-g' );
-	$check( 'sumnjiv dohvat (pad 200 → 60): izvor blokiran, ništa se ne mijenja', 'da/200', $yn( '' !== $r['error'] ) . '/' . count( array_filter( range( 1, 200 ), static fn( $i ) => 'publish/instock' === $state( sprintf( 'G%03d', $i ) ) ) ) );
+	$check( 'sumnjiv dohvat (pad 200 → 60): izvor blokiran, ništa se ne mijenja', 'da/200', $yn( 'failed' === ( $f['status'] ?? '' ) && str_contains( (string) ( $f['message'] ?? '' ), '200' ) ) . '/' . count( array_filter( range( 1, 200 ), static fn( $i ) => 'publish/instock' === $state( sprintf( 'G%03d', $i ) ) ) ) );
 
 	echo "== 9. Bez novih ograničenja licence\n";
 	$check( 'pravila proizvoda ne ovise o paketu (nema novog allows_*)', 'ne', $yn( preg_grep( '/allows_(lifecycle|settings|adopt)/', get_class_methods( ConnectByCode\License\License::class ) ) ) );
@@ -507,7 +508,7 @@ try {
 exit( $fails ? 1 : 0 );
 PHP
 
-wp --path="$WP_ROOT" eval-file "$WORK/k875.php" "$WORK" "$RESET" 2>&1 | tee "$WORK/out.txt"
+wp --path="$WP_ROOT" --require="$PLUGIN/tests/shop-neutral.php" eval-file "$WORK/k875.php" "$WORK" "$RESET" 2>&1 | tee "$WORK/out.txt"
 CODE=${PIPESTATUS[0]}
 OK=$(grep -c '^OK' "$WORK/out.txt")
 FAIL=$(grep -c '^FAIL' "$WORK/out.txt")

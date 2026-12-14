@@ -115,6 +115,12 @@ $use = static function ( ?string $plan, string $status = 'active' ) use ( &$lic,
 	$lic = null === $plan ? null : $plans[ $plan ] + array( 'status' => $status, 'expires_at' => 0 );
 	Targets::reset();
 };
+// The plan's feature set, with room for the shop's own suppliers: a write checks the features, not
+// that this temporary supplier happens to be among the first ones the plan allows.
+$room = static function ( string $plan ) use ( &$lic, $plans ): void {
+	$lic = array_merge( $plans[ $plan ], array( 'suppliers' => 50, 'status' => 'active', 'expires_at' => 0 ) );
+	Targets::reset();
+};
 
 // Test taxonomy (always) and a real ACF group when ACF is active.
 $serija = 'cbc_k86_serija';
@@ -219,7 +225,7 @@ try {
 	);
 	foreach ( $expect as $plan => $row ) {
 		$use( $plan );
-		$check( "{$plan}: plan, dobavljači, marža brenda, marža artikla, EAN, pravilo pobjednika, prošireno, ACF, taksonomije", $row, implode( '/', array( License::plan(), License::suppliers_limit(), $yn( License::allows_brand_margin() ), $yn( License::allows_article_margin() ), $yn( License::allows_ean() ), $yn( License::allows_offers() ), $yn( License::allows_extended_targets() ), $yn( License::allows_acf() ), $yn( License::allows_plugin_taxonomies() ) ) ) );
+		$check( "{$plan}: plan, dobavljači, marža brenda, marža artikla, isti SKU, pravilo pobjednika, meta, ACF, taksonomije", $row, implode( '/', array( License::plan(), License::suppliers_limit(), $yn( License::allows_brand_margin() ), $yn( License::allows_article_margin() ), $yn( License::allows_ean() ), $yn( License::allows_offers() ), $yn( License::allows_meta() ), $yn( License::allows_acf() ), $yn( License::allows_plugin_taxonomies() ) ) ) );
 	}
 
 	echo "== Prikaz: izbornik i zaključane opcije\n";
@@ -260,6 +266,7 @@ try {
 	$check( 'Starter s proširenim mapiranjem: meta polje se sprema', '"oznaka"', wp_json_encode( $post( $src['fields'], array( 'oznaka' => $meta_id ) )[ $meta_id ] ?? null ) );
 
 	echo "== Smanjenje paketa: mapiranje ostaje, upis staje, podaci ostaju\n";
+	$room( 'business' );
 	$id     = 'test-k86-ext';
 	$fields = array_merge( $src['fields'], array( $tax_id => 'serija', $meta_id => 'oznaka', 'brand' => array( 'path' => 'marka', 'taxonomies' => array( 'product_brand', 'cbc_k86_nema' ) ) ), $acf ? array( $acf_id => 'jamstvo' ) : array() );
 	$fields['brand']['taxonomies'] = array( 'product_brand' );
@@ -270,7 +277,7 @@ try {
 	$p1    = $pid( $id, 'CBC-TEST-K86-X1' );
 	$acfv  = static fn() => ( $acf ? (string) get_post_meta( $p1, 'k86_acf_text', true ) : '-' ) . '/' . (string) get_post_meta( $p1, 'k86_meta', true );
 	$check( 'Business: upisano u taksonomiju, ACF i meta', 'CBC test K86 A/' . ( $acf ? '1' : '-' ) . '/M1', $names( $p1, $serija ) . '/' . $acfv() );
-	$use( 'starter' );
+	$room( 'starter' );
 	$view = cbc_test_field_map( Field_Map::html( array( Field_Map::view( array_merge( $src, array( 'fields' => $fields ) ), array( 'fields' => $scan ), true ) ) ) )['feed'];
 	$ks   = $view['keys'][ $view['by']['serija'] ];
 	$check( 'Starter: spremljeno mapiranje ostaje odabrano s razlogom', 'keep:' . $tax_id . '/da', $ks['as'] . '/' . $yn( str_contains( $ks['text'], 'nije uključeno u licencu' ) ) );
@@ -289,32 +296,32 @@ try {
 	} )() );
 
 	echo "== Povećanje paketa: ponovni upis bez novog dohvaćanja\n";
-	$use( 'business' );
+	$room( 'business' );
 	$r = $apply( $id );
 	$check( 'Business ponovno: sadržaj se ponovno upisuje, vrijednosti iz feeda dolaze', '1/CBC test K86 B/' . ( $acf ? '2' : '-' ) . '/M2', $r['content'] . '/' . $names( $p1, $serija ) . '/' . $acfv() );
 	$check( 'drugi prolaz: bez upisa', '0', $apply( $id )['content'] );
-	$use( 'starter+ex' );
+	$room( 'starter+ex' );
 	$check( 'Starter s proširenim mapiranjem (admin): ista prava kao Business za odredišta', 'da/' . ( $acf ? 'da' : '-' ) . '/da', $yn( isset( Field_Map::choices()[ $tax_id ] ) ) . '/' . ( $acf ? $yn( isset( Field_Map::choices()[ $acf_id ] ) ) : '-' ) . '/' . $yn( isset( Field_Map::choices()[ $meta_id ] ) ) );
 	$fetch( $id, $x1( 'E', '5' ) );
 	$apply( $id );
 	$check( 'Starter s proširenim mapiranjem: upis u taksonomiju, ACF i meta', 'CBC test K86 E/' . ( $acf ? '5' : '-' ) . '/M5', $names( $p1, $serija ) . '/' . $acfv() );
 
 	echo "== Uvezen JSON na Starteru: ACF-ovo interno meta polje se ne upisuje\n";
-	$use( 'starter10' );
+	$room( 'starter' );
 	$imp = 'test-k86-imp';
 	$save( $imp, array_merge( $src['fields'], array( $acfmeta => 'jamstvo', $meta_id => 'oznaka' ) ) );
 	$fetch( $imp, $item( 'CBC-TEST-K86-I1', '<jamstvo>9</jamstvo><oznaka>M9</oznaka>' ) );
 	$apply( $imp );
 	$i1 = $pid( $imp, 'CBC-TEST-K86-I1' );
 	$check( 'Starter: proizvod nastaje, ACF-ovo meta polje i meta polje prazni', 'da//', $yn( $i1 > 0 ) . '/' . (string) get_post_meta( $i1, 'k86_acf_text', true ) . '/' . (string) get_post_meta( $i1, 'k86_meta', true ) );
-	$use( 'business' );
+	$room( 'business' );
 	$apply( $imp );
 	$check( 'Business: isti dobavljač upisuje bez novog dohvaćanja', '9/M9', (string) get_post_meta( $i1, 'k86_acf_text', true ) . '/' . (string) get_post_meta( $i1, 'k86_meta', true ) );
 	Profiles::delete( $imp );
 
 	if ( $yith ) {
 		echo "== Stvarni YITH u postavkama Brenda: smanjenje i povećanje paketa\n";
-		$use( 'business' );
+		$room( 'business' );
 		$yid     = 'test-k86-yith';
 		$yfields = array_merge( $src['fields'], array( 'brand' => array( 'path' => 'marka', 'taxonomies' => array( $yith ) ) ) );
 		$save( $yid, $yfields );
@@ -323,13 +330,13 @@ try {
 		$apply( $yid );
 		$y1 = $pid( $yid, 'CBC-TEST-K86-Y1' );
 		$check( 'Business: brend u YITH taksonomiji preko postavke Brenda', 'CBC test K86 YA', $names( $y1, $yith ) );
-		$use( 'starter10' );
+		$room( 'starter' );
 		$yview = Field_Map::view( array_merge( $src, array( 'fields' => $yfields ) ), array( 'fields' => $scan ), true );
 		$check( 'Starter: spremljeni YITH u Brendu (samo iz JSON-a) naveden u upozorenju, profil se ne mijenja dok se ne spremi', '1/isto', count( $yview['rules'] ) . '/' . ( wp_json_encode( $yfields ) === wp_json_encode( Profiles::get( $yid )->sources[0]['fields'] ) ? 'isto' : 'različito' ) );
 		$fetch( $yid, $ym( 'YB' ) );
 		$apply( $yid );
 		$check( 'Starter: YITH se ne upisuje, postojeći brend proizvoda ostaje', 'CBC test K86 YA', $names( $y1, $yith ) );
-		$use( 'business' );
+		$room( 'business' );
 		$apply( $yid );
 		$check( 'Business ponovno: YITH dobiva brend bez novog dohvaćanja', 'CBC test K86 YB', $names( $y1, $yith ) );
 	}
@@ -422,7 +429,7 @@ try {
 		}
 		$r = $apply( $id );
 		$check( 'distribucija bez licence: primjena odbijena s razlogom', 'Licenca nije aktivna.', $r['error'] ?? '' );
-		$use( 'starter' );
+		$room( 'starter' );
 		$check( 'distribucija, Starter: ista ograničenja kao u razvojnoj kopiji s licencom', 'ne/da/ne/ne', implode( '/', array_map( $yn, array( Offers::dev(), '' === Profiles::licensed( Profiles::get( $id ) ), Rules::for( $prof )->brand_level, isset( Field_Map::choices()[ $meta_id ] ) ) ) ) );
 		$use( 'business' );
 		$check( 'distribucija, Business: sve uključeno', 'da/da/da/da', implode( '/', array_map( $yn, array( Rules::for( $prof )->article_level, Offers::licensed( License::allows_ean() ), isset( Field_Map::choices()[ $tax_id ] ), isset( Field_Map::choices()[ $meta_id ] ) ) ) ) );
@@ -431,7 +438,7 @@ try {
 	}
 
 	echo "== Performanse\n";
-	$use( 'business' );
+	$room( 'business' );
 	$reads0 = $reads;
 	$fetch( $id, $x1( 'C', '3' ) );
 	$apply( $id );

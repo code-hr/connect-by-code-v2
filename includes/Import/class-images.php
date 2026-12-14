@@ -191,7 +191,7 @@ class Images {
 		$want    = get_post_meta( $id, self::WANT, true );
 		$product = wc_get_product( $id );
 
-		if ( ! $product || ! is_array( $want ) ) {
+		if ( ! $product || ! is_array( $want ) || Product_Writer::locked( $id ) ) {
 			delete_post_meta( $id, self::DUE );
 
 			return;

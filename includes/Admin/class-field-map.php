@@ -205,7 +205,7 @@ class Field_Map {
 	 */
 	public static function view( array $source, array $scan, bool $main, array $bases = array() ): array {
 		$fields  = (array) $source['fields'];
-		$keys    = self::keys( $fields, (array) ( $scan['fields'] ?? array() ) );
+		$keys    = self::keys( $fields, (array) ( $scan['fields'] ?? array() ), self::tree_keys( $source ) );
 		$example = static fn( $k ) => (string) ( $k['examples'][0] ?? '' );
 		$rows    = array_map(
 			static fn( $k ) => array(
@@ -285,6 +285,7 @@ class Field_Map {
 
 		return array(
 			'id'      => (string) $source['id'],
+			'role'    => (string) ( $source['role'] ?? '' ),
 			'label'   => Progress::label( $source ),
 			// Why the identifier is asked for: the samples share too few values, or none (and the link the values suggest).
 			// A source linked to another (a reference, a tree's full path) is not joined to the main sku: a check of
@@ -363,13 +364,28 @@ class Field_Map {
 	 * @param array[] $views view() of each source.
 	 * @return string '' when none.
 	 */
+	/** A catalog status stored beside a source that supplies the quantity (Profile::settle()). */
+	private static function stock_standby( array $a, array $b ): bool {
+		return ( 'catalog' === ( $a['role'] ?? '' ) ) !== ( 'catalog' === ( $b['role'] ?? '' ) );
+	}
+
 	public static function dupes( array $views ): string {
-		$by = array();
+		$by    = array();
+		$stock = array();
 
 		foreach ( $views as $view ) {
 			foreach ( $view['mapped'] as $field ) {
 				$by[ 'in_stock' === $field ? 'stock' : $field ][ $view['label'] ] = true;
 			}
+
+			if ( in_array( 'stock', $view['mapped'], true ) ) {
+				$stock[ $view['label'] ] = (string) ( $view['role'] ?? '' );
+			}
+		}
+
+		// A catalog's stored status next to a source that supplies the quantity is not a second stock.
+		if ( in_array( 'catalog', $stock, true ) && count( $stock ) > 1 && count( array_unique( $stock ) ) > 1 ) {
+			unset( $by['stock'] );
 		}
 
 		foreach ( $by as $field => $sources ) {
@@ -506,6 +522,19 @@ class Field_Map {
 				}
 
 				if ( isset( $owner[ $field ] ) && $owner[ $field ] !== $id ) {
+					// Both already map stock and one is the catalog: its status stays stored beside the
+					// source that supplies the quantity (from_array drops it only while that source is on).
+					// A new second stock is still refused.
+					$other = $by[ $owner[ $field ] ] ?? array();
+
+					if ( 'stock' === $field && isset( $old['stock'], $other['fields']['stock'] ) && self::stock_standby( $source, $other ) ) {
+						if ( 'catalog' !== ( $source['role'] ?? '' ) ) {
+							$owner[ $field ] = $id;
+						}
+
+						continue;
+					}
+
 					throw new \InvalidArgumentException( sprintf( self::parts()['taken'], self::name( $field ), $names[ $owner[ $field ] ] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 				}
 
@@ -601,11 +630,13 @@ class Field_Map {
 
 		foreach ( $sources as $other ) {
 			if ( $other['id'] !== $source['id'] ) {
-				$parents[ (string) $other['id'] ] = array_column( self::keys( (array) $other['fields'], $found[ $other['id'] ] ?? array() ), 'path' );
+				// The keys of the link as saved stay keys of its source without a sample, as in link_view().
+				$saved                            = ( $source['link']['source'] ?? '' ) === $other['id'] ? array_filter( (array) ( $source['link']['to'] ?? array() ), 'is_string' ) : array();
+				$parents[ (string) $other['id'] ] = array_column( self::keys( (array) $other['fields'], $found[ $other['id'] ] ?? array(), array_merge( self::tree_keys( $other ), $saved ) ), 'path' );
 			}
 		}
 
-		$link = self::link( $posted, array_column( self::keys( (array) $source['fields'], $found[ $source['id'] ] ?? array() ), 'path' ), $parents, $name );
+		$link = self::link( $posted, array_column( self::keys( (array) $source['fields'], $found[ $source['id'] ] ?? array(), self::tree_keys( $source ) ), 'path' ), $parents, $name );
 
 		$was = $source;
 
@@ -823,6 +854,15 @@ class Field_Map {
 			}
 		}
 
+		// The linked keys as saved stay in the menus when the sample lacks them (an unchanged link is the same JSON).
+		if ( isset( $link['parents'][ $link['source'] ] ) ) {
+			$have = array_column( $link['parents'][ $link['source'] ]['keys'], 'path' );
+
+			foreach ( array_diff( array_filter( (array) $link['to'], 'is_string' ), $have ) as $path ) {
+				$link['parents'][ $link['source'] ]['keys'][] = array( 'name' => self::bare( $path ), 'path' => $path );
+			}
+		}
+
 		return $link;
 	}
 
@@ -849,13 +889,28 @@ class Field_Map {
 	}
 
 	/**
-	 * The keys of a source: the detected fields, then the paths its specs use that the sample lacks.
+	 * The keys its saved tree uses (record id, parent id, name): keys of the source like the paths its
+	 * specs use, so a saved link and tree read back the same without a sample.
 	 *
-	 * @param array $fields The source's specs.
-	 * @param array $found  Detected fields.
+	 * @param array $source Source as in the profile JSON.
+	 * @return string[]
+	 */
+	private static function tree_keys( array $source ): array {
+		$tree = (array) ( $source['tree'] ?? array() );
+
+		return array_values( array_filter( array( $tree['id'] ?? null, $tree['parent'] ?? null, $tree['name'] ?? null ), static fn( $p ) => is_string( $p ) && '' !== $p ) );
+	}
+
+	/**
+	 * The keys of a source: the detected fields, then the paths its specs (and its saved tree) use that
+	 * the sample lacks.
+	 *
+	 * @param array    $fields The source's specs.
+	 * @param array    $found  Detected fields.
+	 * @param string[] $saved  Further keys of its saved configuration (tree_keys()).
 	 * @return array[] path, label, name (shown), examples, kind, unit (index of its unit), of (index of the element it is the unit of).
 	 */
-	private static function keys( array $fields, array $found ): array {
+	private static function keys( array $fields, array $found, array $saved = array() ): array {
 		$keys = array_map( static fn( $f ) => array( 'path' => $f['path'], 'label' => self::label( $f['path'] ), 'examples' => (array) $f['examples'], 'kind' => (string) ( $f['kind'] ?? '' ) ), array_values( $found ) );
 
 		// Pairs the sample lacks (properties, or a text they become) stay pairs, as detected ones are.
@@ -864,10 +919,19 @@ class Field_Map {
 		foreach ( $fields as $field => $spec ) {
 			$items = is_array( $spec ) && array_is_list( $spec ) ? $spec : array( $spec );
 			$pairs = array_merge( $pairs, array_map( static fn( $s ) => 'attributes' === $field ? array_diff_key( $s, array_flip( self::PARTS['specs'] ) ) : $s, array_filter( $items, static fn( $s ) => is_array( $s ) && isset( $s['name'] ) ) ) );
+
+			// The keys its saved record rules use (filter, group, sort) are keys of the source too.
+			foreach ( $items as $item ) {
+				if ( is_array( $item ) && is_array( $item['records'] ?? null ) ) {
+					$saved = array_merge( $saved, array_column( (array) ( $item['records']['filter']['when'] ?? array() ), 'key' ), \ConnectByCode\Import\Record_Rules::keys( $item['records'] ) );
+				}
+			}
 		}
 
+		$saved = array_values( array_unique( array_filter( $saved, static fn( $p ) => is_string( $p ) && '' !== $p ) ) );
+
 		// A tree's full path (Profile::PATH) is no key of the feed: the link component offers it.
-		foreach ( array_merge( $pairs, array_diff( self::paths( $fields ), array( Profile::PATH ) ) ) as $path ) {
+		foreach ( array_merge( $pairs, array_diff( self::paths( $fields ), array( Profile::PATH ) ), $saved ) as $path ) {
 			if ( null === self::find( $path, $keys ) ) {
 				$keys[] = array( 'path' => $path, 'label' => self::label( $path ), 'examples' => array(), 'kind' => '' );
 			}
@@ -1725,7 +1789,9 @@ class Field_Map {
 
 	/**
 	 * Refuses a stock spec that leaves values of the sample open (unknown: never sold). An older
-	 * form is not checked: it is confirmed in the stock block.
+	 * form is not checked: it is confirmed in the stock block. A status that already has rules
+	 * may leave a sample value unnamed: it stays unknown and is never sold, so the user is not
+	 * asked to invent a meaning for it (MSAN level 4). A quantity still needs every special value.
 	 *
 	 * @param mixed $spec   The stock spec.
 	 * @param array $values The sample's values by path.
@@ -1733,6 +1799,11 @@ class Field_Map {
 	 */
 	private static function open( $spec, array $values, string $decimal ): void {
 		$spec = Stock::spec( $spec );
+
+		if ( is_array( $spec ) && 'status' === $spec['mode'] && array() !== $spec['rules'] ) {
+			return;
+		}
+
 		$open = null === $spec ? array() : Stock::open( $spec, $values[ $spec['path'] ] ?? null, $decimal );
 
 		if ( $open ) {

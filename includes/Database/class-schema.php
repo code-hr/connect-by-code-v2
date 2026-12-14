@@ -144,6 +144,41 @@ class Schema {
 	}
 
 	/**
+	 * v1 (only from no version: a fresh install, or V2 over V1 with the same slug): the V1 plugin's
+	 * settings share the option but not its meaning (its margin in percent, its lifecycle values such
+	 * as delete), so V2 starts from its own defaults. The V1 values are kept apart in cbc_settings_v1
+	 * (not autoloaded, never read); the license (cbc_hub_site) and every product stay as they are.
+	 * The V1 plugin's queued tasks go: V2 has no handler for most of them, and the hooks both share
+	 * (cbc_restock, cbc_withdraw, cbc_images) carry V1 arguments; V2 has queued none of them yet.
+	 */
+	private static function migrate_to_1(): void {
+		$stored = get_option( Settings::OPTION );
+
+		if ( self::v1_settings( $stored ) ) {
+			update_option( Settings::OPTION . '_v1', $stored, false );
+			delete_option( Settings::OPTION );
+		}
+
+		// Action Scheduler is ready from init (the upgrade itself may run at plugins_loaded).
+		$drop = static function (): void {
+			foreach ( function_exists( 'as_unschedule_all_actions' ) ? array( 'cbc_import', 'cbc_sync', 'cbc_offers', 'cbc_prior_purge', 'cbc_media', 'cbc_reprice', 'cbc_restock', 'cbc_withdraw', 'cbc_images' ) : array() as $hook ) {
+				as_unschedule_all_actions( $hook );
+			}
+		};
+
+		did_action( 'init' ) ? $drop() : add_action( 'init', $drop, 20 );
+	}
+
+	/**
+	 * Whether stored settings are the V1 plugin's: keys only V1 has.
+	 *
+	 * @param mixed $stored The option's value.
+	 */
+	public static function v1_settings( $stored ): bool {
+		return is_array( $stored ) && (bool) array_intersect_key( $stored, array_flip( array( 'create_new', 'product_status', 'skip_no_stock', 'ean_rule', 'catalog_every', 'offers_every' ) ) );
+	}
+
+	/**
 	 * v2: one row hash split into content and offer (cost, stock, in_stock, msrp), so price and stock
 	 * changes can take the fast path. dbDelta adds the new columns but never drops the old ones.
 	 */

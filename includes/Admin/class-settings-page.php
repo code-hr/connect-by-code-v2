@@ -28,6 +28,7 @@ class Settings_Page {
 	public static function register(): void {
 		add_action( 'admin_post_cbc_settings_save', array( self::class, 'save' ) );
 		add_action( 'admin_post_cbc_settings_clean', array( self::class, 'clean' ) );
+		\ConnectByCode\Migration\Importer::register();
 	}
 
 	public static function url( string $tab = 'products', array $args = array() ): string {

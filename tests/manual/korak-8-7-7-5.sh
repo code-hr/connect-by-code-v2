@@ -294,27 +294,20 @@ try {
 		}
 		// Mapiranje: the JSON that field-map.js read() builds from the tables, as drawn.
 		if ( 'mapping' === $section ) {
+			// Since 8.9.4 one table of all sources: read as field-map.js does (tests/admin-harness.php).
 			$read          = static function ( string $html, bool $sku = true ): string {
-				$dom = new DOMDocument();
-				libxml_use_internal_errors( true );
-				$dom->loadHTML( '<?xml encoding="utf-8"?>' . $html );
-				libxml_clear_errors();
-				$x   = new DOMXPath( $dom );
-				$out = array();
-				foreach ( $x->query( '//*[@data-fieldmap-source]' ) as $section ) {
-					$keys = array();
-					foreach ( $x->query( './/tr[@data-fieldmap-key]', $section ) as $tr ) {
-						$as = $x->query( './/select[@data-fieldmap-as]//option[@selected]', $tr )->item( 0 );
-						$as = $as ? $as->getAttribute( 'value' ) : '';
-						if ( '' !== $as && ( $sku || 'sku' !== $as ) ) {
-							$keys[ $tr->getAttribute( 'data-fieldmap-key' ) ] = array( 'key' => $tr->getAttribute( 'data-fieldmap-path' ), 'as' => $as );
+				require_once CBC_PATH . 'tests/admin-harness.php';
+				$map    = cbc_test_field_map( $html );
+				$change = array();
+				foreach ( $sku ? array() : $map as $sid => $src ) {
+					foreach ( $src['keys'] as $key ) {
+						if ( 'sku' === $key['as'] ) {
+							$change[ $sid ][ $key['label'] ] = '';
 						}
 					}
-					$join = $x->query( './/select[@data-fieldmap-join-select]//option[@selected]', $section )->item( 0 );
-					$out[ $section->getAttribute( 'data-fieldmap-source' ) ] = array( 'keys' => $keys, 'more' => array(), 'join' => $join ? $join->getAttribute( 'value' ) : '' );
 				}
 
-				return (string) wp_json_encode( $out );
+				return cbc_test_field_map_post( $map, $change );
 			};
 			[ , $html ]      = $http( Supplier_Page::url( $id, $tab ) );
 			$form['pairs']   = $set( $form['pairs'], 'mapping', $read( $html ) );

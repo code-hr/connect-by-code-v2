@@ -100,9 +100,19 @@ $cbc_alerts        = array(
 							<fieldset class="pick">
 								<legend><?php echo esc_html__( 'Pravilo za zajedničke proizvode', 'connect-by-code' ); ?></legend>
 								<label class="pick__option">
-									<input type="radio" name="winner_rule" value="price" <?php checked( $cbc_offers ? $cbc_settings['winner_rule'] : 'price', 'price' ); ?>>
+									<input type="radio" name="winner_rule" value="price" <?php checked( $cbc_settings['winner_rule'], 'price' ); ?>>
 									<span><strong><?php echo esc_html__( 'Najniža nabavna cijena', 'connect-by-code' ); ?></strong>
 									<small><?php echo esc_html__( 'Od ponuda na zalihi pobjeđuje najjeftinija; kod iste cijene viši prioritet.', 'connect-by-code' ); ?></small></span>
+								</label>
+								<label class="pick__option">
+									<input type="radio" name="winner_rule" value="dearest" <?php checked( $cbc_settings['winner_rule'], 'dearest' ); ?>>
+									<span><strong><?php echo esc_html__( 'Najviša nabavna cijena', 'connect-by-code' ); ?></strong>
+									<small><?php echo esc_html__( 'Od ponuda na zalihi pobjeđuje najskuplja; kod iste cijene viši prioritet.', 'connect-by-code' ); ?></small></span>
+								</label>
+								<label class="pick__option">
+									<input type="radio" name="winner_rule" value="most_stock" <?php checked( $cbc_settings['winner_rule'], 'most_stock' ); ?>>
+									<span><strong><?php echo esc_html__( 'Najveća zaliha', 'connect-by-code' ); ?></strong>
+									<small><?php echo esc_html__( 'Od ponuda na zalihi pobjeđuje najveća brojčana količina. Status bez količine ne dobiva izmišljen broj.', 'connect-by-code' ); ?></small></span>
 								</label>
 								<label class="pick__option<?php echo $cbc_offers ? '' : ' is-disabled'; ?>">
 									<input type="radio" name="winner_rule" value="priority" <?php checked( $cbc_offers ? $cbc_settings['winner_rule'] : 'price', 'priority' ); ?> <?php disabled( ! $cbc_offers ); ?>>
@@ -309,6 +319,7 @@ $cbc_alerts        = array(
 							<p><button type="submit" class="btn btn--ghost btn--trash"><?php echo esc_html__( 'Očisti sada', 'connect-by-code' ); ?></button></p>
 						</div>
 					</form>
+					<?php include CBC_PATH . 'templates/partials/v1-import.php'; ?>
 					<?php if ( $cbc_admin ) : ?>
 					<section class="supplier__danger" aria-labelledby="cbc-settings-danger-title">
 						<h3 id="cbc-settings-danger-title"><?php echo esc_html__( 'Opasna zona', 'connect-by-code' ); ?></h3>
