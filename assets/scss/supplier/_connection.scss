@@ -1,4 +1,8 @@
-// Dobavljač → Povezivanje (templates/single-supplier/connection.php): the access data fields.
+// Dobavljač → Povezivanje (templates/single-supplier/connection.php): the supplier; its units in the
+// look of the category source's line (an icon by state, name, what it is, the real status, "Uredi"
+// on the right); a unit's dialog (head and actions stay, the body scrolls; the wizard's fields on four
+// columns); "Napredne postavke" in the look of the tab Mapiranje (.fieldmap__advanced), each
+// source's fields on a grid, its actions under them. Every control 36 px high.
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -6,14 +10,174 @@
     .supplier {
         .container {
             .supplier__inner {
-                .supplier__fields {
+                .supplier__identity {
+                    margin-bottom: 20px;
+                }
+
+                .units {
                     display: grid;
-                    gap: 16px;
+                    gap: 10px;
+                    margin: 0 0 20px;
+                    padding: 0;
+                    list-style: none;
+                }
+
+                .units__item {
+                    display: grid;
+                    grid-template-columns: auto minmax(0, 1fr) auto;
+                    align-items: center;
+                    column-gap: 12px;
+                    row-gap: 2px;
+                    margin: 0;
+                    padding: 14px 16px;
+                    border: 1px solid $border;
+                    border-radius: $radius;
+                    background: $white;
+
+                    .units__icon {
+                        grid-row: 1 / span 3;
+                        color: $text;
+
+                        &::before {
+                            @include glyph($glyph-clock, 22px);
+                        }
+                    }
+
+                    &.is-ok .units__icon {
+                        color: $success;
+
+                        &::before {
+                            content: $glyph-yes-alt;
+                        }
+                    }
+
+                    &.is-warn .units__icon,
+                    &.is-error .units__icon {
+                        color: $danger;
+
+                        &::before {
+                            content: $glyph-warning;
+                        }
+                    }
+
+                    &.is-off .units__icon::before {
+                        content: $glyph-plug;
+                    }
+
+                    strong {
+                        grid-column: 2;
+                        color: $heading;
+                        font-size: 15px;
+                        font-weight: 600;
+                        line-height: 1.35;
+                    }
+
+                    .units__text,
+                    .units__status {
+                        grid-column: 2;
+                        color: $text;
+                        font-size: 13px;
+                        overflow-wrap: anywhere;
+                    }
+
+                    .units__status {
+                        font-size: 12px;
+                        font-weight: 500;
+                    }
+
+                    // Units sharing access data: each part with its own status.
+                    .units__parts {
+                        grid-column: 2;
+                        display: grid;
+                        gap: 2px;
+                        margin: 2px 0 0;
+                        padding: 0;
+                        list-style: none;
+
+                        li {
+                            margin: 0;
+                            color: $text;
+                            font-size: 12px;
+                            font-weight: 500;
+
+                            span {
+                                color: $heading;
+                                font-weight: 400;
+                            }
+
+                            &.is-ok {
+                                color: $success-strong;
+                            }
+
+                            &.is-warn,
+                            &.is-error {
+                                color: $danger-dark;
+                            }
+                        }
+                    }
+
+                    &.is-ok .units__status {
+                        color: $success-strong;
+                    }
+
+                    &.is-warn .units__status,
+                    &.is-error .units__status {
+                        color: $danger-dark;
+                    }
+
+                    .btn {
+                        grid-row: 1 / span 3;
+                        grid-column: 3;
+                        height: 36px;
+                        min-height: 36px;
+                    }
+
+                    @media (max-width: 600px) {
+                        .btn {
+                            grid-row: auto;
+                            grid-column: 2;
+                            justify-self: start;
+                            margin-top: 8px;
+                        }
+                    }
+                }
+
+                .sources {
+                    margin-bottom: 20px;
+                }
+
+                // Napredne postavke: the sources' form, then a template's "Dodaj izvor".
+                .supplier__advanced .sources {
+                    margin-bottom: 0;
+                }
+
+                .supplier__sources-form {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 12px;
+                }
+
+                // Napredne postavke: each source's fields, three in a row from $tablet.
+                .supplier__advanced {
+                    .supplier__fault {
+                        color: $danger-dark;
+                    }
+
+                    .supplier__source-grid {
+                        display: grid;
+                        grid-template-columns: minmax(0, 1fr);
+                        gap: 12px 16px;
+
+                        @media (min-width: $tablet) {
+                            grid-template-columns: repeat(3, minmax(0, 1fr));
+                        }
+                    }
 
                     .supplier__field {
                         display: flex;
                         flex-direction: column;
                         gap: 6px;
+                        min-width: 0;
 
                         label {
                             color: $heading;
@@ -21,54 +185,265 @@
                             font-weight: 500;
                         }
 
-                        // A secret with the eye button that shows what was typed.
-                        .supplier__secret {
-                            position: relative;
-
-                            input {
-                                padding-right: 40px;
-                            }
-
-                            button {
-                                position: absolute;
-                                top: 50%;
-                                right: 10px;
-                                display: flex;
-                                padding: 0;
-                                background: none;
-                                color: $text;
-                                line-height: 1;
-                                transform: translateY(-50%);
-                                cursor: pointer;
-
-                                &::before {
-                                    @include glyph($glyph-visibility, 18px);
-                                }
-
-                                &:hover {
-                                    color: $heading;
-                                }
-
-                                &[aria-pressed="true"]::before {
-                                    content: $glyph-hidden;
-                                }
-                            }
+                        .dropdown--select {
+                            width: 100%;
+                            min-width: 0;
                         }
 
-                        .supplier__stored {
-                            display: flex;
-                            align-items: center;
-                            gap: 4px;
-                            margin-top: 4px;
-                            color: #1e7e34;
-                            font-size: 12px;
+                        input[type="text"],
+                        .dropdown__trigger {
+                            box-sizing: border-box;
+                            width: 100%;
+                            height: 36px;
+                            min-height: 36px;
+                        }
+                    }
 
-                            &::before {
-                                @include glyph($glyph-lock, 16px);
-                            }
+                    .supplier__source-actions {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: 8px;
+
+                        .btn {
+                            height: 36px;
+                            min-height: 36px;
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // A unit's dialog: in the look of "Postavke kategorija".
+    .unit.confirm {
+        [hidden] {
+            display: none !important;
+        }
+
+        .confirm__box {
+            display: flex;
+            flex-direction: column;
+            box-sizing: border-box;
+            width: min(640px, calc(100vw - 32px));
+            max-height: calc(100vh - 48px);
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+
+        .confirm__box p {
+            margin: 0;
+        }
+
+        .unit__meta,
+        .unit__note {
+            color: $text;
+            font-size: 12px;
+            line-height: 1.4;
+        }
+
+        .unit__note {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+
+            &::before {
+                @include glyph($glyph-lock, 16px);
+            }
+        }
+
+        .unit__head {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding: 18px 56px 14px 24px;
+            border-bottom: 1px solid $border;
+
+            h2 {
+                margin: 0;
+                color: $heading;
+                font-size: 18px;
+                font-weight: 700;
+            }
+        }
+
+        // 24 px between groups (sections, the note), set by gaps only.
+        .unit__body {
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+            min-height: 0;
+            padding: 16px 24px;
+            overflow-y: auto;
+
+            .alert {
+                margin: 0;
+            }
+        }
+
+        // A login (a group's files the profile has, each login on its own) or a group's own sources.
+        .unit__section {
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+
+            + .unit__section {
+                padding-top: 24px;
+                border-top: 1px solid $border;
+            }
+
+            > h5 {
+                margin: 0;
+                color: $heading;
+                font-size: 14px;
+                font-weight: 600;
+            }
+        }
+
+        .unit__toggle {
+            gap: 10px;
+            white-space: normal;
+
+            strong {
+                color: $heading;
+                font-size: 14px;
+                font-weight: 600;
+            }
+        }
+
+        // Access fields: its own grid (not only under .connect), 24 px between rows, 16 px between
+        // columns; in a field 8 px between label, control and help.
+        .connect {
+            display: block;
+        }
+
+        .unit__grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 24px 16px;
+
+            @media (min-width: $tablet) {
+                grid-template-columns: repeat(4, minmax(0, 1fr));
+            }
+
+            @for $i from 1 through 4 {
+                .wizard__span-#{$i} {
+                    @media (min-width: $tablet) {
+                        grid-column: span $i;
+                    }
+                }
+            }
+
+            .connect__field {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                min-width: 0;
+
+                > label {
+                    color: $heading;
+                    font-size: 13px;
+                    font-weight: 600;
+                    line-height: 1.35;
+
+                    span {
+                        color: $danger;
+                    }
+                }
+
+                > p {
+                    color: $text;
+                    font-size: 12px;
+                    line-height: 1.4;
+                }
+            }
+
+            // A file (certificate) apart from the addresses above it: 24 px above and under the line.
+            .connect__field--file:not(:first-child) {
+                padding-top: 24px;
+                border-top: 1px solid $border;
+            }
+
+            input[type="text"],
+            input[type="password"] {
+                box-sizing: border-box;
+                height: 36px;
+                min-height: 36px;
+            }
+        }
+
+        .unit__files {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+
+            h6 {
+                margin: 0;
+                color: $heading;
+                font-size: 13px;
+                font-weight: 600;
+            }
+
+            ul {
+                margin: 0;
+                padding: 0;
+                list-style: none;
+            }
+
+            li {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                margin: 0;
+                padding: 4px 0 4px 12px;
+                border-radius: $radius;
+                background: $surface;
+                color: $heading;
+                font-size: 13px;
+
+                + li {
+                    margin-top: 6px;
+                }
+
+                span {
+                    overflow-wrap: anywhere;
+                }
+            }
+
+            .btn--icon {
+                flex-shrink: 0;
+                width: 36px;
+                height: 36px;
+                min-height: 36px;
+            }
+        }
+
+        .confirm__box .confirm__actions {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            margin: 0;
+            padding: 12px 24px;
+            border-top: 1px solid $border;
+            background: $white;
+
+            .btn {
+                height: 36px;
+                min-height: 36px;
+            }
+        }
+
+        @media (max-width: 600px) {
+            .unit__head,
+            .unit__body,
+            .confirm__box .confirm__actions {
+                padding-left: 16px;
+                padding-right: 16px;
+            }
+
+            .unit__head {
+                padding-right: 48px;
             }
         }
     }

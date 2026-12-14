@@ -2,20 +2,23 @@
 /**
  * Removing a supplier. Its profile, rules, schedule and alerts go at once (Profiles::delete); its
  * links and staged rows go in the background, batch by batch, under the supplier's lock. Products
- * stay in the shop: one another supplier offers goes to that supplier (Offers), the others go out of
- * stock or stay as they are, as the shop chose. Log entries stay.
+ * stay in the shop: one another supplier offers goes to that supplier (Offers), the others get the
+ * removal's action (Lifecycle: unavailable, draft, trash or keep; the supplier's rule unless the shop
+ * picked another). Log entries stay.
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Schedule;
 
+use ConnectByCode\Import\Lifecycle;
 use ConnectByCode\Import\Offer_Writer;
 use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Staging;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Support\Budget;
 use ConnectByCode\Support\Log;
+use ConnectByCode\Support\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -34,7 +37,7 @@ class Withdrawal {
 	}
 
 	/**
-	 * @return array<string, array{stock: bool, links: int, label: string}> Removals under way by supplier.
+	 * @return array<string, array{action: string, links: int, label: string}> Removals under way by supplier.
 	 */
 	public static function pending(): array {
 		$all = get_option( self::OPTION, array() );
@@ -43,29 +46,35 @@ class Withdrawal {
 	}
 
 	/**
-	 * @param bool $out_of_stock Products nobody else offers go out of stock; otherwise they stay as they are.
+	 * @param string $action What happens to products nobody else offers (Settings::SITUATIONS['removed']);
+	 *                       '' takes the supplier's rule, read before its rules go.
 	 */
-	public static function start( string $supplier, bool $out_of_stock ): void {
-		$label = Profiles::all()[ $supplier ]['name'] ?? $supplier;
+	public static function start( string $supplier, string $action = '' ): void {
+		$label  = Profiles::all()[ $supplier ]['name'] ?? $supplier;
+		$action = in_array( $action, Settings::SITUATIONS['removed'], true ) ? $action : Settings::for( $supplier )['removed'];
+		// Migrated and never confirmed: V2 has not written these products, so removing it leaves them as they are.
+		$action = \ConnectByCode\Migration\Gate::of( $supplier ) ? 'keep' : $action;
 
 		Profiles::delete( $supplier );
+		Lifecycle::withhold( $supplier, false );
 
 		$all              = self::pending();
 		$all[ $supplier ] = array(
-			'stock' => $out_of_stock,
-			'links' => 0,
-			'label' => (string) $label,
+			'action' => $action,
+			'links'  => 0,
+			'label'  => (string) $label,
 		);
 
 		update_option( self::OPTION, $all, false );
 
-		Log::info(
-			$supplier,
-			'deleted',
-			$out_of_stock
-				? __( 'Dobavljač je obrisan. Proizvode koje nitko drugi ne nudi označit će kao "nema na zalihi".', 'connect-by-code' )
-				: __( 'Dobavljač je obrisan. Proizvodi ostaju kakvi jesu.', 'connect-by-code' )
+		$texts = array(
+			'unavailable' => __( 'Dobavljač je obrisan. Proizvode koje nitko drugi ne nudi označit će kao "nema na zalihi".', 'connect-by-code' ),
+			'draft'       => __( 'Dobavljač je obrisan. Proizvode koje nitko drugi ne nudi postavit će kao skicu.', 'connect-by-code' ),
+			'trash'       => __( 'Dobavljač je obrisan. Proizvode koje nitko drugi ne nudi premjestit će u smeće.', 'connect-by-code' ),
+			'keep'        => __( 'Dobavljač je obrisan. Proizvodi ostaju kakvi jesu, bez aktualne cijene i zalihe ovog dobavljača.', 'connect-by-code' ),
 		);
+
+		Log::info( $supplier, 'deleted', $texts[ $action ] );
 
 		as_enqueue_async_action( self::HOOK, array( $supplier ), Scheduler::GROUP );
 	}
@@ -103,7 +112,7 @@ class Withdrawal {
 
 		try {
 			while ( ! $done && ! $budget->over() ) {
-				$taken         = $offers->withdraw( $supplier, (bool) $job['stock'], self::LINKS );
+				$taken         = $offers->withdraw( $supplier, (string) ( $job['action'] ?? ( empty( $job['stock'] ) ? 'keep' : 'unavailable' ) ), self::LINKS );
 				$job['links'] += $taken;
 				$done          = 0 === $taken && 0 === Staging::forget( $supplier, self::ROWS );
 			}

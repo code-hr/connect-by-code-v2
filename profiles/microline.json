@@ -1,10 +1,21 @@
 {
   "id": "microline",
   "name": "Microline",
+  "description": "Katalog proizvoda te cijene i zalihe preko dvije adrese koje daje MICROLINE.",
   "vars": {
-    "catalog_url": { "secret": true, "label": "URL kataloga (ItemListAndData.ashx s customerKey i password)" },
-    "price_url": { "secret": true, "label": "URL cjenika (PriceList.ashx s customerKey i password)" }
+    "catalog_url": { "secret": true, "label": "URL kataloga", "hint": "Adresa ItemListAndData.ashx s parametrima customerKey i password, kako ju je dao MICROLINE." },
+    "price_url": { "secret": true, "label": "URL cijena i zaliha", "hint": "Adresa PriceList.ashx s parametrima customerKey i password, kako ju je dao MICROLINE." }
   },
+  "groups": {
+    "items": {
+      "label": "Dodatni podaci o proizvodima",
+      "toggle": "Dodatni podaci o proizvodima",
+      "hint": "Tehničke specifikacije (svojstva) svakog povezanog proizvoda iz MICROLINE ItemData, s istim pristupnim podacima kao katalog. Svaki proizvod je zaseban poziv dobavljaču: dopušteni broj poziva MICROLINE nije potvrdio, pa vrijedi interval izvora (zadano 1 h); promijeni ga u naprednim postavkama tek kad ga MICROLINE potvrdi.",
+      "optional": true,
+      "enabled": false
+    }
+  },
+  "currency": "EUR",
   "require_sources": ["catalog"],
   "sources": [
     {
@@ -15,13 +26,18 @@
       "format": "xml",
       "record": "/items/item",
       "decimal": "comma",
-      "min_interval": 21600,
+      "url_base": "/items/@baseURLForPictures",
+      "min_interval": 3600,
       "timeout": 300,
       "fields": {
         "sku": "key",
         "ean": "gtin",
-        "name": "name",
-        "images": { "paths": ["pictureURLHighResolution", "pictureURL"], "first": true, "prefix": "/items/@baseURLForPictures" }
+        "name": { "path": "name", "fallback": [ { "source": "prices", "path": "name" } ] },
+        "image": { "path": "pictureURLHighResolution", "fallback": [ { "path": "pictureURL" } ] },
+        "weight": { "path": "mass", "unit": "mass/@uom" },
+        "length": { "path": "length", "unit": "length/@uom" },
+        "width": { "path": "width", "unit": "width/@uom" },
+        "height": { "path": "height", "unit": "height/@uom" }
       }
     },
     {
@@ -35,12 +51,25 @@
       "min_interval": 1800,
       "fields": {
         "sku": { "path": "@key", "suffix": { "path": "@isKit", "map": { "true": "#kit", "*": "" } } },
-        "name": "name",
         "brand": "@tradeMark",
-        "category_path": "@group",
+        "category_path": ["@group", "@subType"],
         "cost": "@sp",
-        "stock": "@quantityAvailable",
-        "in_stock": { "path": "@availability", "map": { "Dovoljno*": true, "Dov. zaliha*": true, "Nije na putu*": false, "Po narudžbi*": false, "*": false } }
+        "stock": { "path": "@quantityAvailable", "mode": "quantity", "rules": [ { "op": "<", "value": "0", "status": "outofstock" } ] }
+      }
+    },
+    {
+      "id": "items",
+      "name": "Dodatni podaci o proizvodima",
+      "group": "items",
+      "role": "price_stock",
+      "transport": "http",
+      "url": "{catalog_url}",
+      "format": "xml",
+      "min_interval": 3600,
+      "timeout": 60,
+      "per_item": { "file": "ItemData.ashx", "query": { "itemKey": "{sku}", "extraInfo": "true" }, "except": ["#kit"] },
+      "fields": {
+        "attributes": { "path": "description/property", "name": "name", "value": "value" }
       }
     }
   ]

@@ -51,9 +51,11 @@ $icon-search: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' fill='none' xml
 $icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
 $icon-select: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23646970' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
 $icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpolyline points='3,8 6.5,12 13,4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+$icon-loader: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83'/%3E%3C/svg%3E");
 
 // Dashicons glyphs (font codes) used in ::before / ::after.
 $glyph-plus: "\f543";
+$glyph-upload: "\f317";
 $glyph-help: "\f223";
 $glyph-document: "\f497";
 $glyph-pause: "\f523";
@@ -81,6 +83,8 @@ $glyph-spreadsheet: "\f495";
 $glyph-lock: "\f160";
 $glyph-templates: "\f180";
 $glyph-settings: "\f108";
+$glyph-plug: "\f106";
+$glyph-id: "\f336";
 $glyph-dashboard: "\f226";
 $glyph-links: "\f103";
 $glyph-clock: "\f469";
@@ -97,6 +101,7 @@ $glyph-list: "\f163";
 $glyph-key: "\f112";
 $glyph-site: "\f11f";
 $glyph-calendar: "\f508";
+$glyph-star: "\f155";
 
 // Breakpoints, mobile first (min-width only).
 $tablet: 768px;

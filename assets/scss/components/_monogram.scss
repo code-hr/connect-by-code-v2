@@ -1,0 +1,20 @@
+// A supplier without a logo: its initials in a square as tall as its box (Supplier_List::mark()).
+@use "../variables" as *;
+
+:where(.cbc) {
+  .monogram {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: $radius-small;
+    background: $heading;
+    color: $white;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+}

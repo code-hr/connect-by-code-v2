@@ -45,6 +45,26 @@ class Array_Node implements Node_Interface {
 		return self::clean( $values );
 	}
 
+	public function has( string $path ): bool {
+		if ( array_key_exists( $path, $this->data ) ) {
+			return true;
+		}
+
+		$parsed = Path::parse( $path );
+		$steps  = $parsed['steps'];
+
+		if ( '' !== $parsed['attr'] ) {
+			$steps[] = array(
+				'name'   => $parsed['attr'],
+				'prefix' => false,
+				'attr'   => '',
+				'eq'     => '',
+			);
+		}
+
+		return (bool) self::select( array( $this->data ), $steps );
+	}
+
 	public function pairs( string $path, string $name, string $value = '.' ): array {
 		$pairs = array();
 
@@ -57,7 +77,8 @@ class Array_Node implements Node_Interface {
 			$key  = $node->values( $name )[0] ?? '';
 
 			if ( '' !== $key ) {
-				$pairs[ $key ] = $node->values( $value )[0] ?? '';
+				$pairs[ $key ] ??= array();
+				array_push( $pairs[ $key ], ...$node->values( $value ) );
 			}
 		}
 
@@ -67,7 +88,7 @@ class Array_Node implements Node_Interface {
 				if ( is_array( $item ) && ! array_is_list( $item ) ) {
 					foreach ( $item as $key => $val ) {
 						if ( is_scalar( $val ) && '' !== trim( (string) $val ) ) {
-							$pairs[ (string) $key ] = trim( (string) $val );
+							$pairs[ (string) $key ] = array( trim( (string) $val ) );
 						}
 					}
 				}

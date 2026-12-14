@@ -55,6 +55,7 @@ class Category_Command {
 			$rows[] = array(
 				'kategorija dobavljača' => str_repeat( '  ', $depth - 1 ) . end( $node['path'] ),
 				'proizvoda'             => $node['count'],
+				'uvoz'                  => $rules->excluded( $node['path'] ) ? __( 'isključeno', 'connect-by-code' ) : __( 'da', 'connect-by-code' ),
 				'kategorija shopa'      => $this->shop( $rules, $key, $rule ),
 				'marža'                 => $this->margin( $rules, $key, $rule ),
 			);

@@ -4,7 +4,7 @@ set -eu
 root=$(git rev-parse --show-toplevel)
 branch=$(git -C "$root" symbolic-ref --quiet --short HEAD || true)
 
-# The zip is the live update channel on connect.code.hr.
+# The V2 zip of channel 2 on connect.code.hr, into the local site (deployed only with the site's own push).
 if [ "$branch" != "main" ]; then
 	echo "Zip: preskočen na grani ${branch:-detached}."
 	exit 0

@@ -1,14 +1,20 @@
 <?php
 /**
- * Detection over a sample: where the records are, which fields they have (with examples, fill rate
+ * Detection over the records: where they are, which fields they have (with examples, fill rate
  * and kind of value), and a suggested mapping onto the normalized fields by Croatian, Slovenian and
- * English names. The result is plain data for WP-CLI now and the wizard later.
+ * English names. The names and the kinds of value each field accepts are in Profile::targets();
+ * names under six letters match a whole word (unitsInStock, nabavnaCena, VENDOR_NAME), longer ones
+ * also inside a name. Records are added one by one (add()), so a feed of any size is read once and
+ * a key that first appears on the last record is still found; per key only a bounded number of
+ * values is kept. The object holds plain data, so a probe may carry it from one task to the next.
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Import;
 
+use ConnectByCode\Profile\Profile;
+use ConnectByCode\Reader\Node_Interface;
 use ConnectByCode\Reader\Readers;
 
 defined( 'ABSPATH' ) || exit;
@@ -18,69 +24,59 @@ class Detector {
 	/** Same-named elements told apart by an attribute with at most this many values become separate fields. */
 	private const MAX_VARIANTS = 10;
 
-	/**
-	 * Names per field, best first. Compared lowercased without separators. Names under six letters
-	 * match a whole word (unitsInStock, nabavnaCena, VENDOR_NAME); longer ones also inside a name.
-	 */
-	private const NAMES = array(
-		'sku'           => array( 'sku', 'izdelekid', 'productcode', 'wic', 'key', 'sifra', 'itemcode', 'productid', 'articleid', 'artikl', 'partno', 'code', 'id' ),
-		'ean'           => array( 'ean', 'bar', 'barcode', 'gtin', 'ean13', 'upc', 'eancode', 'crtnikod' ),
-		'name'          => array( 'name', 'naziv', 'izdelekime', 'ime', 'title', 'productname', 'nazivproizvoda', 'productdescription', 'description' ),
-		'description'   => array( 'longdescription', 'opis', 'description', 'marketinginfo', 'dugiopis', 'fulldescription', 'body', 'details' ),
-		'brand'         => array( 'brand', 'blagovnaznamka', 'znamka', 'vendor', 'vendorname', 'trademark', 'manufacturer', 'manufacturername', 'proizvodjac', 'proizvodac', 'marka' ),
-		'category_path' => array( 'kategorija', 'category', 'categoryname', 'productcategory', 'producttype', 'maincategory', 'group', 'groupname', 'grupa', 'skupina', 'vrsta', 'type' ),
-		'cost'          => array( 'nabavnacena', 'nabavnacijena', 'cost', 'myprice', 'dc', 'nabavna', 'purchaseprice', 'netprice', 'dealerprice', 'vpc', 'sp', 'price', 'cijena', 'cena', 'unitprice', 'baseprice' ),
-		'msrp'          => array( 'ppc', 'msrp', 'mpc', 'retailprice', 'rrp', 'preporucenacijena', 'recommendedprice', 'listprice' ),
-		'stock'         => array( 'zaloga', 'zaliha', 'stock', 'kolicina', 'quantity', 'qty', 'avail', 'quantityavailable', 'stanje', 'onhand' ),
-		'in_stock'      => array( 'availability', 'availabilitystatus', 'dostupnost', 'raspolozivost', 'instock', 'available' ),
-		'images'        => array( 'slikavelika', 'dodatnaslika', 'image', 'images', 'slika', 'picture', 'pictureurl', 'pictureurlhighresolution', 'gallery', 'photo', 'foto', 'img', 'thumbnail' ),
-		'attributes'    => array( 'lastnost', 'dodatnelastnosti', 'attributes', 'attribute', 'attrlist', 'property', 'properties', 'specs', 'specifications', 'parametri', 'svojstva' ),
-	);
+	/** @var array<string, array> Per structural path (collect()). */
+	public array $stats = array();
 
-	/** Kinds of value each field accepts. */
-	private const KINDS = array(
-		'sku'           => array( 'text', 'int', 'ean' ),
-		'ean'           => array( 'ean' ),
-		'name'          => array( 'text' ),
-		'description'   => array( 'text', 'html' ),
-		'brand'         => array( 'text' ),
-		'category_path' => array( 'text' ),
-		'cost'          => array( 'int', 'decimal' ),
-		'msrp'          => array( 'int', 'decimal' ),
-		'stock'         => array( 'int' ),
-		'in_stock'      => array( 'text', 'bool' ),
-		'images'        => array( 'image', 'url' ),
-		'attributes'    => array( 'pairs' ),
-	);
+	/** Records added. */
+	public int $read = 0;
 
 	/**
+	 * Reads the records of a file and detects (WP-CLI).
+	 *
 	 * @param string $file   Local file.
 	 * @param string $format xml, csv or json; detected when empty.
 	 * @param string $record Path to the records; detected when empty.
-	 * @param int    $sample Records to read.
+	 * @param int    $sample Records to read; 0: all.
 	 * @throws \RuntimeException When the file cannot be read.
 	 */
-	public function detect( string $file, string $format = '', string $record = '', int $sample = 200 ): array {
-		$format = '' !== $format ? $format : Readers::sniff( $file );
-		$reader = Readers::make( $format );
-		$record = '' !== $record ? $record : $reader->guess_record( $file );
-		$stats  = array();
-		$read   = 0;
+	public function detect( string $file, string $format = '', string $record = '', int $sample = 0 ): array {
+		[ $format, $record ] = self::layout( $file, $format, $record );
 
-		foreach ( $reader->records( $file, array( 'record' => $record ) ) as $node ) {
-			$this->collect( $node->leaves(), $stats );
+		foreach ( Readers::make( $format )->records( $file, array( 'record' => $record ) ) as $node ) {
+			$this->add( $node );
 
-			if ( ++$read >= $sample ) {
+			if ( $sample > 0 && $this->read >= $sample ) {
 				break;
 			}
 		}
 
-		$fields = $this->fields( $stats, $read );
+		return $this->result( $format, $record );
+	}
+
+	/**
+	 * The format and the path to the records: as given, or found in the file.
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	public static function layout( string $file, string $format = '', string $record = '' ): array {
+		$format = '' !== $format ? $format : Readers::sniff( $file );
+
+		return array( $format, '' !== $record ? $record : Readers::make( $format )->guess_record( $file ) );
+	}
+
+	public function add( Node_Interface $node ): void {
+		$this->collect( $node->leaves(), $this->stats );
+		++$this->read;
+	}
+
+	/** What was found in the records added so far. */
+	public function result( string $format, string $record ): array {
+		$fields = $this->fields( $this->stats, $this->read );
 
 		return array(
 			'format'     => $format,
 			'record'     => $record,
-			'records'    => $read,
+			'records'    => $this->read,
 			'fields'     => $fields,
 			'suggestion' => $this->suggest( $fields ),
 		);
@@ -100,6 +96,7 @@ class Detector {
 				'max'     => 0,
 				'texts'   => array(),
 				'attrs'   => array(),
+				'names'   => array(),
 			);
 
 			$in_record[ $path ] = ( $in_record[ $path ] ?? 0 ) + 1;
@@ -112,6 +109,21 @@ class Detector {
 				if ( count( $s['attrs'][ $name ] ?? array() ) < 400 ) {
 					$s['attrs'][ $name ][] = array( $value, $leaf['text'] );
 				}
+
+				// Every value of the attribute up to one past MAX_VARIANTS, with a few texts each: a
+				// variant first seen on the last record is still one.
+				$seen   = &$s['names'][ $name ];
+				$seen ??= array();
+
+				if ( isset( $seen[ $value ] ) || count( $seen ) <= self::MAX_VARIANTS ) {
+					$seen[ $value ] ??= array();
+
+					if ( '' !== $leaf['text'] && count( $seen[ $value ] ) < 20 ) {
+						$seen[ $value ][] = $leaf['text'];
+					}
+				}
+
+				unset( $seen );
 			}
 
 			unset( $s );
@@ -135,7 +147,7 @@ class Detector {
 			$variant  = false;
 
 			foreach ( $s['attrs'] as $attr => $pairs ) {
-				$names = array_unique( array_column( $pairs, 0 ) );
+				$names = array_map( 'strval', array_keys( $s['names'][ $attr ] ?? array() ) );
 
 				if ( $repeated && count( $names ) > self::MAX_VARIANTS ) {
 					// lastnost[@naziv]: the attribute holds the name of a property.
@@ -150,9 +162,7 @@ class Detector {
 				if ( $repeated && count( $names ) > 1 ) {
 					// opis[@id=longDescription]: a few fixed variants.
 					foreach ( $names as $name ) {
-						$texts = array_column( array_filter( $pairs, static fn( $p ) => $p[0] === $name ), 1 );
-
-						$fields[] = $this->field( "{$path}[@{$attr}={$name}]", $fill, $texts );
+						$fields[] = $this->field( "{$path}[@{$attr}={$name}]", $fill, $s['names'][ $attr ][ $name ] );
 					}
 
 					$variant = true;
@@ -170,6 +180,23 @@ class Detector {
 
 			foreach ( $s['attrs'] as $attr => $pairs ) {
 				$fields[] = $this->field( "{$path}/@{$attr}", $fill, array_column( $pairs, 0 ) );
+			}
+		}
+
+		// property/name beside property/value, repeated alike: a set of pairs (technical specifications).
+		foreach ( $stats as $path => $s ) {
+			if ( $s['max'] < 2 || ! preg_match( '#^(.+)/(name|naziv|key|label|title)$#i', (string) $path, $m ) ) {
+				continue;
+			}
+
+			foreach ( array( 'value', 'vrijednost', 'val' ) as $value ) {
+				$other = $stats[ $m[1] . '/' . $value ] ?? null;
+
+				if ( null !== $other && $other['max'] === $s['max'] && $other['records'] === $s['records'] ) {
+					$fields   = array_values( array_filter( $fields, static fn( $f ) => ! in_array( $f['path'], array( $path, $m[1] . '/' . $value ), true ) ) );
+					$fields[] = $this->field( array( 'path' => $m[1], 'name' => $m[2], 'value' => $value ), $read ? (int) round( 100 * $s['records'] / $read ) : 0, array_map( static fn( $n, $v ) => $n . ': ' . $v, array_slice( $s['texts'], 0, 3 ), array_slice( $other['texts'], 0, 3 ) ), 'pairs' );
+					break;
+				}
 			}
 		}
 
@@ -233,7 +260,7 @@ class Detector {
 	}
 
 	/**
-	 * Best field for each normalized field; images may take several. Each feed field is used once.
+	 * Best field for each normalized field; a gallery may take several. Each feed field is used once.
 	 *
 	 * @return array<string, mixed> Field specs, ready for a profile's "fields".
 	 */
@@ -244,8 +271,10 @@ class Detector {
 			$name  = self::key( $field['path'] );
 			$words = self::words( $field['path'] );
 
-			foreach ( self::NAMES as $target => $names ) {
-				if ( ! in_array( $field['kind'], self::KINDS[ $target ], true ) ) {
+			foreach ( Profile::targets() as $target => $def ) {
+				$names = $def['names'];
+
+				if ( ! $names || ! in_array( $field['kind'], $def['kinds'], true ) ) {
 					continue;
 				}
 
@@ -271,27 +300,27 @@ class Detector {
 		$used       = array();
 
 		foreach ( $scores as [ $score, $target, $i ] ) {
-			if ( isset( $used[ $i ] ) || ( isset( $suggestion[ $target ] ) && 'images' !== $target ) ) {
+			if ( isset( $used[ $i ] ) || ( isset( $suggestion[ $target ] ) && 'gallery' !== $target ) ) {
 				continue;
 			}
 
 			$path = $fields[ $i ]['path'];
 
 			// Small thumbnails next to a large image are left out.
-			if ( 'images' === $target && isset( $suggestion['images'] ) && is_string( $path ) && preg_match( '/mala|small|thumb|_s$/i', $path ) ) {
+			if ( 'gallery' === $target && isset( $suggestion['gallery'] ) && is_string( $path ) && preg_match( '/mala|small|thumb|_s$/i', $path ) ) {
 				continue;
 			}
 
 			$used[ $i ] = true;
 
-			if ( 'images' === $target ) {
-				$suggestion['images'][] = $path;
+			if ( 'gallery' === $target ) {
+				$suggestion['gallery'][] = $path;
 			} else {
 				$suggestion[ $target ] = $path;
 			}
 		}
 
-		$order = array_flip( array_keys( self::NAMES ) );
+		$order = array_flip( Profile::fields() );
 
 		uksort( $suggestion, static fn( $a, $b ) => $order[ $a ] <=> $order[ $b ] );
 

@@ -11,9 +11,12 @@ use ConnectByCode\Admin\Admin;
 use ConnectByCode\Admin\Probe;
 use ConnectByCode\Database\Schema;
 use ConnectByCode\License\License;
+use ConnectByCode\Profile\Targets;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Schedule\Restock;
+use ConnectByCode\Import\Images;
+use ConnectByCode\Schedule\Sweep;
 use ConnectByCode\Schedule\Withdrawal;
-use ConnectByCode\Support\Alerts;
 use ConnectByCode\Update\Updater;
 
 defined( 'ABSPATH' ) || exit;
@@ -27,9 +30,15 @@ class Plugin {
 		License::register();
 		Scheduler::register();
 		Withdrawal::register();
+		Restock::register();
+		Images::register();
+		Sweep::register();
 		Probe::register(); // Action Scheduler may run it from WP Cron, outside wp-admin.
 
-		add_action( 'admin_notices', array( Alerts::class, 'notice' ) );
+		// Which plugin registers a product taxonomy, for the mapping's groups (admin and WP-CLI only).
+		if ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+			add_action( 'registered_taxonomy', array( Targets::class, 'registered' ), 10, 2 );
+		}
 
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			Cli\Command::register();

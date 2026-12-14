@@ -1,7 +1,7 @@
 <?php
 /**
- * A transport: brings one source of a profile into a local file. Http and File now; Cert, Ftp,
- * Sftp and Soap are further implementations registered in Sources, nothing else changes.
+ * A transport: brings one source of a profile into a local file. Http, Ftp, Sftp, Cert and File are
+ * registered in Sources; nothing else knows which one runs.
  *
  * @package ConnectByCode
  */

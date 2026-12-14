@@ -91,8 +91,18 @@
 		okBtn.classList.toggle('btn--primary', !options.danger);
 		dialog.classList.toggle('confirm--danger', !!options.danger);
 		iconEl.classList.toggle('confirm__icon--warning', !!options.danger);
-		dialog.showModal();
-		okBtn.focus();
+		show(dialog);
+	}
+
+	/*
+	 * Every plugin dialog opens here: no button is focused (nothing looks hovered, Enter confirms
+	 * nothing), the dialog itself is, without an outline. Tab reaches the buttons (:focus-visible);
+	 * the modal keeps the focus inside, Escape closes, and closing returns the focus to the opener.
+	 */
+	function show(target) {
+		target.setAttribute('tabindex', '-1');
+		target.showModal();
+		target.focus();
 	}
 
 	function proceed(trigger) {
@@ -111,10 +121,14 @@
 
 		if (typeof form.requestSubmit === 'function') {
 			form.requestSubmit(trigger);
-			return;
+		} else {
+			trigger.click();
 		}
 
-		trigger.click();
+		// data-cbc-confirm-once: the form leaves the page, so a second click cannot send it again.
+		if (trigger.hasAttribute('data-cbc-confirm-once')) {
+			trigger.disabled = true;
+		}
 	}
 
 	document.addEventListener(
@@ -142,4 +156,5 @@
 
 	window.cbcConfirm = strings;
 	window.cbcConfirm.open = open;
+	window.cbcConfirm.show = show;
 })();

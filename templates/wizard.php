@@ -1,81 +1,51 @@
 <?php
 /**
- * Novi dobavljač: the five-step wizard. wizard.js moves between the steps and calls cbc_wizard_*.
+ * Novi dobavljač: the wizard's steps (Wizard::steps(), five or six), numbered in their order.
+ * wizard.js moves between them in the same order and calls cbc_wizard_*.
  *
  * @var string                $cbc_blocked   Why a supplier cannot be added now, or ''.
  * @var array<string, array>  $cbc_templates Wizard::templates().
- * @var array<int, string>    $cbc_shop_cats Shop categories, indented.
  *
  * @package ConnectByCode
  */
 
 use ConnectByCode\Admin\Admin;
+use ConnectByCode\Admin\Wizard;
 use ConnectByCode\License\License;
 
 defined( 'ABSPATH' ) || exit;
 
 $cbc_head_title    = __( 'Novi dobavljač', 'connect-by-code' );
-$cbc_head_subtitle = __( 'Odaberi izvor, provjeri uzorak, poveži polja i kategorije.', 'connect-by-code' );
+$cbc_head_subtitle = __( 'Poveži dobavljača, provjeri mapiranje i kategorije, zatim pokreni uvoz.', 'connect-by-code' );
 $cbc_list_url      = Admin::url();
 $cbc_hint          = static fn ( string $text ): string => '<button type="button" class="hint" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
-$cbc_steps         = array(
-	1 => __( 'Izvor', 'connect-by-code' ),
-	2 => __( 'Test i uzorak', 'connect-by-code' ),
-	3 => __( 'Mapiranje polja', 'connect-by-code' ),
-	4 => __( 'Kategorije i marže', 'connect-by-code' ),
-	5 => __( 'Sažetak i uvoz', 'connect-by-code' ),
-);
+$cbc_steps         = Wizard::steps();
 $cbc_wizard_data   = array(
-	'shopCats' => array( array( '', __( 'Automatski (prema pravilu ispod)', 'connect-by-code' ) ) ),
-	'targets'  => array(
-		''              => __( '— ne preuzimaj —', 'connect-by-code' ),
-		'sku'           => __( 'Šifra (SKU)', 'connect-by-code' ),
-		'ean'           => __( 'EAN / barkod', 'connect-by-code' ),
-		'name'          => __( 'Naziv', 'connect-by-code' ),
-		'description'   => __( 'Opis', 'connect-by-code' ),
-		'brand'         => __( 'Brend', 'connect-by-code' ),
-		'category_path' => __( 'Kategorija', 'connect-by-code' ),
-		'cost'          => __( 'Nabavna cijena', 'connect-by-code' ),
-		'msrp'          => __( 'Preporučena MPC', 'connect-by-code' ),
-		'stock'         => __( 'Zaliha (komada)', 'connect-by-code' ),
-		'in_stock'      => __( 'Dostupnost (da/ne)', 'connect-by-code' ),
-		'images'        => __( 'Slike', 'connect-by-code' ),
-		'attributes'    => __( 'Svojstva', 'connect-by-code' ),
-	),
+	'steps'    => array_keys( $cbc_steps ),
 	'text'     => array(
-		'queued'        => __( 'Probni dohvat čeka na pokretanje…', 'connect-by-code' ),
-		'running'       => __( 'Dohvaćam uzorak i tražim zapise…', 'connect-by-code' ),
-		'slow'          => __( 'Zadatak još nije krenuo. Pozadinski zadaci (WP-Cron / Action Scheduler) na ovom hostingu možda ne rade.', 'connect-by-code' ),
 		'records'       => __( 'Zapisa', 'connect-by-code' ),
-		'atLeast'       => __( 'najmanje', 'connect-by-code' ),
-		'source'        => __( 'Izvor', 'connect-by-code' ),
-		'none'          => __( 'U uzorku nema zapisa sa šifrom. Provjeri mapiranje polja.', 'connect-by-code' ),
-		'noCats'        => __( 'Uzorak nema kategorija; svi proizvodi idu prema pravilu za nepreslikane kategorije.', 'connect-by-code' ),
-		'required'      => __( 'Poveži barem šifru, naziv, nabavnu cijenu i zalihu (ili dostupnost).', 'connect-by-code' ),
 		'margin'        => __( 'Upiši zadanu maržu (0 ili više).', 'connect-by-code' ),
-		'yes'           => __( 'da', 'connect-by-code' ),
-		'no'            => __( 'ne', 'connect-by-code' ),
 		'skip'          => __( 'preskoči', 'connect-by-code' ),
 		'mirror'        => __( 'stvori kategoriju istog imena', 'connect-by-code' ),
 		'mapped'        => __( 'preslikano', 'connect-by-code' ),
-		'pick'          => __( 'Odaberi predložak ili vlastiti izvor.', 'connect-by-code' ),
-		'pickTemplate'  => __( 'Odaberi jedan od predložaka.', 'connect-by-code' ),
-		'needUrl'       => __( 'Upiši naziv dobavljača i valjanu adresu feeda (http:// ili https://).', 'connect-by-code' ),
-		'sku'           => __( 'Šifra', 'connect-by-code' ),
-		'name'          => __( 'Naziv', 'connect-by-code' ),
-		'cost'          => __( 'Nabavna cijena', 'connect-by-code' ),
-		'stock'         => __( 'Zaliha', 'connect-by-code' ),
-		'category'      => __( 'Kategorija', 'connect-by-code' ),
+		'pick'          => __( 'Odaberi dobavljača.', 'connect-by-code' ),
+		'needName'      => __( 'Upiši naziv dobavljača.', 'connect-by-code' ),
+		/* translators: %d: number of the source in the form */
+		'sourceN'       => __( 'Izvor %d', 'connect-by-code' ),
+		'needUrl'       => __( 'Upiši valjan URL izvora (http:// ili https://).', 'connect-by-code' ),
+		'needHost'      => __( 'Upiši adresu poslužitelja (npr. ftp.dobavljac.hr) i, ako treba, port.', 'connect-by-code' ),
+		'needPath'      => __( 'Odaberi datoteke na poslužitelju ili upiši putanju datoteke.', 'connect-by-code' ),
+		'needKey'       => __( 'Odaberi datoteku privatnog ključa.', 'connect-by-code' ),
+		'needCert'      => __( 'Odaberi datoteku klijentskog certifikata.', 'connect-by-code' ),
+		'certRead'      => __( 'Datoteka certifikata ili ključa se ne može pročitati.', 'connect-by-code' ),
 		'supplier'      => __( 'Dobavljač', 'connect-by-code' ),
 		'defaultMargin' => __( 'Zadana marža', 'connect-by-code' ),
 		'categories'    => __( 'Kategorije s vlastitim postavkama', 'connect-by-code' ),
 		'unmapped'      => __( 'Ostale kategorije', 'connect-by-code' ),
+		'excluded'      => __( 'Kategorije izvan uvoza', 'connect-by-code' ),
+		'brands'        => __( 'Marže po brendu', 'connect-by-code' ),
 	),
 );
-
-foreach ( $cbc_shop_cats as $cbc_cat_id => $cbc_cat_name ) {
-	$cbc_wizard_data['shopCats'][] = array( (string) $cbc_cat_id, $cbc_cat_name );
-}
 ?>
 <div class="wrap cbc" data-cbc-root>
 	<div class="wizard">
@@ -99,10 +69,10 @@ foreach ( $cbc_shop_cats as $cbc_cat_id => $cbc_cat_name ) {
 				<script type="application/json" data-wizard-data><?php echo wp_json_encode( $cbc_wizard_data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE ); ?></script>
 
 				<ol class="wizard__steps">
-					<?php foreach ( $cbc_steps as $cbc_num => $cbc_title ) : ?>
-					<li class="wizard__step<?php echo 1 === $cbc_num ? ' is-active' : ''; ?>" data-step="<?php echo (int) $cbc_num; ?>" data-wizard-step>
-						<span class="wizard__step-num"><?php echo (int) $cbc_num; ?></span>
-						<strong><?php echo esc_html( $cbc_title ); ?></strong>
+					<?php foreach ( array_values( array_diff( array_keys( $cbc_steps ), array( 'connect' ) ) ) as $cbc_num => $cbc_step ) : ?>
+					<li class="wizard__step<?php echo 0 === $cbc_num ? ' is-active' : ''; ?>" data-step="<?php echo esc_attr( $cbc_step ); ?>" data-wizard-step>
+						<span class="wizard__step-num"><?php echo (int) $cbc_num + 1; ?></span>
+						<strong><?php echo esc_html( $cbc_steps[ $cbc_step ] ); ?></strong>
 					</li>
 					<?php endforeach; ?>
 				</ol>
@@ -113,9 +83,15 @@ foreach ( $cbc_shop_cats as $cbc_cat_id => $cbc_cat_name ) {
 					<button type="button" aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>" data-cbc-alert-close></button>
 				</div>
 
+				<div class="alert alert--warning" role="alert" data-wizard-warning hidden>
+					<span class="alert__icon" aria-hidden="true"></span>
+					<p></p>
+					<button type="button" aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>" data-cbc-alert-close></button>
+				</div>
+
 				<form novalidate autocomplete="off" data-wizard-form>
 					<?php
-					foreach ( array( 1, 2, 3, 4, 5 ) as $cbc_step ) {
+					foreach ( array_keys( $cbc_steps ) as $cbc_step ) {
 						include CBC_PATH . "templates/wizard/step-{$cbc_step}.php";
 					}
 					?>

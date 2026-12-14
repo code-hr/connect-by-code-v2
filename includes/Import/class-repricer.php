@@ -18,6 +18,7 @@ namespace ConnectByCode\Import;
 use ConnectByCode\Database\Schema;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Progress;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -33,7 +34,7 @@ class Repricer {
 		'overwritten' => 0,
 	);
 
-	/** @var array<int, array{0: int, 1: int}> Category changes of the batch: old, new by product. */
+	/** @var array<int, array{0: int[], 1: int}> Category changes of the batch: old ones, new by product. */
 	private array $terms = array();
 
 	public function __construct( private Profile $profile, private Rules $rules, private Categories $categories, private Offer_Writer $offers, private Offers $winners ) {}
@@ -59,10 +60,17 @@ class Repricer {
 			return;
 		}
 
-		$term = $this->categories->resolve( (array) ( $data['category_path'] ?? array() ) );
+		$path = (array) ( $data['category_path'] ?? array() );
+		$term = $this->categories->resolve( $path, Categories::label( $data ) );
+		$old  = (int) $link['term_id'];
 
-		if ( $term !== (int) $link['term_id'] ) {
-			$this->terms[ $id ] = array( (int) $link['term_id'], $term );
+		// Parents the plugin made for this path are its own too: a product left in one (a link made
+		// again after the supplier was deleted) leaves it. Categories added by hand elsewhere stay.
+		$above = array_diff( $this->categories->above( $path ), array( $term, $old ) );
+		$above = $above ? array_intersect( $above, array_map( 'intval', (array) wp_get_object_terms( $id, 'product_cat', array( 'fields' => 'ids' ) ) ) ) : array();
+
+		if ( $term !== $old || $above ) {
+			$this->terms[ $id ] = array( array_merge( array( $old ), $above ), $term );
 		}
 	}
 
@@ -98,6 +106,9 @@ class Repricer {
 		$cursor = (int) ( $state['reprice_cursor'] ?? 0 );
 		$done   = false;
 
+		Progress::phase( 'reprice' );
+		Progress::rows( Schema::links(), $this->profile->id, $cursor );
+
 		while ( true ) {
 			$rows = $this->batch( $cursor );
 
@@ -109,15 +120,18 @@ class Repricer {
 			foreach ( $rows as $row ) {
 				$cursor = (int) $row['id'];
 				$id     = (int) $row['product_id'];
-				$data   = (array) json_decode( (string) $row['data'], true );
+				$data   = (array) json_decode( (string) $row['data'], true ) + array( '_product' => $id );
 				$last   = null === $row['price'] ? null : (float) $row['price'];
-				$price  = Pricing::price( isset( $data['cost'] ) ? (float) $data['cost'] : null, $this->rules, $data );
+				$quote  = Pricing::quote( isset( $data['cost'] ) ? (float) $data['cost'] : null, $this->rules, $data );
+				$price  = $quote['regular'];
 
 				if ( (int) $row['shared'] > 1 ) {
 					// Several suppliers: the winner's price, with the winner's margins.
 					$this->winners->touch( $id );
-				} elseif ( null !== $price && ( $this->offers->force || null === $last || abs( $price - $last ) >= 0.005 ) ) {
-					$this->offers->price( $id, $price, $last );
+				} elseif ( null !== $price ) {
+					// Every price goes to the writer: a sale price may change or go while the regular
+					// price stays, and the writer writes only what differs.
+					$this->offers->price( $id, $price, $last, $quote['sale'] );
 				}
 
 				$this->category( $id, $row, $data );
@@ -125,6 +139,7 @@ class Repricer {
 
 			$this->winners->settle();
 			$this->counts['repriced'] += count( $this->commit()['changed'] );
+			Progress::rows( Schema::links(), $this->profile->id, $cursor );
 
 			if ( function_exists( 'wp_cache_flush_runtime' ) ) {
 				wp_cache_flush_runtime();
@@ -140,6 +155,8 @@ class Repricer {
 
 		if ( $done ) {
 			$state['rules_hash'] = $this->rules->hash();
+			// The tax setup the prices now have: a later change is shown until it is applied (Pricing::tax_pending()).
+			$state['tax_key'] = Pricing::tax_key();
 		}
 
 		Profiles::save_state( $this->profile->id, $state );

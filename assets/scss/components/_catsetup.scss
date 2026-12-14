@@ -1,0 +1,341 @@
+// What the categories come from (templates/partials/category-setup.php), in the look of the sample
+// line of the tab Mapiranje: an icon by state (is-ok, is-warn), the title, the source and its
+// levels, the sources of the hierarchy and names, and "Postavke" on the right. "Postavke kategorija"
+// (templates/partials/category-settings.php): the confirm dialog in the look of the mapping's
+// settings (.fieldmap__dialog), the same on the wizard's step and the tab.
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+    .catsetup {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        column-gap: 12px;
+        row-gap: 2px;
+        margin-bottom: 16px;
+        padding: 14px 16px;
+        border: 1px solid $border;
+        border-radius: $radius;
+        background: $white;
+
+        .catsetup__icon {
+            grid-row: 1 / span 3;
+            color: $success;
+
+            &::before {
+                @include glyph($glyph-category, 22px);
+            }
+        }
+
+        &.is-warn .catsetup__icon {
+            color: $danger;
+
+            &::before {
+                content: $glyph-warning;
+            }
+        }
+
+        strong {
+            grid-column: 2;
+            color: $heading;
+            font-size: 15px;
+            font-weight: 600;
+            line-height: 1.35;
+        }
+
+        .catsetup__meta {
+            grid-column: 2;
+            color: $text;
+            font-size: 13px;
+            overflow-wrap: anywhere;
+        }
+
+        .btn {
+            grid-row: 1 / span 3;
+            grid-column: 3;
+        }
+
+        @media (max-width: 600px) {
+            .btn {
+                grid-row: auto;
+                grid-column: 2;
+                justify-self: start;
+                margin-top: 8px;
+            }
+        }
+    }
+
+    // Header and actions stay in view, the body scrolls; every control 36 px high.
+    // .confirm too: above the confirm dialog's own rules (its p, actions).
+    .catset.confirm {
+        [hidden] {
+            display: none !important;
+        }
+
+        .confirm__box {
+            display: flex;
+            flex-direction: column;
+            box-sizing: border-box;
+            width: min(720px, calc(100vw - 32px));
+            max-height: calc(100vh - 48px);
+            padding: 0;
+            overflow: hidden;
+        }
+
+        .confirm__box p {
+            margin: 0;
+        }
+
+        .catset__meta {
+            color: $text;
+            font-size: 12px;
+            line-height: 1.4;
+        }
+
+        .catset__head {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding: 18px 56px 14px 24px;
+            border-bottom: 1px solid $border;
+
+            h2 {
+                margin: 0;
+                color: $heading;
+                font-size: 18px;
+                font-weight: 700;
+            }
+        }
+
+        .catset__body {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            min-height: 0;
+            padding: 16px 24px;
+            overflow-y: auto;
+        }
+
+        .catset__field {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        h5 {
+            margin: 0;
+            color: $heading;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .dropdown--select {
+            width: 100%;
+            min-width: 0;
+        }
+
+        .dropdown__trigger,
+        input[type="text"],
+        .btn {
+            box-sizing: border-box;
+            height: 36px;
+            min-height: 36px;
+        }
+
+        .btn--icon {
+            flex-shrink: 0;
+            width: 36px;
+        }
+
+        .catset__levels {
+            display: grid;
+            gap: 6px;
+        }
+
+        .catset__level {
+            display: grid;
+            grid-template-columns: 72px minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 8px;
+
+            .catset__level-name {
+                color: $text;
+                font-size: 12px;
+                white-space: nowrap;
+            }
+        }
+
+        .catset__more {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px 12px;
+
+            label {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                color: $text;
+                font-size: 12px;
+            }
+
+            input {
+                width: 96px;
+            }
+        }
+
+        // The hierarchy's and names' sources side by side from $tablet.
+        .catset__refs {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 14px 16px;
+
+            @media (min-width: $tablet) {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        // Rows with a chevron: "Stablo i veze izvora" and in it each source picked.
+        .catset__advanced > summary,
+        .catset__link > summary {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: $radius;
+            list-style: none;
+            cursor: pointer;
+
+            &::-webkit-details-marker {
+                display: none;
+            }
+
+            &::after {
+                @include mask($icon-chevron, 18px);
+                margin-left: auto;
+                color: $text;
+                transition: transform 0.15s;
+            }
+
+            strong {
+                color: $heading;
+                font-size: 13px;
+                font-weight: 600;
+            }
+
+            &:hover {
+                background: $surface-alt;
+            }
+
+            &:focus-visible {
+                outline: 2px solid $link;
+                outline-offset: 2px;
+            }
+        }
+
+        .catset__advanced[open] > summary::after,
+        .catset__link[open] > summary::after {
+            transform: rotate(180deg);
+        }
+
+        .catset__advanced {
+            border-radius: $radius;
+            background: $surface;
+
+            > summary::before {
+                @include glyph($glyph-settings, 18px);
+                color: $heading;
+            }
+
+            &[open] {
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+                padding-bottom: 10px;
+            }
+        }
+
+        .catset__link {
+            margin: 0 10px;
+            border: 1px solid $border;
+            border-radius: $radius;
+            background: $white;
+
+            .catset__link-body {
+                padding: 4px 12px 12px;
+            }
+        }
+
+        // "Pregledaj hijerarhiju" and its result under it: each category under its parent, its products on the right.
+        .catset__preview {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 8px;
+
+            .catset__meta:empty {
+                display: none;
+            }
+        }
+
+        .catset__paths {
+            align-self: stretch;
+            max-height: 240px;
+            margin: 0;
+            padding: 4px 12px;
+            border-radius: $radius;
+            background: $surface;
+            overflow-y: auto;
+            list-style: none;
+
+            li {
+                display: flex;
+                justify-content: space-between;
+                gap: 12px;
+                margin: 0;
+                padding: 3px 0 3px calc(var(--depth, 0) * 16px);
+                color: $heading;
+                font-size: 13px;
+            }
+
+            .catset__count,
+            .catset__rest {
+                color: $text;
+            }
+        }
+
+        .confirm__box .confirm__actions {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            margin: 0;
+            padding: 12px 24px;
+            border-top: 1px solid $border;
+            background: $white;
+        }
+
+        @media (max-width: 600px) {
+            .catset__head,
+            .catset__body,
+            .confirm__box .confirm__actions {
+                padding-left: 16px;
+                padding-right: 16px;
+            }
+
+            .catset__head {
+                padding-right: 48px;
+            }
+
+            .catset__level {
+                grid-template-columns: minmax(0, 1fr) auto;
+
+                .catset__level-name {
+                    grid-column: 1 / -1;
+                }
+            }
+        }
+    }
+}

@@ -3,6 +3,7 @@
 
 :where(.cbc) {
     .toggle {
+        position: relative;
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -15,8 +16,22 @@
             display: none;
         }
 
+        // Hidden from sight, not from the keyboard: Tab reaches it, its focus shows on the switch.
         input {
-            display: none;
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            clip: rect(0 0 0 0);
+            clip-path: inset(50%);
+            border: 0;
+            opacity: 0;
+
+            &:focus-visible ~ span {
+                box-shadow: 0 0 0 3px $brand-soft;
+            }
 
             &:checked ~ span {
                 background: $brand;

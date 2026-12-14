@@ -9,14 +9,18 @@
 
 namespace ConnectByCode\Admin;
 
+use ConnectByCode\Import\Lifecycle;
 use ConnectByCode\Import\Links;
 use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Cycle;
+use ConnectByCode\Schedule\Progress;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Schedule\Sweep;
 use ConnectByCode\Schedule\Withdrawal;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Format;
+use ConnectByCode\Support\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -43,14 +47,13 @@ class Supplier_List {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- display flags after a redirect.
 		$done  = isset( $_GET['cbc_done'] ) ? sanitize_key( wp_unslash( $_GET['cbc_done'] ) ) : '';
 		$count = isset( $_GET['cbc_count'] ) ? absint( $_GET['cbc_count'] ) : 0;
-		$shown = isset( $_GET['cbc_result'] ) ? sanitize_key( wp_unslash( $_GET['cbc_result'] ) ) : '';
 		// phpcs:enable
 
 		$cbc_rows     = self::rows();
 		$cbc_can_add  = Profiles::can_add();
 		$cbc_removing = array_column( Withdrawal::pending(), 'label' );
 		$cbc_done     = in_array( $done, self::DONE, true ) ? array( $done, $count ) : null;
-		$cbc_result   = current( array_filter( array_column( $cbc_rows, 'progress', 'id' ), static fn( $p, $id ) => $id === $shown && '' !== $p['result'], ARRAY_FILTER_USE_BOTH ) );
+		$cbc_results  = array_filter( array_map( static fn( $row ) => self::result_alert( $row['id'] ), $cbc_rows ) );
 
 		include CBC_PATH . 'templates/suppliers.php';
 	}
@@ -84,6 +87,7 @@ class Supplier_List {
 				'source'   => self::source( (array) ( $data['sources'] ?? array() ) ),
 				'products' => $products[ $id ] ?? 0,
 				'warnings' => $warnings,
+				'error'    => $error,
 				'progress' => self::progress_view( $id ),
 			);
 
@@ -91,7 +95,7 @@ class Supplier_List {
 				? $row + array(
 					'cycles'  => array(),
 					'enabled' => false,
-					'status'  => self::status( 'error', __( 'Neispravan profil', 'connect-by-code' ), 'is-error', $error ),
+					'status'  => self::status( 'error', __( 'Neispravan profil', 'connect-by-code' ), 'is-error', __( 'Profil dobavljača ne može se učitati.', 'connect-by-code' ) ),
 				)
 				: $row + self::schedule( $profile, $warnings );
 		}
@@ -104,6 +108,9 @@ class Supplier_List {
 	 */
 	private static function schedule( Profile $profile, array $warnings ): array {
 		$settings = Scheduler::settings( $profile );
+		// The status is short: each warning's text is shown once, in its alert (summary.php).
+		/* translators: %s: number of open warnings */
+		$count    = sprintf( __( 'Upozorenja: %s', 'connect-by-code' ), number_format_i18n( count( $warnings ) ) );
 		$state    = Scheduler::state( $profile->id );
 		$license  = Profiles::licensed( $profile );
 		$cycles   = array();
@@ -112,7 +119,8 @@ class Supplier_List {
 			$next = Scheduler::pending( $profile->id, $kind );
 
 			$cycles[ $kind ] = array(
-				'last'  => Format::when( (int) $state[ $kind ]['last'] ),
+				// The download the last successful cycle is based on (a state from before it: the cycle's end).
+				'last'  => Format::when( (int) ( $state[ $kind ]['fetched'] ?: $state[ $kind ]['last'] ) ),
 				/* translators: %s: when the next cycle runs */
 				'next'  => $next > 0 ? sprintf( __( 'sljedeće %s', 'connect-by-code' ), Format::when( $next ) ) : '',
 				/* translators: %s: interval, e.g. 1 h */
@@ -123,11 +131,11 @@ class Supplier_List {
 		if ( '' !== $license ) {
 			$status = self::status( 'error', __( 'Izvan plana', 'connect-by-code' ), 'is-error', $license );
 		} elseif ( $state['offer']['paused'] || $state['content']['paused'] ) {
-			$status = self::status( 'error', __( 'Pauziran zbog grešaka', 'connect-by-code' ), 'is-error', implode( ' ', $warnings ) );
+			$status = self::status( 'error', __( 'Pauziran zbog grešaka', 'connect-by-code' ), 'is-error', $count );
 		} elseif ( ! $settings['enabled'] ) {
 			$status = self::status( 'inactive', __( 'Pauziran', 'connect-by-code' ), 'is-inactive', __( 'Raspored je isključen; uvoz se pokreće samo ručno.', 'connect-by-code' ) );
 		} elseif ( $warnings ) {
-			$status = self::status( 'error', __( 'Upozorenje', 'connect-by-code' ), 'is-warning', implode( ' ', $warnings ) );
+			$status = self::status( 'error', __( 'Upozorenje', 'connect-by-code' ), 'is-warning', $count );
 		} else {
 			$status = self::status( 'connected', __( 'Aktivan', 'connect-by-code' ), 'is-active', '' );
 		}
@@ -158,9 +166,15 @@ class Supplier_List {
 	}
 
 	/**
-	 * The supplier's logo from assets/img/suppliers/, or ''.
+	 * The supplier's logo: an own supplier's image (Logo), else the template's from assets/img/suppliers/, or ''.
 	 */
 	public static function logo( string $id ): string {
+		$own = Logo::url( (int) ( Profiles::all()[ $id ]['logo'] ?? 0 ) );
+
+		if ( '' !== $own ) {
+			return $own;
+		}
+
 		foreach ( array( 'svg', 'webp', 'png' ) as $ext ) {
 			if ( is_file( CBC_PATH . "assets/img/suppliers/{$id}.{$ext}" ) ) {
 				return CBC_URL . "assets/img/suppliers/{$id}.{$ext}";
@@ -170,45 +184,76 @@ class Supplier_List {
 		return '';
 	}
 
+	/** The supplier's logo as an image, or its initials when it has none: one mark for every card of suppliers. */
+	public static function mark( string $id, string $name ): string {
+		$logo = self::logo( $id );
+
+		if ( '' !== $logo ) {
+			return '<img src="' . esc_url( $logo ) . '" alt="">';
+		}
+
+		$words    = preg_split( '/\s+/', trim( $name ) ) ?: array( $name );
+		$initials = count( $words ) > 1 ? mb_substr( $words[0], 0, 1 ) . mb_substr( $words[1], 0, 1 ) : mb_substr( $name, 0, mb_strlen( $name ) <= 3 ? 3 : 2 );
+
+		return '<span class="monogram" aria-hidden="true">' . esc_html( mb_strtoupper( $initials ) ) . '</span>';
+	}
+
 	/**
 	 * Cycle::progress() with the texts the progress bar shows.
 	 */
 	public static function progress_view( string $id ): array {
-		$p     = Cycle::progress( $id );
-		$kinds = array(
-			'offer'   => __( 'Cijene i zalihe', 'connect-by-code' ),
-			'content' => __( 'Sadržaj kataloga', 'connect-by-code' ),
-		);
-
-		if ( 'fetch' === $p['phase'] ) {
-			/* translators: 1: source number, 2: number of sources */
-			$phase = sprintf( __( 'Dohvat izvora %1$d od %2$d', 'connect-by-code' ), $p['step'], $p['steps'] );
-		} elseif ( 'apply' === $p['phase'] ) {
-			$phase = __( 'Upis u trgovinu', 'connect-by-code' );
-		} else {
-			$phase = __( 'Na čekanju: kreće uskoro', 'connect-by-code' );
-		}
-
-		$result = '';
-
-		if ( $p['manual'] ) {
-			$m      = $p['manual'];
-			$c      = $m['counts'];
-			$result = 'done' === $m['status']
-				/* translators: 1: cycle name, 2: created, 3: price/stock changes, 4: content changes */
-				? sprintf( __( '%1$s: gotovo. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d.', 'connect-by-code' ), $kinds[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0 )
-				/* translators: 1: cycle name, 2: reason */
-				: sprintf( __( '%1$s: nije pokrenuto. %2$s', 'connect-by-code' ), $kinds[ $m['kind'] ], $m['message'] );
-		}
+		$p   = Cycle::progress( $id );
+		$bar = $p['running'] ? Progress::view( $id ) : array( 'busy' => false, 'percent' => 0, 'phase' => '' );
 
 		return array(
 			'running' => $p['running'],
-			'percent' => $p['percent'],
-			'title'   => $p['running'] ? $kinds[ $p['kind'] ] : '',
-			'phase'   => $p['running'] ? $phase : '',
-			'result'  => $result,
-			'ok'      => 'done' === ( $p['manual']['status'] ?? '' ),
-			'at'      => (float) ( $p['manual']['at'] ?? 0 ),
+			'busy'    => $bar['busy'],
+			'percent' => $bar['percent'],
+			'title'   => $p['running'] ? self::kinds()[ $p['kind'] ] : '',
+			'phase'   => $bar['phase'],
+		);
+	}
+
+	/**
+	 * The alert for the supplier's last manual run, if it was not shown yet; shown only once.
+	 *
+	 * @return array{0: string, 1: string}|null Alert type and text.
+	 */
+	public static function result_alert( string $id ): ?array {
+		$m = Cycle::take_result( $id );
+
+		if ( ! $m ) {
+			return null;
+		}
+
+		$c = $m['counts'];
+
+		if ( 'done' === $m['status'] && ! empty( $m['partial'] ) ) {
+			/* translators: 1: cycle name, 2: created, 3: price/stock changes, 4: content changes, 5: sources not refreshed */
+			return array( 'warning', sprintf( __( '%1$s: djelomično gotovo. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d. %5$s Ostali podaci su osvježeni; detalji su u upozorenju dobavljača.', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0, $m['message'] ) );
+		}
+
+		if ( 'done' === $m['status'] && ! empty( $c['failed'] ) ) {
+			/* translators: 1: cycle name, 2: created, 3: price/stock changes, 4: content changes, 5: products not written */
+			return array( 'warning', sprintf( __( '%1$s: gotovo uz greške. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d; %5$d proizvoda nije zapisano (razlog je u logu), pokušavaju se ponovno u sljedećem ciklusu.', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0, $c['failed'] ) );
+		}
+
+		if ( 'done' === $m['status'] ) {
+			/* translators: 1: cycle name, 2: created, 3: price/stock changes, 4: content changes */
+			return array( 'success', sprintf( __( '%1$s: gotovo. Kreirano %2$d, cijena/zaliha %3$d, sadržaj %4$d.', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $c['created'] ?? 0, $c['offer'] ?? 0, $c['content'] ?? 0 ) );
+		}
+
+		return 'failed' === $m['status']
+			/* translators: 1: cycle name, 2: reason */
+			? array( 'error', sprintf( __( '%1$s: nije uspjelo. %2$s', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $m['message'] ) )
+			/* translators: 1: cycle name, 2: reason */
+			: array( 'error', sprintf( __( '%1$s: nije pokrenuto. %2$s', 'connect-by-code' ), self::kinds()[ $m['kind'] ], $m['message'] ) );
+	}
+
+	private static function kinds(): array {
+		return array(
+			'offer'   => __( 'Cijene i zalihe', 'connect-by-code' ),
+			'content' => __( 'Sadržaj kataloga', 'connect-by-code' ),
 		);
 	}
 
@@ -233,6 +278,14 @@ class Supplier_List {
 			} else {
 				Scheduler::resume( $profile );
 			}
+
+			// Paused with a rule other than keep: its offers leave its products; resumed, they come back.
+			$withhold = $pause && 'keep' !== Settings::for( $id )['paused'];
+
+			if ( $withhold !== in_array( $id, Lifecycle::withheld(), true ) ) {
+				Lifecycle::withhold( $id, $withhold );
+				Sweep::start( $id );
+			}
 		}
 
 		self::back( $pause ? 'paused' : 'resumed', count( $ids ) );
@@ -244,11 +297,12 @@ class Supplier_List {
 	public static function delete(): void {
 		Admin::guard();
 
-		$keep = 'keep' === sanitize_key( wp_unslash( $_POST['cbc_products'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
-		$ids  = self::posted();
+		// One of the removal's actions, or '' for each supplier's own rule.
+		$action = sanitize_key( wp_unslash( $_POST['cbc_products'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
+		$ids    = self::posted();
 
 		foreach ( $ids as $id ) {
-			Withdrawal::start( $id, ! $keep );
+			Withdrawal::start( $id, $action );
 		}
 
 		self::back( 'deleted', count( $ids ) );
@@ -314,8 +368,8 @@ class Supplier_List {
 		$from = sanitize_key( wp_unslash( $_POST['cbc_back'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in guard().
 		$args = array( 'cbc_done' => $done, 'cbc_count' => $count );
 
-		// The supplier page sends its pause and resume back to itself; a deleted supplier has no page.
-		wp_safe_redirect( 'deleted' !== $done && isset( Profiles::all()[ $from ] ) ? Supplier_Page::url( $from, 'settings', $args ) : Admin::url( Admin::PAGE, $args ) );
+		// The supplier page sends its pause and resume back to its tab Raspored; a deleted supplier has no page.
+		wp_safe_redirect( 'deleted' !== $done && isset( Profiles::all()[ $from ] ) ? Supplier_Page::url( $from, 'schedule', $args ) : Admin::url( Admin::PAGE, $args ) );
 		exit;
 	}
 }

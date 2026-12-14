@@ -3,7 +3,12 @@
  * Supplier categories and shop categories (product_cat).
  *
  *   tree()     the supplier's real category tree from cbc_feed, with products per node
+ *   brands()   the same per brand (Marže po brendu): a brand on top, its categories under it
  *   resolve()  the shop category for a supplier path: mapped (or inherited), else mirror or skip
+ *
+ * A path's display names (category_label, from a tree source: a translation) only show and name a
+ * shop category the plugin makes; the path stays the category's identity (margins, mapping,
+ * exclusion, mirror memory), and a shop category that exists is never renamed.
  *   assign()   writes a batch of category changes straight to term_relationships
  *
  * Only the category the plugin assigned is ever removed from a product, so categories added by
@@ -37,10 +42,11 @@ class Categories {
 	public function __construct( private Rules $rules ) {}
 
 	/**
-	 * @return array<string, array{path: string[], count: int}> Nodes by key, parents before children;
-	 *         count includes the products of descendants.
+	 * @return array<string, array{path: string[], count: int, available: int, label?: string[]}> Nodes by key, parents
+	 *         before children; count and available (in stock) include the products of descendants;
+	 *         label: the display names of the levels, when the products have them.
 	 */
-	public static function tree( string $supplier ): array {
+	public static function tree( string $supplier, bool $by_brand = false ): array {
 		global $wpdb;
 
 		$table  = Schema::feed();
@@ -53,17 +59,15 @@ class Categories {
 
 			foreach ( $rows as $row ) {
 				$cursor = (int) $row['id'];
-				$path   = (array) ( json_decode( (string) $row['data'], true )['category_path'] ?? array() );
+				$data   = (array) json_decode( (string) $row['data'], true );
 
-				for ( $depth = 1; $depth <= count( $path ); $depth++ ) {
-					$key = Rules::key( array_slice( $path, 0, $depth ) );
+				$path = (array) ( $data['category_path'] ?? array() );
 
-					$nodes[ $key ] ??= array(
-						'path'  => array_slice( $path, 0, $depth ),
-						'count' => 0,
-					);
-					++$nodes[ $key ]['count'];
+				if ( $by_brand ) {
+					$path = self::branded( $nodes, (string) ( $data['brand'] ?? '' ), $path );
 				}
+
+				self::count( $nodes, $path, self::available( $data ), $by_brand ? array() : self::label( $data ) );
 			}
 		} while ( $rows );
 
@@ -73,10 +77,105 @@ class Categories {
 	}
 
 	/**
-	 * @param string[] $path Supplier path.
+	 * A product's path in a brands' tree: the brand as its first product wrote it, then the
+	 * category's levels; none without a brand.
+	 *
+	 * @param array    $nodes The tree so far, by key.
+	 * @param string[] $path  Category levels.
+	 * @return string[]
+	 */
+	public static function branded( array $nodes, string $brand, array $path ): array {
+		$fold = Rules::fold( $brand );
+
+		return '' === $fold ? array() : array_merge( array( $nodes[ $fold ]['path'][0] ?? trim( $brand ) ), $path );
+	}
+
+	/**
+	 * The brands' tree of the staged products and of the saved brand margins (a brand or category the
+	 * feed no longer has keeps its margin and its row): per node the path (brand, then the category's
+	 * levels), the products and, under a brand, the category's key (Rules::key(), as the margins).
+	 *
+	 * @return array<string, array{path: string[], count: int, category: string}> By key, parents first.
+	 */
+	public static function brands( string $supplier, Rules $rules ): array {
+		$nodes = self::tree( $supplier, true );
+
+		foreach ( $rules->data['brands'] as $brand ) {
+			$paths = array_merge( array( array() ), array_map( static fn( $c ) => Rules::split( (string) $c['path'] ), array_values( $brand['categories'] ?? array() ) ) );
+
+			foreach ( $paths as $path ) {
+				for ( $depth = 0; $depth <= count( $path ); $depth++ ) {
+					$full                            = self::branded( $nodes, (string) $brand['name'], array_slice( $path, 0, $depth ) );
+					$nodes[ Rules::key( $full ) ] ??= array( 'path' => $full, 'count' => 0 );
+				}
+			}
+		}
+
+		ksort( $nodes );
+
+		return self::by_brand( $nodes );
+	}
+
+	/**
+	 * Nodes of a brands' tree with each one's category key; without the stock count, which another
+	 * source may decide.
+	 *
+	 * @param array $nodes By key: path (brand, then category levels) and count.
+	 */
+	public static function by_brand( array $nodes ): array {
+		return array_map( static fn( $n ) => array( 'path' => $n['path'], 'count' => $n['count'], 'category' => Rules::key( array_slice( $n['path'], 1 ) ) ), $nodes );
+	}
+
+	/**
+	 * Adds one product to its category and every parent.
+	 *
+	 * @param array    $nodes     Nodes by key (tree()).
+	 * @param string[] $path      Supplier path.
+	 * @param bool     $available In stock.
+	 * @param string[] $label     Display names of the levels (as many as the path has), or none.
+	 */
+	public static function count( array &$nodes, array $path, bool $available, array $label = array() ): void {
+		for ( $depth = 1; $depth <= count( $path ); $depth++ ) {
+			$key = Rules::key( array_slice( $path, 0, $depth ) );
+
+			$nodes[ $key ] ??= array(
+				'path'      => array_slice( $path, 0, $depth ),
+				'count'     => 0,
+				'available' => 0,
+			);
+			++$nodes[ $key ]['count'];
+			$nodes[ $key ]['available'] += $available ? 1 : 0;
+
+			if ( $label && ! isset( $nodes[ $key ]['label'] ) ) {
+				$nodes[ $key ]['label'] = array_slice( $label, 0, $depth );
+			}
+		}
+	}
+
+	/**
+	 * A staged row's display names of its category levels: only as many as the path has levels (a
+	 * name for each), otherwise none and the path's own names show.
+	 *
+	 * @return string[]
+	 */
+	public static function label( array $data ): array {
+		$path  = (array) ( $data['category_path'] ?? array() );
+		$label = array_values( array_map( 'strval', (array) ( $data['category_label'] ?? array() ) ) );
+
+		return $path && count( $label ) === count( $path ) && ! in_array( '', $label, true ) ? $label : array();
+	}
+
+	/** Whether a staged or normalized row is in stock. */
+	public static function available( array $data ): bool {
+		return true === ( $data['in_stock'] ?? null ) || ( null === ( $data['in_stock'] ?? null ) && (int) ( $data['stock'] ?? 0 ) > 0 );
+	}
+
+	/**
+	 * @param string[] $path  Supplier path.
+	 * @param string[] $label Display names of its levels (label()): the names of shop categories made for it.
 	 * @return int Shop category, 0 for none.
 	 */
-	public function resolve( array $path ): int {
+	public function resolve( array $path, array $label = array() ): int {
 		if ( ! $path ) {
 			return 0;
 		}
@@ -98,7 +197,7 @@ class Categories {
 			$id  = $this->rules->mirrored( $key );
 
 			if ( ! $id || ! $this->exists( $id ) ) {
-				$id = $this->child( $parent, (string) $path[ $depth - 1 ], true );
+				$id = $this->child( $parent, (string) ( $label[ $depth - 1 ] ?? $path[ $depth - 1 ] ), true );
 
 				if ( ! $id ) {
 					return 0;
@@ -112,6 +211,21 @@ class Categories {
 		}
 
 		return $parent;
+	}
+
+	/**
+	 * Shop categories the plugin made (mirror) for the levels above a path.
+	 *
+	 * @return int[]
+	 */
+	public function above( array $path ): array {
+		$ids = array();
+
+		for ( $depth = 1; $depth < count( $path ); $depth++ ) {
+			$ids[] = $this->rules->mirrored( Rules::key( array_slice( $path, 0, $depth ) ) );
+		}
+
+		return array_values( array_filter( $ids ) );
 	}
 
 	/**
@@ -149,7 +263,7 @@ class Categories {
 	 * Moves products from the category the plugin assigned before to the new one. The shop's default
 	 * category goes when a product gets one of ours, and comes back when it is left with none.
 	 *
-	 * @param array<int, array{0: int, 1: int}> $changes Old and new term id by product id.
+	 * @param array<int, array{0: int[], 1: int}> $changes Old term ids and the new one by product id.
 	 */
 	public function assign( array $changes ): void {
 		global $wpdb;
@@ -159,15 +273,17 @@ class Categories {
 		}
 
 		$default = (int) get_option( 'default_product_cat' );
-		$terms   = array_filter( array_unique( array_merge( array( $default ), ...array_values( $changes ) ) ) );
+		$terms   = array_filter( array_unique( array_merge( array( $default ), ...array_map( static fn( $c ) => array_merge( $c[0], array( $c[1] ) ), array_values( $changes ) ) ) ) );
 		$tt      = $this->taxonomy_ids( $terms );
 		$delete  = array();
 		$insert  = array();
 		$emptied = array();
 
-		foreach ( $changes as $id => [ $old, $new ] ) {
-			if ( $old && $old !== $new && isset( $tt[ $old ] ) ) {
-				$delete[] = '(' . (int) $id . ',' . $tt[ $old ] . ')';
+		foreach ( $changes as $id => [ $olds, $new ] ) {
+			foreach ( $olds as $old ) {
+				if ( $old && $old !== $new && isset( $tt[ $old ] ) ) {
+					$delete[] = '(' . (int) $id . ',' . $tt[ $old ] . ')';
+				}
 			}
 
 			if ( $new && isset( $tt[ $new ] ) ) {

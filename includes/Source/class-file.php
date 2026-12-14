@@ -37,6 +37,9 @@ class File implements Source_Interface {
 			return Fetched::failed( __( 'Datoteka je prazna.', 'connect-by-code' ) );
 		}
 
-		return new Fetched( Fetched::OK, $file );
+		$fetched         = new Fetched( Fetched::OK, $file );
+		$fetched->called = false; // Not a call to any supplier.
+
+		return $fetched;
 	}
 }

@@ -1,5 +1,5 @@
-// Novi dobavljač (templates/wizard.php, templates/wizard/step-1…5.php; the sample, the field rows and
-// the category rows come from wizard.js).
+// Novi dobavljač (templates/wizard.php, templates/wizard/step-<name>.php in the order of
+// Wizard::steps(); the category rows, the category sources and the brands' rows come from wizard.js).
 @use "variables" as *;
 @use "mixins" as *;
 
@@ -129,6 +129,9 @@
                             padding: 16px;
                             border: 1px solid $border;
                             border-radius: $radius;
+                            height: 100%;
+                            display: flex;
+                            flex-direction: column;
 
                             > h3 {
                                 @include subtitle;
@@ -136,6 +139,12 @@
 
                             // The radio of the custom source: never shown.
                             > input {
+                                display: none;
+                            }
+
+                            // While connecting, the card's own title is enough.
+                            &:has([data-cbc-connecting]:not([hidden]))
+                                > .wizard__head {
                                 display: none;
                             }
 
@@ -157,180 +166,281 @@
                                 }
                             }
 
-                            .wizard__modes {
+                            // Povezivanje: the four Quick Connect suppliers and "Vlastiti dobavljač", five equal cards
+                            // (two columns on a phone, three on a tablet, one row from a laptop); a supplier already
+                            // connected stays, disabled, with a green Povezano.
+                            .wizard__picker {
                                 display: grid;
-                                grid-template-columns: 1fr;
-                                gap: 16px;
+                                grid-template-columns: repeat(
+                                    2,
+                                    minmax(0, 1fr)
+                                );
+                                grid-auto-rows: 1fr;
+                                gap: 10px;
                                 margin-bottom: 20px;
 
                                 @media (min-width: $tablet) {
-                                    grid-template-columns: repeat(2, 1fr);
-                                }
-                            }
-
-                            .wizard__templates {
-                                h3 {
-                                    @include subtitle;
-                                }
-
-                                .wizard__template-list {
-                                    display: grid;
                                     grid-template-columns: repeat(
-                                        auto-fill,
-                                        minmax(min(260px, 100%), 1fr)
+                                        3,
+                                        minmax(0, 1fr)
                                     );
-                                    gap: 16px;
-                                    margin-bottom: 20px;
-                                    padding-bottom: 20px;
-                                    border-bottom: 1px solid $border;
+                                }
 
-                                    .wizard__choice {
-                                        .wizard__choice-body {
-                                            gap: 2px;
-
-                                            .wizard__choice-logo {
-                                                img {
-                                                    max-width: 140px;
-                                                }
-                                            }
-                                        }
-                                    }
+                                @media (min-width: $laptop) {
+                                    grid-template-columns: repeat(
+                                        5,
+                                        minmax(0, 1fr)
+                                    );
                                 }
                             }
 
-                            .wizard__choice {
+                            .wizard__pick {
                                 position: relative;
+                                display: flex;
                                 cursor: pointer;
 
-                                &:hover {
-                                    .wizard__choice-body {
-                                        border-color: $brand;
-                                    }
-                                }
-
-                                &.is-disabled {
-                                    opacity: 0.55;
-                                    cursor: default;
-                                    pointer-events: none;
-
-                                    input {
-                                        display: none;
-                                    }
-                                }
-
                                 input {
-                                    @include corner-radio;
-
-                                    &:checked ~ .wizard__choice-body {
-                                        border-color: $brand;
-                                    }
+                                    position: absolute;
+                                    opacity: 0;
+                                    pointer-events: none;
                                 }
 
-                                .wizard__choice-body {
-                                    display: flex;
-                                    flex-direction: column;
-                                    height: 100%;
-                                    padding: 16px;
+                                .wizard__pick-body {
+                                    display: grid;
+                                    grid-template-rows: 40px auto 18px;
+                                    align-items: center;
+                                    justify-items: center;
+                                    gap: 6px;
+                                    width: 100%;
+                                    min-height: 112px;
+                                    padding: 14px 10px;
                                     border: 1px solid $border;
                                     border-radius: $radius;
                                     background: $white;
-                                    transition: border-color 0.15s;
+                                    text-align: center;
+                                    transition:
+                                        border-color 0.15s,
+                                        box-shadow 0.15s,
+                                        background 0.15s;
+                                }
 
-                                    .wizard__choice-logo {
-                                        display: flex;
-                                        align-items: center;
-                                        height: 40px;
-                                        margin-bottom: 6px;
-                                        color: $heading;
+                                .wizard__pick-logo {
+                                    display: flex;
+                                    align-items: center;
+                                    justify-content: center;
+                                    width: 100%;
+                                    height: 40px;
+                                    color: $heading;
 
-                                        .wizard__monogram {
-                                            display: inline-flex;
-                                            align-items: center;
-                                            justify-content: center;
-                                            width: 40px;
-                                            height: 40px;
-                                            border-radius: 10px;
-                                            background: $heading;
-                                            color: $white;
-                                            font-size: 14px;
-                                            font-weight: 700;
-                                            letter-spacing: 0.5px;
-                                        }
+                                    img {
+                                        width: auto;
+                                        max-width: min(112px, 100%);
+                                        height: 32px;
+                                        object-fit: contain;
                                     }
+                                }
 
-                                    .wizard__choice-logo--templates::before {
-                                        @include glyph($glyph-templates, 32px);
+                                .wizard__pick-name {
+                                    color: $heading;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    line-height: 1.3;
+                                }
+
+                                .wizard__pick-status {
+                                    display: inline-flex;
+                                    align-items: center;
+                                    gap: 3px;
+                                    color: $success-strong;
+                                    font-size: 11px;
+                                    font-weight: 600;
+
+                                    &::before {
+                                        @include glyph($glyph-yes-alt, 14px);
                                     }
+                                }
 
-                                    .wizard__choice-logo--custom::before {
-                                        @include glyph($glyph-settings, 32px);
-                                    }
+                                &:hover .wizard__pick-body {
+                                    border-color: $border-control;
+                                }
 
-                                    strong {
-                                        color: $heading;
-                                        font-size: 14px;
-                                        font-weight: 600;
-                                    }
+                                input:focus-visible + .wizard__pick-body {
+                                    border-color: $brand;
+                                    box-shadow: 0 0 0 3px $brand-soft;
+                                }
 
-                                    .wizard__choice-text {
-                                        color: $text;
-                                        font-size: 12px;
-                                        font-weight: 300;
-                                    }
+                                input:checked + .wizard__pick-body {
+                                    border-color: $brand;
+                                    background: $brand-tint;
+                                    box-shadow: 0 0 0 1px $brand;
+                                }
 
-                                    .wizard__formats {
-                                        display: flex;
-                                        flex-wrap: wrap;
-                                        gap: 6px;
-                                        margin-top: 10px;
+                                &.is-connected {
+                                    cursor: default;
+
+                                    .wizard__pick-body {
+                                        border-color: $border;
+                                        background: $surface;
                                     }
                                 }
                             }
 
-                            .wizard__tag {
-                                display: inline-block;
-                                padding: 3px 10px;
+                            .wizard__pick--custom {
+                                .wizard__pick-body {
+                                    border-style: dashed;
+                                    border-color: $border-control;
+                                }
+
+                                .wizard__pick-logo::before {
+                                    @include glyph($glyph-plug, 28px);
+                                    color: $text;
+                                }
+
+                                input:checked + .wizard__pick-body {
+                                    border-style: solid;
+                                }
+                            }
+
+                            // An own supplier's sources in step 1: the first as the form, each other one under a line
+                            // with its number and remove button; "Dodaj izvor" under the last.
+                            .wizard__source-list {
+                                display: grid;
+                                gap: 14px;
+                            }
+
+                            .wizard__source {
+                                display: grid;
+                                gap: 14px;
+                                min-width: 0;
+                            }
+
+                            .wizard__source--more {
+                                padding-top: 14px;
+                                border-top: 1px solid $border;
+                            }
+
+                            .wizard__source-head {
+                                display: flex;
+                                align-items: center;
+                                justify-content: space-between;
+                                gap: 12px;
+
+                                h3 {
+                                    margin: 0;
+                                    color: $heading;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                }
+                            }
+
+                            .wizard__source-add {
+                                display: flex;
+                            }
+
+                            // The supplier's form: one block, its logo, name and what it connects, then the fields.
+                            .wizard__fields {
+                                gap: 16px;
+                                padding: 20px;
                                 border: 1px solid $border;
                                 border-radius: $radius;
                                 background: $white;
-                                color: $heading;
-                                font-size: 11px;
-                            }
-
-                            .wizard__fields {
-                                display: grid;
-                                grid-template-columns: minmax(0, 1fr);
-                                gap: 16px;
 
                                 &[hidden] {
                                     display: none !important;
                                 }
 
-                                .wizard__field {
+                                .wizard__note {
+                                    margin: 0;
+                                }
+                            }
+
+                            .wizard__form-head {
+                                display: flex;
+                                align-items: center;
+                                gap: 14px;
+
+                                .wizard__form-logo {
                                     display: flex;
-                                    flex-direction: column;
-                                    gap: 6px;
+                                    flex: none;
+                                    align-items: center;
+                                    height: 36px;
 
-                                    label {
-                                        color: $heading;
-                                        font-size: 13px;
-                                        font-weight: 500;
-
-                                        span {
-                                            color: $danger;
-                                        }
-                                    }
-
-                                    select {
-                                        @include select;
-                                    }
-
-                                    p {
-                                        margin-top: 4px;
-                                        color: $text;
-                                        font-size: 12px;
+                                    img {
+                                        width: auto;
+                                        max-width: 112px;
+                                        height: 100%;
+                                        object-fit: contain;
                                     }
                                 }
+
+                                h3 {
+                                    margin: 0;
+                                    color: $heading;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+
+                                p {
+                                    margin: 2px 0 0;
+                                    color: $text;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            // A template's fields on four columns from $tablet (span: a quarter to the whole row).
+                            .connect .connect__grid.wizard__grid {
+                                min-width: 0;
+                                margin: 0;
+                                padding: 0;
+                                border: 0;
+
+                                &[hidden] {
+                                    display: none;
+                                }
+
+                                @media (min-width: $tablet) {
+                                    grid-template-columns: repeat(
+                                        4,
+                                        minmax(0, 1fr)
+                                    );
+                                }
+
+                                @for $i from 1 through 4 {
+                                    .wizard__span-#{$i} {
+                                        @media (min-width: $tablet) {
+                                            grid-column: span $i;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // An optional group of sources: a line above, its toggle, a short why, its fields while on.
+                            .wizard__group {
+                                display: grid;
+                                gap: 12px;
+                                padding-top: 16px;
+                                border-top: 1px solid $border;
+
+                                .wizard__group-toggle {
+                                    gap: 10px;
+                                    font-size: 13px;
+                                    white-space: normal;
+
+                                    strong {
+                                        color: $heading;
+                                        font-weight: 600;
+                                    }
+                                }
+
+                                .wizard__group-hint {
+                                    margin-top: -6px;
+                                }
+                            }
+
+                            .wizard__group-hint {
+                                margin: 0;
+                                color: $text;
+                                font-size: 12px;
                             }
 
                             .wizard__note {
@@ -338,7 +448,7 @@
                                 align-items: flex-start;
                                 gap: 6px;
                                 width: 100%;
-                                margin: 8px 0 16px;
+                                margin: 12px 0 0;
                                 color: $text;
                                 font-size: 12px;
 
@@ -355,107 +465,6 @@
                                     flex: 1 1 0%;
                                     min-width: 0;
                                     overflow-wrap: anywhere;
-
-                                    strong {
-                                        font-weight: 600;
-                                    }
-                                }
-                            }
-
-                            .wizard__others {
-                                display: flex;
-                                flex-wrap: wrap;
-                                gap: 8px 24px;
-                                margin: 16px 0 20px;
-                                padding: 10px 14px;
-                                border-radius: $radius;
-                                background: $surface;
-                                color: $text;
-                                font-size: 12px;
-
-                                .wizard__others-group {
-                                    display: inline-flex;
-                                    flex-wrap: wrap;
-                                    align-items: center;
-                                    gap: 8px 16px;
-
-                                    strong {
-                                        font-weight: 600;
-                                    }
-
-                                    .wizard__others-item {
-                                        display: inline-flex;
-                                        flex-wrap: nowrap;
-                                        align-items: center;
-                                        gap: 8px;
-
-                                        img {
-                                            max-width: 60px;
-                                            max-height: 16px;
-                                            filter: grayscale(1);
-                                            opacity: 0.6;
-                                        }
-
-                                        .wizard__monogram {
-                                            display: inline-flex;
-                                            flex: 0 0 28px;
-                                            align-items: center;
-                                            justify-content: center;
-                                            width: 28px;
-                                            height: 28px;
-                                            overflow: hidden;
-                                            border-radius: $radius-small;
-                                            background: $muted;
-                                            color: $white;
-                                            font-size: 10px;
-                                            font-weight: 700;
-                                        }
-                                    }
-                                }
-                            }
-
-                            .wizard__busy {
-                                position: absolute;
-                                inset: 0;
-                                z-index: 20;
-                                display: flex;
-                                align-items: center;
-                                justify-content: center;
-                                border-radius: $radius;
-                                background: $surface-veil;
-                                pointer-events: auto;
-
-                                &[hidden] {
-                                    display: none !important;
-                                }
-
-                                .wizard__busy-card {
-                                    display: flex;
-                                    flex-direction: column;
-                                    align-items: center;
-                                    gap: 14px;
-                                    width: min(444px, calc(100% - 24px));
-                                    padding: 8px 12px;
-
-                                    // The spinner.
-                                    &::before {
-                                        content: "";
-                                        width: 32px;
-                                        height: 32px;
-                                        border: 3px solid $surface-alt;
-                                        border-top-color: $brand;
-                                        border-radius: 50%;
-                                        animation: cbc-spin 0.7s linear infinite;
-                                    }
-
-                                    p {
-                                        max-width: 100%;
-                                        color: $heading;
-                                        font-size: 14px;
-                                        font-weight: 600;
-                                        line-height: 1.4;
-                                        text-align: center;
-                                    }
                                 }
                             }
 
@@ -480,110 +489,9 @@
                                 }
                             }
 
-                            .wizard__count {
-                                margin: 0 0 12px;
-                                color: $text;
-                                font-size: 13px;
-
-                                strong {
-                                    color: $heading;
-                                    font-weight: 600;
-                                }
-                            }
-
-                            .wizard__empty {
-                                margin-top: 4px;
-                                color: $text;
-                                font-size: 12px;
-                            }
-
-                            .wizard__mapping {
-                                .wizard__values {
-                                    max-width: 300px;
-                                    text-align: left;
-                                }
-
-                                tbody {
-                                    tr {
-                                        td {
-                                            code {
-                                                font-size: 12px;
-                                                word-break: break-all;
-                                            }
-
-                                            select {
-                                                @include select;
-                                                width: 100%;
-                                                max-width: 260px;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // The shared switch, as a row of its own under the settings.
-                            .wizard__toggle {
-                                display: flex;
-                                margin: 16px 0 12px;
-
-                                &[hidden] {
-                                    display: none;
-                                }
-                            }
-
-                            .wizard__categories {
-                                margin-bottom: 0;
-
-                                thead {
-                                    tr {
-                                        th {
-                                            &.wizard__wrap {
-                                                white-space: normal;
-                                            }
-
-                                            &.wizard__margin {
-                                                position: relative;
-                                                width: 1%;
-                                                padding-left: 0;
-                                                white-space: nowrap;
-
-                                                .hint {
-                                                    width: 18px;
-                                                    height: 18px;
-                                                    margin-left: 2px;
-                                                    font-size: 18px;
-                                                    vertical-align: middle;
-
-                                                    &:hover,
-                                                    &:focus-visible {
-                                                        &::after {
-                                                            right: 0;
-                                                            left: auto;
-                                                        }
-                                                    }
-
-                                                    &::before {
-                                                        width: 18px;
-                                                        height: 18px;
-                                                        font-size: 18px;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                tbody {
-                                    tr {
-                                        td {
-                                            select {
-                                                @include select;
-                                                width: 100%;
-                                                max-width: 240px;
-                                            }
-                                        }
-                                    }
-                                }
+                            // Categories: the tree under the settings.
+                            .cattree {
+                                margin-top: 16px;
                             }
 
                             .wizard__summary {
@@ -638,7 +546,6 @@
                                     }
                                 }
                             }
-
                         }
 
                         .wizard__footer {

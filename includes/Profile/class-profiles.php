@@ -7,10 +7,13 @@
 
 namespace ConnectByCode\Profile;
 
+use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Rules;
 use ConnectByCode\License\License;
 use ConnectByCode\Schedule\Lock;
 use ConnectByCode\Schedule\Scheduler;
+use ConnectByCode\Source\Certs;
+use ConnectByCode\Source\Per_Item;
 use ConnectByCode\Support\Alerts;
 use ConnectByCode\Support\Crypto;
 
@@ -67,7 +70,27 @@ class Profiles {
 		return self::get( $profile->id ) ?? $profile;
 	}
 
+	/** The own supplier's logo (an attachment id; 0 removes it), alone: nothing else of the profile changes and nothing is fetched. */
+	public static function logo( string $id, int $attachment ): void {
+		$profiles = self::all();
+
+		if ( ! isset( $profiles[ $id ] ) ) {
+			return;
+		}
+
+		if ( $attachment ) {
+			$profiles[ $id ]['logo'] = $attachment;
+		} else {
+			unset( $profiles[ $id ]['logo'] );
+		}
+
+		update_option( self::PROFILES, $profiles, false );
+	}
+
 	public static function delete( string $id ): void {
+		array_map( array( Certs::class, 'delete' ), self::values( $id ) );
+		Per_Item::forget( $id );
+
 		$profiles = self::all();
 		$vars     = get_option( self::VARS, array() );
 
@@ -80,6 +103,7 @@ class Profiles {
 
 		update_option( self::PROFILES, $profiles, false );
 		delete_option( self::STATE . $id );
+		\ConnectByCode\Migration\Gate::clear( $id );
 		Rules::delete( $id );
 		Scheduler::forget( $id );
 		Lock::forget( $id );
@@ -103,6 +127,8 @@ class Profiles {
 	}
 
 	public static function save_state( string $id, array $state ): void {
+		// A commit point: only while the job still holds the supplier's lock (Lock).
+		Lock::check( true );
 		update_option( self::STATE . $id, $state, false );
 	}
 
@@ -111,16 +137,8 @@ class Profiles {
 	 * that may not be applied takes no part in choosing the winner.
 	 */
 	public static function refuse( Profile $profile ): string {
-		$state = self::state( $profile->id );
-
-		foreach ( $state['sources'] as $id => $source ) {
-			if ( ! empty( $source['blocked'] ) ) {
-				/* translators: 1: source id, 2: reason */
-				return sprintf( __( 'Izvor %1$s je blokiran (%2$s). Katalog se ne mijenja dok sljedeći dohvat ne uspije.', 'connect-by-code' ), $id, $source['blocked'] );
-			}
-		}
-
-		if ( (int) $state['good_run'] < 1 && $profile->catalog_sources() ) {
+		// A failed source refuses nothing: its last valid rows stay and the others go on (Faults).
+		if ( self::blocked( $profile ) ) {
 			return __( 'Dobavljač još nema uspješan dohvat kataloga (wp cbc fetch).', 'connect-by-code' );
 		}
 
@@ -130,14 +148,21 @@ class Profiles {
 	}
 
 	/**
-	 * Why the shop may not add a supplier now, or ''. Outside production a missing license is allowed.
+	 * The catalog was never fetched: temporary, so the supplier's products stay as they are.
+	 */
+	public static function blocked( Profile $profile ): bool {
+		return (int) self::state( $profile->id )['good_run'] < 1 && $profile->catalog_sources();
+	}
+
+	/**
+	 * Why the shop may not add a supplier now, or ''. A development copy needs no license (Offers::dev()).
 	 */
 	public static function can_add(): string {
 		if ( ! License::is_active() ) {
-			return 'production' === wp_get_environment_type() ? __( 'Za dodavanje dobavljača aktiviraj licencu.', 'connect-by-code' ) : '';
+			return Offers::dev() ? '' : __( 'Za dodavanje dobavljača aktiviraj licencu.', 'connect-by-code' );
 		}
 
-		if ( count( self::all() ) >= License::suppliers_limit() ) {
+		if ( ! License::allows_suppliers( count( self::all() ) + 1 ) ) {
 			/* translators: %d: number of suppliers */
 			return sprintf( __( 'Plan licence dopušta %d dobavljača i svi su dodani. Za novog obriši jednog od postojećih ili prijeđi na veći plan.', 'connect-by-code' ), License::suppliers_limit() );
 		}
@@ -146,17 +171,17 @@ class Profiles {
 	}
 
 	/**
-	 * Why the license does not cover this supplier, or ''. Outside production a missing license
-	 * is allowed (development); the plan's supplier limit counts in the order suppliers were added.
+	 * Why the license does not cover this supplier, or ''. A development copy needs no license
+	 * (Offers::dev()); the plan's supplier limit counts in the order suppliers were added.
 	 */
 	public static function licensed( Profile $profile ): string {
 		if ( ! License::is_active() ) {
-			return 'production' === wp_get_environment_type() ? __( 'Licenca nije aktivna.', 'connect-by-code' ) : '';
+			return Offers::dev() ? '' : __( 'Licenca nije aktivna.', 'connect-by-code' );
 		}
 
 		$position = array_search( $profile->id, array_keys( self::all() ), true );
 
-		if ( false === $position || $position >= License::suppliers_limit() ) {
+		if ( false === $position || ! License::allows_suppliers( $position + 1 ) ) {
 			/* translators: %d: number of suppliers */
 			return sprintf( __( 'Plan licence dopušta %d dobavljača; ovaj je izvan ograničenja.', 'connect-by-code' ), License::suppliers_limit() );
 		}
@@ -165,17 +190,29 @@ class Profiles {
 	}
 
 	/**
-	 * Prices are never converted: a supplier in another currency than the shop's is not applied.
+	 * A supplier in another currency than the shop's is applied only with the exchange rate the shop
+	 * typed for it (tab Ponuda, Rules::rate()); a rate is never guessed or fetched.
 	 */
 	public static function currency( Profile $profile ): string {
-		$shop = function_exists( 'get_woocommerce_currency' ) ? get_woocommerce_currency() : '';
+		$shop = Rules::shop_currency();
 
-		if ( '' === $profile->currency || $profile->currency === $shop ) {
+		if ( '' === $profile->currency || $profile->currency === $shop || null !== Rules::for( $profile )->rate( $profile->currency ) ) {
 			return '';
 		}
 
 		/* translators: 1: supplier currency, 2: shop currency */
-		return sprintf( __( 'Dobavljač ima cijene u valuti %1$s, a trgovina u %2$s. Cijene se ne preračunavaju.', 'connect-by-code' ), $profile->currency, $shop );
+		return sprintf( __( 'Dobavljač ima cijene u valuti %1$s, a trgovina u %2$s. Upiši tečaj na kartici Ponuda; dotad se cijene ne upisuju.', 'connect-by-code' ), $profile->currency, $shop );
+	}
+
+	/** @return string[] Certificate files the profiles use. */
+	public static function certificates(): array {
+		$used = array();
+
+		foreach ( array_keys( self::all() ) as $id ) {
+			$used = array_merge( $used, array_filter( self::values( $id ), array( Certs::class, 'is_name' ) ) );
+		}
+
+		return array_values( $used );
 	}
 
 	/** @return array<string, string> The supplier's variable values, decrypted. Never print a secret one. */

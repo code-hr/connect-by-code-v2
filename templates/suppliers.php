@@ -6,7 +6,7 @@
  * @var string                        $cbc_can_add  Why a supplier cannot be added now, or ''.
  * @var string[]                      $cbc_removing Suppliers being removed in the background.
  * @var array{0: string, 1: int}|null $cbc_done     Bulk action just done and how many suppliers.
- * @var array|false                   $cbc_result   Progress of the supplier whose manual run just ended.
+ * @var array[]                       $cbc_results  Alerts of manual runs that ended, each shown once.
  *
  * @package ConnectByCode
  */
@@ -37,9 +37,7 @@ $cbc_alerts        = array();
 if ( null !== $cbc_done ) {
 	$cbc_alerts[] = array( 'success', sprintf( $cbc_done_texts[ $cbc_done[0] ], number_format_i18n( $cbc_done[1] ) ) );
 }
-if ( $cbc_result ) {
-	$cbc_alerts[] = array( $cbc_result['ok'] ? 'success' : 'error', $cbc_result['result'] );
-}
+array_push( $cbc_alerts, ...array_values( $cbc_results ) );
 if ( $cbc_removing ) {
 	/* translators: %s: supplier names */
 	$cbc_alerts[] = array( 'info', sprintf( __( 'Uklanjanje u tijeku: %s. Proizvodi se obrađuju u pozadini.', 'connect-by-code' ), implode( ', ', $cbc_removing ) ) );
@@ -62,8 +60,8 @@ $cbc_dialogs = array(
 	'cbc-bulk-delete' => array( 'cbc_suppliers_delete', null, 'warning', __( 'Obrisati odabrane dobavljače?', 'connect-by-code' ), __( 'Profil, pristupni podaci, kategorije, marže i raspored brišu se trajno. Proizvodi ostaju u trgovini i obrađuju se u pozadini; zapisi u logu ostaju.', 'connect-by-code' ), __( 'Obriši', 'connect-by-code' ), true ),
 );
 $cbc_keep_choices = array(
-	'stock' => array( __( 'Označi proizvode koje nitko drugi ne nudi kao "nema na zalihi"', 'connect-by-code' ), __( 'Kao kad proizvod nestane iz feeda. Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ) ),
-	'keep'  => array( __( 'Ostavi proizvode kakvi jesu', 'connect-by-code' ), __( 'Cijena i zaliha ostaju zadnje upisane. Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ) ),
+	''     => array( __( 'Prema pravilu proizvoda svakog dobavljača', 'connect-by-code' ), __( 'Pravilo „Kada se ukloni dobavljač” iz Postavki (globalno ili dobavljača). Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ) ),
+	'keep' => array( __( 'Ostavi proizvode kakvi jesu', 'connect-by-code' ), __( 'Cijena i zaliha ostaju zadnje upisane i više se ne osvježavaju. Proizvod koji nudi i drugi dobavljač prelazi na njega.', 'connect-by-code' ) ),
 );
 
 // Table.
@@ -173,7 +171,7 @@ $cbc_points  = array(
 							<legend><?php echo esc_html__( 'Proizvodi odabranih dobavljača', 'connect-by-code' ); ?></legend>
 							<?php foreach ( $cbc_keep_choices as $cbc_choice => list( $cbc_choice_title, $cbc_choice_text ) ) : ?>
 							<label class="pick__option">
-								<input type="radio" name="cbc_products" value="<?php echo esc_attr( $cbc_choice ); ?>"<?php checked( 'stock', $cbc_choice ); ?>>
+								<input type="radio" name="cbc_products" value="<?php echo esc_attr( $cbc_choice ); ?>"<?php checked( '', $cbc_choice ); ?>>
 								<span>
 									<strong><?php echo esc_html( $cbc_choice_title ); ?></strong>
 									<small><?php echo esc_html( $cbc_choice_text ); ?></small>
@@ -242,7 +240,7 @@ $cbc_points  = array(
 								<span><?php echo esc_html__( 'Isključen', 'connect-by-code' ); ?></span>
 								<?php endif; ?>
 							</td>
-							<td class="suppliers__status <?php echo esc_attr( $cbc_row['status']['class'] ); ?>"<?php echo '' !== $cbc_row['status']['title'] ? ' title="' . esc_attr( $cbc_row['status']['title'] ) . '"' : ''; ?>>
+							<td class="suppliers__status <?php echo esc_attr( $cbc_row['status']['class'] ); ?>"<?php echo '' !== $cbc_row['status']['title'] ? ' title="' . esc_attr( '' !== $cbc_row['error'] ? $cbc_row['error'] : $cbc_row['status']['title'] ) . '"' : ''; ?>>
 								<span><?php echo esc_html( $cbc_row['status']['label'] ); ?></span>
 							</td>
 							<td class="suppliers__actions">

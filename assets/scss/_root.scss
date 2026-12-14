@@ -67,10 +67,26 @@
       border-color: $brand;
     }
   }
+
+  // A field a refused save named (admin.js): the danger border, as the licence key field; a dropdown shows it on its trigger.
+  :is(input, select, textarea)[aria-invalid="true"],
+  [data-cbc-select]:has(> select[aria-invalid="true"]) .dropdown__trigger {
+    border-color: $danger;
+  }
 }
 
 @keyframes cbc-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@keyframes cbc-slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(340%);
   }
 }

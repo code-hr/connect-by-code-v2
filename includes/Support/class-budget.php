@@ -3,7 +3,7 @@
  * How much one task may do: a time budget (half of max_execution_time, 10–60 s; unlimited in
  * WP-CLI when asked) and a memory budget (70 % of memory_limit). Batch sizes follow the measured
  * time and memory per row, so a slow host gets smaller batches and no task runs past its budget.
- * Every check also renews the supplier's lock, if one is held.
+ * Every check also renews the supplier's lock, if one is held, and stops a job that lost it.
  *
  * @package ConnectByCode
  */
@@ -53,7 +53,10 @@ class Budget {
 	}
 
 	public function over(): bool {
-		$this->lock?->beat();
+		// Renews the lock; a job that lost it stops (Lock_Lost).
+		if ( null !== $this->lock ) {
+			Lock::check();
+		}
 
 		return microtime( true ) - $this->started >= $this->seconds || ( $this->limit > 0 && memory_get_usage( true ) > $this->limit * self::MEMORY_SHARE );
 	}

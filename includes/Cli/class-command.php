@@ -11,11 +11,16 @@ use ConnectByCode\Database\Schema;
 use ConnectByCode\Import\Applier;
 use ConnectByCode\Import\Detector;
 use ConnectByCode\Import\Fetcher;
+use ConnectByCode\Import\Resolver;
+use ConnectByCode\Import\Identity;
 use ConnectByCode\Import\Normalizer;
 use ConnectByCode\Import\Offer_Writer;
 use ConnectByCode\Import\Offers;
+use ConnectByCode\Migration\Gate;
 use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Schedule\Cycle;
 use ConnectByCode\Schedule\Lock;
+use ConnectByCode\Schedule\Lock_Lost;
 use ConnectByCode\Source\File;
 use ConnectByCode\Source\Http;
 use ConnectByCode\Support\Budget;
@@ -36,22 +41,37 @@ class Command {
 	}
 
 	/**
-	 * A budget that holds the supplier's lock, shared with the scheduled cycles. When another job
-	 * holds it, the command logs it and stops with a warning.
+	 * A budget that holds the supplier's lock, shared with the scheduled cycles, after what every
+	 * job does first (Cycle::enter()): a read that died is undone. When another job holds the lock,
+	 * or a cycle's read goes on between its tasks, the command logs it and stops with a warning.
 	 */
-	public static function locked( string $supplier, float $seconds = INF ): Budget {
+	public static function locked( \ConnectByCode\Profile\Profile $profile, float $seconds = INF ): Budget {
 		$budget       = new Budget( $seconds );
-		$budget->lock = new Lock( $supplier );
+		$budget->lock = new Lock( $profile->id, is_finite( $seconds ) ? (int) max( 120, 2 * $seconds ) : 120 );
+		$message      = $budget->lock->acquire() ? '' : ( Lock::unsupported() ?: __( 'Dobavljač je zauzet drugim zadatkom (lock); pokušajte kasnije.', 'connect-by-code' ) );
 
-		if ( ! $budget->lock->acquire() ) {
-			$message = __( 'Dobavljač je zauzet drugim zadatkom (lock); pokušajte kasnije.', 'connect-by-code' );
+		if ( '' === $message ) {
+			$message = Cycle::enter( $profile, '' );
 
-			Log::info( $supplier, 'lock_busy', $message );
+			if ( '' !== $message ) {
+				$budget->lock->release();
+				$message .= ' ' . __( 'Pokušajte kasnije.', 'connect-by-code' );
+			}
+		}
+
+		if ( '' !== $message ) {
+			Log::info( $profile->id, 'lock_busy', $message );
 			WP_CLI::warning( $message );
 			WP_CLI::halt( 0 );
 		}
 
 		return $budget;
+	}
+
+	/** Stops the command when another job took the supplier's lock meanwhile: it wrote nothing more. */
+	private static function lost( Lock_Lost $e ): void {
+		Log::warning( $e->supplier, 'lock_lost', $e->getMessage() );
+		WP_CLI::error( $e->getMessage() );
 	}
 
 	/**
@@ -87,9 +107,9 @@ class Command {
 	 * : Path to the records, e.g. /podjetje/izdelki/izdelek. Detected when left out.
 	 *
 	 * [--sample=<n>]
-	 * : Records to read.
+	 * : Records to read; 0 reads all of them.
 	 * ---
-	 * default: 200
+	 * default: 0
 	 * ---
 	 *
 	 * [--format=<format>]
@@ -113,7 +133,7 @@ class Command {
 		}
 
 		try {
-			$result = ( new Detector() )->detect( $fetched->file, (string) ( $assoc_args['type'] ?? '' ), (string) ( $assoc_args['record'] ?? '' ), max( 1, (int) $assoc_args['sample'] ) );
+			$result = ( new Detector() )->detect( $fetched->file, (string) ( $assoc_args['type'] ?? '' ), (string) ( $assoc_args['record'] ?? '' ), max( 0, (int) $assoc_args['sample'] ) );
 		} catch ( \Throwable $e ) {
 			WP_CLI::error( Log::mask( $e->getMessage() ) );
 		} finally {
@@ -157,7 +177,7 @@ class Command {
 	 * : Only this source.
 	 *
 	 * [--force]
-	 * : Ignore min_interval and the cached ETag.
+	 * : Ignore the cached ETag and the kept download; the supplier's min_interval still holds.
 	 *
 	 * [--file=<files>]
 	 * : Local files instead of the sources' URLs: source:path, comma separated.
@@ -181,6 +201,8 @@ class Command {
 			WP_CLI::error( sprintf( __( 'Profil "%s" ne postoji. Uvezite ga s wp cbc profile import.', 'connect-by-code' ), $args[0] ) );
 		}
 
+		self::gated( $profile->id );
+
 		$files = array();
 
 		foreach ( array_filter( explode( ',', (string) ( $assoc_args['file'] ?? '' ) ) ) as $pair ) {
@@ -194,10 +216,17 @@ class Command {
 		}
 
 		$started = microtime( true );
-		$budget  = self::locked( $profile->id );
+		$budget  = self::locked( $profile );
 
 		try {
 			$results = ( new Fetcher() )->run( $profile, (string) ( $assoc_args['source'] ?? '' ), isset( $assoc_args['force'] ), $files, $budget );
+
+			// The linked sources' values reach the staged products (Resolver), once nothing is left to read.
+			while ( ! in_array( 'partial', array_column( $results, 'status' ), true ) && ! Resolver::run( $profile, $budget ) ) {
+				continue;
+			}
+		} catch ( Lock_Lost $e ) {
+			self::lost( $e );
 		} finally {
 			$budget->lock->release();
 		}
@@ -262,13 +291,24 @@ class Command {
 	 */
 	public function apply( array $args, array $assoc_args ): void {
 		$profile         = self::profile( $args[0] );
+		self::gated( $profile->id );
 		$applier         = new Applier();
-		$applier->budget = self::locked( $profile->id, (int) $assoc_args['seconds'] > 0 ? (int) $assoc_args['seconds'] : INF );
+		$applier->budget = self::locked( $profile, (int) $assoc_args['seconds'] > 0 ? (int) $assoc_args['seconds'] : INF );
 
 		try {
-			$r = $applier->run( $profile, 0, isset( $assoc_args['force'] ) );
+			// Never from half resolved rows: the local passes after a read are done first (no call).
+			$ready = Cycle::ready( $profile, $applier->budget );
+			$r     = $ready ? $applier->run( $profile, 0, isset( $assoc_args['force'] ) ) : null;
+		} catch ( Lock_Lost $e ) {
+			self::lost( $e );
 		} finally {
 			$applier->budget->lock->release();
+		}
+
+		if ( null === $r ) {
+			WP_CLI::warning( __( 'Lokalna obrada nakon čitanja (veze izvora, stabla, pravila zalihe) još nije gotova; ništa nije primijenjeno. Ponovno pokretanje nastavlja je.', 'connect-by-code' ) );
+
+			return;
 		}
 
 		if ( '' !== $r['error'] ) {
@@ -303,11 +343,15 @@ class Command {
 			'require_sources' => __( 'nije u svim obaveznim izvorima (require_sources)', 'connect-by-code' ),
 			'no_cost'         => __( 'bez nabavne cijene (cost > 0)', 'connect-by-code' ),
 			'no_margin'       => __( 'bez marže', 'connect-by-code' ),
-			'out_of_stock'    => __( 'nije na zalihi (only_in_stock)', 'connect-by-code' ),
-			'exists'          => __( 'već postoji u shopu (adopt_existing isključen)', 'connect-by-code' ),
-			'other_supplier'  => __( 'isti SKU/EAN već ima proizvod drugog dobavljača, a plan licence ne dopušta dijeljenje', 'connect-by-code' ),
-			'sku_taken'       => __( 'istu šifru (SKU) u shopu već ima drugi proizvod drugog dobavljača', 'connect-by-code' ),
+			'no_rate'         => __( 'cijena u valuti bez upisanog tečaja', 'connect-by-code' ),
+			'out_of_stock'    => __( 'nije na zalihi (pravilo: preskoči proizvode bez zalihe)', 'connect-by-code' ),
+			'backorder'       => __( 'po narudžbi (pravilo: ne uvozi proizvode po narudžbi)', 'connect-by-code' ),
+			'create_off'      => __( 'novi proizvodi se ne stvaraju (pravilo proizvoda)', 'connect-by-code' ),
+			'exists'          => __( 'već postoji u shopu (pravilo: ne mijenjaj postojeće proizvode)', 'connect-by-code' ),
+			'adopt_pending'   => __( 'postojeći proizvod trgovine čeka potvrdu povezivanja', 'connect-by-code' ),
+			'other_supplier'  => __( 'isti SKU (šifru proizvoda) već ima proizvod drugog dobavljača, a plan licence ne dopušta dijeljenje', 'connect-by-code' ),
 			'deleted_in_shop' => __( 'obrisan u shopu', 'connect-by-code' ),
+			'excluded'        => __( 'kategorija nije označena za uvoz', 'connect-by-code' ),
 			'manual'          => __( 'cijena ručno promijenjena u shopu (--force je prepisuje)', 'connect-by-code' ),
 		);
 
@@ -324,11 +368,6 @@ class Command {
 			WP_CLI::warning( __( 'Za dio zapisa nema marže: ti se proizvodi ne kreiraju i cijene im se ne mijenjaju (wp cbc margin set).', 'connect-by-code' ) );
 		}
 
-		if ( $r['duplicate_ean'] ) {
-			/* translators: %d: number of EANs */
-			WP_CLI::warning( sprintf( __( 'Isti EAN kod više šifri ovog dobavljača: %d (prva dijeli proizvod, ostale su zasebni proizvodi; detalji u cbc_log).', 'connect-by-code' ), count( $r['duplicate_ean'] ) ) );
-		}
-
 		if ( ! $r['done'] ) {
 			WP_CLI::line( __( 'Vremenski ili memorijski budžet je potrošen; ponovno pokretanje nastavlja od kursora.', 'connect-by-code' ) );
 		}
@@ -340,7 +379,7 @@ class Command {
 	 * ## OPTIONS
 	 *
 	 * <id>
-	 * : EAN, supplier SKU or product id.
+	 * : Supplier SKU, product id or EAN (the EAN only finds the products that carry it; each SKU is its own product).
 	 *
 	 * ## EXAMPLES
 	 *
@@ -353,11 +392,11 @@ class Command {
 
 		$value = trim( (string) $args[0] );
 		$links = Schema::links();
-		$key   = Normalizer::gtin( $value );
+		$ean   = Normalizer::gtin( $value );
 
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
-		$ids = '' !== $key ? $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT product_id FROM {$links} WHERE match_key = %s OR ean = %s", $key, $value ) ) : array();
-		$ids = $ids ? $ids : $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT product_id FROM {$links} WHERE sku = %s OR match_key = %s OR ( product_id = %d AND %d > 0 )", $value, 'sku:' . strtoupper( $value ), (int) $value, (int) ctype_digit( $value ) ) );
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT product_id FROM {$links} WHERE sku = %s OR ( product_id = %d AND %d > 0 )", $value, (int) $value, (int) ctype_digit( $value ) ) );
+		$ids = $ids || '' === $ean ? $ids : $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT product_id FROM {$links} WHERE ean = %s", $ean ) );
 		// phpcs:enable
 
 		if ( ! $ids ) {
@@ -388,7 +427,63 @@ class Command {
 		}
 	}
 
+	/**
+	 * Links joined by the EAN under the old rule: what changes when they go (the mapped sku is the
+	 * only identity), and with --apply, takes them out. Without --apply nothing is written.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--apply]
+	 * : Take the links out (the next offer run links each row by its SKU or makes its product).
+	 *
+	 * [--supplier=<ids>]
+	 * : Only these suppliers' links, comma-separated.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp cbc identity
+	 *     wp cbc identity --apply
+	 *
+	 * @param array $args       Positional arguments.
+	 * @param array $assoc_args Named arguments.
+	 */
+	public function identity( array $args, array $assoc_args ): void {
+		$only = array_filter( array_map( 'trim', explode( ',', (string) ( $assoc_args['supplier'] ?? '' ) ) ) );
+		$plan = Identity::plan( $only );
+
+		if ( $plan['detach'] ) {
+			Utils\format_items( 'table', array_map( static fn( $r ) => array( 'dobavljač' => $r['supplier'], 'šifra' => $r['sku'], 'proizvod' => $r['product_id'], 'SKU proizvoda' => $r['product_sku'], 'stvorio' => '' !== $r['creator'] ? $r['creator'] : __( 'trgovina', 'connect-by-code' ), 'pobjednik' => (int) $r['winner'] ? __( 'da', 'connect-by-code' ) : '' ), $plan['detach'] ), array( 'dobavljač', 'šifra', 'proizvod', 'SKU proizvoda', 'stvorio', 'pobjednik' ) );
+		}
+
+		/* translators: 1: links, 2: products, 3: winners, 4: without offers, 5: new products, 6: linked by SKU, 7: orders, 8: own links kept */
+		WP_CLI::line( sprintf( __( 'Veze prema EAN-u: %1$d na %2$d proizvoda (pobjednička ponuda se mijenja na %3$d, bez ijedne ponude ostaje %4$d). Sljedeći ciklus: novih proizvoda prema pravilima najviše %5$d, povezivanje s postojećim SKU-om %6$d. Narudžbi s tim proizvodima: %7$d. Vlastite veze s ručno promijenjenim SKU-om (ne diraju se): %8$d.', 'connect-by-code' ), count( $plan['detach'] ), $plan['products'], $plan['winners'], $plan['alone'], $plan['create'], $plan['join'], $plan['orders'], count( $plan['kept'] ) ) );
+
+		if ( ! isset( $assoc_args['apply'] ) ) {
+			WP_CLI::line( __( 'Ništa nije promijenjeno. Za primjenu: wp cbc identity --apply', 'connect-by-code' ) );
+
+			return;
+		}
+
+		$done = Identity::apply( $only );
+
+		if ( null === $done ) {
+			WP_CLI::error( __( 'Dobavljač je zauzet drugim zadatkom (lock); pokušajte kasnije.', 'connect-by-code' ) );
+		}
+
+		/* translators: 1: links, 2: products */
+		WP_CLI::success( sprintf( __( 'Uklonjeno veza: %1$d; proizvoda odlučeno ponovno: %2$d.', 'connect-by-code' ), $done['detached'], $done['products'] ) );
+	}
+
 	public static function json( $data ): string {
 		return (string) wp_json_encode( $data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+	}
+
+	/** A migrated supplier waits for the shop's confirmation here as in every cycle (Gate). */
+	private static function gated( string $id ): void {
+		$reasons = Gate::of( $id );
+
+		if ( $reasons ) {
+			WP_CLI::error( __( 'Migracija čeka potvrdu razlika na stranici dobavljača: ', 'connect-by-code' ) . implode( ' ', $reasons ) );
+		}
 	}
 }

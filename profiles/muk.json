@@ -1,8 +1,10 @@
 {
   "id": "muk",
+  "quick": false,
   "name": "MUK",
+  "description": "Katalog s cijenama i zalihom preko jedne adrese koju daje MUK.",
   "vars": {
-    "url": { "secret": true, "label": "URL feeda (s _auth tokenom)" }
+    "url": { "secret": true, "label": "URL feeda", "hint": "Adresa feeda s parametrom _auth (token), kako ju je dao MUK." }
   },
   "sources": [
     {
@@ -14,18 +16,18 @@
       "record": "/podjetje/izdelki/izdelek",
       "decimal": "dot",
       "min_interval": 600,
-      "msrp_vat_included": false,
       "fields": {
         "sku": "izdelekID",
         "ean": "bar",
         "name": "izdelekIme",
-        "description": ["opis[@id=longDescription]", "opis[@id=shortDescription]"],
+        "description": "opis[@id=longDescription]",
+        "short_description": "opis[@id=shortDescription]",
         "brand": "blagovnaZnamka",
         "category_path": "kategorija",
         "cost": "nabavnaCena",
-        "msrp": "PPC",
         "stock": "zaloga",
-        "images": ["slikaVelika", "dodatneSlike/dodatnaSlika*"],
+        "image": "slikaVelika",
+        "gallery": "dodatneSlike/dodatnaSlika*",
         "attributes": { "path": "dodatneLastnosti/lastnost", "name": "@naziv", "value": "." }
       }
     }

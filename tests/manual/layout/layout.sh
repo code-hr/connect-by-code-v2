@@ -216,7 +216,7 @@ function measure() {
 		out.chrome.body = { bg: getComputedStyle( document.body ).backgroundColor };
 
 		// Wizard step 1: in-flow siblings must not intersect, children must stay inside their parent.
-		const step1 = document.querySelector( 'form [data-step="1"].is-active' );
+		const step1 = document.querySelector( 'form [data-step="source"].is-active' );
 		if ( step1 ) {
 			const flow = ( el ) => ! [ 'absolute', 'fixed' ].includes( getComputedStyle( el ).position );
 			const label = ( el ) => el.tagName.toLowerCase() + '.' + String( el.className ).trim().split( /\s+/ ).join( '.' ) + ' "' + el.textContent.trim().replace( /\s+/g, ' ' ).slice( 0, 24 ) + '"';
@@ -304,7 +304,7 @@ if ( wanted.includes( 'supplier' ) ) {
 	}
 	await state( 'supplier settings dijalog', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=settings` ), async () => page.click( '[data-cbc-confirm-title]' ) );
 	await state( 'supplier connection spremljeno', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection&cbc_saved=1` ) );
-	await state( 'supplier connection prikaz', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection` ), async () => page.locator( '[data-supplier-reveal]' ).first().click() );
+	await state( 'supplier connection prikaz', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=connection` ), async () => page.locator( '[data-unit-open]' ).first().click() );
 	await state( 'supplier categories prazna pretraga', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=categories` ), async () => page.fill( 'input[type="search"]', 'zzzz-nema' ) );
 	await state( 'supplier categories pretraga', admin( `page=connect-by-code-supplier&supplier=${ id }&tab=categories` ), async () => page.fill( 'input[type="search"]', 'mon' ) );
 }
@@ -313,7 +313,7 @@ if ( wanted.includes( 'wizard' ) ) {
 	const url = admin( 'page=connect-by-code-new' );
 	const open = fs.readFileSync( path.join( OUT, 'wizard-open.html' ), 'utf8' );
 	const withOpen = async () => page.evaluate( ( html ) => {
-		document.querySelector( 'form [data-step="1"]' ).outerHTML = html;
+		document.querySelector( 'form [data-step="source"]' ).outerHTML = html;
 	}, open );
 	await state( 'wizard 1 ništa', url );
 	await state( 'wizard 1 vlastiti', url, async () => pick( 'input[name="cbc_source_mode"][value="custom"]' ) );
@@ -328,29 +328,31 @@ if ( wanted.includes( 'wizard' ) ) {
 		await pick( 'input[name="template"][value="test-layout"]' );
 	} );
 
-	// Steps 2–5: one probe of a public JSON feed, then only clicks (nothing is saved).
+	// Steps after the first: one probe of a public JSON feed, then only clicks (nothing is saved).
 	await page.setViewportSize( { width: 1440, height: 900 } );
 	await page.goto( url );
 	await pick( 'input[name="cbc_source_mode"][value="custom"]' );
 	await page.fill( '#cbc-custom-name', 'Test layout' );
 	await page.fill( '#cbc-custom-url', 'https://fakestoreapi.com/products' );
 	await page.click( '[data-wizard="start"]' );
-	await page.waitForSelector( '[data-step="2"].is-active' );
-	await page.waitForFunction( () => document.querySelector( '[data-wizard-result]' )?.children.length, null, { timeout: 120000 } );
+	await page.waitForSelector( '[data-step="connect"].is-active' );
+	await page.waitForFunction( () => document.querySelector( '[data-sources-list] tr' ) && ! document.querySelector( '[data-cbc-connecting]:not([hidden])' ), null, { timeout: 120000 } );
+	// The steps after the connection, by name (Wizard::steps(): brands only with its licence).
+	const steps = await page.evaluate( () => [ ...new Set( [ ...document.querySelectorAll( 'form [data-step]' ) ].map( ( el ) => el.dataset.step ) ) ].filter( ( name ) => 'source' !== name ) );
 	const go = async ( step ) => page.evaluate( ( n ) => {
 		// The wizard keeps its state in memory; showing a panel is what show() does.
-		document.querySelectorAll( '[data-step]' ).forEach( ( el ) => el.classList.toggle( 'is-active', Number( el.dataset.step ) === n ) );
+		document.querySelectorAll( '[data-step]' ).forEach( ( el ) => el.classList.toggle( 'is-active', el.dataset.step === n ) );
 	}, step );
-	for ( const step of [ 2, 3, 4, 5 ] ) {
-		if ( 4 === step ) {
-			// fakestoreapi has no stock field: map rating/count to stock so step 3 lets the wizard on.
-			await page.locator( '[data-wizard-fields] tr', { hasText: 'count' } ).locator( 'select' ).selectOption( 'stock' );
+	for ( const [ i, step ] of steps.entries() ) {
+		if ( 'categories' === step ) {
+			// fakestoreapi has no stock field: map rating/count to stock so the mapping lets the wizard on.
+			await page.locator( '[data-fieldmap-key]', { hasText: 'count' } ).locator( 'select' ).selectOption( 'stock' );
 		}
-		if ( 2 < step ) {
-			await page.click( `[data-step="${ step - 1 }"] [data-wizard="next"]` );
+		if ( 0 < i ) {
+			await page.click( `[data-step="${ steps[ i - 1 ] }"] [data-wizard="next"]` );
 			await page.waitForSelector( `[data-step="${ step }"].is-active` );
 		}
-		if ( 4 === step ) {
+		if ( 'categories' === step ) {
 			await page.fill( '#cbc-margin', '20' );
 		}
 		for ( const width of WIDTHS ) {
@@ -419,12 +421,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Step 1 with templates still to add: the real step-1 template rendered with one extra template in memory.
+# Step 1 with templates still to add: the real source step template rendered with one extra template in memory.
 CBC_OUT="$OUT" wpc eval '
 	$cbc_templates = ConnectByCode\Admin\Wizard::templates() + array( "test-layout" => array( "id" => "test-layout", "name" => "Test Layout", "vars" => array( "url" => array( "label" => "URL", "secret" => true ) ), "sources" => array( array( "format" => "xml" ), array( "format" => "csv" ) ) ) );
 	$cbc_list_url  = "#";
 	ob_start();
-	include CBC_PATH . "templates/wizard/step-1.php";
+	include CBC_PATH . "templates/wizard/step-source.php";
 	file_put_contents( getenv( "CBC_OUT" ) . "/wizard-open.html", ob_get_clean() );
 '
 

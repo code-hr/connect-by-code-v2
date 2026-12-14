@@ -1,0 +1,105 @@
+{
+  "id": "msan",
+  "name": "MSAN",
+  "description": "B2B servis s klijentskim certifikatom: katalog proizvoda te cijene i zalihe.",
+  "vars": {
+    "catalog_url": {
+      "label": "URL kataloga",
+      "default": "https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsList.aspx"
+    },
+    "price_url": {
+      "label": "URL cijena i zaliha",
+      "default": "https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsPriceList.aspx"
+    },
+    "cert": {
+      "secret": true,
+      "type": "certificate",
+      "label": "Certifikat"
+    },
+    "cert_pin": {
+      "secret": true,
+      "optional": true,
+      "label": "PIN"
+    }
+  },
+  "groups": {
+    "specs": {
+      "label": "Tehničke specifikacije",
+      "toggle": "Poveži tehničke specifikacije",
+      "hint": "GetProductsSpecification: naziv i vrijednost svojstva po retku, spojeno po šifri. Vrijednost je tekst ćelije. Ugniježđeni popis Value unutar jedne ćelije ostaje taj tekst.",
+      "optional": true,
+      "enabled": false
+    }
+  },
+  "require_sources": [
+    "catalog"
+  ],
+  "sources": [
+    {
+      "id": "catalog",
+      "role": "catalog",
+      "transport": "cert",
+      "url": "{catalog_url}",
+      "cert": {
+        "file": "{cert}",
+        "pin": "{cert_pin}"
+      },
+      "format": "xml",
+      "record": "/NewDataSet/Table",
+      "decimal": "dot",
+      "min_interval": 600,
+      "timeout": 300,
+      "fields": {
+        "sku": "ProductCode",
+        "name": "ProductName",
+        "description": { "path": "MarketingDescription", "fallback": [ { "path": "TechnicalDescription" } ] },
+        "brand": "Brand",
+        "category_path": {
+          "path": "ProductType",
+          "split": " - "
+        },
+        "image": "ProductImageUrl",
+        "attributes": {
+          "path": "PartNo",
+          "label": "PartNo"
+        }
+      }
+    },
+    {
+      "id": "prices",
+      "role": "price_stock",
+      "transport": "cert",
+      "url": "{price_url}",
+      "cert": {
+        "file": "{cert}",
+        "pin": "{cert_pin}"
+      },
+      "format": "xml",
+      "record": "/NewDataSet/Table",
+      "decimal": "dot",
+      "min_interval": 600,
+      "fields": {
+        "sku": "ProductCode",
+        "cost": "ProductPartnerPrice",
+        "stock": { "path": "ProductAvailability", "mode": "status", "rules": [ { "op": "=", "value": "0", "status": "outofstock" }, { "op": "=", "value": "1", "status": "instock" }, { "op": "=", "value": "2", "status": "instock" }, { "op": "=", "value": "3", "status": "instock" } ] }
+      }
+    },
+    {
+      "id": "specs",
+      "name": "Tehničke specifikacije",
+      "group": "specs",
+      "role": "price_stock",
+      "transport": "cert",
+      "url": "https://b2b.msan.hr/B2BService/HTTP/Product/GetProductsSpecification.aspx",
+      "cert": { "file": "{cert}", "pin": "{cert_pin}" },
+      "format": "xml",
+      "record": "/NewDataSet/Table",
+      "min_interval": 3600,
+      "link": { "source": "catalog", "to": "ProductCode" },
+      "fields": {
+        "sku": "ProductCode",
+        "attributes": { "path": ".", "name": "SpecificationItemName", "value": "SpecificationItemValues", "to": "attributes" }
+      }
+    }
+  ]
+}

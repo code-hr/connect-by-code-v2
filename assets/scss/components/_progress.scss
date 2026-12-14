@@ -1,4 +1,5 @@
-// Progress of a running cycle (templates/partials/progress.php); admin.js fills it in.
+// Progress of a running cycle or a probe (templates/partials/progress.php); admin.js fills it in.
+// States: is-busy on the bar while the job has not started.
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -84,6 +85,13 @@
           background: $brand;
           will-change: width;
           transition: width 0.45s;
+        }
+
+        // Started but no figures yet ("Pokrećem…"): a short piece moving across.
+        &.is-busy {
+          span {
+            animation: cbc-slide 1.2s ease-in-out infinite;
+          }
         }
       }
 

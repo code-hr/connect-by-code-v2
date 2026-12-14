@@ -1,7 +1,8 @@
 <?php
 /**
  * Deleting the plugin in Dodaci. When the shop asked for it in Postavke, the plugin's options,
- * transients, background jobs and tables (new and legacy) go along. Products stay.
+ * transients, background jobs, tables (new and legacy) and its capability on the roles go along.
+ * Products stay.
  *
  * @package ConnectByCode
  */
@@ -29,7 +30,12 @@ class Uninstall {
 			as_unschedule_all_actions( '', array(), self::GROUP );
 		}
 
+		wp_clear_scheduled_hook( License\License::HOOK );
 		Schema::drop();
+		Admin\Access::forget();
+
+		// Client certificates and kept downloads: encrypted files outside the options table.
+		array_map( 'wp_delete_file', (array) glob( Source\Certs::dir() . '/*.bin' ) );
 
 		$wpdb->query(
 			$wpdb->prepare(

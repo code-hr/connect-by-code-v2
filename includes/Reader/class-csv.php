@@ -1,7 +1,8 @@
 <?php
 /**
- * CSV, line by line. The first row is the header. Separator and encoding are detected on the first
- * lines unless the profile sets them.
+ * CSV, record by record (fgetcsv: a quoted value may span lines). The first row is the header.
+ * Separator and encoding are detected on the first lines unless the profile sets them. A cursor
+ * (the byte after a whole record, and the header) lets the next task go on from there.
  *
  * @package ConnectByCode
  */
@@ -17,7 +18,7 @@ class Csv implements Reader_Interface {
 	/** Most likely legacy encoding for Croatian and Slovenian feeds. */
 	private const FALLBACK = 'Windows-1250';
 
-	public function records( string $file, array $options ): \Generator {
+	public function records( string $file, array $options, array $from = array() ): \Generator {
 		[ $delimiter, $encoding ] = self::sniff( $file );
 
 		if ( ! empty( $options['delimiter'] ) ) {
@@ -30,14 +31,28 @@ class Csv implements Reader_Interface {
 
 		$handle = fopen( $file, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- streaming.
 
-		if ( false === $handle ) {
+		if ( false === $handle || ( $from && 0 !== fseek( $handle, (int) $from['offset'] ) ) ) {
 			throw new \RuntimeException( __( 'CSV datoteku nije moguće otvoriti.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
 		}
 
 		try {
-			$header = null;
+			$header = $from['header'] ?? null;
+			$at     = (int) ( $from['offset'] ?? 0 );
 
 			while ( ( $row = fgetcsv( $handle, 0, $delimiter, '"', '' ) ) !== false ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
+				$end = (int) ftell( $handle );
+
+				if ( $end - $at > Readers::MAX_RECORD ) {
+					throw new \RuntimeException( Readers::too_big() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+				}
+
+				// The end of the file inside a quoted value: a cut or broken file, not a last record.
+				if ( feof( $handle ) && self::open_quote( (string) file_get_contents( $file, false, null, $at, $end - $at ), $delimiter ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local file.
+					throw new \RuntimeException( __( 'Neispravan CSV: navodnik u zadnjem zapisu nije zatvoren, datoteka je oštećena ili prekinuta.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped where shown.
+				}
+
+				$at = $end;
+
 				if ( array( null ) === $row ) {
 					continue;
 				}
@@ -54,11 +69,40 @@ class Csv implements Reader_Interface {
 
 				$row = array_pad( array_slice( $row, 0, count( $header ) ), count( $header ), '' );
 
-				yield new Array_Node( array_combine( $header, $row ) );
+				yield array(
+					'offset' => $end,
+					'header' => $header,
+				) => new Array_Node( array_combine( $header, $row ) );
 			}
 		} finally {
 			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 		}
+	}
+
+	/** Whether a record's raw bytes end inside a quoted value (a quote opens one only at a value's start). */
+	private static function open_quote( string $raw, string $delimiter ): bool {
+		$len = strlen( $raw );
+		$i   = 0;
+
+		while ( $i < $len ) {
+			if ( '"' === $raw[ $i ] ) {
+				// Up to a quote that is not doubled.
+				do {
+					$i = strpos( $raw, '"', $i + 1 );
+
+					if ( false === $i ) {
+						return true;
+					}
+
+					$doubled = '"' === ( $raw[ $i + 1 ] ?? '' );
+					$i      += $doubled ? 1 : 0;
+				} while ( $doubled );
+			}
+
+			$i += strcspn( $raw, $delimiter . "\r\n", $i ) + 1;
+		}
+
+		return false;
 	}
 
 	public function guess_record( string $file ): string {

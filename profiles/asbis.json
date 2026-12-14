@@ -1,9 +1,10 @@
 {
   "id": "asbis",
   "name": "ASBIS",
+  "description": "Katalog proizvoda te cijene i zalihe preko dvije adrese koje daje ASBIS.",
   "vars": {
-    "catalog_url": { "secret": true, "label": "URL kataloga (ProductList.xml s USERNAME i PASSWORD)" },
-    "price_url": { "secret": true, "label": "URL cjenika (PriceAvail.xml s USERNAME i PASSWORD)" }
+    "catalog_url": { "secret": true, "label": "URL kataloga", "hint": "Adresa ProductList.xml s parametrima USERNAME i PASSWORD, kako ju je dao ASBIS." },
+    "price_url": { "secret": true, "label": "URL cijena i zaliha", "hint": "Adresa PriceAvail.xml s parametrima USERNAME i PASSWORD, kako ju je dao ASBIS." }
   },
   "require_sources": ["catalog"],
   "sources": [
@@ -15,15 +16,16 @@
       "format": "xml",
       "record": "/ProductCatalog/Product",
       "decimal": "dot",
-      "min_interval": 21600,
+      "min_interval": 3600,
       "timeout": 600,
       "fields": {
         "sku": "ProductCode",
-        "name": "ProductDescription",
+        "name": { "path": "ProductDescription", "fallback": [ { "source": "prices", "path": "DESCRIPTION" } ] },
         "description": "MarketingInfo/element",
-        "brand": "Vendor",
+        "brand": { "path": "Vendor", "fallback": [ { "source": "prices", "path": "VENDOR_NAME" } ] },
         "category_path": ["ProductCategory", { "path": "ProductType", "split": " - " }],
-        "images": { "paths": ["Images/Image", "Image"], "first": true },
+        "image": "Image",
+        "gallery": "Images/Image",
         "attributes": { "path": "AttrList/element", "name": "@Name", "value": "@Value" }
       }
     },
@@ -36,12 +38,11 @@
       "record": "/CONTENT/PRICES/PRICE",
       "decimal": "dot",
       "min_interval": 1800,
-      "msrp_vat_included": true,
       "fields": {
         "sku": "WIC",
         "ean": "EAN",
         "cost": "MY_PRICE",
-        "msrp": "RETAIL_PRICE",
+        "currency": "CURRENCY_CODE",
         "stock": "AVAIL"
       }
     }

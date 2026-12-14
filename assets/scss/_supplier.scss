@@ -4,8 +4,10 @@
 @use "mixins" as *;
 @use "supplier/summary";
 @use "supplier/connection";
+@use "supplier/mapping";
 @use "supplier/categories";
 @use "supplier/settings";
+@use "supplier/rules";
 
 :where(.cbc) {
     .supplier {
@@ -75,6 +77,10 @@
                             content: $glyph-links;
                         }
 
+                        .supplier__tab--mapping::before {
+                            content: $glyph-spreadsheet;
+                        }
+
                         .supplier__tab--schedule::before {
                             content: $glyph-clock;
                         }
@@ -83,11 +89,36 @@
                             content: $glyph-category;
                         }
 
+                        .supplier__tab--brands::before {
+                            content: $glyph-tag;
+                        }
+
                         .supplier__tab--offer::before {
                             content: $glyph-randomize;
                         }
 
                         .supplier__tab--settings::before {
+                            content: $glyph-generic;
+                        }
+
+                        // Postavke (templates/settings.php) uses the same shell and tabs.
+                        .supplier__tab--products::before {
+                            content: $glyph-products;
+                        }
+
+                        .supplier__tab--prices::before {
+                            content: $glyph-money;
+                        }
+
+                        .supplier__tab--sync::before {
+                            content: $glyph-clock;
+                        }
+
+                        .supplier__tab--general::before {
+                            content: $glyph-settings;
+                        }
+
+                        .supplier__tab--advanced::before {
                             content: $glyph-generic;
                         }
                     }
@@ -107,6 +138,7 @@
 
                     tbody {
                         tr {
+                            th,
                             td {
                                 box-sizing: content-box;
                             }

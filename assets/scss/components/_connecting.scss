@@ -1,0 +1,176 @@
+// Connecting to a supplier (templates/partials/connecting.php); admin.js connecting() fills it in.
+// States: is-busy on the bar while the share is not known; a source is-wait, is-download, is-read,
+// is-done or is-failed.
+@use "../variables" as *;
+@use "../mixins" as *;
+
+:where(.cbc) {
+  .connecting {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    margin: 0 0 20px;
+    padding: 32px 24px 12px;
+    border: 1px solid $border;
+    border-radius: $radius;
+    background: $white;
+
+    &[hidden] {
+      display: none;
+    }
+
+    .connecting__spinner {
+      display: block;
+      flex-shrink: 0;
+      width: 48px;
+      height: 48px;
+      border: 4px solid $surface-alt;
+      border-top-color: $brand;
+      border-radius: 50%;
+      animation: cbc-spin 1s linear infinite;
+    }
+
+    h2 {
+      margin: 22px 0 0;
+      padding: 0;
+      font-size: 18px;
+      font-weight: 700;
+      line-height: 1.3;
+      text-align: center;
+      color: $ink;
+    }
+
+    .connecting__phase {
+      max-width: 100%;
+      margin: 14px 0 0;
+      padding: 0;
+      font-size: 14px;
+      line-height: 1.4;
+      text-align: center;
+      overflow-wrap: anywhere;
+      color: $text;
+    }
+
+    .connecting__bar {
+      width: 80%;
+      height: 6px;
+      margin: 16px 0 0;
+      border-radius: 999px;
+      background: $surface-alt;
+      overflow: hidden;
+
+      span {
+        display: block;
+        width: 0;
+        height: 100%;
+        border-radius: 999px;
+        background: $brand;
+        // Between two measurements (a poll every 1.5 s): slides on, never past the last one.
+        transition: width 1.5s linear;
+      }
+
+      // The share is not known (no size from the server, records not counted yet): a piece moving across.
+      &.is-busy {
+        span {
+          width: 30%;
+          animation: cbc-slide 1.2s ease-in-out infinite;
+        }
+      }
+    }
+
+    .connecting__detail {
+      min-height: 20px;
+      margin: 12px 0 0;
+      padding: 0;
+      font-size: 14px;
+      line-height: 1.4;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      color: $text;
+    }
+
+    .connecting__sources {
+      width: 100%;
+      margin: 32px 0 0;
+      padding: 8px 0 0;
+      border-top: 1px solid $border;
+      list-style: none;
+
+      &:empty {
+        display: none;
+      }
+
+      .connecting__source {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        min-width: 0;
+        margin: 0;
+        padding: 10px 0;
+
+        strong {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          min-width: 0;
+          font-size: 16px;
+          font-weight: 600;
+          line-height: 1.4;
+          overflow-wrap: anywhere;
+          color: $ink;
+
+          &::before {
+            @include glyph($glyph-clock, 16px);
+            flex-shrink: 0;
+            color: $text;
+          }
+        }
+
+        span {
+          flex-shrink: 0;
+          max-width: 50%;
+          font-size: 14px;
+          line-height: 1.4;
+          text-align: right;
+          color: $text;
+        }
+
+        &.is-download,
+        &.is-read {
+          strong {
+            &::before {
+              @include mask($icon-loader, 16px);
+              color: $brand;
+              animation: cbc-spin 1.2s steps(8) infinite;
+            }
+          }
+        }
+
+        &.is-done {
+          strong {
+            &::before {
+              @include glyph($glyph-yes-alt, 16px);
+              color: $success;
+            }
+          }
+        }
+
+        &.is-failed {
+          strong {
+            &::before {
+              @include glyph($glyph-warning, 16px);
+              color: $danger;
+            }
+          }
+
+          span {
+            color: $danger;
+          }
+        }
+      }
+    }
+  }
+}

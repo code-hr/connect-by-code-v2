@@ -1,5 +1,6 @@
 // Buttons: <a> or <button> with .btn and one look (--ghost, --primary, --danger, --link), --block for full width. An icon
-// is a modifier (--plus, --edit…) that draws a Dashicons glyph in ::before (--next: after the text, in ::after).
+// is a modifier (--plus, --edit…) that draws a Dashicons glyph in ::before (--next: after the text, in ::after);
+// --icon is the glyph alone in a square, named by its aria-label and its tooltip (data-tooltip).
 @use "../variables" as *;
 @use "../mixins" as *;
 
@@ -113,8 +114,28 @@
         width: 100%;
     }
 
+    // Only the glyph: the size of a dropdown's height, its name in the tooltip.
+    .btn--icon {
+        position: relative;
+        flex-shrink: 0;
+        width: 34px;
+        padding: 0;
+
+        &:hover,
+        &:focus-visible {
+            &::after {
+                @include tooltip;
+                right: 0;
+            }
+        }
+    }
+
     .btn--plus::before {
         @include glyph($glyph-plus, 16px);
+    }
+
+    .btn--upload::before {
+        @include glyph($glyph-upload, 16px);
     }
 
     .btn--help::before {
@@ -159,5 +180,44 @@
 
     .btn--calendar::before {
         @include glyph($glyph-calendar, 16px);
+    }
+
+    // Make this the main source.
+    .btn--main::before {
+        @include glyph($glyph-star, 16px);
+    }
+
+    .btn--search::before {
+        @include glyph($glyph-search, 16px);
+    }
+
+    .btn--yes::before {
+        @include glyph($glyph-yes, 16px);
+    }
+
+    // Connect to a server (browse its folders).
+    .btn--networking::before {
+        @include glyph($glyph-networking, 16px);
+    }
+
+    // Choose files on a server.
+    .btn--folder::before {
+        @include glyph($glyph-category, 16px);
+    }
+
+    // Move an item up or down a list in order.
+    .btn--up::before,
+    .btn--down::before {
+        @include glyph($glyph-arrow-left, 16px);
+        transform: rotate(90deg);
+    }
+
+    .btn--down::before {
+        transform: rotate(-90deg);
+    }
+
+    // A mapping's rules (the gear of a mapping row).
+    .btn--settings::before {
+        @include glyph($glyph-generic, 16px);
     }
 }

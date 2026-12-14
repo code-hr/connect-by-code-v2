@@ -68,6 +68,20 @@
                     }
                 }
 
+                // A value to read, not to set (Postavke): label and value side by side.
+                > span {
+                    color: $heading;
+                    font-size: 13px;
+                    font-weight: 500;
+                }
+
+                > strong {
+                    color: $heading;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow-wrap: anywhere;
+                }
+
                 > p {
                     grid-column: 2;
                     margin-top: -6px;
@@ -96,5 +110,37 @@
 
     .panel--pause .panel__head::before {
         content: $glyph-pause;
+    }
+
+    .panel--products .panel__head::before {
+        content: $glyph-products;
+    }
+
+    .panel--links .panel__head::before {
+        content: $glyph-links;
+    }
+
+    .panel--money .panel__head::before {
+        content: $glyph-money;
+    }
+
+    .panel--lock .panel__head::before {
+        content: $glyph-lock;
+    }
+
+    .panel--warning .panel__head::before {
+        content: $glyph-warning;
+    }
+
+    .panel--settings .panel__head::before {
+        content: $glyph-settings;
+    }
+
+    .panel--update .panel__head::before {
+        content: $glyph-update;
+    }
+
+    .panel--generic .panel__head::before {
+        content: $glyph-generic;
     }
 }

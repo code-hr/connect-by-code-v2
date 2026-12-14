@@ -66,7 +66,7 @@ class Schedule_Command {
 					'raspored'   => $cycle['paused'] ? 'pauziran' : ( $settings['enabled'] ? 'uključen' : 'isključen' ),
 					'interval'   => self::duration( $settings[ $kind ] ),
 					'sljedeći'   => $time( Scheduler::pending( $id, $kind ) ),
-					'zadnji'     => $time( (int) $cycle['last'] ),
+					'zadnji'     => $time( (int) ( $cycle['fetched'] ?: $cycle['last'] ) ),
 					'u tijeku'   => '' !== $cycle['phase'] ? $cycle['phase'] : '',
 					'greške'     => $cycle['failures'],
 					'lock do'    => $time( Lock::until( $id ) ),
@@ -225,7 +225,11 @@ class Schedule_Command {
 			WP_CLI::line( sprintf( '%s: %d', $key, $count ) );
 		}
 
-		if ( 'done' === $result['status'] ) {
+		if ( 'done' === $result['status'] && ! empty( $result['partial'] ) ) {
+			WP_CLI::warning( __( 'Ciklus je djelomično gotov.', 'connect-by-code' ) . ' ' . $result['message'] );
+		} elseif ( 'done' === $result['status'] && ! empty( $result['counts']['failed'] ) ) {
+			WP_CLI::warning( $result['message'] );
+		} elseif ( 'done' === $result['status'] ) {
 			WP_CLI::success( __( 'Ciklus je gotov.', 'connect-by-code' ) );
 		} elseif ( 'busy' === $result['status'] || 'skipped' === $result['status'] ) {
 			WP_CLI::warning( $result['message'] );
