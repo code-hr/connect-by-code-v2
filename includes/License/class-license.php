@@ -17,8 +17,9 @@
  * data (report()): versions, counts, last sync; never credentials, prices or products.
  *
  * The option keeps V1's name and form: a V1 shop updated to V2 keeps its key, checked with the site
- * at once. Outside production a development copy of the site (CBC_HUB_URL, http only for local
- * hosts) and its key (CBC_LICENSE_PUBLIC_KEY) may stand in.
+ * at once. Outside production a development copy of the site (CBC_LICENSE_URL, http only for local
+ * hosts) and its key (CBC_LICENSE_PUBLIC_KEY) may stand in. CBC_HUB_URL is V1's hub address and is
+ * never read here, so a V1 wp-config.php changes nothing.
  *
  * @package ConnectByCode
  */
@@ -587,16 +588,16 @@ class License {
 		$body = is_array( $body ) ? $body : array();
 		$said = sanitize_key( (string) ( $body['error'] ?? '' ) );
 
-		if ( 404 === $code ) {
-			return $fail( 'invalid' );
-		}
+		// Only the license API's own answer ends or holds the key: any other 404, 403 or 409 (a wrong
+		// address, a proxy, a firewall) is an outage.
+		$known = array(
+			404 => array( 'invalid' ),
+			403 => array( 'expired', 'suspended', 'blocked', 'revoked' ),
+			409 => array( 'site', 'local', 'public' ),
+		);
 
-		if ( 403 === $code ) {
-			return $fail( in_array( $said, array( 'suspended', 'blocked', 'revoked' ), true ) ? $said : 'expired' );
-		}
-
-		if ( 409 === $code ) {
-			return $fail( in_array( $said, array( 'local', 'public' ), true ) ? $said : 'site' );
+		if ( isset( $known[ $code ] ) ) {
+			return $fail( in_array( $said, $known[ $code ], true ) ? $said : 'offline' );
 		}
 
 		if ( 200 !== $code || empty( $body['ok'] ) || ! self::verified( $key, $body ) ) {
@@ -726,13 +727,13 @@ class License {
 		return (string) preg_replace( '/^www\./', '', strtolower( trim( is_string( $host ) && '' !== $host ? $host : $url, ". \t" ) ) );
 	}
 
-	/** The license site: connect.code.hr; outside production a development copy (CBC_HUB_URL, http only on a local host). */
+	/** The license site: connect.code.hr; outside production a development copy (CBC_LICENSE_URL, http only on a local host). */
 	private static function site(): string {
-		if ( 'production' === wp_get_environment_type() || ! defined( 'CBC_HUB_URL' ) ) {
+		if ( 'production' === wp_get_environment_type() || ! defined( 'CBC_LICENSE_URL' ) ) {
 			return self::SITE_URL;
 		}
 
-		$url    = untrailingslashit( (string) CBC_HUB_URL );
+		$url    = untrailingslashit( (string) CBC_LICENSE_URL );
 		$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
 		$host   = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
 		$local  = in_array( $host, array( 'localhost', '127.0.0.1' ), true ) || (bool) preg_match( '/\.(local|test|localhost)$/', $host );

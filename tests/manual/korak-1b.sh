@@ -17,7 +17,7 @@
 #  7  lokalna kopija stranice (http://localhost:10044, razvojni par ključeva): tekst potpisa kao
 #     cbc_license_message_v2(); nepostojeći ključ → „invalid”; postojeći ključ ove trgovine (dev_host
 #     localhost, pročitan iz baze stranice, nikad ispisan) aktivira se s potpisom V2 i potpisom v1 za
-#     V1/Hub; ažuriranja: bez kanala V1, kanal 2 zaseban paket (privremeni testni ZIP s 2.0.1, uklonjen);
+#     V1/Hub; ažuriranja: bez kanala V1, kanal 2 zaseban paket (privremeni testni ZIP s 2.0.2, uklonjen);
 #     preuzimanje kupaca ostaje V1 dok CBC_PLUGIN_CHANNEL nije '2'.
 #
 # Lažirani HTTP (bez mreže) osim točke 7. Točka 7 ne veže nijednu domenu i ne mijenja licence (stranica
@@ -110,7 +110,7 @@ if ( 'live' === $mode ) {
 		$check( 'postojeći ključ ove trgovine na stranici (dev_host localhost)', 'pronađen', 'nema' );
 	} else {
 		// The site's raw answer: the V2 signature verifies here, the v1 one stays for V1 plugins and the hub.
-		$raw  = wp_remote_post( CBC_HUB_URL . '/wp-json/cbc/v1/license/check', array( 'body' => array( 'key' => $key, 'site' => home_url( '/' ) ) ) );
+		$raw  = wp_remote_post( CBC_LICENSE_URL . '/wp-json/cbc/v1/license/check', array( 'body' => array( 'key' => $key, 'site' => home_url( '/' ) ) ) );
 		$body = json_decode( (string) wp_remote_retrieve_body( $raw ), true );
 		$body = is_array( $body ) ? $body : array();
 		$host = strtolower( (string) preg_replace( '/^www\./', '', (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ) );
@@ -128,12 +128,12 @@ if ( 'live' === $mode ) {
 		License::disconnect();
 	}
 
-	$info = static fn( string $q ) => json_decode( (string) wp_remote_retrieve_body( wp_remote_get( CBC_HUB_URL . '/wp-json/cbc/v1/plugin' . $q ) ), true );
+	$info = static fn( string $q ) => json_decode( (string) wp_remote_retrieve_body( wp_remote_get( CBC_LICENSE_URL . '/wp-json/cbc/v1/plugin' . $q ) ), true );
 	$v1i  = $info( '?version=0.5.23' );
 	$check( 'ažuriranja bez kanala (V1 trgovine): V1 paket', 'da', $yn( is_array( $v1i ) && '' !== (string) $v1i['version'] && version_compare( (string) $v1i['version'], '2.0.0', '<' ) && ! str_contains( (string) $v1i['download'], 'channel' ) ) );
 	if ( '1' === $mode2 ) {
 		$v2i = $info( '?version=2.0.0&channel=2' );
-		$check( 'ažuriranja kanal 2: zaseban V2 paket i preuzimanje s kanalom', '2.0.1|da', ( $v2i['version'] ?? '-' ) . '|' . $yn( str_contains( (string) ( $v2i['download'] ?? '' ), 'channel=2' ) ) );
+		$check( 'ažuriranja kanal 2: zaseban V2 paket i preuzimanje s kanalom', '2.0.2|da', ( $v2i['version'] ?? '-' ) . '|' . $yn( str_contains( (string) ( $v2i['download'] ?? '' ), 'channel=2' ) ) );
 		$check( 'bez kanala nakon V2 paketa: i dalje V1', (string) $v1i['version'], (string) ( $info( '?version=0.5.23' )['version'] ?? '-' ) );
 	} else {
 		// A V2 package already in the site's v2 folder (bin/package-zip.sh): channel 2 offers it, never below 2.0.0.
@@ -149,7 +149,7 @@ if ( 'live' === $mode ) {
 $pair   = sodium_crypto_sign_keypair();
 $secret = sodium_crypto_sign_secretkey( $pair );
 define( 'CBC_LICENSE_PUBLIC_KEY', sodium_bin2base64( sodium_crypto_sign_publickey( $pair ), SODIUM_BASE64_VARIANT_ORIGINAL ) );
-define( 'CBC_HUB_URL', 'https://lic.cbc-test.example' );
+define( 'CBC_LICENSE_URL', 'https://lic.cbc-test.example' );
 
 $host  = strtolower( (string) preg_replace( '/^www\./', '', (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ) );
 $plans = array(
@@ -294,7 +294,7 @@ try {
 	unset( $nor[1]['rights'] );
 	$answer = $nor;
 	$check( 'odgovor bez prava: odbijeno (bez zaključivanja iz plana)', 'offline|ne', $code( License::connect( $key ) ) . '|' . $yn( License::has_license() ) );
-	foreach ( array( array( 404, 'invalid', 'invalid' ), array( 403, 'expired', 'expired' ), array( 403, 'suspended', 'suspended' ), array( 403, 'blocked', 'blocked' ), array( 403, 'revoked', 'revoked' ), array( 403, 'x', 'expired' ), array( 409, 'site', 'site' ), array( 409, 'local', 'local' ), array( 409, 'public', 'public' ), array( 500, 'x', 'offline' ) ) as [ $status, $said, $want ] ) {
+	foreach ( array( array( 404, 'invalid', 'invalid' ), array( 403, 'expired', 'expired' ), array( 403, 'suspended', 'suspended' ), array( 403, 'blocked', 'blocked' ), array( 403, 'revoked', 'revoked' ), array( 403, 'x', 'offline' ), array( 404, 'not_found', 'offline' ), array( 409, 'x', 'offline' ), array( 409, 'site', 'site' ), array( 409, 'local', 'local' ), array( 409, 'public', 'public' ), array( 500, 'x', 'offline' ) ) as [ $status, $said, $want ] ) {
 		$answer = array( $status, array( 'ok' => false, 'error' => $said ) );
 		$check( "HTTP {$status} {$said}", $want, $code( License::connect( $key ) ) );
 	}
@@ -435,7 +435,7 @@ try {
 	$calls = array();
 	$check( 'V1 paket (0.5.30) se ne nudi', '-', $offer( '0.5.30' ) );
 	$check( 'zahtjev s kanalom 2', 'da', $yn( str_contains( (string) ( $calls[0] ?? '' ), 'channel=2' ) ) );
-	$check( 'novija V2 verzija (2.0.1) se nudi', '2.0.1', $offer( '2.0.1' ) );
+	$check( 'novija V2 verzija (2.0.2) se nudi', '2.0.2', $offer( '2.0.2' ) );
 	$check( 'ista verzija se ne nudi', '-', $offer( CBC_VERSION ) );
 	$reset();
 } finally {
@@ -456,14 +456,14 @@ PHP
 OUT="$(wp eval-file "$WORK/k1b.php" "$WORK" mock 2>&1)"
 CODE=$?
 if curl -s -m 5 -o /dev/null "$SITE_URL/wp-json/cbc/v1/plugin"; then
-	echo "<?php define( 'CBC_HUB_URL', '$SITE_URL' ); define( 'CBC_LICENSE_PUBLIC_KEY', '$SITE_PUBLIC_KEY' );" > "$WORK/live-config.php"
+	echo "<?php define( 'CBC_LICENSE_URL', '$SITE_URL' ); define( 'CBC_LICENSE_PUBLIC_KEY', '$SITE_PUBLIC_KEY' );" > "$WORK/live-config.php"
 	# The key of this shop's existing license on the site (bound to localhost), read only, never printed.
 	site_wp eval 'global $wpdb; echo (string) $wpdb->get_var( "SELECT license_key FROM " . cbc_license_table() . " WHERE dev_host = '"'"'localhost'"'"' AND status = '"'"'active'"'"' ORDER BY id LIMIT 1" );' > "$WORK/key" 2>/dev/null
 	ZIP=0
 	if [ "$V2_HAD" = 0 ]; then
 		# A throwaway V2 package (only the plugin header) to see channel 2 served apart from V1.
 		mkdir -p "$WORK/pkg/connect-by-code" "$V2_DIR"
-		printf '<?php\n/**\n * Plugin Name: Connect by CODE.\n * Version: 2.0.1\n */\n' > "$WORK/pkg/connect-by-code/connect-by-code.php"
+		printf '<?php\n/**\n * Plugin Name: Connect by CODE.\n * Version: 2.0.2\n */\n' > "$WORK/pkg/connect-by-code/connect-by-code.php"
 		( cd "$WORK/pkg" && zip -q -r "$V2_DIR/connect-by-code.zip" connect-by-code ) && ZIP=1
 	fi
 	CUSTOMER="$(site_wp eval 'echo cbc_plugin_customer_channel(), "|", basename( dirname( cbc_plugin_zip_path( cbc_plugin_customer_channel() ) ) ), "|", cbc_plugin_download_url( cbc_plugin_customer_channel() ) === rest_url( "cbc/v1/plugin/download" ) ? "v1" : "v2";' 2>&1)"
