@@ -53,7 +53,7 @@ site_wp() {
 
 cd "$WP_ROOT" || exit 2
 wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );' > "$WORK/before.json"
-echo "<?php define( 'CBC_HUB_URL', '$SITE_URL' ); define( 'CBC_LICENSE_PUBLIC_KEY', '$SITE_PUBLIC_KEY' );" > "$WORK/live-config.php"
+echo "<?php define( 'CBC_LICENSE_URL', '$SITE_URL' ); define( 'CBC_LICENSE_PUBLIC_KEY', '$SITE_PUBLIC_KEY' );" > "$WORK/live-config.php"
 
 # ---- The site's side: one step per call (state in $WORK/state.json).
 cat > "$WORK/site.php" <<'PHP'
@@ -63,7 +63,7 @@ cat > "$WORK/site.php" <<'PHP'
 const CBC_T_EMAIL = 'cbc-test-1b-admin@example.invalid';
 
 // No notice to the old hub from this process.
-add_filter( 'pre_http_request', static fn( $pre, $a, $url ) => defined( 'CBC_HUB_URL' ) && '' !== CBC_HUB_URL && str_starts_with( $url, CBC_HUB_URL ) ? new WP_Error( 'cbc_test', 'bez Huba u testu' ) : $pre, 1, 3 );
+add_filter( 'pre_http_request', static fn( $pre, $a, $url ) => defined( 'CBC_LICENSE_URL' ) && '' !== CBC_LICENSE_URL && str_starts_with( $url, CBC_LICENSE_URL ) ? new WP_Error( 'cbc_test', 'bez Huba u testu' ) : $pre, 1, 3 );
 // Never Stripe from this process: every attempt is counted (an admin change must not make one).
 add_filter(
 	'pre_http_request',
@@ -220,7 +220,7 @@ switch ( $step ) {
 	case 'installs':
 		$i = cbc_license_installs( (int) $state['id'] );
 		$i = $i[0] ?? array();
-		$check( 'tehnički izvještaj spremljen uz provjeru (host, plugin, WP, WC, PHP)', 'localhost|2.0.0|da|da|da', ( $i['host'] ?? '-' ) . '|' . ( $i['plugin'] ?? '-' ) . '|' . $yn( ! empty( $i['wp'] ) ) . '|' . $yn( ! empty( $i['wc'] ) ) . '|' . $yn( ! empty( $i['php'] ) ) );
+		$check( 'tehnički izvještaj spremljen uz provjeru (host, plugin, WP, WC, PHP)', 'localhost|2.0.1|da|da|da', ( $i['host'] ?? '-' ) . '|' . ( $i['plugin'] ?? '-' ) . '|' . $yn( ! empty( $i['wp'] ) ) . '|' . $yn( ! empty( $i['wc'] ) ) . '|' . $yn( ! empty( $i['php'] ) ) );
 		$check( 'izvještaj: broj dobavljača i proizvoda poznat (nije null)', 'da', $yn( isset( $i['suppliers'], $i['products'] ) ) );
 		break;
 
