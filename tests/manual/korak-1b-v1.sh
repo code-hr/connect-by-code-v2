@@ -8,15 +8,17 @@
 #     posrednik ili vatrozid vrati 404/409/403 bez odgovora licencnog API-ja (i 404 not_found kao Hub):
 #     ključ ostaje, „nedostupno”, bez poruke „Licenca više ne vrijedi” (V2 2.0.0 je tu brisao ključ);
 #  3  prva provjera prema lokalnoj kopiji stranice (stvarni zahtjev, potpis V2 razvojnim parom): isti ključ
-#     bez ponovnog unosa, potpisan odgovor, aktivna licenca, token Huba uklonjen, ključ nepromijenjen;
+#     bez ponovnog unosa, potpisan odgovor, aktivna licenca, V1 token ostaje uz ključ (R16), ključ nepromijenjen;
 #  4  sigurnost ostaje: izričit odgovor stranice (nepostojeći ključ, stvarni zahtjev: 404 invalid) i dalje
 #     uklanja ključ; krivi potpis se ne prihvaća;
 #  5  samo V1-ov CBC_HUB_URL (bez CBC_LICENSE_URL), okruženje nije production: V2 pita https://connect.code.hr,
 #     nikad Hub (zahtjev se presreće i ne odlazi na produkciju).
 #
-# Bez stvarnog Huba i dobavljača. Lokalna kopija stranice pri provjeri bilježi samo vrijeme javljanja
-# (kao svaka provjera); nijedna domena se ne veže i nijedna licenca ne mijenja. Licencna opcija i poruka
-# trgovine vraćaju se na zatečeno stanje i uspoređuju u novom procesu.
+# Bez stvarnog Huba i dobavljača. Sve radi u izoliranom WordPressu (tests/lib/wp-sandbox.sh, adresa
+# http://localhost kao trgovina); stvarni zahtjevi samo do http://localhost:10044 (vlastiti
+# pre_http_request, svaki drugi host je FAIL). Lokalna kopija stranice pri provjeri bilježi samo vrijeme
+# javljanja (kao svaka provjera); nijedna domena se ne veže i nijedna licenca ne mijenja. Licencna opcija
+# sandboxa vraća se na zatečeno stanje; stvarna trgovina se samo čita (sbx_shop_digest).
 #
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-1b-v1.sh
 
@@ -36,16 +38,21 @@ command -v wp >/dev/null 2>&1 || { echo "FAIL  wp nije u PATH-u: pokreni iz Loca
 grep -q "Version:           0.5.24" "$V1/connect-by-code.php" 2>/dev/null || { echo "FAIL  V1 0.5.24 nije pronađen (CBC_V1_PATH)" >&2; exit 2; }
 curl -s -m 5 -o /dev/null "$SITE_URL/wp-json/cbc/v1/plugin" || { echo "FAIL  lokalna kopija stranice ($SITE_URL) ne odgovara" >&2; exit 2; }
 
-WORK="$(mktemp -d -t cbc-k1bv1)"
 STARTED=$(date +%s)
-trap 'rm -rf "$WORK"' EXIT
+. "$PLUGIN/tests/lib/sandbox.sh"
+. "$PLUGIN/tests/lib/wp-sandbox.sh"
+SHOP_BEFORE="$(sbx_shop_digest)"
+sbx_init korak-1b-v1
+sbx_wp_install || { echo "FAIL  izolirani WordPress nije instaliran"; exit 1; }
+sbx_wp_home http://localhost || { echo "FAIL  adresa izoliranog WordPressa"; exit 1; }
+WORK="$SBX"
 site_wp() {
 	( export MYSQL_HOME="$SITE_RUN/mysql" PHPRC="$SITE_RUN/php" PATH="$SITE_PHP:$PATH"; cd "$SITE_ROOT" && wp "$@" )
 }
 
-cd "$WP_ROOT" || exit 2
+cd "$SBX" || exit 2
 SNAP='echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ), "dropped" => get_transient( "cbc_license_dropped" ) ) );'
-wp eval "$SNAP" > "$WORK/before.json"
+sbx_wp eval "$SNAP" > "$WORK/before.json"
 
 # The real V1 0.5.24 license code, in its own namespace so it loads beside V2 (no other change).
 mkdir -p "$WORK/v1"
@@ -97,6 +104,21 @@ add_filter(
 		return array( 'response' => array( 'code' => $fake[1], 'message' => '' ), 'body' => is_array( $fake[2] ) ? wp_json_encode( $fake[2] ) : $fake[2], 'headers' => array(), 'cookies' => array() );
 	},
 	10,
+	3
+);
+// Anything not faked above may only reach the local copy of the site: never connect.code.hr, the hub or any other host.
+$foreign = array();
+add_filter(
+	'pre_http_request',
+	static function ( $pre, $args, $url ) use ( &$foreign ) {
+		$to = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) . ':' . (int) wp_parse_url( $url, PHP_URL_PORT );
+		if ( false !== $pre || 'localhost:10044' === $to ) {
+			return $pre;
+		}
+		$foreign[] = $to;
+		return new \WP_Error( 'http_request_failed', 'CBC test 1b-v1: samo lokalna kopija stranice' );
+	},
+	20,
 	3
 );
 
@@ -156,7 +178,10 @@ try {
 	$o     = $opt();
 	$s     = $plain();
 	$check( 'prva automatska provjera uz CBC_HUB_URL na Hub: bez greške, upit licencnoj stranici (CBC_LICENSE_URL), ne Hubu', '|da', $got . '|' . $yn( 1 === count( $asked ) && str_starts_with( $asked[0], CBC_LICENSE_URL . '/wp-json/cbc/v1/license/check' ) ) );
-	$check( 'isti ključ bez ponovnog unosa; token Huba uklonjen', 'da|ne', $yn( hash_equals( strtoupper( $key ), (string) ( $s['key'] ?? '' ) ) ) . '|' . $yn( isset( $s['token'] ) ) );
+	// R16: the V1 token stays beside the key (License::legacy_token(), for the one-time V1_Hub transfer and
+	// the way back to V1; dropped 30 days after the transfer); the license check never sends it.
+	$v1token = (string) ( json_decode( Crypto::decrypt( (string) ( $snapshot['secret'] ?? '' ) ), true )['token'] ?? '' );
+	$check( 'isti ključ bez ponovnog unosa; V1 token ostaje uz ključ (R16), samo za prijenos', 'da|da', $yn( hash_equals( strtoupper( $key ), (string) ( $s['key'] ?? '' ) ) ) . '|' . $yn( '' !== $v1token && hash_equals( $v1token, License::legacy_token() ) ) );
 	$check( 'potpisan odgovor V2, potvrđen sada, licenca aktivna, plan iz potpisa', 'da|da|da|da', $yn( ! empty( $o['signed'] ) ) . '|' . $yn( abs( time() - (int) $o['verified_at'] ) < 60 ) . '|' . $yn( License::is_active() ) . '|' . $yn( '' !== License::plan() ) );
 	$check( 'datum aktivacije V1 zadržan', 'da', $yn( (int) $o['activated_at'] === (int) $snapshot['activated_at'] ) );
 
@@ -176,6 +201,7 @@ try {
 	$got  = License::refresh();
 	$fake = null;
 	$check( 'druga domena (409 site od API-ja): ključ uklonjen', 'site|ne', $got . '|' . $yn( License::has_license() ) );
+	$check( 'stvarni zahtjevi samo prema lokalnoj kopiji stranice (localhost:10044)', 'nijedan drugi', array() === $foreign ? 'nijedan drugi' : implode( ',', array_unique( $foreign ) ) );
 } finally {
 	$before = json_decode( (string) file_get_contents( "{$work}/before.json" ), true );
 	empty( $before['had'] ) ? delete_option( 'cbc_hub_site' ) : update_option( 'cbc_hub_site', $before['value'], false );
@@ -187,7 +213,7 @@ exit( $fails ? 1 : 0 );
 }
 PHP
 
-OUT="$(wp eval-file "$WORK/t.php" "$WORK" --require="$WORK/config.php" 2>&1)"
+OUT="$(sbx_wp eval-file "$WORK/t.php" "$WORK" --require="$WORK/config.php" 2>&1)"
 CODE=$?
 cat > "$WORK/t5.php" <<'PHP'
 <?php
@@ -211,18 +237,28 @@ try {
 exit( $ok ? 0 : 1 );
 PHP
 OUT="$OUT
-$(wp eval-file "$WORK/t5.php" "$WORK" --require="$WORK/config-v1.php" 2>&1)"
+$(sbx_wp eval-file "$WORK/t5.php" "$WORK" --require="$WORK/config-v1.php" 2>&1)"
 CODE=$(( CODE + $? ))
 # The option back as it was before both processes.
-wp eval '$b = json_decode( (string) file_get_contents( $args[0] ), true ); empty( $b["had"] ) ? delete_option( "cbc_hub_site" ) : update_option( "cbc_hub_site", $b["value"], false );' "$WORK/before.json" >/dev/null 2>&1
-if [ "$(wp eval "$SNAP")" = "$(cat "$WORK/before.json")" ]; then
+sbx_wp eval '$b = json_decode( (string) file_get_contents( $args[0] ), true ); empty( $b["had"] ) ? delete_option( "cbc_hub_site" ) : update_option( "cbc_hub_site", $b["value"], false );' "$WORK/before.json" >/dev/null 2>&1
+if [ "$(sbx_wp eval "$SNAP")" = "$(cat "$WORK/before.json")" ]; then
 	OUT="$OUT
-OK    licencna opcija i poruka trgovine vraćene na zatečeno stanje (novi proces): očekivano isto, dobiveno isto"
+OK    licencna opcija i poruka izoliranog WordPressa vraćene na zatečeno stanje (novi proces): očekivano isto, dobiveno isto"
 else
 	OUT="$OUT
-FAIL  licencna opcija i poruka trgovine vraćene na zatečeno stanje (novi proces): očekivano isto, dobiveno drugačije"
+FAIL  licencna opcija i poruka izoliranog WordPressa vraćene na zatečeno stanje (novi proces): očekivano isto, dobiveno drugačije"
 	CODE=1
 fi
+WARN="$(grep -E 'PHP (Warning|Notice|Deprecated|Fatal)' "$SBX/debug.log" 2>/dev/null | grep 'connect-by-code' | head -3)"
+if [ -z "$WARN" ]; then OUT="$OUT
+OK    debug.log bez upozorenja plugina: očekivano prazno, dobiveno prazno"; else OUT="$OUT
+FAIL  debug.log bez upozorenja plugina: očekivano prazno, dobiveno $WARN"; fi
+SHOP_AFTER="$(sbx_shop_digest)"
+if [ -z "$SHOP_BEFORE" ]; then OUT="$OUT
+INFO  baza trgovine nije čitljiva (MYSQL_HOME Site shella): usporedba trgovine preskočena (test je ionako ne otvara)"
+elif [ "$SHOP_BEFORE" = "$SHOP_AFTER" ]; then OUT="$OUT
+OK    stvarna trgovina netaknuta (licenca, postavke, ključevi; samo čitanje): očekivano isto, dobiveno isto"; else OUT="$OUT
+FAIL  stvarna trgovina netaknuta (licenca, postavke, ključevi; samo čitanje): očekivano $SHOP_BEFORE, dobiveno $SHOP_AFTER"; fi
 
 OK=$(printf '%s\n' "$OUT" | grep -c '^OK ')
 FAIL=$(printf '%s\n' "$OUT" | grep -c '^FAIL ')

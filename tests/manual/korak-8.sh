@@ -14,8 +14,9 @@
 # pokretanju i brišu se na kraju. Testni CA nije u javnom skupu: HTTPS poslužitelj s certifikatom je
 # pouzdan samo preko CA lanca iz klijentskih datoteka (.p12 ili ca.pem), kao kod MSAN-a. HTTPS s klijentskim certifikatom poslužuje `openssl s_server`
 # (traži certifikat) iz te mape: sintetički MSAN uzorci iz tests/fixtures pod imenima MSAN servisa.
-# FTP i FTPS poslužitelji su Docker kontejneri, samo ako je Docker već instaliran i pokrenut;
-# inače se te provjere preskaču uz poruku. Dobavljači su test-k8-*, ništa se ne primjenjuje u
+# FTP i FTPS poslužitelji su lokalni pyftpdlib (samo 127.0.0.1, Python iz CBC_TEST_PYTHON ili
+# cbc-release/test-env); bez njih su te provjere FAIL, ne preskakanje (Docker je uklonjen 14. 12. 2026.).
+# Procesi i privremena mapa idu kroz tests/lib/sandbox.sh. Dobavljači su test-k8-*, ništa se ne primjenjuje u
 # trgovinu (samo staging), a na kraju se uklanjaju profili, staging, certifikati i
 # zapisi poziva iz testa te se proizvodi i veze pravih dobavljača uspoređuju prije i poslije.
 #
@@ -41,7 +42,13 @@ if ! command -v wp >/dev/null 2>&1; then
 	exit 2
 fi
 
-WORK="$(mktemp -d -t cbc-korak8)"
+. "$PLUGIN/tests/lib/sandbox.sh"
+sbx_init korak-8
+WORK="$SBX"
+CLEANED=0
+# Interrupted or failed run: remove the test's suppliers and certificates from the shop before the sandbox
+# stops the servers and deletes the folder.
+sbx_on_exit_hook() { [ "$CLEANED" = 1 ] || php_phase cleanup >/dev/null 2>&1; }
 PHP_FILE="$WORK/korak8.php"
 OUT="$WORK/out.txt"
 STARTED=$(date +%s)
@@ -50,9 +57,8 @@ FTP_PORT=2121
 FTPS_PORT=2990
 SFTP_PORT=2222
 HTTP_PORT=10480
-HTTP_PID=""
-SERVER_PID=""
-DOCKER=0
+FTPD=0
+PY="${CBC_TEST_PYTHON:-${CBC_SFTP_PYTHON:-/Users/Robert/Local Sites/cbc-release/test-env/python/bin/python3}}"
 : > "$OUT"
 mkdir -p "$WORK/certs" "$WORK/www"
 
@@ -84,7 +90,7 @@ $shop_dir = cbc_test_private_dir( $args[1] . '/private' );
 
 [ $phase, $work, $plugin ] = $args;
 $ports  = array_map( 'intval', explode( ',', $args[3] ?? '0,0,0,0,0' ) );
-$docker = '1' === ( $args[4] ?? '0' );
+$ftpd   = '1' === ( $args[4] ?? '0' );
 $certs  = "{$work}/certs/";
 $pin    = 'Pin-K8-7319';
 $base   = "https://localhost:{$ports[0]}";
@@ -163,12 +169,12 @@ $fresh = static function () use ( $work ): array {
 
 	return $back;
 };
-// Requests the local servers saw: s_server logs FILE:<name>, php -S logs the path, vsftpd OK DOWNLOAD.
+// Requests the local servers saw: s_server logs FILE:<name>, php -S logs the path, the FTP server OK DOWNLOAD.
 $hits = static function ( string $what ) use ( $work ): int {
 	return match ( $what ) {
 		'https' => substr_count( (string) @file_get_contents( "{$work}/s_server.log" ), 'FILE:' ), // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		'http'  => count( file( "{$work}/http/hits.log" ) ?: array() ),
-		'ftp'   => substr_count( (string) shell_exec( 'docker logs cbc-k8-ftp 2>&1' ), 'OK DOWNLOAD' ),
+		'ftp'   => substr_count( (string) @file_get_contents( "{$work}/ftp.log" ), 'OK DOWNLOAD' ), // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 	};
 };
 $probe_of = static function ( array $data, array $values ) use ( $admin ): array {
@@ -343,8 +349,8 @@ switch ( $phase ) {
 
 	case 'ftp':
 		echo "== FTP i FTPS\n";
-		if ( ! $docker ) {
-			$skip( 'FTP/FTPS: Docker nije instaliran ili nije pokrenut' );
+		if ( ! $ftpd ) {
+			$check( 'lokalni FTP/FTPS poslužitelj (pyftpdlib, CBC_TEST_PYTHON)', 'pokrenut', 'nije pokrenut (vidi ftpd.err u izvještaju)' );
 			break;
 		}
 		$url = "ftp://localhost:{$ports[1]}/msan-products.xml";
@@ -514,7 +520,7 @@ switch ( $phase ) {
 		} else {
 			$skip( 'proba s certifikatom: nema lokalnog HTTPS poslužitelja' );
 		}
-		if ( $docker ) {
+		if ( $ftpd ) {
 			[ $token, $data ] = $probe( $start( array( 'template' => 'custom', 'values' => array( 'name' => 'test-k8-wizard', 'transport' => 'ftp', 'url' => "ftp://localhost:{$ports[1]}/msan-products.xml", 'user' => 'cbc', 'pass' => 'Ftp-K8-tajna' ) ), $admin ) );
 			$check( 'vlastiti FTP izvor: proba', 'done 30', ( $data['status'] ?? '' ) . ( $data['message'] ?? '' ) . ' ' . ( $data['sources']['feed']['records'] ?? 0 ) );
 			$done( $token );
@@ -628,7 +634,7 @@ switch ( $phase ) {
 			$skip( 'MSAN limit: nema lokalnog HTTPS poslužitelja' );
 		}
 
-		if ( $docker ) {
+		if ( $ftpd ) {
 			$ftp_data = array(
 				'id'      => 'test-k8-limit',
 				'name'    => 'Test limit FTP',
@@ -665,36 +671,29 @@ switch ( $phase ) {
 PHP
 
 php_phase() {
-	wp --path="$WP_ROOT" eval-file "$PHP_FILE" "$1" "$WORK" "$PLUGIN" "$CERT_PORT,$FTP_PORT,$FTPS_PORT,$SFTP_PORT,$HTTP_PORT" "$DOCKER" "${2:-0}" 2>&1 | tee -a "$OUT"
+	wp --path="$WP_ROOT" eval-file "$PHP_FILE" "$1" "$WORK" "$PLUGIN" "$CERT_PORT,$FTP_PORT,$FTPS_PORT,$SFTP_PORT,$HTTP_PORT" "$FTPD" "${2:-0}" 2>&1 | tee -a "$OUT"
 	local status="${PIPESTATUS[0]}"
 	# A phase that dies (PHP error) has checks that never ran: that is a failure too.
-	[ "$status" -ne 0 ] && echo "FAIL  faza $1 nije dovršena (izlazni kod $status)" | tee -a "$OUT"
+	# On its own line: a PHP fatal error prints HTML without a newline, and the summary counts lines.
+	[ "$status" -ne 0 ] && printf '\nFAIL  faza %s nije dovršena (izlazni kod %s)\n' "$1" "$status" | tee -a "$OUT"
 	return "$status"
 }
 
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
-servers_down() {
-	[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
-	[ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null
-	if [ "$DOCKER" = 1 ]; then
-		docker rm -f cbc-k8-ftp cbc-k8-ftps >/dev/null 2>&1
-	fi
-}
-
 finish() {
 	php_phase cleanup
-	servers_down
+	CLEANED=1
 	local ok fail
 	ok=$(grep -c '^OK ' "$OUT")
 	fail=$(grep -c '^FAIL' "$OUT")
+	# No checks at all is not a success either.
+	[ "$ok" -eq 0 ] && fail=$((fail + 1))
 	printf "\n%s: %d OK, %d FAIL, %d preskočeno (%d s)\n" "$([ "$fail" -eq 0 ] && echo 'SVE OK' || echo 'NEUSPJEŠNO')" "$ok" "$fail" "$(grep -c '^SKIP' "$OUT")" "$(( $(date +%s) - STARTED ))"
-	rm -rf "$WORK"
 	[ "$fail" -eq 0 ]
 }
 
-# Whatever happens, the servers stop, the temporary data goes and the real suppliers are compared.
-trap 'php_phase cleanup >/dev/null 2>&1; servers_down; rm -rf "$WORK"' INT TERM
+# Whatever happens, the sandbox stops the servers and removes the folder after sbx_on_exit_hook.
 
 if ! php_phase start "$([ "$MODE" = reset ] && echo 1 || echo 0)"; then
 	finish
@@ -704,8 +703,7 @@ fi
 # Local HTTPS that demands a client certificate signed by the test CA.
 if command -v openssl >/dev/null 2>&1 && ! port_busy "$CERT_PORT" && [ -f "$WORK/www/GetProductsList.aspx" ]; then
 	(cd "$WORK/www" && exec openssl s_server -accept "127.0.0.1:$CERT_PORT" -cert ../certs/server.pem -key ../certs/server.key -CAfile ../certs/ca.pem -Verify 1 -verify_return_error -WWW > ../s_server.log 2>&1) &
-	SERVER_PID=$!
-	disown "$SERVER_PID" 2>/dev/null
+	sbx_track $! s_server "127.0.0.1:$CERT_PORT"
 	sleep 1
 	# An old (RC2) .p12, for the message about converting it.
 	if openssl version | grep -q '^OpenSSL 3'; then
@@ -734,33 +732,60 @@ if ( '/fail' === $path ) {
 ROUTER
 : > "$WORK/http/hits.log"
 if ! port_busy "$HTTP_PORT" && [ -f "$WORK/http/feed.xml" ]; then
-	php -S "127.0.0.1:$HTTP_PORT" "$WORK/http/router.php" >/dev/null 2>&1 &
-	HTTP_PID=$!
-	disown "$HTTP_PID" 2>/dev/null
+	php -S "127.0.0.1:$HTTP_PORT" "$WORK/http/router.php" >"$WORK/http-server.log" 2>&1 &
+	sbx_track $! http-server "127.0.0.1:$HTTP_PORT"
 	sleep 1
 fi
 
-# FTP and FTPS in Docker, only when Docker is already there and running. The FTPS server does not
-# demand TLS session reuse on the data connection: cURL with OpenSSL (Linux hosting) reuses it, the
-# macOS cURL of Local does not.
-if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && ! port_busy "$FTP_PORT" && ! port_busy "$FTPS_PORT"; then
-	DOCKER=1
-	for image in delfer/alpine-ftp-server; do
-		docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>&1 || DOCKER=0
-	done
-fi
+# FTP and FTPS: local pyftpdlib on 127.0.0.1 (user cbc, read only). The FTPS server demands TLS on the
+# control and data connection and no TLS session reuse (cURL of macOS does not reuse it, Linux hosting does).
+# Every finished download is logged as OK DOWNLOAD for the min_interval checks.
+mkdir -p "$WORK/ftp"
+cp "$PLUGIN/tests/fixtures/msan-products.xml" "$WORK/ftp/msan-products.xml" 2>/dev/null
+[ -f "$PLUGIN/tests/fixtures/microline-price-full.xml" ] && cp "$PLUGIN/tests/fixtures/microline-price-full.xml" "$WORK/ftp/big.xml"
+cat > "$WORK/ftpd.py" <<'PYFTPD'
+import logging, sys, threading
+from pyftpdlib.authorizers import DummyAuthorizer
+from pyftpdlib.handlers import FTPHandler, TLS_FTPHandler
+from pyftpdlib.servers import FTPServer
+from pyftpdlib.ioloop import IOLoop
 
-if [ "$DOCKER" = 1 ]; then
-	docker create --name cbc-k8-ftp -p "127.0.0.1:$FTP_PORT:21" -p 127.0.0.1:21000-21005:21000-21005 -e USERS="cbc|Ftp-K8-tajna|/home/cbc" -e ADDRESS=127.0.0.1 -e MIN_PORT=21000 -e MAX_PORT=21005 delfer/alpine-ftp-server >/dev/null
-	docker create --name cbc-k8-ftps -p "127.0.0.1:$FTPS_PORT:21" -p 127.0.0.1:21010-21015:21010-21015 -e USERS="cbc|Ftp-K8-tajna|/home/cbc" -e ADDRESS=127.0.0.1 -e MIN_PORT=21010 -e MAX_PORT=21015 -e TLS_CERT=/etc/cbc/server.pem -e TLS_KEY=/etc/cbc/server.key -e CONF_require_ssl_reuse=NO delfer/alpine-ftp-server >/dev/null
-	docker cp "$WORK/certs/." cbc-k8-ftps:/etc/cbc >/dev/null
-	docker start cbc-k8-ftp cbc-k8-ftps >/dev/null
-	sleep 3
-	for box in cbc-k8-ftp cbc-k8-ftps; do
-		docker cp "$PLUGIN/tests/fixtures/msan-products.xml" "$box:/home/cbc/msan-products.xml" >/dev/null 2>&1
-		[ -f "$PLUGIN/tests/fixtures/microline-price-full.xml" ] && docker cp "$PLUGIN/tests/fixtures/microline-price-full.xml" "$box:/home/cbc/big.xml" >/dev/null 2>&1
-		docker exec "$box" sh -c 'chown cbc /home/cbc/*' >/dev/null 2>&1
-	done
+root, cert, key, ftp_port, ftps_port, log = sys.argv[1:7]
+logging.disable(logging.CRITICAL)
+
+
+def handler(base, pasv):
+    class H(base):
+        def on_file_sent(self, file):
+            with open(log, 'a') as f:
+                f.write('OK DOWNLOAD ' + file + '\n')
+    a = DummyAuthorizer()
+    a.add_user('cbc', 'Ftp-K8-tajna', root, perm='elr')
+    H.authorizer = a
+    H.passive_ports = range(pasv, pasv + 6)
+    return H
+
+
+servers = [FTPServer(('127.0.0.1', int(ftp_port)), handler(FTPHandler, 21000), ioloop=IOLoop())]
+tls = handler(TLS_FTPHandler, 21010)
+tls.certfile = cert
+tls.keyfile = key
+tls.tls_control_required = True
+tls.tls_data_required = True
+servers.append(FTPServer(('127.0.0.1', int(ftps_port)), tls, ioloop=IOLoop()))
+for s in servers[1:]:
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+open(log + '.ready', 'w').close()
+servers[0].serve_forever()
+PYFTPD
+: > "$WORK/ftp.log"
+if "$PY" -I -W ignore -c 'import pyftpdlib, OpenSSL' 2>"$WORK/ftpd.err" && ! port_busy "$FTP_PORT" && ! port_busy "$FTPS_PORT"; then
+	"$PY" -I -W ignore "$WORK/ftpd.py" "$WORK/ftp" "$WORK/certs/server.pem" "$WORK/certs/server.key" "$FTP_PORT" "$FTPS_PORT" "$WORK/ftp.log" 2>>"$WORK/ftpd.err" &
+	sbx_track $! ftpd "$WORK/ftpd.py"
+	for _ in $(seq 1 50); do [ -f "$WORK/ftp.log.ready" ] && break; sleep 0.2; done
+	[ -f "$WORK/ftp.log.ready" ] && FTPD=1
+else
+	echo "Python s pyftpdlib i pyOpenSSL ($PY) ili slobodni portovi $FTP_PORT/$FTPS_PORT nisu dostupni" >> "$WORK/ftpd.err"
 fi
 
 php_phase cert
@@ -770,5 +795,4 @@ php_phase wizard
 php_phase supplier
 php_phase limit
 
-trap - INT TERM
 finish

@@ -11,18 +11,23 @@
 #     nedostupan poslužitelj zadržava zadnji valjani odgovor do njegova isteka i najviše 7 dana od zadnje
 #     potvrde (zatim čeka stranicu, i za ključ iz V1); „Osvježi” odmah;
 #  4  V1 trgovina (ista opcija, ključ bez potvrde V2): ključ ostaje, provjerava se odmah;
-#  5  uklanjanje licence je lokalno (bez zahtjeva); neuspjela aktivacija (admin.js) zadržava ključ i
-#     označava polje, bez admin.js ključ se vraća nakon preusmjeravanja;
-#  6  ažuriranja: kanal 2, V1 verzija se nikad ne nudi, V2 da;
+#  5  uklanjanje licence je lokalno (bez zahtjeva); neuspjela aktivacija (V1 stranica licence) vraća
+#     ključ u polje nakon preusmjeravanja, uz postojeću licencu ostaje obrazac novog ključa;
+#  6  ažuriranja: kanal 2, V1 verzija se nikad ne nudi, novija V2 da, starija V2 ne;
 #  7  lokalna kopija stranice (http://localhost:10044, razvojni par ključeva): tekst potpisa kao
 #     cbc_license_message_v2(); nepostojeći ključ → „invalid”; postojeći ključ ove trgovine (dev_host
 #     localhost, pročitan iz baze stranice, nikad ispisan) aktivira se s potpisom V2 i potpisom v1 za
-#     V1/Hub; ažuriranja: bez kanala V1, kanal 2 zaseban paket (privremeni testni ZIP s 2.0.2, uklonjen);
+#     V1/Hub; ažuriranja: bez kanala V1, kanal 2 zaseban paket (V2 paket koji je već na stranici);
 #     preuzimanje kupaca ostaje V1 dok CBC_PLUGIN_CHANNEL nije '2'.
 #
-# Lažirani HTTP (bez mreže) osim točke 7. Točka 7 ne veže nijednu domenu i ne mijenja licence (stranica
-# pri provjeri bilježi samo vrijeme zadnjeg javljanja, seen_at, kao pri svakoj provjeri); privremeni ZIP
-# i njegova predmemorija verzije se uklanjaju. Licencna opcija trgovine se vraća na zatečeno stanje.
+# Sve radi u izoliranom WordPressu (tests/lib/wp-sandbox.sh, adresa http://localhost kao trgovina, pa
+# je host licence isti kao dev_host ključa na stranici); licenca, opcije i podaci stvarne trgovine se
+# nikad ne otvaraju za pisanje (na kraju usporedba samo čitanjem, sbx_shop_digest).
+# Lažirani HTTP (bez mreže) osim točke 7. Točka 7 smije samo do http://localhost:10044 (vlastiti
+# pre_http_request: svaki drugi host je greška i FAIL), ne veže nijednu domenu i ne mijenja licence
+# (stranica pri provjeri bilježi samo vrijeme zadnjeg javljanja, seen_at, kao pri svakoj provjeri).
+# Datoteke stranice (mapa website) se ne mijenjaju: kanal 2 se provjerava na V2 paketu koji je već u
+# uploads/cbc-license/v2 (bez njega FAIL); privremeni ZIP 2.0.3 iz starije verzije testa je uklonjen.
 #
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-1b.sh
 
@@ -32,7 +37,7 @@ PLUGIN="$(cd "$(dirname "$0")/../.." && pwd)"
 WP_ROOT="$(cd "$PLUGIN/../../.." && pwd)"
 SITE_URL="http://localhost:10044"
 SITE_ROOT="/Users/Robert/Local Sites/connect-by-code/app/public"
-SITE_THEME="$SITE_ROOT/wp-content/themes/connect-by-code"
+SITE_THEME="${CBC_SITE_THEME:-$SITE_ROOT/wp-content/themes/connect-by-code}" # Another copy of the theme (the release to test).
 SITE_RUN="$HOME/Library/Application Support/Local/run/XNiJHtfaJ/conf"
 SITE_PHP="$HOME/Library/Application Support/Local/lightning-services/php-8.5.3+1/bin/darwin-arm64/bin"
 # The development pair of the local site (public half only).
@@ -44,24 +49,22 @@ if ! command -v wp >/dev/null 2>&1; then
 	exit 2
 fi
 
-WORK="$(mktemp -d -t cbc-korak1b)"
 STARTED=$(date +%s)
-V2_HAD=$([ -e "$V2_DIR" ] && echo 1 || echo 0)
+. "$PLUGIN/tests/lib/sandbox.sh"
+. "$PLUGIN/tests/lib/wp-sandbox.sh"
+SHOP_BEFORE="$(sbx_shop_digest)"
+sbx_init korak-1b
+sbx_wp_install || { echo "FAIL  izolirani WordPress nije instaliran"; exit 1; }
+sbx_wp_home http://localhost || { echo "FAIL  adresa izoliranog WordPressa"; exit 1; }
+WORK="$SBX"
 # wp on the local site (its own database and PHP settings).
 site_wp() {
 	( export MYSQL_HOME="$SITE_RUN/mysql" PHPRC="$SITE_RUN/php" PATH="$SITE_PHP:$PATH"; cd "$SITE_ROOT" && wp "$@" )
 }
-cleanup() {
-	rm -rf "$WORK"
-	if [ "$V2_HAD" = 0 ]; then
-		rm -rf "$V2_DIR"
-	fi
-}
-trap cleanup EXIT
 
-# The license option as it is now, outside the check's process (restored and compared at the end).
-cd "$WP_ROOT" || exit 2
-wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );' > "$WORK/before.json"
+# The license option of the sandbox as it is now, outside the check's process (restored and compared at the end).
+cd "$SBX" || exit 2
+sbx_wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );' > "$WORK/before.json"
 
 cat > "$WORK/k1b.php" <<'PHP'
 <?php
@@ -80,7 +83,22 @@ $check = static function ( string $label, $expected, $actual ) use ( &$fails ): 
 $yn = static fn( $v ) => $v ? 'da' : 'ne';
 
 if ( 'live' === $mode ) {
-	// 7. The local copy of the site (its development key pair).
+	// 7. The local copy of the site (its development key pair). Only localhost:10044 is reached; any other
+	// request (connect.code.hr, any production host) is refused here and fails the check.
+	$foreign = array();
+	add_filter(
+		'pre_http_request',
+		static function ( $pre, $args, $url ) use ( &$foreign ) {
+			$to = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) . ':' . (int) wp_parse_url( $url, PHP_URL_PORT );
+			if ( 'localhost:10044' === $to ) {
+				return $pre;
+			}
+			$foreign[] = $to;
+			return new \WP_Error( 'http_request_failed', 'CBC test 1b: samo lokalna kopija stranice' );
+		},
+		1,
+		3
+	);
 	$code   = static fn( $r ) => is_wp_error( $r ) ? $r->get_error_code() : 'ok';
 	$source = (string) file_get_contents( $theme . '/inc/license.php' );
 	$site   = static function ( string $name, string $as ) use ( $source ): void {
@@ -131,16 +149,11 @@ if ( 'live' === $mode ) {
 	$info = static fn( string $q ) => json_decode( (string) wp_remote_retrieve_body( wp_remote_get( CBC_LICENSE_URL . '/wp-json/cbc/v1/plugin' . $q ) ), true );
 	$v1i  = $info( '?version=0.5.23' );
 	$check( 'ažuriranja bez kanala (V1 trgovine): V1 paket', 'da', $yn( is_array( $v1i ) && '' !== (string) $v1i['version'] && version_compare( (string) $v1i['version'], '2.0.0', '<' ) && ! str_contains( (string) $v1i['download'], 'channel' ) ) );
-	if ( '1' === $mode2 ) {
-		$v2i = $info( '?version=2.0.0&channel=2' );
-		$check( 'ažuriranja kanal 2: zaseban V2 paket i preuzimanje s kanalom', '2.0.2|da', ( $v2i['version'] ?? '-' ) . '|' . $yn( str_contains( (string) ( $v2i['download'] ?? '' ), 'channel=2' ) ) );
-		$check( 'bez kanala nakon V2 paketa: i dalje V1', (string) $v1i['version'], (string) ( $info( '?version=0.5.23' )['version'] ?? '-' ) );
-	} else {
-		// A V2 package already in the site's v2 folder (bin/package-zip.sh): channel 2 offers it, never below 2.0.0.
-		$v2i = $info( '?version=1.9.0&channel=2' );
-		$check( 'ažuriranja kanal 2 s postojećim V2 paketom: V2 verzija i preuzimanje s kanalom', 'da|da', $yn( version_compare( (string) ( $v2i['version'] ?? '0' ), '2.0.0', '>=' ) ) . '|' . $yn( str_contains( (string) ( $v2i['download'] ?? '' ), 'channel=2' ) ) );
-		$check( 'bez kanala uz postojeći V2 paket: i dalje V1', (string) $v1i['version'], (string) ( $info( '?version=0.5.23' )['version'] ?? '-' ) );
-	}
+	// A V2 package already in the site's v2 folder (bin/package-zip.sh): channel 2 offers it, never below 2.0.0.
+	$v2i = $info( '?version=1.9.0&channel=2' );
+	$check( 'ažuriranja kanal 2 s postojećim V2 paketom: V2 verzija i preuzimanje s kanalom', 'da|da', $yn( version_compare( (string) ( $v2i['version'] ?? '0' ), '2.0.0', '>=' ) ) . '|' . $yn( str_contains( (string) ( $v2i['download'] ?? '' ), 'channel=2' ) ) );
+	$check( 'bez kanala uz postojeći V2 paket: i dalje V1', (string) $v1i['version'], (string) ( $info( '?version=0.5.23' )['version'] ?? '-' ) );
+	$check( 'zahtjevi samo prema lokalnoj kopiji stranice (localhost:10044)', 'nijedan drugi', array() === $foreign ? 'nijedan drugi' : implode( ',', array_unique( $foreign ) ) );
 	echo $fails ? "NEUSPJEŠNO: {$fails} FAIL\n" : "SVE OK\n";
 	exit( $fails ? 1 : 0 );
 }
@@ -218,27 +231,35 @@ try {
 	}
 	$check( 'zahtjev: /license/activate s adresom webshopa', '/wp-json/cbc/v1/license/activate site=' . home_url( '/' ), $calls[0] ?? '-' );
 	$report = (array) ( $sent['report'] ?? array() );
-	$check( 'tehnički izvještaj uz zahtjev: samo verzije, brojevi i zadnja sinkronizacija', 'plugin,wp,wc,php,suppliers,products,sync_at,sync_result|' . CBC_VERSION, implode( ',', array_keys( $report ) ) . '|' . ( $report['plugin'] ?? '-' ) );
+	// R12: the report also carries the wake summary (Beat::summary(), operational data only).
+	$check( 'tehnički izvještaj uz zahtjev: samo verzije, brojevi i zadnja sinkronizacija', 'plugin,wp,wc,php,suppliers,products,sync_at,sync_result,wake|' . CBC_VERSION, implode( ',', array_keys( $report ) ) . '|' . ( $report['plugin'] ?? '-' ) );
 	$answer = $signed( $key, 'starter', array( 'rights' => array( 'suppliers' => 3, 'meta' => true, 'brand_margin' => true ) ) );
 	$check( 'Starter s individualnim pravima (3 dobavljača, marža brenda, samo meta polja)', 'ok|starter/3/da/ne/ne/ne/nedane', $code( License::connect( $key ) ) . '|' . $limits() );
 	$answer = $signed( $key, 'business', array( 'rights' => array( 'acf' => false, 'article_margin' => false, 'suppliers' => 2 ) ) );
 	$check( 'Business s onemogućenim pravima: plan se ne pretpostavlja', 'ok|business/2/da/ne/da/da/nedada', $code( License::connect( $key ) ) . '|' . $limits() );
 
-	// Supplier limits on many suppliers, without writing any: the profile list is replaced in this
-	// process only (pre_option), every fake profile a copy of a template with a test id.
-	$template = (array) json_decode( (string) file_get_contents( CBC_PATH . 'profiles/microline.json' ), true );
-	$fake     = static function ( int $n ) use ( $template ): void {
-		remove_all_filters( 'pre_option_cbc_profiles' );
+	// Supplier limits on many suppliers (2.1.0, V1 rules): the saved suppliers are replaced in this process
+	// only (pre_option_cbc_sources); the hub connections that take plan slots are test rows in the sandbox
+	// table, removed at once. "dodaje" = Slots::free() (one more fits), "radi" = the n-th connection is not
+	// paused by the plan (Hub\Slots). The removed V2 Profiles::can_add()/licensed() gave the same answers;
+	// over the limit 2.1.0 pauses every connection until the shop picks (V1), so the n-th is "izvan" too.
+	$room = static function ( int $n ): string {
+		global $wpdb;
+		remove_all_filters( 'pre_option_cbc_sources' );
 		$list = array();
+		$conn = \ConnectByCode\Hub\Db::table( 'connections' );
+		$wpdb->query( "DELETE FROM {$conn} WHERE supplier LIKE 'test-lim-%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		for ( $i = 1; $i <= $n; $i++ ) {
-			$list[ "test-lim-{$i}" ] = array_merge( $template, array( 'id' => "test-lim-{$i}", 'name' => "Test {$i}" ) );
+			$list[ "test-lim-{$i}" ] = array( 'label' => "Test {$i}", 'logo' => '', 'connection' => '', 'products' => 0, 'categories' => 0, 'catalog_categories' => 0, 'saved_at' => time() );
+			$wpdb->insert( $conn, array( 'supplier' => "test-lim-{$i}", 'credentials' => '', 'status' => 'connected', 'check_token' => str_repeat( 'a', 16 ), 'configured_at' => gmdate( 'Y-m-d H:i:s' ), 'created_at' => gmdate( 'Y-m-d H:i:s' ) ) );
 		}
-		add_filter( 'pre_option_cbc_profiles', static fn() => $list );
-	};
-	$room = static function ( int $n ) use ( $fake ): string {
-		$fake( $n );
-		$last = \ConnectByCode\Profile\Profiles::get( "test-lim-{$n}" );
-		return ( '' === \ConnectByCode\Profile\Profiles::can_add() ? 'dodaje' : 'ne' ) . '/' . ( $last && '' === \ConnectByCode\Profile\Profiles::licensed( $last ) ? 'radi' : 'izvan' );
+		add_filter( 'pre_option_cbc_sources', static fn() => $list );
+		\ConnectByCode\Hub\Slots::forget();
+		$last = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$conn} WHERE supplier = %s", "test-lim-{$n}" ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$got  = ( \ConnectByCode\Suppliers\Slots::free() ? 'dodaje' : 'ne' ) . '/' . ( is_array( $last ) && '' === \ConnectByCode\Hub\Slots::paused( $last ) ? 'radi' : 'izvan' );
+		$wpdb->query( "DELETE FROM {$conn} WHERE supplier LIKE 'test-lim-%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		\ConnectByCode\Hub\Slots::forget();
+		return $got;
 	};
 	$answer = $signed( $key, 'business' );
 	License::connect( $key );
@@ -258,7 +279,7 @@ try {
 	$answer = $signed( $key, 'pro' );
 	License::connect( $key );
 	$check( 'Pro: 2 dobavljača, 3. izvan', 'ne/radi|ne/izvan', $room( 2 ) . '|' . $room( 3 ) );
-	remove_all_filters( 'pre_option_cbc_profiles' );
+	remove_all_filters( 'pre_option_cbc_sources' );
 	$bad                           = $signed( $key, 'pro' );
 	$bad[1]['rights']['suppliers'] = 'unlimited';
 	$answer                        = $bad;
@@ -401,14 +422,18 @@ try {
 		}
 		return (string) ob_get_clean();
 	};
+	// 2.1.0 has V1's license page (plan 0.1: V1 UI 1:1): the form posts without admin.js (no JSON
+	// answer, no data-cbc-keep); a refused key comes back in the field after the redirect
+	// (cbc_license=<code>, take_posted_key()), and with a license already there the new-key form stays open.
 	$answer = array( 404, array( 'ok' => false, 'error' => 'invalid' ) );
-	$json   = json_decode( $post( true ), true );
-	$check( 'admin.js: odbijeno na mjestu, poruka i označeno polje ključa, ništa spremljeno', 'ne|cbc_license_key|da|ne', $yn( ! empty( $json['success'] ) ) . '|' . ( $json['data']['field'] ?? '-' ) . '|' . $yn( License::message( 'invalid' ) === ( $json['data']['message'] ?? '' ) ) . '|' . $yn( License::has_license() ) );
-	$to = $post( false );
-	$check( 'bez admin.js: preusmjeravanje s greškom i obrascem novog ključa, ključ se vraća u polje', 'da|da|' . $key, $yn( str_contains( $to, 'cbc_error=invalid' ) ) . '|' . $yn( str_contains( $to, 'cbc_new_key=1' ) ) . '|' . License::take_posted_key() );
+	$to     = $post( false );
+	$check( 'odbijen ključ: preusmjeravanje s greškom, ključ se vraća u polje, ništa spremljeno', 'da|' . $key . '|ne', $yn( str_contains( $to, 'cbc_license=invalid' ) ) . '|' . License::take_posted_key() . '|' . $yn( License::has_license() ) );
 	$answer = $signed( $key, 'pro' );
-	$json   = json_decode( $post( true ), true );
-	$check( 'admin.js: uspjeh vodi na stranicu licence', 'da|da|pro', $yn( ! empty( $json['success'] ) ) . '|' . $yn( str_contains( (string) ( $json['data']['redirect'] ?? '' ), 'cbc_activated=1' ) ) . '|' . License::plan() );
+	$to     = $post( false );
+	$check( 'uspjeh vodi na stranicu licence', 'da|pro', $yn( str_contains( $to, 'cbc_license=activated' ) ) . '|' . License::plan() );
+	$answer = array( 404, array( 'ok' => false, 'error' => 'invalid' ) );
+	$to     = $post( false );
+	$check( 'odbijen novi ključ uz postojeću licencu: obrazac novog ključa ostaje otvoren, licenca ostaje', 'da|da|' . $key . '|pro', $yn( str_contains( $to, 'cbc_license=invalid' ) ) . '|' . $yn( str_contains( $to, 'cbc_new_key=1' ) ) . '|' . License::take_posted_key() . '|' . License::plan() );
 	License::disconnect();
 	remove_all_filters( 'wp_redirect' );
 	remove_filter( 'wp_die_ajax_handler', $die );
@@ -435,7 +460,9 @@ try {
 	$calls = array();
 	$check( 'V1 paket (0.5.30) se ne nudi', '-', $offer( '0.5.30' ) );
 	$check( 'zahtjev s kanalom 2', 'da', $yn( str_contains( (string) ( $calls[0] ?? '' ), 'channel=2' ) ) );
-	$check( 'novija V2 verzija (2.0.2) se nudi', '2.0.2', $offer( '2.0.2' ) );
+	// 2.1.0 is installed now: a newer V2 is offered, an older V2 (2.0.3) is not.
+	$check( 'novija V2 verzija (2.9.0) se nudi', '2.9.0', $offer( '2.9.0' ) );
+	$check( 'starija V2 verzija (2.0.3) se ne nudi', '-', $offer( '2.0.3' ) );
 	$check( 'ista verzija se ne nudi', '-', $offer( CBC_VERSION ) );
 	$reset();
 } finally {
@@ -453,35 +480,26 @@ echo $fails ? "NEUSPJEŠNO: {$fails} FAIL\n" : "SVE OK\n";
 exit( $fails ? 1 : 0 );
 PHP
 
-OUT="$(wp eval-file "$WORK/k1b.php" "$WORK" mock 2>&1)"
+line() { if [ "$2" = "$3" ]; then echo "OK    $1: očekivano $2, dobiveno $3"; else echo "FAIL  $1: očekivano $2, dobiveno $3"; CODE=1; fi; }
+OUT="$(sbx_wp eval-file "$WORK/k1b.php" "$WORK" mock 2>&1)"
 CODE=$?
 if curl -s -m 5 -o /dev/null "$SITE_URL/wp-json/cbc/v1/plugin"; then
 	echo "<?php define( 'CBC_LICENSE_URL', '$SITE_URL' ); define( 'CBC_LICENSE_PUBLIC_KEY', '$SITE_PUBLIC_KEY' );" > "$WORK/live-config.php"
 	# The key of this shop's existing license on the site (bound to localhost), read only, never printed.
 	site_wp eval 'global $wpdb; echo (string) $wpdb->get_var( "SELECT license_key FROM " . cbc_license_table() . " WHERE dev_host = '"'"'localhost'"'"' AND status = '"'"'active'"'"' ORDER BY id LIMIT 1" );' > "$WORK/key" 2>/dev/null
+	# The site's files are never changed: channel 2 is checked on the V2 package already there.
 	ZIP=0
-	if [ "$V2_HAD" = 0 ]; then
-		# A throwaway V2 package (only the plugin header) to see channel 2 served apart from V1.
-		mkdir -p "$WORK/pkg/connect-by-code" "$V2_DIR"
-		printf '<?php\n/**\n * Plugin Name: Connect by CODE.\n * Version: 2.0.2\n */\n' > "$WORK/pkg/connect-by-code/connect-by-code.php"
-		( cd "$WORK/pkg" && zip -q -r "$V2_DIR/connect-by-code.zip" connect-by-code ) && ZIP=1
-	fi
 	CUSTOMER="$(site_wp eval 'echo cbc_plugin_customer_channel(), "|", basename( dirname( cbc_plugin_zip_path( cbc_plugin_customer_channel() ) ) ), "|", cbc_plugin_download_url( cbc_plugin_customer_channel() ) === rest_url( "cbc/v1/plugin/download" ) ? "v1" : "v2";' 2>&1)"
 	echo "<?php define( 'CBC_PLUGIN_CHANNEL', '2' );" > "$WORK/site-v2.php"
 	SWITCHED="$(site_wp eval 'echo cbc_plugin_customer_channel(), "|", basename( dirname( cbc_plugin_zip_path( cbc_plugin_customer_channel() ) ) ), "|", str_contains( cbc_plugin_download_url( cbc_plugin_customer_channel() ), "channel=2" ) ? "v2" : "v1";' --require="$WORK/site-v2.php" 2>&1)"
-	LIVE="$(wp eval-file "$WORK/k1b.php" "$WORK" live "$SITE_THEME" "$ZIP" --require="$WORK/live-config.php" 2>&1)"
+	LIVE="$(sbx_wp eval-file "$WORK/k1b.php" "$WORK" live "$SITE_THEME" "$ZIP" --require="$WORK/live-config.php" 2>&1)"
 	CODE=$(( CODE + $? ))
-	if [ "$ZIP" = 1 ]; then
-		rm -rf "$V2_DIR"
-		site_wp eval 'delete_option( "cbc_plugin_zip_meta_2" );' >/dev/null 2>&1
-	fi
-	line() { if [ "$2" = "$3" ]; then echo "OK    $1: očekivano $2, dobiveno $3"; else echo "FAIL  $1: očekivano $2, dobiveno $3"; CODE=1; fi; }
 	OUT="$OUT
 == 7. Lokalna kopija stranice
 $LIVE
 $(line 'preuzimanje kupaca (nakon kupnje i u računu) ostaje V1 bez odobrenja' '1|cbc-license|v1' "$CUSTOMER")
 $(line 'uz CBC_PLUGIN_CHANNEL = 2 preuzimanje kupaca je V2 (zasebna mapa i kanal)' '2|v2|v2' "$SWITCHED")
-$(line 'privremeni V2 paket uklonjen' 'ne' "$([ "$V2_HAD" = 0 ] && [ -e "$V2_DIR" ] && echo da || echo ne)")"
+$(line 'V2 paket na stranici postoji (kanal 2 provjeren na njemu, datoteke stranice nepromijenjene)' 'da' "$([ -f "$V2_DIR/connect-by-code.zip" ] && echo da || echo ne)")"
 else
 	OUT="$OUT
 FAIL  lokalna kopija stranice ($SITE_URL) ne odgovara: pokreni je u Localu"
@@ -489,14 +507,25 @@ FAIL  lokalna kopija stranice ($SITE_URL) ne odgovara: pokreni je u Localu"
 fi
 
 # The option compared with what it was before, read again in a new process.
-AFTER="$(wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );')"
+AFTER="$(sbx_wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );')"
 if [ "$AFTER" = "$(cat "$WORK/before.json")" ]; then
 	OUT="$OUT
-OK    licencna opcija trgovine vraćena na zatečeno stanje: očekivano isto, dobiveno isto"
+OK    licencna opcija izoliranog WordPressa vraćena na zatečeno stanje: očekivano isto, dobiveno isto"
 else
 	OUT="$OUT
-FAIL  licencna opcija trgovine vraćena na zatečeno stanje: očekivano isto, dobiveno drugačije"
+FAIL  licencna opcija izoliranog WordPressa vraćena na zatečeno stanje: očekivano isto, dobiveno drugačije"
 	CODE=1
+fi
+WARN="$(grep -E 'PHP (Warning|Notice|Deprecated|Fatal)' "$SBX/debug.log" 2>/dev/null | grep 'connect-by-code' | head -3)"
+OUT="$OUT
+$(line 'debug.log bez upozorenja plugina' '' "$WARN")"
+SHOP_AFTER="$(sbx_shop_digest)"
+if [ -n "$SHOP_BEFORE" ]; then
+	OUT="$OUT
+$(line 'stvarna trgovina netaknuta (licenca, postavke, ključevi; samo čitanje)' "$SHOP_BEFORE" "$SHOP_AFTER")"
+else
+	OUT="$OUT
+INFO  baza trgovine nije čitljiva (MYSQL_HOME Site shella): usporedba trgovine preskočena (test je ionako ne otvara)"
 fi
 
 OK=$(printf '%s\n' "$OUT" | grep -c '^OK ')

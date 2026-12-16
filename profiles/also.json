@@ -26,6 +26,7 @@
     "sftp_pass": { "secret": true, "label": "Lozinka", "group": "extra" },
     "sci": { "secret": true, "label": "SCI", "span": 4, "hint": "Samo za funkcionalnosti koje ga trebaju (poveznice na tehničku dokumentaciju); slike, opisi i kategorije rade bez njega.", "optional": true, "group": "extra" }
   },
+  "host_keys": { "paco.also.com:22": "SHA256:KcIXJY51yxvGq8hAN2oAeE494FhwqRbfZ2LZdcDNn0A" },
   "require_sources": ["catalog"],
   "sources": [
     {

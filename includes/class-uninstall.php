@@ -1,41 +1,45 @@
 <?php
 /**
- * Deleting the plugin in Dodaci. When the shop asked for it in Postavke, the plugin's options,
- * transients, background jobs, tables (new and legacy) and its capability on the roles go along.
- * Products stay.
+ * Deleting the plugin in Dodaci. When the shop asked for it in Postavke, everything the plugin kept goes
+ * along: the shop on the server with its connections and catalogs, the plugin's tables, options and
+ * background jobs, the image copies, and the image and specification marks on products. Products stay.
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode;
 
-use ConnectByCode\Database\Schema;
+use ConnectByCode\Hub\Catalog\Files;
+use ConnectByCode\Hub\Tables;
+use ConnectByCode\Images\Product_Media;
+use ConnectByCode\Import\Import;
+use ConnectByCode\Import\Product_Writer;
+use ConnectByCode\Import\Schema;
+use ConnectByCode\Settings\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
 class Uninstall {
 
-	public const GROUP = 'connect-by-code';
-
 	public static function run(): void {
-		$settings = get_option( 'cbc_settings' );
-
-		if ( ! is_array( $settings ) || empty( $settings['erase'] ) ) {
+		if ( ! Settings::get()['erase'] ) {
 			return;
 		}
 
 		global $wpdb;
 
 		if ( function_exists( 'as_unschedule_all_actions' ) ) {
-			as_unschedule_all_actions( '', array(), self::GROUP );
+			as_unschedule_all_actions( '', array(), Import::GROUP );
 		}
 
-		wp_clear_scheduled_hook( License\License::HOOK );
-		Schema::drop();
-		Admin\Access::forget();
+		foreach ( array_merge( array( Schema::products(), Schema::terms(), Schema::logs(), Schema::media() ), Tables::all() ) as $table ) {
+			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- table names from Schema.
+		}
 
-		// Client certificates and kept downloads: encrypted files outside the options table.
-		array_map( 'wp_delete_file', (array) glob( Source\Certs::dir() . '/*.bin' ) );
+		Files::remove_all();
+		Product_Media::erase();
+		delete_post_meta_by_key( Product_Writer::SPEC_KEYS );
+		delete_post_meta_by_key( Product_Writer::ORIGIN );
 
 		$wpdb->query(
 			$wpdb->prepare(

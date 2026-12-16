@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Connect by CODE.
  * Description: WooCommerce connector za dobavljače — sinkronizacija, mapiranja i upravljanje katalogom.
- * Version:           2.0.1
+ * Version:           2.1.0
  * Author: CODE. d.o.o.
  * Text Domain: connect-by-code
  * Domain Path: /languages
@@ -15,7 +15,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'CBC_VERSION', '2.0.1' );
+define( 'CBC_VERSION', '2.1.0' );
 define( 'CBC_FILE', __FILE__ );
 define( 'CBC_PATH', plugin_dir_path( __FILE__ ) );
 define( 'CBC_URL', plugin_dir_url( __FILE__ ) );
@@ -23,10 +23,6 @@ define( 'CBC_URL', plugin_dir_url( __FILE__ ) );
 require_once CBC_PATH . 'includes/class-autoloader.php';
 
 ConnectByCode\Autoloader::register();
-
-register_activation_hook( __FILE__, array( ConnectByCode\Database\Schema::class, 'install' ) );
-register_activation_hook( __FILE__, array( ConnectByCode\Schedule\Scheduler::class, 'activate' ) );
-register_deactivation_hook( __FILE__, array( ConnectByCode\Schedule\Scheduler::class, 'stop' ) );
 
 add_action(
 	'plugins_loaded',

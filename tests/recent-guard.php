@@ -146,3 +146,68 @@ function cbc_test_recent_end( string $file ): array {
 
 	return array( $back, $diff ? 'razlikuje se: ' . implode( ',', $diff ) : 'ok' );
 }
+
+/*
+ * SFTP fingerprints (cbc_host_keys, Host_Keys) and their warnings (Alerts, code host_key): a check
+ * that confirms a test server's key or settles profiles notes both as they were, in a file outside
+ * the process, and puts them back after (also when it failed), read again from the database.
+ */
+
+function cbc_test_host_keys_read(): array {
+	global $wpdb;
+
+	$out = array();
+
+	foreach ( array( 'cbc_host_keys', 'cbc_alerts' ) as $name ) {
+		$value        = maybe_unserialize( (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$out[ $name ] = is_array( $value ) ? $value : null;
+	}
+
+	$out['alerts'] = array_filter( array_map( static fn( $codes ) => $codes['host_key'] ?? null, (array) $out['cbc_alerts'] ) );
+	unset( $out['cbc_alerts'] );
+
+	return $out;
+}
+
+/** Notes them; a check's own servers (local, *.invalid) start unknown, no key left from an earlier run; real ones stay. */
+function cbc_test_host_keys_start( string $file ): void {
+	$was = cbc_test_host_keys_read();
+
+	file_put_contents( $file, wp_json_encode( $was ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+	$own = static fn( string $server ): bool => (bool) preg_match( '/^(localhost|127\.0\.0\.1|[a-z0-9.-]+\.invalid):\d+$/', $server );
+	update_option( 'cbc_host_keys', array_filter( (array) $was['cbc_host_keys'], static fn( $server ) => ! $own( (string) $server ), ARRAY_FILTER_USE_KEY ), false );
+	wp_cache_delete( 'cbc_host_keys', 'options' );
+}
+
+/** Back as they were; 'ok' or what still differs. */
+function cbc_test_host_keys_end( string $file ): string {
+	$was = json_decode( (string) file_get_contents( $file ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+	wp_cache_delete( 'cbc_host_keys', 'options' );
+	wp_cache_delete( 'cbc_alerts', 'options' );
+	wp_cache_delete( 'alloptions', 'options' );
+
+	if ( null === $was['cbc_host_keys'] ) {
+		delete_option( 'cbc_host_keys' );
+	} else {
+		update_option( 'cbc_host_keys', $was['cbc_host_keys'], false );
+	}
+
+	$now = cbc_test_host_keys_read();
+
+	foreach ( array_keys( (array) $now['alerts'] + (array) $was['alerts'] ) as $supplier ) {
+		if ( isset( $was['alerts'][ $supplier ] ) ) {
+			\ConnectByCode\Support\Alerts::set( (string) $supplier, 'host_key', (string) $was['alerts'][ $supplier ]['message'] );
+		} else {
+			\ConnectByCode\Support\Alerts::clear( (string) $supplier, 'host_key' );
+		}
+	}
+
+	wp_cache_delete( 'cbc_host_keys', 'options' );
+	wp_cache_delete( 'cbc_alerts', 'options' );
+	wp_cache_delete( 'alloptions', 'options' );
+	$now = cbc_test_host_keys_read();
+
+	return wp_json_encode( array( $now['cbc_host_keys'], array_map( static fn( $a ) => $a['message'], (array) $now['alerts'] ) ) ) === wp_json_encode( array( $was['cbc_host_keys'], array_map( static fn( $a ) => $a['message'], (array) $was['alerts'] ) ) ) ? 'ok' : 'razlikuje se';
+}

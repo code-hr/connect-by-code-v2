@@ -1,0 +1,466 @@
+<?php
+/**
+ * The shop's supplier connections on the local hub: the result of the last check, the shop's catalog
+ * choice, the schedule and the pause.
+ *
+ * @package ConnectByCode
+ */
+
+namespace ConnectByCode\Hub;
+
+use ConnectByCode\Hub\Catalog\Catalogs;
+use ConnectByCode\Hub\Catalog\Files;
+use ConnectByCode\Hub\Catalog\Store;
+use ConnectByCode\Hub\Suppliers\Also;
+use ConnectByCode\Hub\Suppliers\Custom;
+use ConnectByCode\Hub\Suppliers\Custom_File;
+use ConnectByCode\Support\Crypto;
+
+defined( 'ABSPATH' ) || exit;
+
+class Connections {
+
+	public const CHECKING = 'checking';
+
+	public const CONNECTED = 'connected';
+
+	public const FAILED = 'failed';
+
+	/** Tables holding rows of a connection. */
+	private const OWNED = array( 'catalogs', 'catalog_categories', 'catalog_products', 'connection_held', 'events', 'catalog_lookup', 'catalog_codes', 'catalog_fields' );
+
+	/**
+	 * Stores new credentials and queues a check. The previous result stays visible until the check
+	 * finishes; a check token keeps an older check from overwriting a newer one.
+	 *
+	 * @param array<string, string> $credentials Working secrets the supplier calls use.
+	 * @param array<string, string> $form        What the shop typed, to show in the form again.
+	 * @return array<string, mixed>
+	 */
+	public static function save( string $supplier, array $credentials, int $expires_at, array $form = array() ): array {
+		$check = bin2hex( random_bytes( 8 ) );
+
+		if ( array() !== $form ) {
+			$credentials['_form'] = $form;
+		}
+
+		$encrypted = Crypto::encrypt( (string) wp_json_encode( $credentials, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+		$existing  = self::find( $supplier );
+
+		if ( null === $existing ) {
+			Db::run(
+				"INSERT INTO {connections} (supplier, credentials, cert_expires_at, status, check_token, created_at)
+				VALUES (?, ?, ?, 'checking', ?, UTC_TIMESTAMP())",
+				array( $supplier, $encrypted, $expires_at, $check )
+			);
+		} else {
+			Db::run(
+				"UPDATE {connections}
+				SET credentials = ?, cert_expires_at = ?, status = 'checking', error = NULL, message = NULL, progress = 0, check_token = ?, checked_at = NULL
+				WHERE id = ?",
+				array( $encrypted, $expires_at, $check, (int) $existing['id'] )
+			);
+		}
+
+		$connection = (array) self::find( $supplier );
+
+		Slots::forget();
+		Calls::forgive( $supplier );
+
+		Queue::push(
+			'connection_check',
+			array(
+				'connection' => (int) $connection['id'],
+				'check'      => $check,
+			)
+		);
+
+		return $connection;
+	}
+
+	/**
+	 * @return array<string, mixed>|null
+	 */
+	public static function find( string $supplier ): ?array {
+		return Db::row( 'SELECT * FROM {connections} WHERE supplier = ?', array( $supplier ) );
+	}
+
+	/**
+	 * Whether an own supplier's saved source travels unencrypted (public HTTP or anonymous FTP). A source
+	 * with a login over plain HTTP or FTP is never fetched (Custom_File::exposed()).
+	 */
+	public static function plain( string $supplier ): bool {
+		$connection = Custom::is( $supplier ) ? self::find( $supplier ) : null;
+
+		return null !== $connection && Custom_File::plain( self::credentials( $connection ) );
+	}
+
+	/**
+	 * @return array<string, mixed>|null
+	 */
+	public static function by_id( int $id ): ?array {
+		return Db::row( 'SELECT * FROM {connections} WHERE id = ?', array( $id ) );
+	}
+
+	/**
+	 * @return list<array<string, mixed>>
+	 */
+	public static function all(): array {
+		return Db::rows( 'SELECT * FROM {connections} ORDER BY id' );
+	}
+
+	public static function pause( int $id, bool $paused ): void {
+		Db::run( 'UPDATE {connections} SET paused = ? WHERE id = ?', array( (int) $paused, $id ) );
+		Slots::forget();
+
+		if ( $paused ) {
+			Queue::stop_connection( $id );
+		}
+
+		Schedule::soon();
+	}
+
+	/**
+	 * The suppliers the shop picks to work after a downgrade, none up to the plan's slots. The other holders
+	 * pause until the shop resumes them.
+	 *
+	 * @param list<int> $ids
+	 */
+	public static function keep( array $ids ): void {
+		foreach ( self::all() as $connection ) {
+			if ( Slots::holds( $connection ) ) {
+				Db::run( 'UPDATE {connections} SET paused = ? WHERE id = ?', array( (int) ! in_array( (int) $connection['id'], $ids, true ), (int) $connection['id'] ) );
+			}
+		}
+
+		Slots::forget();
+		Schedule::soon();
+	}
+
+	/**
+	 * The connection with its catalog, events and calls.
+	 */
+	public static function remove( int $id ): void {
+		Queue::stop_connection( $id );
+
+		Db::transaction(
+			static function () use ( $id ): void {
+				foreach ( self::OWNED as $table ) {
+					Db::run( 'DELETE FROM {' . $table . '} WHERE connection_id = ?', array( $id ) );
+				}
+
+				Db::run( 'DELETE FROM {connections} WHERE id = ?', array( $id ) );
+			}
+		);
+
+		// The refresh state first: ending it touches the connection's folder, which then goes as a whole.
+		Catalog\Run::forget( $id );
+		Files::remove( $id );
+		Slots::forget();
+	}
+
+	/**
+	 * @param array<string, mixed> $connection
+	 * @return array<string, mixed>
+	 */
+	private static function decoded( array $connection ): array {
+		$credentials = json_decode( Crypto::decrypt( (string) $connection['credentials'] ), true );
+
+		return is_array( $credentials ) ? $credentials : array();
+	}
+
+	/**
+	 * Adds keys to the stored credentials without a new check, e.g. the shop's column choice.
+	 *
+	 * @param array<string, string> $patch
+	 */
+	public static function merge_credentials( int $id, array $patch ): void {
+		$row = self::by_id( $id );
+
+		if ( null === $row ) {
+			return;
+		}
+
+		$credentials = array_merge( self::credentials( $row ), $patch );
+
+		Db::run(
+			'UPDATE {connections} SET credentials = ? WHERE id = ?',
+			array( Crypto::encrypt( (string) wp_json_encode( $credentials, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ), $id )
+		);
+	}
+
+	/**
+	 * The working credentials, without the shop's form.
+	 *
+	 * @param array<string, mixed> $connection
+	 * @return array<string, string>
+	 */
+	public static function credentials( array $connection ): array {
+		$credentials = self::decoded( $connection );
+		unset( $credentials['_form'] );
+		$out = array();
+
+		foreach ( $credentials as $key => $value ) {
+			if ( is_scalar( $value ) ) {
+				$out[ (string) $key ] = (string) $value;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Keeps what the shop typed when the credentials stay the same.
+	 *
+	 * @param array<string, mixed>  $connection
+	 * @param array<string, string> $form
+	 */
+	public static function remember_form( array $connection, array $form ): void {
+		$decoded          = self::decoded( $connection );
+		$decoded['_form'] = $form;
+
+		Db::run(
+			'UPDATE {connections} SET credentials = ? WHERE id = ?',
+			array(
+				Crypto::encrypt( (string) wp_json_encode( $decoded, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ),
+				(int) $connection['id'],
+			)
+		);
+	}
+
+	/**
+	 * What the shop typed last, to show in the form again. Secrets of certificates never leave.
+	 *
+	 * @param array<string, mixed> $connection
+	 * @return array<string, string>
+	 */
+	public static function form( array $connection ): array {
+		$decoded = self::decoded( $connection );
+		$out     = array();
+
+		if ( is_array( $decoded['_form'] ?? null ) ) {
+			foreach ( $decoded['_form'] as $key => $value ) {
+				if ( is_scalar( $value ) && self::showable( (string) $value ) ) {
+					$out[ (string) $key ] = (string) $value;
+				}
+			}
+		}
+
+		if ( array() !== $out ) {
+			return $out;
+		}
+
+		foreach ( self::legacy_form( (string) ( $connection['supplier'] ?? '' ), self::credentials( $connection ) ) as $key => $value ) {
+			if ( self::showable( $value ) ) {
+				$out[ $key ] = $value;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * A form for credentials stored before the hub kept forms.
+	 *
+	 * @param array<string, string> $credentials
+	 * @return array<string, string>
+	 */
+	private static function legacy_form( string $supplier, array $credentials ): array {
+		if ( 'microline' === $supplier && '' !== ( $credentials['customer_key'] ?? '' ) && '' !== ( $credentials['password'] ?? '' ) ) {
+			return array(
+				'access' => 'link',
+				'link'   => 'https://www.microline.hr/Microline.Screen.Report_Microline.Screen.Report.ItemListAndData.ashx?' . http_build_query(
+					array(
+						'customerKey' => $credentials['customer_key'],
+						'password'    => $credentials['password'],
+					)
+				),
+			);
+		}
+
+		if ( 'msan' === $supplier && '' !== ( $credentials['cert'] ?? '' ) ) {
+			return array(
+				'cert_mode' => 'p12',
+				'file_p12'  => 'Certifikat je spremljen',
+			);
+		}
+
+		$out = array();
+
+		foreach ( $credentials as $key => $value ) {
+			if ( ! in_array( $key, array( 'cert', 'key', 'ca' ), true ) && self::showable( $value ) ) {
+				$out[ $key ] = $value;
+			}
+		}
+
+		return $out;
+	}
+
+	private static function showable( string $value ): bool {
+		return '' !== $value && strlen( $value ) <= 2000 && ! str_contains( $value, 'BEGIN ' );
+	}
+
+	/**
+	 * Whether these are exactly the stored credentials.
+	 *
+	 * @param array<string, mixed>  $connection
+	 * @param array<string, string> $credentials
+	 */
+	public static function same( array $connection, array $credentials ): bool {
+		$stored = self::pack( self::credentials( $connection ) );
+		$given  = self::pack( $credentials );
+
+		return strlen( $stored ) === strlen( $given ) && hash_equals( $stored, $given );
+	}
+
+	/**
+	 * @param array<string, string> $credentials
+	 */
+	private static function pack( array $credentials ): string {
+		ksort( $credentials );
+		$pairs = array();
+
+		foreach ( $credentials as $key => $value ) {
+			$pairs[] = (string) $key . "\0" . (string) $value;
+		}
+
+		return implode( "\n", $pairs );
+	}
+
+	/**
+	 * Records a finished check without touching the credentials or queueing another one.
+	 */
+	public static function finish( int $id, string $status, string $error, string $message ): void {
+		Db::run(
+			'UPDATE {connections} SET status = ?, error = ?, message = ?, checked_at = UTC_TIMESTAMP() WHERE id = ?',
+			array( $status, $error, mb_substr( $message, 0, 500 ), $id )
+		);
+	}
+
+	/**
+	 * Percent and sentence while a check is still running. A finished check is left alone.
+	 */
+	public static function progress( int $id, int $pct, string $message ): void {
+		Db::run(
+			'UPDATE {connections} SET progress = ?, message = ? WHERE id = ? AND status = ?',
+			array( max( 0, min( 99, $pct ) ), mb_substr( $message, 0, 500 ), $id, self::CHECKING )
+		);
+	}
+
+	public static function mark( int $id, string $check, string $status, ?string $error = null, ?string $message = null ): bool {
+		return Db::run(
+			'UPDATE {connections} SET status = ?, error = ?, message = ?, checked_at = UTC_TIMESTAMP() WHERE id = ? AND check_token = ?',
+			array( $status, $error, null === $message ? null : mb_substr( $message, 0, 500 ), $id, $check )
+		) > 0;
+	}
+
+	/**
+	 * Every connection as the plugin sees it, each with its slot.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public static function views(): array {
+		return array_map(
+			static fn ( array $connection ): array => self::view( $connection, Slots::paused( $connection ) ),
+			self::all()
+		);
+	}
+
+	/**
+	 * Connection as the plugin sees it. Credentials stay inside the hub.
+	 *
+	 * @param array<string, mixed> $connection
+	 * @param string               $paused Slots::paused(): '', manual or plan.
+	 * @return array<string, mixed>
+	 */
+	public static function view( array $connection, string $paused = '' ): array {
+		$view = array(
+			'supplier'        => (string) $connection['supplier'],
+			'status'          => (string) $connection['status'],
+			'paused'          => $paused,
+			'error'           => (string) ( $connection['error'] ?? '' ),
+			'message'         => (string) ( $connection['message'] ?? '' ),
+			'progress'        => max( 0, min( 100, (int) ( $connection['progress'] ?? 0 ) ) ),
+			'cert_expires_at' => (int) $connection['cert_expires_at'],
+			'checked_at'      => null === $connection['checked_at'] ? 0 : (int) strtotime( $connection['checked_at'] . ' UTC' ),
+			'configured_at'   => null === ( $connection['configured_at'] ?? null ) ? 0 : (int) strtotime( $connection['configured_at'] . ' UTC' ),
+			'created_at'      => empty( $connection['created_at'] ) ? 0 : (int) strtotime( (string) $connection['created_at'] . ' UTC' ),
+			'retry_at'        => self::retry_at( $connection ),
+		);
+
+		if ( Custom::is( (string) $connection['supplier'] ) ) {
+			$credentials = self::credentials( $connection );
+			$probe       = json_decode( (string) ( $credentials['probe'] ?? '' ), true );
+			$map         = json_decode( (string) ( $credentials['map'] ?? '' ), true );
+
+			if ( is_array( $probe ) && self::CONNECTED === $view['status'] && ! self::has_preview( $probe ) ) {
+				$probe['preview'] = Custom_File::preview( Store::source( (int) $connection['id'] ) );
+			}
+
+			if ( is_array( $probe ) && self::CONNECTED === $view['status'] && '' === trim( (string) ( $probe['source'] ?? '' ) ) ) {
+				$path = Files::path( (int) $connection['id'], Custom_File::CATALOG );
+
+				if ( is_file( $path ) ) {
+					$outline = Custom_File::outline( $path );
+					$offers  = Files::path( (int) $connection['id'], Custom_File::OFFERS );
+					$source  = $outline['source'];
+
+					if ( is_file( $offers ) ) {
+						$source = Custom_File::join_source( $source, Custom_File::outline( $offers )['source'] );
+					}
+
+					$probe['source'] = $source;
+
+					if ( ! isset( $probe['nests'] ) || ! is_array( $probe['nests'] ) ) {
+						$probe['nests'] = $outline['nests'];
+					}
+				}
+			}
+
+			$view['label']  = (string) ( $credentials['label'] ?? '' );
+			$view['mapped'] = is_array( $map ) && '' !== (string) ( $map['sku'] ?? '' );
+			$view['probe']  = is_array( $probe ) ? $probe : null;
+			$view['map']    = is_array( $map ) ? $map : null;
+		}
+
+		return $view;
+	}
+
+	/**
+	 * @param array<string, mixed> $probe
+	 */
+	private static function has_preview( array $probe ): bool {
+		if ( ! is_array( $probe['preview'] ?? null ) ) {
+			return false;
+		}
+
+		foreach ( $probe['preview'] as $item ) {
+			if ( is_array( $item ) && '' !== trim( (string) ( $item['key'] ?? '' ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * When ALSO still holds the XML gateway shut, unix time it opens. Otherwise 0.
+	 *
+	 * @param array<string, mixed> $connection
+	 */
+	private static function retry_at( array $connection ): int {
+		if ( 'also' !== ( $connection['supplier'] ?? '' ) ) {
+			return 0;
+		}
+
+		$id = (int) $connection['id'];
+
+		if ( Catalogs::reusable( $id ) || Catalogs::busy( $id ) ) {
+			return 0;
+		}
+
+		$wait = Calls::wait( Also::catalog_call( self::credentials( $connection ) ) );
+
+		return $wait > 0 ? time() + $wait : 0;
+	}
+}
