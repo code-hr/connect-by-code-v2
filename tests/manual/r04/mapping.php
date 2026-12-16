@@ -206,10 +206,11 @@ r04_jobs();
 
 $registry = r04b_paths( $ml );
 r04_check( array() === array_values( array_diff( array_merge( $catalog_ref, $price_ref ), $registry ) ), 'lokalno popunjavanje: MICROLINE registar iz spremljenih datoteka', count( $registry ) . ' polja' );
-// Downloaded files are read locally; only a per item source without a stored answer may ask for one item (R04f).
+// Downloaded files are read locally; only a per item source without a stored answer may ask for an item,
+// the next one when an item has no data, three at most (R04f, R04g).
 $asked = array_slice( is_file( R04_DIR . '/requests.log' ) ? (array) file( R04_DIR . '/requests.log' ) : array(), $requests );
 $items = count( array_filter( $asked, static fn ( string $line ): bool => str_contains( $line, 'Report.ItemData.ashx' ) ) );
-r04_check( count( $asked ) === $items && $items <= 1, 'lokalno popunjavanje: bez preuzimanja datoteka (najviše jedan uzorak ItemData)', count( $asked ) . ' zahtjeva, ItemData ' . $items );
+r04_check( count( $asked ) === $items && $items <= 3, 'lokalno popunjavanje: bez preuzimanja datoteka (najviše tri uzorka ItemData)', count( $asked ) . ' zahtjeva, ItemData ' . $items );
 r04_check( count( r04b_paths( r04_id( 'c00000043' ) ) ) > 0 && false === get_option( Worker::FIELDS_SCAN ), 'lokalno popunjavanje: i vlastiti dobavljači, jednom' );
 
 // ---------------------------------------------------------------- 4. Own supplier: two sources, names as in the files.

@@ -23,6 +23,7 @@ use ConnectByCode\Hub\Catalog\Store;
 use ConnectByCode\Hub\Connections;
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Http_Error;
+use ConnectByCode\Hub\Jobs\Catalog_Fields;
 use ConnectByCode\Hub\Queue;
 use ConnectByCode\Hub\Schedule;
 use ConnectByCode\Hub\Slots;
@@ -115,11 +116,13 @@ class Catalog {
 			}
 
 			$data += array(
-				'categories' => Store::tree( $id ),
-				'brands'     => Store::brands( $id ),
-				'fields'     => $fields,
-				'sources'    => $table['sources'],
-				'settings'   => array() === $saved ? null : $saved,
+				'categories'  => Store::tree( $id ),
+				'brands'      => Store::brands( $id ),
+				'fields'      => $fields,
+				'sources'     => $table['sources'],
+				'settings'    => array() === $saved ? null : $saved,
+				// Fields of item details still being learned (or not known yet): the wizard says so and asks again.
+				'item_fields' => Catalog_Fields::state( $id, $source ),
 			);
 		}
 

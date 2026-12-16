@@ -53,6 +53,30 @@ function r04_answer( $pre, $args, $url ) {
 		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
 		$item = R04_FEEDS . '/microline-ItemData.xml'; // The attached test answer (no item key inside, as Microline's).
 
+		// R04g: ItemData that dies with the process (.kill), times out (.timeout), is slow (.delay, seconds)
+		// or has no data for the first N items asked (.warnfirst N; .seen counts them).
+		if ( is_file( $item . '.kill' ) ) {
+			unlink( $item . '.kill' );
+			posix_kill( getmypid(), 9 );
+		}
+
+		if ( is_file( $item . '.timeout' ) ) {
+			return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 40001 milliseconds with 0 bytes received' );
+		}
+
+		if ( is_file( $item . '.delay' ) ) {
+			sleep( (int) file_get_contents( $item . '.delay' ) );
+		}
+
+		if ( is_file( $item . '.warnfirst' ) && 'cbc-provjera-prijave' !== ( $query['itemKey'] ?? '' ) ) {
+			$seen = 1 + ( is_file( $item . '.seen' ) ? (int) file_get_contents( $item . '.seen' ) : 0 );
+			file_put_contents( $item . '.seen', (string) $seen );
+		}
+
+		if ( isset( $seen ) && $seen <= (int) file_get_contents( $item . '.warnfirst' ) ) {
+			return array( 'headers' => array(), 'body' => '<?xml version="1.0"?><items><warning>Artikl nije pronađen.</warning></items>', 'response' => array( 'code' => 200, 'message' => '' ), 'cookies' => array(), 'filename' => null );
+		}
+
 		// A test that makes Microline fail (r04_status()) gets that status for every item.
 		if ( is_file( $item . '.status' ) ) {
 			return array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => (int) file_get_contents( $item . '.status' ), 'message' => '' ), 'cookies' => array(), 'filename' => null );

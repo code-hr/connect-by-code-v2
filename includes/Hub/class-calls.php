@@ -371,7 +371,8 @@ class Calls {
 	 * Settles a request whose code returned normally. Some adapters read the HTTP status themselves after
 	 * the call (an item without data, a busy server), so the observed status still decides: 429, and 503
 	 * with Retry-After, hold the call as asked; 502, 503 and 504 without it are a temporary failure with
-	 * the usual backoff and jitter. The method's interval always stays the least wait.
+	 * the usual backoff and jitter, and so is a data call's transport error (a timeout, a broken
+	 * connection) the adapter reads afterwards. The method's interval always stays the least wait.
 	 *
 	 * @param array<string, mixed> $call
 	 */
@@ -383,6 +384,8 @@ class Calls {
 			self::settle( $call, 'throttled', max( $after, (int) $call['every'], self::backoff( 1 ) ) );
 		} elseif ( in_array( $status, self::TEMPORARY, true ) ) {
 			self::settle( $call, 'failed' );
+		} elseif ( self::DATA === $call['kind'] && 0 !== (int) $call['errno'] ) {
+			self::settle( $call, $call['sent'] ? 'failed' : 'unsent' );
 		} else {
 			self::settle( $call, 'ok' );
 		}

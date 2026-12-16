@@ -41,6 +41,7 @@ class Catalog {
 				'sources'    => self::sources( $body['sources'] ?? array() ),
 				'settings'   => self::settings( $body['settings'] ?? null ),
 				'source'     => mb_substr( wp_check_invalid_utf8( (string) ( $body['source'] ?? '' ) ), 0, 42000 ),
+				'itemFields' => in_array( $body['item_fields'] ?? '', array( 'loading', 'missing' ), true ) ? (string) $body['item_fields'] : '',
 			);
 
 			if ( $custom && is_array( $body['needs'] ?? null ) ) {

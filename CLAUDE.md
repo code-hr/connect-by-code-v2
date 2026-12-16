@@ -103,6 +103,12 @@ Ovaj file čita Claude Code na početku svake sesije. Drži ga kratkim i ažurni
 - Nalaz R03: MICROLINE 503 bez Retry-After regulator ne broji kao neuspjeh (status se provjerava nakon `Calls::run`).
 - Provjera: `tests/manual/korak-r04.sh` 161/161, `korak-r06.sh` 44/44.
 
+**Stanje R04g (16. 12. 2026., lokalno, necommitano; bez nove sheme; detalji u STATUS-u):**
+- **Polja izvora po artiklu (trajno):** uči ih zaseban posao `catalog_fields` (`items`), koji osvježavanje kataloga stavlja u red prije oznake „spreman” (`Catalog_Fields::queue_items()`, nikad dva). Katalog nikad ne čeka ItemData. Čarobnjak čita `item_fields` (`Catalog_Fields::state()`: `loading`/`missing`), prikazuje status i jednom osvježava polja uz zadržane odabire.
+- Najviše 3 kandidata po prolazu (warning = sljedeći); mrežna greška prekida; čekanje regulatora ≤ 60 s posao čeka.
+- **Regulator (trajno):** greška prijenosa podatkovnog poziva koju adapter čita nakon `Calls::run()` je neuspjeh s čekanjem (`Calls::answered()`).
+- Provjera: `korak-r04.sh` (`R04_ONLY_SCENARIOS=1`) 148/148, samo R04g `R04_ONLY_ITEMS=1` 75/75.
+
 **Stanje R08 (15. 12. 2026., lokalno, necommitano, ista grana; VERIFY, bez nove sheme; detalji u STATUS-u):**
 - **Revizija konfiguracije (trajno):** `Import\Config` (`cbc_config_rev`) se pomiče atomski pri spremanju postavki, marži, dobavljača i Hub mapiranja (samo stvarna promjena). `Product_Writer` je čita iz tablice prije svakog proizvoda; promjena baca `Config_Changed`, uvoz ponovno čita stranicu od tog artikla s novom konfiguracijom, `Repricer` nastavlja s novim vrijednostima. Novi posao koji upisuje proizvode mora ići kroz `Product_Writer` ili `Config::sync()`.
 - **Oporavak stvaranja:** novi proizvod nosi `_cbc_origin` (dobavljač|SKU); proizvod bez retka veze nakon pada preuzima se (`adopt()`), proizvod trgovine nikad.

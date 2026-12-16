@@ -2,8 +2,8 @@
 /**
  * R04f in the sandbox, after details.php (the MICROLINE connection stays): fields of a per item source
  * before anything of it is mapped. One representative ItemData request when no whole answer is stored,
- * the answer stored for the import, no request while one is stored, one request per run at most (an item
- * without data, a supplier that does not answer), and the catalog refresh doing the same. ItemData
+ * the answer stored for the import, no request while one is stored, three candidates per run at most for
+ * items without data, one request when the supplier does not answer, and the catalog refresh doing the same. ItemData
  * answers come from the attached test XML, never from the supplier.
  *
  * @package ConnectByCode
@@ -78,8 +78,8 @@ r04_check( count( $rows ) >= 10, 'otkrivanje: tablica mapiranja ima skupinu Deta
 $before = count( r04f_items() );
 r04f_scan( $ml );
 Db::run( "DELETE FROM {calls} WHERE method <> 'ItemData'" ); // Sandbox only: the confirmed catalog interval.
-r04_refresh( 'microline' );
-r04_check( count( r04f_items() ) === $before, 'otkrivanje: spremljen odgovor se ponovno koristi (bez zahtjeva u skeniranju ni osvježavanju kataloga)', ( count( r04f_items() ) - $before ) . ' zahtjeva' );
+$ran = r04_refresh( 'microline' );
+r04_check( count( r04f_items() ) === $before, 'otkrivanje: spremljen odgovor se ponovno koristi (bez zahtjeva u skeniranju ni osvježavanju kataloga)', ( count( r04f_items() ) - $before ) . ' zahtjeva: ' . wp_json_encode( array_slice( r04f_items(), $before ) ) . ' / ' . wp_json_encode( array_column( $ran, 'type' ) ) );
 
 // Mapping a field of the answer later: the sampled item is not asked again by the details run.
 $detail = Source_Fields::id( Source_Fields::PER_ITEM, 'availability' );
@@ -91,7 +91,7 @@ r04_check( ! in_array( $first, array_slice( r04f_items(), $before ), true ), 'ot
 r04_call( 'POST', '/v1/connections/microline/settings', array( 'categories' => array( $chosen ), 'fields' => $base ) );
 r04_jobs();
 
-// No whole answer stored, the item has no data: one request, nothing invented, the next run another item.
+// No whole answer stored, items have no data: three candidates per run at most, nothing invented, the next run other items.
 Db::run( "DELETE FROM {supplier_items} WHERE supplier = 'microline'" );
 Db::run( 'DELETE FROM {catalog_fields} WHERE connection_id = ? AND source = ?', array( $ml, Source_Fields::PER_ITEM ) );
 rename( $answer, $answer . '.off' );
@@ -100,7 +100,7 @@ r04f_scan( $ml );
 $one    = array_slice( r04f_items(), $before );
 r04f_scan( $ml );
 $two    = array_slice( r04f_items(), $before );
-r04_check( 1 === count( $one ) && 2 === count( $two ) && $two[0] !== $two[1] && array() === r04f_details( $ml ), 'otkrivanje: artikl bez podataka → jedan zahtjev po prolazu, sljedeći prolaz drugi artikl, bez izmišljenih polja', wp_json_encode( $two ) );
+r04_check( 3 === count( $one ) && 6 === count( $two ) && 6 === count( array_unique( $two ) ) && array() === r04f_details( $ml ), 'otkrivanje: artikli bez podataka → najviše tri zahtjeva po prolazu, sljedeći prolaz drugi artikli, bez izmišljenih polja', wp_json_encode( $two ) );
 
 // The supplier does not answer: the job ends without an error and the registry stays.
 r04_status( 'microline-ItemData.xml', 503 );

@@ -51,6 +51,11 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                     </label>
                 </div>
 
+                <div class="cdc-notice" id="cbc-field-status" role="status" style="display:none;">
+                    <span class="cdc-notice__icon dashicons dashicons-update"></span>
+                    <p data-cbc-field-status-text></p>
+                </div>
+
                 <div class="cdc-categories__tools">
                     <div class="cdc-search">
                         <input type="search" id="cbc-field-search" placeholder="<?php echo esc_attr__( 'Pretraži polja dobavljača...', 'connect-by-code' ); ?>" autocomplete="off">

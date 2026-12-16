@@ -58,6 +58,9 @@ class Microline_Catalog implements Catalog_Source, Specs_By_Choice, Per_Item_Sou
 
 	private const DETAILS_TIMEOUT = 40;
 
+	/** Representative items asked at most in one round for the fields of item details. */
+	private const SAMPLES = 3;
+
 	/** Pause between item calls, in microseconds. */
 	private const DETAILS_PAUSE = 100000;
 
@@ -346,10 +349,30 @@ class Microline_Catalog implements Catalog_Source, Specs_By_Choice, Per_Item_Sou
 
 	/**
 	 * Item details of one product, for the mapping: a stored whole answer of the connection's catalog, or
-	 * one representative item (the first the wizard's sample asks for: available, with a GTIN, the richest
-	 * record; an item known to have details first). An item Microline has no data for is not asked again.
+	 * a representative item (the first the wizard's sample asks for: available, with a GTIN, the richest
+	 * record; an item known to have details first). An item Microline has no data for (a warning) is kept
+	 * as such and never asked again, and the next candidate is asked, SAMPLES in all. A failed request
+	 * (Supplier_Error, Retry_Later) ends the round: the regulator decides when the next one may go.
 	 */
 	public function item_sample( int $connection, array $credentials ): array {
+		for ( $tried = 0; $tried < self::SAMPLES; $tried++ ) {
+			$answer = $this->one_sample( $connection, $credentials );
+
+			if ( null !== $answer ) {
+				return $answer;
+			}
+		}
+
+		return array();
+	}
+
+	/**
+	 * One round of item_sample(): the stored answer or the answer of the next candidate; null when the
+	 * candidate had no data, so the next one goes; an empty list when there is nobody left to ask.
+	 *
+	 * @return array<string, array<string, string|list<string>>>|null
+	 */
+	private function one_sample( int $connection, array $credentials ): ?array {
 		$stored = Db::value(
 			'SELECT i.content FROM {catalog_products} p JOIN {supplier_items} i ON i.supplier = ? AND i.sku = p.sku
 			WHERE p.connection_id = ? AND p.active = 1 AND i.content IS NOT NULL LIMIT 1',
@@ -376,7 +399,7 @@ class Microline_Catalog implements Catalog_Source, Specs_By_Choice, Per_Item_Sou
 
 		self::remember( (string) $sku, null === $item ? null : self::specs( $item['properties'] ), null === $item ? null : $item['paths'] );
 
-		return null === $item || array() === $item['paths'] ? array() : array( Source_Fields::PER_ITEM => $item['paths'] );
+		return null === $item || array() === $item['paths'] ? null : array( Source_Fields::PER_ITEM => $item['paths'] );
 	}
 
 	/**

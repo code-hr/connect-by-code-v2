@@ -70,6 +70,8 @@ final class Activity {
 
 		if ( isset( $jobs['running']['catalog_specs'] ) ) {
 			$out[] = self::entry( 'details', '', null );
+		} elseif ( isset( $jobs['running']['catalog_fields'] ) ) {
+			$out[] = self::entry( 'details', __( 'Učitavam polja detalja artikla…', 'connect-by-code' ), null );
 		}
 
 		$photos = (int) ( $data['photos'][ $supplier ] ?? 0 );

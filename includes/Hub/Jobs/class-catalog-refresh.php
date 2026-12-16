@@ -113,6 +113,10 @@ class Catalog_Refresh {
 		}
 
 		Run::finish( $id, Run::CATALOG );
+
+		// Fields of per item sources, from a representative item when none is stored, in a job of their own:
+		// queued before the catalog is ready, so the wizard never sees a ready catalog without it.
+		Catalog_Fields::queue_items( $id, $source );
 		Catalogs::mark( $id, Catalogs::READY, '', 100 );
 
 		// The whole catalog was read: fields no read met for a month leave the register, unless mapped.
@@ -141,9 +145,6 @@ class Catalog_Refresh {
 		// Prices and stock the catalog carries go to the shop now, then the content it changed.
 		Import::offers_soon( (string) $connection['supplier'] );
 		Import::changes_soon( (string) $connection['supplier'] );
-
-		// Fields of per item sources for the mapping, from one representative item when none is stored.
-		Catalog_Fields::items( $id, $source, Connections::credentials( $connection ) );
 
 		self::queue_specs( $id );
 		Catalogs::again( $id );

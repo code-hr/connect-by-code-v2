@@ -27,11 +27,36 @@ step() {
 	}
 }
 
-if [ -z "${R04_ONLY_TARGETS:-}" ]; then
+# R04g: fields of item details at the first connection (R04_ONLY_ITEMS=1: only what they need).
+items() {
+	local out jsdom="${XDG_CACHE_HOME:-$HOME/.cache}/cbc-jsdom"
+	step "$DIR/r04/items.php"
+	step "$DIR/r04/items.php" kill-prep
+	# The queue runner dies with SIGKILL during the ItemData request (the process kills itself).
+	out="$(sbx_wp eval-file "$DIR/r04/items.php" kill-run 2>&1)"
+	if echo "$out" | grep -q 'NOT KILLED'; then echo "FAIL  prekid: proces nije ubijen"; FAIL=$((FAIL + 1)); else echo "OK    prekid: proces ubijen (SIGKILL) tijekom zahtjeva ItemData"; OK=$((OK + 1)); fi
+	step "$DIR/r04/items.php" kill-check
+	step "$DIR/r04/items.php" js-prep
+	if [ -d "$jsdom/node_modules/jsdom" ] && command -v node >/dev/null 2>&1; then
+		out="$(node "$DIR/r04/items-js.cjs" "$SBX/r04g-js" "$PLUGIN" "$jsdom" 2>&1)"
+		echo "$out" | grep -v '^SUMMARY '
+		OK=$((OK + $(echo "$out" | grep -c '^OK')))
+		FAIL=$((FAIL + $(echo "$out" | grep -c '^FAIL')))
+		echo "$out" | grep -q '^SUMMARY' || { echo "FAIL  items-js.cjs nije završio"; FAIL=$((FAIL + 1)); }
+	else
+		echo "FAIL  jsdom nije u $jsdom (ili nema node): JS provjera čarobnjaka nije izvršena"; FAIL=$((FAIL + 1))
+	fi
+}
+
+if [ -n "${R04_ONLY_ITEMS:-}" ]; then
+	step "$DIR/r04/scenarios.php"
+	items
+elif [ -z "${R04_ONLY_TARGETS:-}" ]; then
 	step "$DIR/r04/scenarios.php"
 	step "$DIR/r04/mapping.php"
 	step "$DIR/r04/details.php"
 	step "$DIR/r04/sample.php"
+	items
 	[ -n "${R04_ONLY_SCENARIOS:-}" ] || step "$DIR/r04/measure.php"
 fi
 
@@ -39,7 +64,7 @@ fi
 # translations, ACF and YITH Brands (symlinked, activated only here) and a mu-plugin with an ACF field
 # group, registered product meta and a hidden taxonomy; then the same checks with the Business rights,
 # with the Pro rights (no ACF, meta, taxonomies) and with ACF switched off.
-if [ -z "${R04_ONLY_SCENARIOS:-}" ]; then
+if [ -z "${R04_ONLY_SCENARIOS:-}" ] && [ -z "${R04_ONLY_ITEMS:-}" ]; then
 	SHOP_CONTENT="$(cd "$PLUGIN/../.." && pwd)"
 	ln -s "$SHOP_CONTENT/languages" "$SBX_WP/wp-content/languages"
 	for p in advanced-custom-fields yith-woocommerce-brands-add-on; do

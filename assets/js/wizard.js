@@ -952,6 +952,9 @@
   const CATALOG_SLOW = 3 * 60 * 1000;
   const CATALOG_LIMIT = 45 * 60 * 1000;
   const NONE_REFRESH = 15000;
+  // Fields of item details are learned in their own job after the catalog: asked again until known.
+  const FIELDS_POLL = 4000;
+  const FIELDS_LIMIT = 3 * 60 * 1000;
 
   const CHEVRON =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
@@ -987,6 +990,7 @@
   const articleCount = document.getElementById("cbc-article-count");
   const fieldRows = document.getElementById("cbc-field-rows");
   const fieldCount = document.getElementById("cbc-field-count");
+  const fieldStatus = document.getElementById("cbc-field-status");
   const quantityBox = document.getElementById("cbc-import-quantity");
   const quantityToggle = document.getElementById("cbc-import-quantity-toggle");
   const pricingCard = document.getElementById("cbc-supplier-pricing");
@@ -1034,6 +1038,9 @@
     variations: emptyVariations(),
     locked: new Set(),
     timer: 0,
+    itemFields: "",
+    fieldTimer: 0,
+    fieldsSince: 0,
     started: 0,
     refreshed: false,
     redownload: false,
@@ -1742,7 +1749,11 @@
     if (state.refreshed_at > 0 && data.categories) {
       if (!catalog.loaded) {
         applyCatalog(data);
+      } else if (catalog.itemFields && "loading" !== data.itemFields) {
+        refreshFields(data);
       }
+
+      followItemFields(data.itemFields || "");
 
       hideCatalogBusy();
       syncSummary();
@@ -1781,6 +1792,91 @@
   }
 
   // Only a failed download is fetched again from the supplier; other errors just ask the server again.
+  // While item detail fields are learned, ask again (local data only, never the supplier) and say so.
+  function followItemFields(state) {
+    window.clearTimeout(catalog.fieldTimer);
+    catalog.fieldTimer = 0;
+
+    if ("loading" !== state) {
+      catalog.itemFields = "";
+      catalog.fieldsSince = 0;
+      showItemFields(state);
+      return;
+    }
+
+    catalog.fieldsSince = catalog.fieldsSince || Date.now();
+
+    if (Date.now() - catalog.fieldsSince > FIELDS_LIMIT) {
+      catalog.itemFields = "";
+      showItemFields("slow");
+      return;
+    }
+
+    catalog.itemFields = state;
+    showItemFields(state);
+    catalog.fieldTimer = window.setTimeout(function () {
+      catalog.fieldTimer = 0;
+      requestCatalog(false);
+    }, FIELDS_POLL);
+  }
+
+  function showItemFields(state) {
+    if (!fieldStatus) {
+      return;
+    }
+
+    const text = fieldStatus.querySelector("[data-cbc-field-status-text]");
+    const icon = fieldStatus.querySelector(".cdc-notice__icon");
+    const message = {
+      loading: texts.itemFieldsLoading,
+      missing: texts.itemFieldsMissing,
+      slow: texts.itemFieldsSlow,
+    }[state];
+
+    if (!message) {
+      fieldStatus.style.display = "none";
+      return;
+    }
+
+    fieldStatus.classList.toggle("cdc-notice--warning", "loading" !== state);
+    icon.className =
+      "cdc-notice__icon dashicons " +
+      ("loading" === state ? "dashicons-update" : "dashicons-warning");
+    text.textContent = message;
+    fieldStatus.style.display = "flex";
+  }
+
+  // New fields join the table; every choice the merchant made (also unsaved) stays as it is.
+  function refreshFields(data) {
+    const targets = catalog.targets;
+    const extraRows = catalog.extraRows;
+    const open = catalog.fieldOpen;
+
+    catalog.fields = data.fields || [];
+    catalog.sources = data.sources || [];
+    applyFieldTargets(data.settings ? data.settings.fields : null);
+
+    const taken = new Set(
+      Object.values(targets).filter(function (target) {
+        return target && !multiTarget(target);
+      }),
+    );
+
+    Object.keys(catalog.targets).forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(targets, key)) {
+        catalog.targets[key] = targets[key];
+      } else if (taken.has(catalog.targets[key])) {
+        catalog.targets[key] = "";
+      }
+    });
+
+    catalog.extraRows = extraRows.filter(function (row) {
+      return !!fieldByKey(row.source);
+    });
+    catalog.fieldOpen = open;
+    renderFields();
+  }
+
   function catalogFailed(message, redownload) {
     const label = catalogError.querySelector("[data-cbc-retry-text]");
 
