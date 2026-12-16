@@ -1,14 +1,13 @@
 <?php
 /**
- * Per-product choices on the WooCommerce product screen: leave the product alone, or keep its
- * text and pictures while price and stock still follow the supplier. The meta keys are V1's.
+ * Two choices on a product the plugin imported: leave it alone, or keep its text and pictures
+ * while price and stock still follow the supplier.
  *
  * @package ConnectByCode
  */
 
 namespace ConnectByCode\Admin;
 
-use ConnectByCode\Import\Links;
 use ConnectByCode\Import\Product_Writer;
 
 defined( 'ABSPATH' ) || exit;
@@ -25,7 +24,13 @@ class Product_Lock {
 
 		$id = $post instanceof \WP_Post ? (int) $post->ID : 0;
 
-		if ( ! self::shown( $id ) ) {
+		if ( ! Product_Writer::linked( $id ) ) {
+			return;
+		}
+
+		$product = wc_get_product( $id );
+
+		if ( ! $product instanceof \WC_Product ) {
 			return;
 		}
 
@@ -35,8 +40,8 @@ class Product_Lock {
 			array(
 				'id'          => Product_Writer::LOCKED,
 				'label'       => __( 'Ne ažuriraj ovaj proizvod', 'connect-by-code' ),
-				'description' => __( 'Uvoz ne dira ni cijenu, ni zalihu, ni naziv, ni slike i ne stvara drugi proizvod s istom šifrom.', 'connect-by-code' ),
-				'value'       => (string) get_post_meta( $id, Product_Writer::LOCKED, true ),
+				'description' => __( 'Uvoz ne dira ni cijenu, ni zalihu, ni naziv, ni slike. Ni pravila iz Postavki.', 'connect-by-code' ),
+				'value'       => $product->get_meta( Product_Writer::LOCKED ),
 				'cbvalue'     => 'yes',
 			)
 		);
@@ -45,17 +50,22 @@ class Product_Lock {
 			array(
 				'id'          => Product_Writer::PRICES_ONLY,
 				'label'       => __( 'Ažuriraj samo zalihe i cijenu', 'connect-by-code' ),
-				'description' => __( 'Naziv, opis i slike ostaju. Cijena i zaliha stižu od dobavljača.', 'connect-by-code' ),
-				'value'       => in_array( (string) get_post_meta( $id, Product_Writer::PRICES_ONLY, true ), array( 'yes', '1' ), true ) ? 'yes' : '',
+				'description' => __( 'Naziv, opis i slike ostaju. Cijena i zaliha stižu od dobavljača, a nestanak iz kataloga i dalje ide po Postavkama.', 'connect-by-code' ),
+				'value'       => $product->get_meta( Product_Writer::PRICES_ONLY ),
 				'cbvalue'     => 'yes',
 			)
 		);
 
 		echo '</div>';
+
+		$locked = esc_js( Product_Writer::LOCKED );
+		$prices = esc_js( Product_Writer::PRICES_ONLY );
+
+		echo '<script>jQuery(function($){var a="#' . $locked . '",b="#' . $prices . '";$(document).on("change",a,function(){if(this.checked){$(b).prop("checked",false);}});$(document).on("change",b,function(){if(this.checked){$(a).prop("checked",false);}});});</script>';
 	}
 
 	public static function save( int $id ): void {
-		if ( ! self::shown( $id ) && ! isset( $_POST[ Product_Writer::LOCKED ] ) && ! isset( $_POST[ Product_Writer::PRICES_ONLY ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checks the product nonce.
+		if ( ! Product_Writer::linked( $id ) ) {
 			return;
 		}
 
@@ -73,27 +83,5 @@ class Product_Lock {
 		} else {
 			delete_post_meta( $id, Product_Writer::PRICES_ONLY );
 		}
-	}
-
-	/** A product this plugin already touches, or one that already carries the V1 flags. */
-	private static function shown( int $id ): bool {
-		if ( $id < 1 ) {
-			return false;
-		}
-
-		if ( 'yes' === (string) get_post_meta( $id, Product_Writer::LOCKED, true ) ) {
-			return true;
-		}
-
-		if ( in_array( (string) get_post_meta( $id, Product_Writer::PRICES_ONLY, true ), array( 'yes', '1' ), true ) ) {
-			return true;
-		}
-
-		global $wpdb;
-
-		$table = $wpdb->prefix . 'cbc_links';
-		$found = $wpdb->get_var( $wpdb->prepare( "SELECT product_id FROM {$table} WHERE product_id = %d LIMIT 1", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is ours.
-
-		return (int) $found === $id;
 	}
 }

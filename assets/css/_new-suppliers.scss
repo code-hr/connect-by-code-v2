@@ -1,0 +1,65 @@
+@use "variables" as *;
+
+.cdc-new-suppliers {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+  margin-bottom: 20px;
+
+  .cdc-new-suppliers__item {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 16px;
+    border-radius: 8px;
+    border: 1px solid #e0e0e0;
+
+    .cdc-new-suppliers__item-wrap {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+
+      span {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 35px;
+        height: 35px;
+        border-radius: 50%;
+        background: #f84525;
+        color: #fff;
+        flex-shrink: 0;
+
+        &::before {
+          font-size: 20px;
+        }
+      }
+
+      .cdc-new-suppliers__item-content {
+        display: flex;
+        flex-direction: column;
+
+        h3 {
+          font-size: 16px;
+          font-weight: 600;
+          color: $heading;
+          margin: 0;
+          margin-bottom: 4px;
+        }
+
+        p {
+          font-size: 14px;
+          font-weight: 300;
+          margin: 0;
+          color: $text;
+        }
+      }
+    }
+
+    .cdc-new-suppliers__item-actions {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+  }
+}

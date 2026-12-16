@@ -7,16 +7,26 @@
 
 namespace ConnectByCode;
 
+use ConnectByCode\Wake\Beat;
+use ConnectByCode\Wake\Wake;
 use ConnectByCode\Admin\Admin;
-use ConnectByCode\Admin\Probe;
-use ConnectByCode\Database\Schema;
+use ConnectByCode\Hub\Schedule;
+use ConnectByCode\Hub\Worker;
+use ConnectByCode\Images\Legacy_Photos;
+use ConnectByCode\Images\Media_Queue;
+use ConnectByCode\Import\Config;
+use ConnectByCode\Import\Import;
+use ConnectByCode\Import\Offers;
+use ConnectByCode\Import\Prior;
+use ConnectByCode\Import\Restock;
+use ConnectByCode\Import\Schema;
+use ConnectByCode\Import\Sync;
+use ConnectByCode\Import\Withdrawal;
 use ConnectByCode\License\License;
-use ConnectByCode\Profile\Targets;
-use ConnectByCode\Schedule\Scheduler;
-use ConnectByCode\Schedule\Restock;
-use ConnectByCode\Import\Images;
-use ConnectByCode\Schedule\Sweep;
-use ConnectByCode\Schedule\Withdrawal;
+use ConnectByCode\Migration\V1_Hub;
+use ConnectByCode\Migration\V2_State;
+use ConnectByCode\Pricing\Repricer;
+use ConnectByCode\Settings\Settings;
 use ConnectByCode\Update\Updater;
 
 defined( 'ABSPATH' ) || exit;
@@ -24,25 +34,28 @@ defined( 'ABSPATH' ) || exit;
 class Plugin {
 
 	public static function boot(): void {
-		// Activation does not run when files are replaced by an update, so the version is checked on every load.
-		Schema::maybe_upgrade();
+		V2_State::keep();
+		V2_State::boot();
+		Schema::install();
+		Schema::forget_image_copies();
+		Media_Queue::boot();
+		Legacy_Photos::boot();
+		V1_Hub::boot();
+		Settings::register();
 		Updater::register();
+		Import::boot();
+		Config::boot();
+		Worker::boot();
+		Schedule::boot();
+		Sync::boot();
+		Offers::boot();
+		Repricer::boot();
+		Restock::boot();
+		Withdrawal::boot();
+		Prior::boot();
 		License::register();
-		Scheduler::register();
-		Withdrawal::register();
-		Restock::register();
-		Images::register();
-		Sweep::register();
-		Probe::register(); // Action Scheduler may run it from WP Cron, outside wp-admin.
-
-		// Which plugin registers a product taxonomy, for the mapping's groups (admin and WP-CLI only).
-		if ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
-			add_action( 'registered_taxonomy', array( Targets::class, 'registered' ), 10, 2 );
-		}
-
-		if ( defined( 'WP_CLI' ) && WP_CLI ) {
-			Cli\Command::register();
-		}
+		Wake::boot();
+		Beat::boot();
 
 		if ( is_admin() ) {
 			( new Admin() )->register();

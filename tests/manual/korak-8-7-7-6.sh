@@ -190,6 +190,7 @@ use ConnectByCode\Profile\Profile;
 use ConnectByCode\Profile\Profiles;
 use ConnectByCode\Schedule\Scheduler;
 use ConnectByCode\Source\Fetched;
+use ConnectByCode\Source\Host_Keys;
 use ConnectByCode\Source\Http;
 use ConnectByCode\Source\Recent;
 use ConnectByCode\Source\Sftp;
@@ -231,9 +232,13 @@ require_once CBC_PATH . 'tests/recent-guard.php';
 wp_cache_flush();
 cbc_test_recent_start( "{$work}/recent.backup" );
 $recent_end = array( 0, 'nije vraćeno' );
-$restore = static function () use ( $work, &$recent_end ): void {
+// SFTP fingerprints (cbc_host_keys) and their warnings: noted, back after (tests/recent-guard.php).
+cbc_test_host_keys_start( "{$work}/host-keys.backup" );
+$host_keys_end = 'nije vraćeno';
+$restore = static function () use ( $work, &$recent_end, &$host_keys_end ): void {
 	wp_cache_flush();
 	$recent_end = cbc_test_recent_end( "{$work}/recent.backup" );
+	$host_keys_end = cbc_test_host_keys_end( "{$work}/host-keys.backup" );
 };
 
 $ours  = static fn() => array_map( 'intval', $wpdb->get_col( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_sku' AND meta_value LIKE 'CBC-TEST-K8776-%'" ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -492,16 +497,22 @@ try {
 		$r = cbc_test_call( array( Source_Edit::class, 'trust' ), array( 'token' => $token, 'id' => 'feed' ), $admin, true );
 		cbc_test_probe( $token );
 		$draft = Probe::load( $token );
-		$check( 'potvrda ključa: izvor dobiva otisak, prijava ključem, svih 500 zapisa', "200/done/{$keys['host_a']}/500/da", $r['status'] . '/' . ( $draft['probe']['status'] ?? '-' ) . '/' . ( $draft['profile']['sources'][0]['host_key'] ?? '-' ) . '/' . ( $draft['probe']['sources']['feed']['records'] ?? '-' ) . '/' . ( in_array( 'auth:publickey+', explode( ',', $kinds( $events( $port_a, $m ) ) ), true ) ? 'da' : 'ne' ) );
+		$check( 'potvrda ključa: otisak vrijedi za poslužitelj i port, prijava ključem, svih 500 zapisa', "200/done/{$keys['host_a']}/500/da", $r['status'] . '/' . ( $draft['probe']['status'] ?? '-' ) . '/' . ( Host_Keys::confirmed()[ "localhost:{$port_a}" ] ?? '-' ) . '/' . ( $draft['probe']['sources']['feed']['records'] ?? '-' ) . '/' . ( in_array( 'auth:publickey+', explode( ',', $kinds( $events( $port_a, $m ) ) ), true ) ? 'da' : 'ne' ) );
 		$r = cbc_test_call( array( Source_Edit::class, 'trust' ), array( 'token' => $token, 'id' => 'feed' ), $admin, true );
 		$check( 'bez ponuđenog ključa nema potvrde', '400', $r['status'] );
+		$m = $mark();
+		$r = $get( $profile( '/out/feed.csv', $pw ) );
+		$check( 'drugi izvor istog poslužitelja bez vlastitog otiska: potvrđeni otisak vrijedi, prijava bez nove potvrde', 'ok/connect,auth:password+', $r->status . $r->error . '/' . implode( ',', array_slice( explode( ',', $kinds( $events( $port_a, $m ) ) ), 0, 2 ) ) );
+		$r->cleanup();
+		$r = $get( $profile( '/out/feed.csv', $pw, '', $port_b ) );
+		$check( 'drugi port istog poslužitelja: otisak se ne dijeli, ključ se nudi na potvrdu', "failed/{$keys['host_b']}", $r->status . '/' . $r->host_key );
 
 		// Source form: another server never keeps the last one's fingerprint; a typed one must be valid.
 		$data = $draft['profile'];
 		$vals = array_map( array( Crypto::class, 'decrypt' ), $draft['values'] );
 		[ $same ]  = Source_Edit::build( $data, $vals, 'feed', array( 'transport' => 'sftp', 'url' => '', 'format' => 'csv', 'user' => 'cbc-k8776' ) );
-		[ $moved ] = Source_Edit::build( $data, $vals, 'feed', array( 'transport' => 'sftp', 'url' => "sftp://127.0.0.1:{$port_a}/out/feed.csv", 'format' => 'csv', 'user' => 'cbc-k8776' ) );
-		$check( 'uređivanje izvora: isti poslužitelj zadržava otisak, drugi ga gubi; ključ ostaje', "{$keys['host_a']}/-/key", ( $same['sources'][0]['host_key'] ?? '-' ) . '/' . ( $moved['sources'][0]['host_key'] ?? '-' ) . '/' . ( $same['sources'][0]['auth']['type'] ?? '-' ) );
+		[ $moved, $mvals ] = Source_Edit::build( $data, $vals, 'feed', array( 'transport' => 'sftp', 'url' => "sftp://127.0.0.1:{$port_a}/out/feed.csv", 'format' => 'csv', 'user' => 'cbc-k8776' ) );
+		$check( 'uređivanje izvora: isti poslužitelj zadržava otisak, drugi ga nema; ključ ostaje', "{$keys['host_a']}/-/key", ( Source_Edit::form( $same, $vals, 'feed' )['host_key'] ?: '-' ) . '/' . ( Source_Edit::form( $moved, $mvals, 'feed' )['host_key'] ?: '-' ) . '/' . ( $same['sources'][0]['auth']['type'] ?? '-' ) );
 		$r = cbc_test_call( array( Source_Edit::class, 'put' ), array( 'token' => $token, 'id' => 'feed', 'values' => array( 'transport' => 'sftp', 'url' => '', 'format' => 'csv', 'user' => 'cbc-k8776', 'host_key' => 'SHA256:prekratko' ) ), $admin, true );
 		$check( 'upisan neispravan otisak: odbijen s razlogom', '400/da', $r['status'] . '/' . $has( (string) ( $r['json']['data']['message'] ?? '' ), 'Otisak ključa poslužitelja nije ispravan' ) );
 		[ $pass ] = Source_Edit::build( $data, $vals, 'feed', array( 'transport' => 'sftp', 'url' => '', 'format' => 'csv', 'user' => 'cbc-k8776', 'pass' => 'nova' ) );
@@ -515,6 +526,7 @@ try {
 }
 
 $check( 'cbc_recent: zapisi ove provjere vraćeni (' . $recent_end[0] . '), zapisi stvarnih izvora nisu pisani', 'ok', $recent_end[1] );
+$check( 'cbc_host_keys i upozorenja host_key vraćeni kako su bili (iz baze)', 'ok', $host_keys_end );
 $check( 'PHP log bez novih zapisa', (string) $lines, (string) ( is_file( $log ) ? count( file( $log ) ) : 0 ) );
 
 file_put_contents( "{$work}/result", "{$ok} {$fail} {$skips}\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents

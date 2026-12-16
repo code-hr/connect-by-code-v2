@@ -315,6 +315,9 @@ require_once CBC_PATH . 'tests/recent-guard.php';
 wp_cache_flush();
 cbc_test_recent_start( "{$work}/recent.backup" );
 $recent_end = array( 0, 'nije vraćeno' );
+// SFTP fingerprints (cbc_host_keys) and their warnings: noted, back after (tests/recent-guard.php).
+cbc_test_host_keys_start( "{$work}/host-keys.backup" );
+$host_keys_end = 'nije vraćeno';
 
 // Kept downloads of the test's sources (Recent), removed with them.
 $kept_file = static fn( string $key ) => Certs::dir() . "/feed-{$key}.bin";
@@ -341,9 +344,10 @@ $clean = static function () use ( $wpdb, &$drafts, &$keys, $kept_file ): void {
 	}
 	array_map( static fn( $key ) => wp_delete_file( $kept_file( $key ) ), array_unique( $keys ) );
 };
-$restore = static function () use ( $work, &$recent_end ): void {
+$restore = static function () use ( $work, &$recent_end, &$host_keys_end ): void {
 	wp_cache_flush();
 	$recent_end = cbc_test_recent_end( "{$work}/recent.backup" );
+	$host_keys_end = cbc_test_host_keys_end( "{$work}/host-keys.backup" );
 };
 
 if ( array_filter( array_keys( Profiles::all() ), static fn( $id ) => str_starts_with( (string) $id, 'test-k8777' ) ) ) {
@@ -587,6 +591,7 @@ try {
 }
 
 $check( 'cbc_recent: zapisi ove provjere vraćeni (' . $recent_end[0] . '), zapisi stvarnih izvora nisu pisani', 'ok', $recent_end[1] );
+$check( 'cbc_host_keys i upozorenja host_key vraćeni kako su bili (iz baze)', 'ok', $host_keys_end );
 $check( 'privremene datoteke cbc-feed* nisu ostale', (string) $before_temps, (string) $temps() );
 $check( 'PHP log bez novih zapisa', (string) $lines, (string) ( is_file( $log ) ? count( file( $log ) ) : 0 ) );
 

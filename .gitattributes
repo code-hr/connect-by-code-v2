@@ -6,3 +6,10 @@ bin export-ignore
 CLAUDE.md export-ignore
 docs export-ignore
 tests export-ignore
+central export-ignore
+CONNECT-V2-MASTER-PLAN.md export-ignore
+CONNECT-V2-IMPLEMENTATION-STATUS.md export-ignore
+/README.md export-ignore
+profiles export-ignore
+.claude export-ignore
+.vscode export-ignore

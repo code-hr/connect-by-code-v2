@@ -20,8 +20,10 @@
 #
 # Sve na stranici su testni podaci (račun cbc-test-1b-admin@example.invalid i njegove licence,
 # testne blokade), stvoreni i uklonjeni u ovoj provjeri; obavijesti starom Hubu se u procesu provjere
-# ne šalju. Stvarni korisnici, licence, domene i pretplate se ne mijenjaju. Licencna opcija trgovine
-# vraća se na zatečeno stanje i uspoređuje u novom procesu.
+# ne šalju. Stvarni korisnici, licence, domene i pretplate se ne mijenjaju. Plugin radi u izoliranom
+# WordPressu (tests/lib/wp-sandbox.sh, adresa http://localhost kao trgovina) i smije samo do
+# http://localhost:10044 (vlastiti pre_http_request, svaki drugi host je FAIL); stvarna trgovina se samo
+# čita (sbx_shop_digest). Licencna opcija sandboxa vraća se na zatečeno stanje.
 #
 #   bash wp-content/plugins/connect-by-code/tests/manual/korak-1b-admin.sh
 
@@ -44,15 +46,21 @@ if ! curl -s -m 5 -o /dev/null "$SITE_URL/wp-json/cbc/v1/plugin"; then
 	exit 2
 fi
 
-WORK="$(mktemp -d -t cbc-korak1b-admin)"
 STARTED=$(date +%s)
+. "$PLUGIN/tests/lib/sandbox.sh"
+. "$PLUGIN/tests/lib/wp-sandbox.sh"
+SHOP_BEFORE="$(sbx_shop_digest)"
+sbx_init korak-1b-admin
+sbx_wp_install || { echo "FAIL  izolirani WordPress nije instaliran"; exit 1; }
+sbx_wp_home http://localhost || { echo "FAIL  adresa izoliranog WordPressa"; exit 1; }
+WORK="$SBX"
 OUT=""
 site_wp() {
 	( export MYSQL_HOME="$SITE_RUN/mysql" PHPRC="$SITE_RUN/php" PATH="$SITE_PHP:$PATH"; cd "$SITE_ROOT" && wp "$@" )
 }
 
-cd "$WP_ROOT" || exit 2
-wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );' > "$WORK/before.json"
+cd "$SBX" || exit 2
+sbx_wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );' > "$WORK/before.json"
 echo "<?php define( 'CBC_LICENSE_URL', '$SITE_URL' ); define( 'CBC_LICENSE_PUBLIC_KEY', '$SITE_PUBLIC_KEY' );" > "$WORK/live-config.php"
 
 # ---- The site's side: one step per call (state in $WORK/state.json).
@@ -218,9 +226,11 @@ switch ( $step ) {
 		break;
 
 	case 'installs':
+		// The version of the plugin under test (was a fixed 2.0.2 before 2.1.0).
+		$state['plugin'] = trim( (string) @file_get_contents( $work . '/plugin-version' ) );
 		$i = cbc_license_installs( (int) $state['id'] );
 		$i = $i[0] ?? array();
-		$check( 'tehnički izvještaj spremljen uz provjeru (host, plugin, WP, WC, PHP)', 'localhost|2.0.1|da|da|da', ( $i['host'] ?? '-' ) . '|' . ( $i['plugin'] ?? '-' ) . '|' . $yn( ! empty( $i['wp'] ) ) . '|' . $yn( ! empty( $i['wc'] ) ) . '|' . $yn( ! empty( $i['php'] ) ) );
+		$check( 'tehnički izvještaj spremljen uz provjeru (host, plugin, WP, WC, PHP)', 'localhost|' . $state['plugin'] . '|da|da|da', ( $i['host'] ?? '-' ) . '|' . ( $i['plugin'] ?? '-' ) . '|' . $yn( ! empty( $i['wp'] ) ) . '|' . $yn( ! empty( $i['wc'] ) ) . '|' . $yn( ! empty( $i['php'] ) ) );
 		$check( 'izvještaj: broj dobavljača i proizvoda poznat (nije null)', 'da', $yn( isset( $i['suppliers'], $i['products'] ) ) );
 		break;
 
@@ -360,10 +370,27 @@ PHP
 cat > "$WORK/shop.php" <<'PHP'
 <?php
 use ConnectByCode\License\License;
-use ConnectByCode\Profile\Targets;
-use ConnectByCode\Import\Rules;
+use ConnectByCode\Import\Targets;
+use ConnectByCode\Pricing\Margins;
+use ConnectByCode\Suppliers\Slots;
 
 [ $work, $step ] = $args;
+
+// Only the local copy of the site: any other request (connect.code.hr, any production host) is refused and fails.
+$foreign = array();
+add_filter(
+	'pre_http_request',
+	static function ( $pre, $a, $url ) use ( &$foreign ) {
+		$to = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) . ':' . (int) wp_parse_url( $url, PHP_URL_PORT );
+		if ( 'localhost:10044' === $to ) {
+			return $pre;
+		}
+		$foreign[] = $to;
+		return new WP_Error( 'http_request_failed', 'CBC test 1b-admin: samo lokalna kopija stranice' );
+	},
+	1,
+	3
+);
 
 $fails = 0;
 $check = static function ( string $label, $expected, $actual ) use ( &$fails ): void {
@@ -381,13 +408,26 @@ switch ( $step ) {
 		$check( 'aktivacija ključa (potpis V2 sa stranice)', 'ok|da', $code( License::connect( $key ) ) . '|' . $yn( License::is_active() ) );
 		$check( 'prava iz potpisa: dobavljači / brend / proizvod / isti SKU / pobjednik / ACF / meta / taksonomije', '3/da/ne/ne/ne/ne/da/ne', $limits() );
 		$view = License::view();
-		$check( 'lifetime: „Ne istječe”, plan Starter, prava u popisu', 'Ne istječe|Starter|da|da', $view['expires_label'] . '|' . $view['plan'] . '|' . $yn( in_array( 'Marža po brendu', $view['includes'], true ) ) . '|' . $yn( ! in_array( 'Marža po pojedinačnom proizvodu', $view['includes'], true ) ) );
-		// Real enforcement points: margins of a supplier's rules, supplier limit.
-		$rules = Rules::for( \ConnectByCode\Profile\Profile::from_array( array( 'id' => 'test-1b-admin', 'sources' => array( array( 'id' => 'feed', 'role' => 'catalog', 'transport' => 'file', 'format' => 'xml', 'record' => '/r/p', 'fields' => array( 'sku' => 'code' ) ) ) ) ) );
-		$check( 'pravila marži (Rules): brend da, proizvod ne', 'da/ne', $yn( $rules->brand_level ) . '/' . $yn( $rules->article_level ) );
+		// 2.1.0 shows V1's license page texts (plan 0.1): „Postavljanje marže po brendu / na pojedinačnom artiklu”.
+		$check( 'lifetime: „Ne istječe”, plan Starter, prava u popisu', 'Ne istječe|Starter|da|da', $view['expires_label'] . '|' . $view['plan'] . '|' . $yn( in_array( 'Postavljanje marže po brendu', $view['includes'], true ) ) . '|' . $yn( ! in_array( 'Postavljanje marže na pojedinačnom artiklu', $view['includes'], true ) ) );
+		// Real enforcement points in 2.1.0 (the V2 Rules/Profile/Targets engine is removed): Margins::save()
+		// keeps brand/article margins outside the plan, Import\Targets offers ACF fields, registered meta and
+		// plugin taxonomies only with the right (checked again at every write), Slots::limit() the slots.
+		// Sandbox only: a test supplier's margins (removed again), one registered meta, one taxonomy and an
+		// ACF field group defined in this process.
+		Margins::save( 'test-1b-admin', array( 'brands' => array( 'TestBrand' => 12 ), 'articles' => array( 'SKU-1B' => 7 ) ) );
+		Margins::reread();
+		$m = Margins::get( 'test-1b-admin' );
+		Margins::forget( 'test-1b-admin' );
+		$check( 'marže (Margins::save): brend se sprema, proizvod ne; mjesta dobavljača (Slots::limit)', 'da/ne|3', $yn( array() !== $m['brands'] ) . '/' . $yn( array() !== $m['articles'] ) . '|' . Slots::limit() );
+		register_post_meta( 'product', 'cbc_test_1b_meta', array( 'single' => true, 'type' => 'string', 'show_in_rest' => true ) );
+		register_taxonomy( 'cbc_test_1b_tax', 'product', array( 'public' => true, 'label' => 'CBC test' ) );
+		if ( ! function_exists( 'acf_get_field_groups' ) ) {
+			eval( 'function acf_get_field_groups( $a = array() ) { return array( array( "title" => "CBC test", "key" => "group_cbc_1b" ) ); } function acf_get_fields( $g ) { return array( array( "name" => "cbc_test_1b_acf", "label" => "CBC test", "type" => "text", "key" => "field_cbc_1b" ) ); } function update_field( ...$a ) { return true; }' ); // phpcs:ignore Squiz.PHP.Eval.Discouraged -- a stand-in ACF in the test process only.
+		}
 		Targets::reset();
-		$allowed = static fn( string $l ) => $yn( Targets::allowed( array( 'license' => $l ) ) );
-		$check( 'upis u ciljeve (Targets, Product_Writer): ACF ne, meta da, taksonomije ne', 'ne/da/ne', $allowed( 'acf' ) . '/' . $allowed( 'meta' ) . '/' . $allowed( 'taxonomies' ) );
+		$offered = static fn( string $id ) => $yn( null !== Targets::get( $id ) );
+		$check( 'odredišta (Import\\Targets): ACF ne, meta da, taksonomije ne', 'ne/da/ne', $offered( 'acf_cbc_test_1b_acf' ) . '/' . $offered( 'meta_cbc_test_1b_meta' ) . '/' . $offered( 'tax_cbc_test_1b_tax' ) );
 		break;
 
 	case 'refresh':
@@ -406,14 +446,18 @@ switch ( $step ) {
 		break;
 }
 
+if ( array() !== $foreign ) {
+	$check( 'zahtjevi samo prema lokalnoj kopiji stranice (localhost:10044)', 'nijedan drugi', implode( ',', array_unique( $foreign ) ) );
+}
 exit( $fails ? 1 : 0 );
 PHP
 
 CODE=0
+sbx_wp eval 'echo CBC_VERSION;' > "$WORK/plugin-version"
 run_site() { local r c; r="$(site_wp eval-file "$WORK/site.php" "$WORK" "$@" 2>&1)"; c=$?; [ $c -ne 0 ] && r="$r
 KOD stranica $1: $c"; CODE=$(( CODE + c )); OUT="$OUT
 $r"; }
-run_shop() { local r c; r="$(cd "$WP_ROOT" && wp eval-file "$WORK/shop.php" "$WORK" "$@" --require="$WORK/live-config.php" 2>&1)"; c=$?; [ $c -ne 0 ] && r="$r
+run_shop() { local r c; r="$(sbx_wp eval-file "$WORK/shop.php" "$WORK" "$@" --require="$WORK/live-config.php" 2>&1)"; c=$?; [ $c -ne 0 ] && r="$r
 KOD plugin $1: $c"; CODE=$(( CODE + c )); OUT="$OUT
 $r"; }
 section() { OUT="$OUT
@@ -473,23 +517,32 @@ fi
 section "Čišćenje"
 run_site cleanup
 
-AFTER="$(cd "$WP_ROOT" && wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );')"
+AFTER="$(sbx_wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );')"
 if [ "$AFTER" != "$(cat "$WORK/before.json")" ]; then
 	# Restore from the copy taken before the check (outside any check process), then compare again.
 	cp "$WORK/before.json" "$WORK/restore.json"
-	( cd "$WP_ROOT" && wp eval "\$b = json_decode( (string) file_get_contents( '${WORK}/restore.json' ), true ); empty( \$b['had'] ) ? delete_option( 'cbc_hub_site' ) : update_option( 'cbc_hub_site', \$b['value'], false ); delete_transient( 'cbc_license_dropped' );" )
-	AFTER="$(cd "$WP_ROOT" && wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );')"
+	( sbx_wp eval "\$b = json_decode( (string) file_get_contents( '${WORK}/restore.json' ), true ); empty( \$b['had'] ) ? delete_option( 'cbc_hub_site' ) : update_option( 'cbc_hub_site', \$b['value'], false ); delete_transient( 'cbc_license_dropped' );" )
+	AFTER="$(sbx_wp eval 'echo wp_json_encode( array( "had" => false !== get_option( "cbc_hub_site" ), "value" => get_option( "cbc_hub_site" ) ) );')"
 fi
 if [ "$AFTER" = "$(cat "$WORK/before.json")" ]; then
 	OUT="$OUT
-OK    licencna opcija trgovine vraćena na zatečeno stanje: očekivano isto, dobiveno isto"
+OK    licencna opcija izoliranog WordPressa vraćena na zatečeno stanje: očekivano isto, dobiveno isto"
 else
 	OUT="$OUT
-FAIL  licencna opcija trgovine vraćena na zatečeno stanje: očekivano isto, dobiveno drugačije"
+FAIL  licencna opcija izoliranog WordPressa vraćena na zatečeno stanje: očekivano isto, dobiveno drugačije"
 	CODE=1
 fi
-( cd "$WP_ROOT" && wp eval 'delete_transient( "cbc_license_dropped" );' )
-rm -rf "$WORK"
+sbx_wp eval 'delete_transient( "cbc_license_dropped" );'
+WARN="$(grep -E 'PHP (Warning|Notice|Deprecated|Fatal)' "$SBX/debug.log" 2>/dev/null | grep 'connect-by-code' | head -3)"
+if [ -z "$WARN" ]; then OUT="$OUT
+OK    debug.log bez upozorenja plugina: očekivano prazno, dobiveno prazno"; else OUT="$OUT
+FAIL  debug.log bez upozorenja plugina: očekivano prazno, dobiveno $WARN"; fi
+SHOP_AFTER="$(sbx_shop_digest)"
+if [ -z "$SHOP_BEFORE" ]; then OUT="$OUT
+INFO  baza trgovine nije čitljiva (MYSQL_HOME Site shella): usporedba trgovine preskočena (test je ionako ne otvara)"
+elif [ "$SHOP_BEFORE" = "$SHOP_AFTER" ]; then OUT="$OUT
+OK    stvarna trgovina netaknuta (licenca, postavke, ključevi; samo čitanje): očekivano isto, dobiveno isto"; else OUT="$OUT
+FAIL  stvarna trgovina netaknuta (licenca, postavke, ključevi; samo čitanje): očekivano $SHOP_BEFORE, dobiveno $SHOP_AFTER"; fi
 
 OK=$(printf '%s\n' "$OUT" | grep -c '^OK ')
 FAIL=$(printf '%s\n' "$OUT" | grep -c '^FAIL ')

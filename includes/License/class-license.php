@@ -17,7 +17,8 @@
  * data (report()): versions, counts, last sync; never credentials, prices or products.
  *
  * The option keeps V1's name and form: a V1 shop updated to V2 keeps its key, checked with the site
- * at once. Outside production a development copy of the site (CBC_LICENSE_URL, http only for local
+ * at once, and the suppliers it paused (paused()). A change of the rights is logged as in V1 and
+ * fires cbc_plan_changed (offers and prices are settled again). Outside production a development copy of the site (CBC_LICENSE_URL, http only for local
  * hosts) and its key (CBC_LICENSE_PUBLIC_KEY) may stand in. CBC_HUB_URL is V1's hub address and is
  * never read here, so a V1 wp-config.php changes nothing.
  *
@@ -26,10 +27,14 @@
 
 namespace ConnectByCode\License;
 
-use ConnectByCode\Database\Schema;
-use ConnectByCode\Profile\Profiles;
+use ConnectByCode\Import\Schema;
+use ConnectByCode\Logs\Log;
+use ConnectByCode\Suppliers\Slots;
+use ConnectByCode\Suppliers\Sources;
 use ConnectByCode\Support\Crypto;
 use ConnectByCode\Support\Format;
+use ConnectByCode\Wake\Beat;
+use ConnectByCode\Wake\Keys;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -52,7 +57,7 @@ class License {
 	private const REFRESH_AFTER = 12 * HOUR_IN_SECONDS;
 
 	/** An answer signed longer ago than this (or ahead of the clock) is not taken. */
-	private const FRESH = DAY_IN_SECONDS;
+	public const FRESH = DAY_IN_SECONDS;
 
 	/** While the site does not answer, the last verified answer holds this long at most. */
 	public const OFFLINE = 7 * DAY_IN_SECONDS;
@@ -89,6 +94,11 @@ class License {
 
 		self::store( $key, $license, time() );
 		delete_transient( self::DROPPED );
+		Keys::take( $license['wake_keys'] );
+
+		if ( self::is_active() ) {
+			Log::add( 'license.ok', '', self::plan_text() );
+		}
 
 		return true;
 	}
@@ -107,6 +117,32 @@ class License {
 	 * is not active after the check ('' when it is or was not asked: dropped, a refusal, offline).
 	 */
 	public static function refresh( bool $force = false ): string {
+		$before = self::grade();
+		$why    = self::check( $force );
+		$after  = self::grade();
+
+		if ( $before !== $after ) {
+			if ( '' === $after ) {
+				Log::add( 'license.error', '', __( 'Sinkronizacija stoji dok licencu ne obnoviš.', 'connect-by-code' ) );
+			} else {
+				Log::add( '' === $before ? 'license.ok' : 'license.plan', '', self::plan_text() );
+			}
+		}
+
+		// Other rights count other margins and offers. Without an active license prices stay as they are.
+		if ( '' !== $before && '' !== $after && $before !== $after ) {
+			do_action( 'cbc_plan_changed' );
+		}
+
+		return $why;
+	}
+
+	/** The plan and every right while the license is active ('' when it is not). */
+	private static function grade(): string {
+		return self::is_active() ? self::license()['plan'] . '|' . wp_json_encode( self::license()['rights'] ) : '';
+	}
+
+	private static function check( bool $force ): string {
 		$stored = self::stored();
 
 		if ( null === $stored ) {
@@ -123,6 +159,7 @@ class License {
 
 		if ( in_array( $code, self::DROP, true ) ) {
 			delete_option( self::OPTION );
+			Keys::forget();
 			set_transient( self::DROPPED, $code, DAY_IN_SECONDS );
 
 			return $code;
@@ -147,6 +184,8 @@ class License {
 
 		// New rights apply from here: margins and targets read them per request, prices follow at the next sync (Rules::hash()).
 		self::store( $key, $license, $stored['activated_at'] ?: time() );
+		// The trigger keys after the license, apart: a bad set never changes the license.
+		Keys::take( $license['wake_keys'] );
 
 		return '';
 	}
@@ -154,7 +193,50 @@ class License {
 	/** Removes the key from this shop; the domain stays bound to it on the site. */
 	public static function disconnect(): void {
 		delete_option( self::OPTION );
+		Keys::forget();
+
+		Log::add( 'license.off', '', __( 'Trgovina više nije spojena na server.', 'connect-by-code' ) );
 	}
+
+	/**
+	 * Suppliers that do not work, as Slots keeps them: Slots::MANUAL (the shop paused it) or Slots::PLAN.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function paused(): array {
+		$stored = get_option( self::OPTION );
+
+		return is_array( $stored ) && is_array( $stored['paused'] ?? null ) ? $stored['paused'] : array();
+	}
+
+	/**
+	 * @param array<string, string> $paused
+	 */
+	public static function save_paused( array $paused ): void {
+		$stored = get_option( self::OPTION );
+
+		if ( null === self::stored() || ! is_array( $stored ) ) {
+			return;
+		}
+
+		$stored['paused'] = $paused;
+
+		update_option( self::OPTION, $stored, false );
+	}
+
+	/**
+	 * E.g. Plan Pro, do 2 dobavljača.
+	 */
+	private static function plan_text(): string {
+		$limit = self::suppliers_limit();
+
+		return null !== $limit
+			/* translators: 1: plan name, 2: supplier slots */
+			? sprintf( __( 'Plan %1$s, do %2$s dobavljača.', 'connect-by-code' ), ucfirst( self::plan() ), number_format_i18n( $limit ) )
+			/* translators: %s: plan name */
+			: sprintf( __( 'Plan %s, bez ograničenja dobavljača.', 'connect-by-code' ), ucfirst( self::plan() ) );
+	}
+
 	public static function has_license(): bool {
 		return null !== self::stored();
 	}
@@ -162,7 +244,7 @@ class License {
 	public static function is_active(): bool {
 		$license = self::license();
 
-		if ( 'active' !== $license['status'] || self::unverified() ) {
+		if ( 'active' !== $license['status'] || self::unverified() || self::moved() ) {
 			return false;
 		}
 
@@ -184,6 +266,51 @@ class License {
 	 * The site has not confirmed the license for longer than OFFLINE (it did not answer): it waits
 	 * for the site, however far its end is.
 	 */
+	/**
+	 * A copy of the database on another domain (staging, a restored backup elsewhere): the license was
+	 * verified for the host it was stored on, so nothing runs here until the site confirms this host. An
+	 * answer stored before 2.1.0 has no host: the next check records it.
+	 */
+	public static function moved(): bool {
+		$stored = self::stored();
+
+		return null !== $stored && '' !== $stored['host'] && $stored['host'] !== self::site_host();
+	}
+
+	/**
+	 * Whether the stored license is confirmed for this installation's domain: stored with this host by
+	 * an answer of the site. An answer stored before 2.1.0 has no host and is not confirmed until checked.
+	 */
+	public static function bound(): bool {
+		$stored = self::stored();
+
+		return null !== $stored && $stored['host'] === self::site_host();
+	}
+
+	/**
+	 * Before a supplier request: confirms the license belongs here, asking the site at most once in five
+	 * minutes when it does not yet (an older answer without a host, or a copy on another domain, which the
+	 * site then refuses). An outage of the site keeps the request waiting, it never drops the license.
+	 */
+	public static function confirm(): bool {
+		if ( self::bound() ) {
+			return true;
+		}
+
+		if ( null === self::stored() ) {
+			// Only an isolated test WordPress without any license (tests/lib/wp-sandbox.sh): a shop with a
+			// license never reaches this, and nothing outside a local install does.
+			return defined( 'CBC_TEST_CALLS' ) && true === CBC_TEST_CALLS && 'local' === wp_get_environment_type();
+		}
+
+		if ( false === get_transient( 'cbc_license_bind' ) ) {
+			set_transient( 'cbc_license_bind', 1, 5 * MINUTE_IN_SECONDS );
+			self::refresh( true );
+		}
+
+		return self::bound();
+	}
+
 	public static function unverified(): bool {
 		$stored = self::stored();
 
@@ -237,14 +364,14 @@ class License {
 	}
 
 	/**
-	 * The same mapped SKU at more suppliers is one product with more offers (rule 2i; the site's key "ean").
+	 * Suppliers with the same EAN share one product (the site's right "shared", V1's "ean").
 	 */
 	public static function allows_ean(): bool {
 		return self::right( 'shared' );
 	}
 
 	/**
-	 * The shop picks the rule for the winning offer among the offers of one SKU.
+	 * The shop picks the rule for the offer that goes on a shared product.
 	 */
 	public static function allows_offers(): bool {
 		return self::right( 'offers' );
@@ -291,6 +418,7 @@ class License {
 			'public'      => __( 'Licenca radi samo na javnoj domeni.', 'connect-by-code' ),
 			'offline'     => __( 'Poslužitelj licence ne odgovara. Pokušaj ponovo.', 'connect-by-code' ),
 			'dropped'     => __( 'Licenca više ne vrijedi za ovaj webshop. Unesi ključ ponovno.', 'connect-by-code' ),
+			'admin'       => __( 'Licencu može mijenjati samo administrator.', 'connect-by-code' ),
 		);
 
 		if ( isset( $messages[ $code ] ) ) {
@@ -335,51 +463,60 @@ class License {
 		$rights   = $license['rights'];
 		$limit    = $rights['suppliers'];
 		$includes = array(
-			null === $limit
-				? __( 'Uvoz s neograničenim brojem dobavljača', 'connect-by-code' )
-				: sprintf(
-					/* translators: %d: number of suppliers the license allows */
-					_n( 'Uvoz s %d dobavljača', 'Uvoz s %d dobavljača', $limit, 'connect-by-code' ),
-					$limit
-				),
 			__( 'Automatska sinkronizacija kataloga, cijena i zaliha', 'connect-by-code' ),
+			__( 'Odabir kategorija za uvoz', 'connect-by-code' ),
 			__( 'Zadana marža i marža po kategorijama', 'connect-by-code' ),
 		);
-		$labels   = array(
-			'shared'         => __( 'Isti SKU kod više dobavljača ostaje jedan proizvod', 'connect-by-code' ),
-			'offers'         => __( 'Odabir pobjednika među ponudama istog SKU-a', 'connect-by-code' ),
-			'brand_margin'   => __( 'Marža po brendu', 'connect-by-code' ),
-			'article_margin' => __( 'Marža po pojedinačnom proizvodu', 'connect-by-code' ),
-			'acf'            => __( 'Mapiranje u ACF polja', 'connect-by-code' ),
-			'meta'           => __( 'Mapiranje u meta polja proizvoda', 'connect-by-code' ),
-			'taxonomies'     => __( 'Mapiranje u taksonomije drugih pluginova', 'connect-by-code' ),
-		);
 
-		foreach ( $labels as $right => $label ) {
-			if ( $rights[ $right ] ) {
-				$includes[] = $label;
-			}
+		if ( $rights['brand_margin'] ) {
+			$includes[] = __( 'Postavljanje marže po brendu', 'connect-by-code' );
 		}
 
-		$usage          = self::usage();
-		$suppliers_used = (int) $usage['suppliers'];
+		if ( $rights['article_margin'] ) {
+			$includes[] = __( 'Postavljanje marže na pojedinačnom artiklu', 'connect-by-code' );
+		}
+
+		if ( $rights['acf'] || $rights['taxonomies'] ) {
+			$includes[] = __( 'Mapiranje u ACF polja i taksonomije plugina', 'connect-by-code' );
+		}
+
+		if ( null === $limit ) {
+			$includes[] = __( 'Uvoz s neograničenim brojem dobavljača', 'connect-by-code' );
+		} elseif ( 4 === $limit ) {
+			$includes[] = __( 'Uvoz sa sva 4 dobavljača', 'connect-by-code' );
+		} elseif ( $limit > 0 ) {
+			$includes[] = sprintf(
+				/* translators: %d: number of suppliers in the plan */
+				__( 'Uvoz s %d dobavljača', 'connect-by-code' ),
+				$limit
+			);
+		}
+
+		if ( $rights['shared'] ) {
+			$includes[] = __( 'Isti barkod ostaje jedan artikl', 'connect-by-code' );
+		}
+
+		if ( $rights['offers'] ) {
+			$includes[] = __( 'Odabir pobjednika za uvoz po EAN-u', 'connect-by-code' );
+		}
+
+		if ( 'business' === $license['plan'] ) {
+			$includes[] = __( 'Prioritetna podrška', 'connect-by-code' );
+		}
+
+		$suppliers_used = Slots::used();
 
 		if ( null === $limit ) {
 			$suppliers_note  = __( 'Neograničeno', 'connect-by-code' );
 			$suppliers_usage = sprintf( '%s / ∞', number_format_i18n( $suppliers_used ) );
-		} elseif ( $limit <= 0 ) {
-			$suppliers_note  = __( 'Licenca ne uključuje dobavljače', 'connect-by-code' );
-			$suppliers_usage = sprintf( '%s / 0', number_format_i18n( $suppliers_used ) );
 		} else {
-			$suppliers_note  = $suppliers_used > $limit
-				? __( 'Više dobavljača nego što licenca dopušta: dobavljači izvan ograničenja se ne sinkroniziraju (podaci ostaju)', 'connect-by-code' )
-				: ( $suppliers_used === $limit
-					? __( 'Limit je dosegnut', 'connect-by-code' )
-					: sprintf(
-						/* translators: %d: supplier limit */
-						_n( 'Limit: %d dobavljač', 'Limit: %d dobavljača', $limit, 'connect-by-code' ),
-						$limit
-					) );
+			$suppliers_note  = $suppliers_used >= $limit
+				? __( 'Limit je dosegnut', 'connect-by-code' )
+				: sprintf(
+					/* translators: %d: supplier limit */
+					_n( 'Limit: %d dobavljač', 'Limit: %d dobavljača', $limit, 'connect-by-code' ),
+					$limit
+				);
 			$suppliers_usage = sprintf( '%s / %s', number_format_i18n( $suppliers_used ), number_format_i18n( $limit ) );
 		}
 
@@ -395,7 +532,12 @@ class License {
 			$field = 'invalid' === $error ? __( 'Neispravan ili nepostojeći licencni ključ.', 'connect-by-code' ) : self::message( $error );
 		}
 
-		$host = wp_parse_url( home_url(), PHP_URL_HOST );
+		$host     = wp_parse_url( home_url(), PHP_URL_HOST );
+		$sku_used = 0;
+
+		foreach ( array_keys( Sources::all() ) as $id ) {
+			$sku_used += Sources::imported( $id );
+		}
 
 		return array(
 			'has_license'        => $has_license,
@@ -423,8 +565,8 @@ class License {
 			'license_flash'      => ! empty( $flags['flash'] ) && $is_active,
 			'refreshed'          => ! empty( $flags['refreshed'] ) && $is_active,
 			'refresh_alert'      => $has_license && '' !== $error ? self::message( $error ) : '',
-			'sku_used'           => (int) $usage['products'],
-			'sync_30d'           => (int) $usage['syncs'],
+			'sku_used'           => $sku_used,
+			'sync_30d'           => Log::imports_since( 30 ),
 			'suppliers_used'     => $suppliers_used,
 			'suppliers_limit'    => $limit,
 			'suppliers_note'     => $suppliers_note,
@@ -504,7 +646,7 @@ class License {
 	 * an answer verified here (V1's stored answer is not, so it is checked at once); verified_at: when
 	 * the site last answered (V1's last check until then).
 	 *
-	 * @return array{secret: string, license: array<string, mixed>, activated_at: int, checked_at: int, verified_at: int, signed: bool}|null
+	 * @return array{secret: string, license: array<string, mixed>, activated_at: int, checked_at: int, verified_at: int, signed: bool, host: string}|null
 	 */
 	private static function stored(): ?array {
 		$stored = get_option( self::OPTION );
@@ -520,20 +662,31 @@ class License {
 			'checked_at'   => (int) ( $stored['checked_at'] ?? 0 ),
 			'verified_at'  => (int) ( $stored['verified_at'] ?? $stored['checked_at'] ?? 0 ),
 			'signed'       => ! empty( $stored['signed'] ),
+			'host'         => (string) ( $stored['host'] ?? '' ),
 		);
 	}
 
 	/** @param array<string, mixed> $license A verified answer (ask()). */
 	private static function store( string $key, array $license, int $activated ): void {
+		$paused = self::paused();
+		$secret = array( 'key' => $key );
+
+		// V1's hub token stays until the one-time move from the old hub no longer needs it (V1_Hub).
+		if ( '' !== self::legacy_token() ) {
+			$secret['token'] = self::legacy_token();
+		}
+
 		update_option(
 			self::OPTION,
 			array(
-				'secret'       => Crypto::encrypt( (string) wp_json_encode( array( 'key' => $key ) ) ),
+				'secret'       => Crypto::encrypt( (string) wp_json_encode( $secret ) ),
 				'license'      => self::clean( $license ),
 				'activated_at' => $activated,
 				'checked_at'   => time(),
 				'verified_at'  => time(),
 				'signed'       => true,
+				'paused'       => $paused,
+				'host'         => self::site_host(),
 			),
 			false
 		);
@@ -545,7 +698,31 @@ class License {
 		return 'key' === $field && is_array( $stored ) ? self::decode_secret( (string) ( $stored['secret'] ?? '' ) ) : '';
 	}
 
-	/** The key in the encrypted secret (V1 kept a hub token beside it, no longer used). */
+	/**
+	 * V1's token for the old hub, kept beside the key only for the one-time move (Migration\V1_Hub)
+	 * and a return to V1 before it is confirmed. Nothing else talks to the old hub.
+	 */
+	public static function legacy_token(): string {
+		$stored = get_option( self::OPTION );
+		$data   = is_array( $stored ) ? json_decode( Crypto::decrypt( (string) ( $stored['secret'] ?? '' ) ), true ) : null;
+
+		return is_array( $data ) ? (string) ( $data['token'] ?? '' ) : '';
+	}
+
+	/** Drops V1's hub token once the move from the old hub is final. */
+	public static function forget_legacy_token(): void {
+		$stored = get_option( self::OPTION );
+		$key    = self::secret( 'key' );
+
+		if ( ! is_array( $stored ) || '' === $key || '' === self::legacy_token() ) {
+			return;
+		}
+
+		$stored['secret'] = Crypto::encrypt( (string) wp_json_encode( array( 'key' => $key ) ) );
+		update_option( self::OPTION, $stored, false );
+	}
+
+	/** The key in the encrypted secret (V1 kept a hub token beside it: legacy_token()). */
 	private static function decode_secret( string $encrypted ): string {
 		$data = json_decode( Crypto::decrypt( $encrypted ), true );
 
@@ -610,6 +787,8 @@ class License {
 			'lifetime'   => ! empty( $body['lifetime'] ),
 			'expires_at' => (int) $body['expires_at'],
 			'status'     => 'active',
+			// The trigger keys' own signed block (Keys::take()), never part of the stored license.
+			'wake_keys'  => $body['wake_keys'] ?? null,
 		);
 	}
 
@@ -631,9 +810,21 @@ class License {
 
 		$text = self::text( $key, self::host( home_url( '/' ) ), (string) ( $body['plan'] ?? '' ), self::rights( $body['rights'] ), ! empty( $body['lifetime'] ), (int) ( $body['expires_at'] ?? 0 ), $issued );
 
+		return self::signed( $text, (string) ( $body['signature_v2'] ?? '' ) );
+	}
+
+	/**
+	 * Whether the site signed $text (base64 Ed25519 signature) with its license key: the V2 answer and the
+	 * trigger keys (Keys), each with its own leading word, so one can never pass for the other.
+	 */
+	public static function signed( string $text, string $signature ): bool {
+		if ( ! function_exists( 'sodium_crypto_sign_verify_detached' ) ) {
+			return false;
+		}
+
 		try {
 			$public    = sodium_base642bin( self::public_key(), SODIUM_BASE64_VARIANT_ORIGINAL );
-			$signature = sodium_base642bin( (string) ( $body['signature_v2'] ?? '' ), SODIUM_BASE64_VARIANT_ORIGINAL );
+			$signature = sodium_base642bin( $signature, SODIUM_BASE64_VARIANT_ORIGINAL );
 
 			return SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES === strlen( $public ) && SODIUM_CRYPTO_SIGN_BYTES === strlen( $signature ) && sodium_crypto_sign_verify_detached( $signature, $text, $public );
 		} catch ( \SodiumException $e ) {
@@ -677,14 +868,14 @@ class License {
 			'products'    => (int) $usage['products'],
 			'sync_at'     => null !== $last ? (int) $last['at'] : 0,
 			'sync_result' => null !== $last ? (string) $last['result'] : 'none',
+			'wake'        => Beat::summary(),
 		);
 	}
 
 	/**
-	 * Suppliers, products managed by the plugin, cycles in 30 days and the last cycle's end
-	 * (ok, partial: done with errors or partly, failed), from the plugin's own tables.
+	 * Suppliers, products the plugin linked and the last import (ok or failed), from V1's tables.
 	 *
-	 * @return array{suppliers: int, products: int, syncs: int, last: array{at: int, result: string}|null}
+	 * @return array{suppliers: int, products: int, last: array{at: int, result: string}|null}
 	 */
 	private static function usage(): array {
 		global $wpdb;
@@ -692,24 +883,22 @@ class License {
 		$usage = array(
 			'suppliers' => 0,
 			'products'  => 0,
-			'syncs'     => 0,
 			'last'      => null,
 		);
 
 		try {
-			$usage['suppliers'] = count( Profiles::all() );
-			$links              = Schema::links();
-			$log                = Schema::log();
+			$usage['suppliers'] = count( Sources::all() );
+			$products           = Schema::products();
+			$logs               = Schema::logs();
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table names.
-			$usage['products'] = (int) $wpdb->get_var( "SELECT COUNT(DISTINCT product_id) FROM {$links} WHERE product_id > 0" );
-			$usage['syncs']    = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$log} WHERE event IN ('cycle_done','cycle_partial') AND created >= %s", gmdate( 'Y-m-d H:i:s', time() - 30 * DAY_IN_SECONDS ) ) );
-			$row               = $wpdb->get_row( "SELECT level, event, created FROM {$log} WHERE event IN ('cycle_done','cycle_partial','cycle_failed') ORDER BY id DESC LIMIT 1", ARRAY_A );
+			$usage['products'] = (int) $wpdb->get_var( "SELECT COUNT(DISTINCT product_id) FROM {$products} WHERE product_id > 0" );
+			$row               = $wpdb->get_row( "SELECT event, created_at FROM {$logs} WHERE event IN ('import.full','import.changes','import.error') ORDER BY id DESC LIMIT 1", ARRAY_A );
 			// phpcs:enable
 
 			if ( is_array( $row ) ) {
 				$usage['last'] = array(
-					'at'     => (int) strtotime( (string) $row['created'] . ' UTC' ),
-					'result' => 'cycle_failed' === $row['event'] ? 'failed' : ( 'cycle_partial' === $row['event'] || 'info' !== $row['level'] ? 'partial' : 'ok' ),
+					'at'     => (int) strtotime( (string) $row['created_at'] . ' UTC' ),
+					'result' => 'import.error' === $row['event'] ? 'failed' : 'ok',
 				);
 			}
 		} catch ( \Throwable $e ) {
@@ -718,6 +907,33 @@ class License {
 		}
 
 		return $usage;
+	}
+
+	/**
+	 * This shop's host as the site binds the license to it.
+	 */
+	public static function site_host(): string {
+		return self::host( home_url( '/' ) );
+	}
+
+	/**
+	 * HMAC-SHA256 of a text with the license key, so the site can tell a message comes from this shop
+	 * without the key leaving it ('' without a key). For the wake protocol (Wake, Beat); the key itself
+	 * is never shown.
+	 */
+	public static function mac( string $text ): string {
+		$key = self::secret( 'key' );
+
+		return '' === $key ? '' : hash_hmac( 'sha256', $text, $key );
+	}
+
+	/**
+	 * Address of the site's API for a path under /wp-json/cbc/v1/ ('' when no site is allowed).
+	 */
+	public static function endpoint( string $path ): string {
+		$base = self::site();
+
+		return '' === $base ? '' : $base . '/wp-json/cbc/v1/' . ltrim( $path, '/' );
 	}
 
 	/** A host as the site reads it (cbc_license_host()): lower case, without www. */

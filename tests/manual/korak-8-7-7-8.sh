@@ -323,6 +323,9 @@ wp_cache_flush();
 $recent = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'cbc_recent' ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 cbc_test_recent_start( "{$work}/recent.backup" );
 $recent_end = array( 0, 'nije vraćeno' );
+// SFTP fingerprints (cbc_host_keys) and their warnings: noted, back after (tests/recent-guard.php).
+cbc_test_host_keys_start( "{$work}/host-keys.backup" );
+$host_keys_end = 'nije vraćeno';
 
 // Browsing caches and pauses there were before: only the ones this check makes are removed.
 $browse_options = static fn() => $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_cbc\\_browse\\_%' OR option_name LIKE '\\_transient\\_timeout\\_cbc\\_browse\\_%' OR option_name LIKE 'cbc\\_browse\\_lock\\_%'" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -369,9 +372,10 @@ $clean = static function () use ( $wpdb, &$keys, $kept_file, $browse_options, $b
 	}
 	wp_cache_flush();
 };
-$restore = static function () use ( $work, &$recent_end ): void {
+$restore = static function () use ( $work, &$recent_end, &$host_keys_end ): void {
 	wp_cache_flush();
 	$recent_end = cbc_test_recent_end( "{$work}/recent.backup" );
+	$host_keys_end = cbc_test_host_keys_end( "{$work}/host-keys.backup" );
 };
 
 if ( array_filter( array_keys( Profiles::all() ), static fn( $id ) => str_starts_with( (string) $id, 'test-k8778' ) ) ) {
@@ -552,7 +556,7 @@ try {
 		$check( 'prijedlozi naziva', 'Catalog,Prices,Stock,Texts,Product en', implode( ',', array_map( static fn( $s ) => (string) ( $s['name'] ?? '' ), $src ) ) );
 		$check( 'stvarne putanje u adresama izvora', 'catalog.xml,prices.csv,stock.json,sub/texts.txt,product-en.txt.zip', implode( ',', array_map( static fn( $s ) => preg_replace( '#^sftp://localhost:\d+/feeds/#', '', (string) preg_replace_callback( '/\{([a-z0-9_-]+)\}/', static fn( $m ) => $vals[ $m[1] ] ?? '', $s['url'] ) ), $src ) ) );
 		$auths = array_unique( array_map( static fn( $s ) => wp_json_encode( $s['auth'] ?? null ), $src ) );
-		$check( 'zajednički pristupni podaci: iste varijable, lozinka spremljena jednom', '1/1/' . $fp_a, count( $auths ) . '/' . count( array_keys( $vals, $pass, true ) ) . '/' . implode( ',', array_unique( array_column( $src, 'host_key' ) ) ) );
+		$check( 'zajednički pristupni podaci: iste varijable, lozinka spremljena jednom, jedan otisak poslužitelja', '1/1/' . $fp_a, count( $auths ) . '/' . count( array_keys( $vals, $pass, true ) ) . '/' . ( \ConnectByCode\Source\Host_Keys::confirmed()[ "localhost:{$sftp}" ] ?? '-' ) );
 		cbc_test_probe( $token );
 		$draft = Probe::load( $token );
 		$found = (array) ( $draft['probe']['sources'] ?? array() );
@@ -648,6 +652,7 @@ try {
 }
 
 $check( 'cbc_recent: zapisi ove provjere vraćeni (' . $recent_end[0] . '), zapisi stvarnih izvora nisu pisani', 'ok', $recent_end[1] );
+$check( 'cbc_host_keys i upozorenja host_key vraćeni kako su bili (iz baze)', 'ok', $host_keys_end );
 $check( 'predmemorija i stanke pregleda ove provjere uklonjene', implode( ',', $browse_before ), implode( ',', $browse_options() ) );
 $check( 'PHP log bez novih zapisa', (string) $lines, (string) ( is_file( $log ) ? count( file( $log ) ) : 0 ) );
 
