@@ -594,11 +594,12 @@ Provjera: `tests/manual/korak-r14.sh` 20/20 (izolirani WordPress, bez mreže; uk
 
 Provjera: `korak-r10-cron.sh` 19/19, `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `also` 24/24, `msan` 24/24, `korak-r04.sh` (`R04_ONLY_ITEMS=1`) 75/75, `korak-r14.sh` 16/16. `korak-r15-also-sftp.sh` pada OOM-om u samom testu (`r15_catalog_rows()` 68 MB sadržaja), isto na HEAD-u.
 
-### 2.1.4 (17. 12. 2026.): incident fotografija ALSO na Techmallu, lokalno, necommitano, shema 26
+### 2.1.4 (17. 12. 2026.): incident fotografija ALSO na Techmallu, lokalno (commit vlasnika `e1d40e5`, nije pushano ni objavljeno), shema 26
 
 | Status | Što | Datoteke |
 |---|---|---|
-| VERIFY | Nepoznato ≠ prazno: mapirano polje fotografija bez ključa u sadržaju = nepoznato (`photos_unknown`, `images` null); trgovina ne mijenja fotografije, ne stvara proizvod uz „preskoči bez fotografije”. | `Hub\Catalog\Feed::pictures_known()`, `Import\Product_Writer` |
+| VERIFY | Nepoznato ≠ prazno, po izvoru (ne po nazivu ključa): osvježavanje bilježi nepročitane izvore (`Gaps::unread()`, `cbc_source_unread`; ALSO `cnet`/`zaliha`, vlastiti `cjenik` bez zajedničke šifre; dodaje se odmah, skida nakon cijelog upisa). Polje fotografija iz nepročitanog izvora je nepoznato i kad je prazno (`photos_unknown` + poznati dio). Postojeći proizvod ne mijenja fotografije; novi se stvara s poznatom glavnom fotografijom; izvor pročitan u cijelosti: prazno = „nema” (V1, MUK). Upozorenje i log jednom po promjeni. | `Hub\Catalog\Gaps`, `Feed::pictures_known()`, `Also_Catalog`, `Custom_Catalog`, `Import\Product_Writer::takes_photos()`, `page-supplier.php` |
+| VERIFY | Pregled dobavljača: stupac „Dodan / ažuriran” (`synced_at`, zona trgovine). SCSS kompajlira vlasnik. | `Admin\Supplier_Products`, `partial-products.php`, `_tab-overview.scss` |
 | VERIFY | Uklanjanje samo uz potvrđen prazan popis (`confirmed`); zastarjeli prazni zahtjevi 2.1.3 se odbacuju bez promjene proizvoda. | `Images\Product_Media::queue()`, `Media_Queue::open()` |
 | VERIFY | ALSO: CNET datoteka koje nema → polja izostavljena; `Gaps` (opcija `cbc_source_gaps`, log `connection.partial`/`files_missing` jednom po promjeni, upozorenje na stranici dobavljača); razlog iz sFTP statusa (missing/denied/unknown). Shema 26: `Also_Catalog::forget_unknown()`. | `Hub\Suppliers\Also`, `Also_Catalog`, `Hub\Catalog\Gaps`, `page-supplier.php`, `Import\Schema` |
 | VERIFY | Pauza odmah: pauza/nastavak pomiču `Config`; uvoz staje na sljedećem proizvodu, red fotografija na sljedećem retku (`Media_Queue::live()`); obavijest pauze ažurirana. | `Suppliers\Slots::update()`, `Import\Config::refresh()`, `Import::step()`, `Media_Queue` |
@@ -606,6 +607,8 @@ Provjera: `korak-r10-cron.sh` 19/19, `korak-r10.sh` 39/39, `korak-r15.sh microli
 | VERIFY | Recovery alat (izvan plugina): `cbc-release/incidents/techmall-2026-12-17/cbc-recovery-photos.php`, probni rad zadano, `reattach` (lokalno) i `queue` (povijesne adrese, preuzimanje tek nakon nastavka). | — |
 
 Provjera: `korak-r15-techmall.sh` 86/86 (nova faza `r214`: 18 provjera), `korak-r08b.sh` (`R08B_ONLY_WRITES=1`) 15/15, `korak-r10.sh` 39/39, `korak-r10-cron.sh` 34/34, `korak-r15.sh microline` 44/44, `also` 24/24, `asbis` 18/18, `korak-r15-also-sftp.sh` 25/25, `korak-r09.sh` 39/39, `korak-r08.sh` (`R08_ONLY_SCENARIOS=1`) 27/27, `korak-2-1-p3.sh` 185/185, `korak-r04.sh` (`R04_ONLY_TARGETS=1`) 43/43, `korak-r14.sh` 16/16, `korak-r16.sh` 121/121. Nije pokrenuto: P4 (ne dira katalog osim ALSO polja), MSAN, MUK.
+
+Nakon ispravka izvora (`e1d40e5`): `korak-r15-techmall.sh` 91/91 (r214 + izvor CNET nepročitan nakon nadogradnje i osvježavanja, eksplicitno prazna galerija), `korak-r15.sh muk` 36/36 (prije 23/24: 4 zapisa bez `dodatneSlike` nisu stvarana; nove provjere: nepročitan cjenik vlastitog dobavljača, eksplicitno prazno, cijeli uvoz bez promjene fotografija, novi proizvod s glavnom fotografijom, oporavak), `korak-r08b.sh` 26/26 (puni; 15 je bio samo `R08B_ONLY_WRITES=1`), `korak-r10.sh` 39/39, `korak-r10-cron.sh` 34/34. Prije ispravka izvora: `korak-2-1-p4.sh` 132/132 (`CBC_P4_NEAR`), `korak-r15.sh msan` 24/24. Nakon ispravka nisu ponovljeni (prije opće objave): P4, P3, R16, MSAN, MICROLINE, ASBIS, ALSO, ALSO sFTP, R09, R08, R04, R14.
 
 ### 2.1.3 (17. 12. 2026.): nalazi Techmalla nakon nadogradnje, lokalno, necommitano, bez nove sheme
 

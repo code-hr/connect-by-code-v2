@@ -133,7 +133,7 @@ Ovaj file čita Claude Code na početku svake sesije. Drži ga kratkim i ažurni
 - **Pauza odmah (trajno):** pauza/nastavak pomiču `Config`; uvoz i red fotografija provjeravaju pauzu prije svakog proizvoda/retka.
 - **Pravila:** varijacija „samo cijene i zaliha” upisuje samo cijenu i zalihu; uz „preskoči bez fotografije” skica bez ijedne fotografije se ne objavljuje pri povratku zalihe.
 - Pregled dobavljača: stupac „Dodan / ažuriran” (`cbc_products.synced_at`, zona trgovine).
-- Provjera (prije ispravka izvora): `korak-r15-techmall.sh` 86/86 (faza `r214`), R08b 15, R10 39, R10-cron 34, R15 MICROLINE 44 / ALSO 24 / ASBIS 18, ALSO sFTP 25, R09 39, R08 27, P3 185, R04 43, R14 16, R16 121.
+- Provjera nakon ispravka izvora (17. 12., `e1d40e5`): `korak-r15-techmall.sh` 91/91, R15 MUK 36/36 (izvori: pročitan, nepročitan cjenik, eksplicitno prazno, novi s glavnom fotografijom, oporavak), R08b 26, R10 39, R10-cron 34; prije ispravka P4 132/132, MSAN 24. Prije ispravka izvora: `korak-r15-techmall.sh` 86/86 (faza `r214`), R08b 15, R10 39, R10-cron 34, R15 MICROLINE 44 / ALSO 24 / ASBIS 18, ALSO sFTP 25, R09 39, R08 27, P3 185, R04 43, R14 16, R16 121.
 
 **Stanje 2.1.3 (17. 12. 2026., lokalno, necommitano; bez nove sheme; verzija 2.1.3; nalazi Techmalla nakon nadogradnje; detalji u STATUS-u i `CHANGELOG.md`):**
 - **Pauza (trajno, svi dobavljači):** ručna pauza zaustavlja samo upis u WooCommerce.
