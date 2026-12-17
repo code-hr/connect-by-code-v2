@@ -411,7 +411,7 @@ class Also implements Supplier {
 	 *
 	 * @param array<string, string> $credentials
 	 * @param array<string, string> $files Remote name => local path.
-	 * @return list<string> Remote names the account does not have.
+	 * @return array<string, string> Remote names that did not come => reason (missing, denied, unknown).
 	 * @throws Supplier_Error
 	 */
 	public function download_files( array $credentials, array $files ): array {
@@ -421,7 +421,7 @@ class Also implements Supplier {
 	/**
 	 * @param array<string, string> $credentials
 	 * @param array<string, string> $files
-	 * @return list<string>
+	 * @return array<string, string>
 	 * @throws Supplier_Error
 	 */
 	private function transfer( array $credentials, array $files ): array {
@@ -448,7 +448,7 @@ class Also implements Supplier {
 					}
 
 					if ( $sftp->isConnected() && false === $sftp->stat( $remote ) ) {
-						$missing[] = $remote;
+						$missing[ $remote ] = self::absence( (string) $sftp->getLastSFTPError() );
 						continue;
 					}
 
@@ -474,6 +474,17 @@ class Also implements Supplier {
 		}
 
 		return $missing;
+	}
+
+	/**
+	 * Why the server gave no file, from its sFTP status only (never its message text).
+	 */
+	private static function absence( string $status ): string {
+		if ( str_contains( $status, 'NO_SUCH_FILE' ) ) {
+			return 'missing';
+		}
+
+		return str_contains( $status, 'PERMISSION_DENIED' ) ? 'denied' : 'unknown';
 	}
 
 	/**

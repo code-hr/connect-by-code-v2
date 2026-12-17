@@ -838,6 +838,254 @@ switch ( $phase ) {
 		r10_check( 1 === $queued && $n0 === $n1 && $before === (int) Db::value( 'SELECT COUNT(*) FROM ' . Schema::products() . ' WHERE supplier = ?', array( 'also' ) ), 'nastavak (dva klika): jedan uvoz, isti proizvodi i veze, bez duplikata', $queued . ' uvoza, ' . ( $n1 - $n0 ) . ' novih' );
 		r10_check( count( $moved ) > 0 && array() === $diff, 'nastavak: cijene po marži spremljenoj tijekom pauze upisane, sve ostalo (ID-evi, slike, ACF, YITH, kategorije) nepromijenjeno', count( $moved ) . ' novih cijena, ' . count( $diff ) . ' drugih razlika' );
 		break;
+	// ---------------------------------------------------------------------------------------------------
+	case 'r214':
+		// 2.1.4, Techmall 17. 12. 2026.: the CNET files are not on the account's sFTP (the shell took them
+		// away for this phase) and no earlier copy exists. 2.1.3 read that as "no photos" and the queue took
+		// the photos away. Now the fields are unknown: nothing in the shop changes.
+		global $wpdb;
+		$id    = r10_id( 'also' );
+		$links = Schema::products();
+		as_unschedule_all_actions( '', array(), Import::GROUP );
+		Settings::save( array( 'skip_no_image' => true ) );
+		r10_sync( 'also' );
+		r15_media();
+		$snap        = tm_snapshot();
+		[ $n0, , $a0 ] = r15_counts();
+		$events0     = (int) Db::value( "SELECT COUNT(*) FROM {events} WHERE connection_id = ? AND reason = 'files_missing'", array( $id ) );
+
+		// The upgrade while ALSO is paused, with 2.1.3's removal requests in the queue: whichever runs first
+		// (a photo round, the schema upgrade, another round), the shop does not change; after "Nastavi rad"
+		// the stale requests go and the photos stay.
+		$stale_skus = array_slice( array_keys( array_filter( $snap, static fn( $r ) => null !== $r && 1 === $r['owner'] && '' === $r['only'] && '' === $r['locked'] && $r['image'] > 0 ) ), 100, 5 );
+		Slots::pause( 'also', true );
+		tm_keep_license();
+
+		foreach ( $stale_skus as $s ) {
+			$wpdb->update( $links, array( 'images' => wp_json_encode( array( 'stage' => 'gallery', 'queued' => time() - 60, 'ids' => array(), 'entries' => array() ) ), 'images_at' => time() - 1 ), array( 'supplier' => 'also', 'sku' => $s ) );
+		}
+
+		ConnectByCode\Images\Media_Queue::run();
+		update_option( 'cbc_db_version', 25 );
+		Schema::install();
+		ConnectByCode\Images\Media_Queue::run();
+		$held = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$links} WHERE supplier = 'also' AND images LIKE %s", '%"entries":[]%' ) ); // phpcs:ignore
+		r10_check( 26 === (int) get_option( 'cbc_db_version' ) && array() === tm_diff( $snap, tm_snapshot() ) && count( $stale_skus ) === $held, 'nadogradnja na 26 tijekom pauze (red fotografija prije i poslije): trgovina nepromijenjena, zahtjevi čekaju nastavak', $held . ' zahtjeva' );
+		Slots::pause( 'also', false );
+		tm_keep_license();
+		r10_imports();
+		tm_reprice();
+		r15_media();
+		$held = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$links} WHERE supplier = 'also' AND images LIKE %s", '%"entries":[]%' ) ); // phpcs:ignore
+		r10_check( 0 === $held && array() === tm_diff( array_intersect_key( $snap, array_flip( $stale_skus ) ), tm_snapshot(), array( 'hash', 'price' ) ), 'nakon nastavka zastarjeli zahtjevi odbačeni, fotografije ostaju', (string) $held );
+		$snap = tm_snapshot();
+
+		foreach ( array( 'product', 'text', 'resource' ) as $key ) {
+			wp_delete_file( ConnectByCode\Hub\Catalog\Files::path( $id, 'also-' . $key . '.txt' ) );
+		}
+
+		// The upgrade (26) of a 2.1.3 catalog whose CNET fields were stored empty.
+		Db::run( "UPDATE {catalog_products} SET content = JSON_SET(content, '$.gallery', JSON_ARRAY(), '$.description', '', '$.short_description', '') WHERE connection_id = ?", array( $id ) );
+		ConnectByCode\Hub\Suppliers\Also_Catalog::forget_unknown();
+		$left = (int) Db::value( "SELECT COUNT(*) FROM {catalog_products} WHERE connection_id = ? AND JSON_CONTAINS_PATH(content, 'one', '$.gallery', '$.description', '$.short_description')", array( $id ) );
+		r10_check( 0 === $left, '2.1.4 nadogradnja (26): prazna CNET polja iz 2.1.3 uklonjena dok njihove datoteke nema (nepoznato)', $left . ' redaka još ima polje' );
+		r10_check( in_array( 'cnet', ConnectByCode\Hub\Catalog\Gaps::unread_of( $id ), true ), '2.1.4 nadogradnja (26): izvor CNET označen kao nepročitan prije prvog osvježavanja (uklonjeno polje nije „nema”)', wp_json_encode( ConnectByCode\Hub\Catalog\Gaps::unread_of( $id ) ) );
+
+		r15_stale( 'also' );
+		ConnectByCode\Hub\Catalog\Catalogs::queue( $id );
+		r10_jobs( 60 );
+		$gaps = ConnectByCode\Hub\Catalog\Gaps::of( 'also' );
+		r15_info( 'nedostaju: ' . wp_json_encode( $gaps ) );
+		r10_check( 'ready' === ( r10_catalog( 'also' )['status'] ?? '' ) && 3 === count( $gaps ) && array() === array_diff( $gaps, array( 'missing' ) ), 'CNET datoteke nema na sFTP-u: katalog spreman, zapisane tri datoteke s razlogom „nema je na poslužitelju”', wp_json_encode( $gaps ) );
+		$left = (int) Db::value( "SELECT COUNT(*) FROM {catalog_products} WHERE connection_id = ? AND JSON_CONTAINS_PATH(content, 'one', '$.gallery', '$.description', '$.short_description')", array( $id ) );
+		r10_check( 0 === $left, 'bez CNET datoteka galerija i opisi nisu prazni nego nepoznati (izostavljeni iz kataloga)', (string) $left );
+		$sku  = (string) array_key_first( array_filter( $snap, static fn( $r ) => null !== $r && 1 === $r['owner'] && '' === $r['only'] && '' === $r['locked'] && $r['image'] > 0 ) );
+		$item = ConnectByCode\Hub\Catalog\Feed::items( $id, (array) json_decode( (string) Connections::by_id( $id )['settings'], true ), array( $sku ) )[0] ?? array();
+		r10_check( array( 'cnet' ) === ConnectByCode\Hub\Catalog\Gaps::unread_of( $id ), 'osvježavanje bez CNET datoteka: izvor CNET nepročitan (ne po nazivu ključa)', wp_json_encode( ConnectByCode\Hub\Catalog\Gaps::unread_of( $id ) ) );
+		r10_check( ! empty( $item['photos_unknown'] ) && array() === $item['images'], 'stavka za trgovinu: fotografije nepoznate (preneseno „image” = CNET galerija ili slika kataloga, bez poznatog dijela)', wp_json_encode( array_intersect_key( $item, array_flip( array( 'images', 'photos_unknown' ) ) ) ) );
+		// An explicitly empty gallery from the unread CNET is no "none" either.
+		Db::run( "UPDATE {catalog_products} SET content = JSON_SET(content, '$.gallery', JSON_ARRAY()) WHERE connection_id = ? AND sku = ? AND JSON_VALID(content)", array( $id, $sku ) );
+		$item_empty = ConnectByCode\Hub\Catalog\Feed::items( $id, (array) json_decode( (string) Connections::by_id( $id )['settings'], true ), array( $sku ) )[0] ?? array();
+		Db::run( "UPDATE {catalog_products} SET content = JSON_REMOVE(content, '$.gallery') WHERE connection_id = ? AND sku = ? AND JSON_VALID(content)", array( $id, $sku ) );
+		r10_check( ! empty( $item_empty['photos_unknown'] ) && array() === $item_empty['images'], 'eksplicitno prazna CNET galerija dok CNET nije pročitan: i dalje nepoznato', wp_json_encode( array_intersect_key( $item_empty, array_flip( array( 'images', 'photos_unknown' ) ) ) ) );
+
+		Import::request_rewrite( 'also', array_keys( array_filter( $snap ) ) );
+		r10_sync( 'also' );
+		r15_media();
+		[ $n1, , $a1 ] = r15_counts();
+		$after = tm_snapshot();
+		$empty = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$links} WHERE supplier = %s AND images LIKE %s", 'also', '%"entries":[]%' ) ); // phpcs:ignore
+		r15_info( 'razlike: ' . wp_json_encode( array_slice( tm_diff( $snap, $after, array( 'hash' ) ), 0, 5, true ) ) );
+		r10_check( array() === tm_diff( $snap, $after, array( 'hash' ) ) && 0 === $empty && $a0 === $a1, 'puni prepis bez CNET datoteka: fotografije, galerije, opisi, ACF i statusi nepromijenjeni, nijedan zahtjev za uklanjanje', count( tm_diff( $snap, $after, array( 'hash' ) ) ) . ' razlika, ' . $empty . ' praznih zahtjeva' );
+
+		$new  = array( 'sku' => 'TM-214-NOVI', 'fields' => (array) ( $item['fields'] ?? array() ) ) + $item; // As the import gets it (JSON).
+		$made = ( new ConnectByCode\Import\Product_Writer( 'also' ) )->write( $new );
+		r10_check( 0 === (int) wc_get_product_id_by_sku( 'TM-214-NOVI' ) && $n0 === $n1, 'nepoznate fotografije uz „preskoči nove bez fotografije”: novi proizvod se ne stvara', $made );
+
+		r15_stale( 'also' );
+		ConnectByCode\Hub\Catalog\Catalogs::queue( $id );
+		r10_jobs( 60 );
+		$events = (int) Db::value( "SELECT COUNT(*) FROM {events} WHERE connection_id = ? AND reason = 'files_missing'", array( $id ) );
+		$msg    = (string) Db::value( "SELECT message FROM {events} WHERE connection_id = ? AND reason = 'files_missing' ORDER BY id DESC LIMIT 1", array( $id ) );
+		r10_check( 1 === $events - $events0 && str_contains( $msg, 'cnet-resource-en.txt.zip' ) && ! str_contains( $msg, 'sandbox' ) && ! str_contains( $msg, '127.0.0.1' ), 'log: jedan zapis „Dio veze nije dostupan” po promjeni (ne pri svakom osvježavanju), bez pristupnih podataka', ( $events - $events0 ) . ' ' . $msg );
+
+		// A request 2.1.3 left (an empty list, unconfirmed) and one 2.1.4 writes for a confirmed "no photo".
+		$owned = array_keys( array_filter( $after, static fn( $r ) => null !== $r && 1 === $r['owner'] && '' === $r['only'] && '' === $r['locked'] && $r['image'] > 0 ) );
+		$old   = array_slice( $owned, 0, 3 );
+		$sure  = (string) ( $owned[3] ?? '' );
+
+		foreach ( $old as $s ) {
+			$wpdb->update( $links, array( 'images' => wp_json_encode( array( 'stage' => 'gallery', 'queued' => time() - 60, 'ids' => array(), 'entries' => array() ) ), 'images_at' => time() - 1 ), array( 'supplier' => 'also', 'sku' => $s ) );
+		}
+
+		$wpdb->update( $links, array( 'images' => wp_json_encode( array( 'stage' => 'gallery', 'queued' => time() - 60, 'ids' => array(), 'entries' => array(), 'confirmed' => true ) ), 'images_at' => time() - 1 ), array( 'supplier' => 'also', 'sku' => $sure ) );
+		r15_media();
+		$now  = tm_snapshot();
+		$kept = array() === tm_diff( array_intersect_key( $after, array_flip( $old ) ), $now );
+		$rows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$links} WHERE supplier = 'also' AND images IS NOT NULL AND sku IN (" . implode( ',', array_fill( 0, count( $old ), '%s' ) ) . ')', $old ) ); // phpcs:ignore
+		r10_check( $kept && 0 === $rows, 'zastarjeli prazni zahtjev iz 2.1.3 (bez potvrde): odbačen, fotografije ostaju', wp_json_encode( array_intersect_key( $now, array_flip( $old ) ) ) );
+		r10_check( 0 === $now[ $sure ]['image'] && array() === $now[ $sure ]['gallery'], 'potvrđen prazan popis (izvor kaže „nema fotografije”): uklanja kao V1', wp_json_encode( $now[ $sure ] ) );
+
+		// Pause during an import step: it stops at the next product.
+		$skus  = array_slice( $owned, 10, 30 );
+		$saves = 0;
+		$after_pause = -1;
+		$count = static function () use ( &$saves, &$after_pause ): void {
+			++$saves;
+
+			if ( $after_pause >= 0 ) {
+				++$after_pause;
+			} elseif ( 3 === $saves ) {
+				$after_pause = 0;
+				Slots::pause( 'also', true );
+			}
+		};
+		Margins::save( 'also', array( 'pricing' => array( 'margin' => 11, 'min_profit' => 1.5, 'vat' => 0, 'rounding' => null ) ) );
+		Import::request_rewrite( 'also', $skus );
+		as_unschedule_all_actions( ConnectByCode\Pricing\Repricer::HOOK );
+		add_action( 'woocommerce_update_product', $count );
+		r10_sync( 'also' );
+		r10_imports();
+		remove_action( 'woocommerce_update_product', $count );
+		tm_keep_license();
+		r10_check( 'manual' === Slots::state( 'also' ) && $after_pause >= 0 && $after_pause <= 2 && $saves < 10, 'pauza usred koraka uvoza: upis staje na sljedećem proizvodu (ne na kraju koraka)', sprintf( 'spremanja %d, nakon pauze %d', $saves, $after_pause ) );
+
+		// Pause during a photo round: nothing of that round reaches the shop.
+		$photo = array_slice( $owned, 50, 4 );
+		// "Nastavi rad": its one import and the prices saved during the pause run to the end first.
+		Slots::pause( 'also', false );
+		tm_keep_license();
+		r10_imports();
+		tm_reprice();
+		r15_media();
+		$was   = array_intersect_key( tm_snapshot(), array_flip( $photo ) );
+
+		foreach ( $photo as $i => $s ) {
+			$wpdb->update( $links, array( 'images' => wp_json_encode( array( 'stage' => 'featured', 'queued' => time(), 'ids' => array(), 'entries' => array( array( 'url' => 'https://cdn.cs.1worldsync.com/r214/pauza-' . $i . '.jpg', 'hub' => false, 'tries' => 0 ) ) ) ), 'images_at' => time() - 1 ), array( 'supplier' => 'also', 'sku' => $s ) );
+		}
+
+		$once  = false;
+		$pause = static function ( $pre, $args, $url ) use ( &$once ) {
+			if ( ! $once && str_contains( (string) $url, '/r214/pauza-' ) ) {
+				$once = true;
+				Slots::pause( 'also', true );
+			}
+
+			return $pre;
+		};
+		add_filter( 'pre_http_request', $pause, 1, 3 );
+		ConnectByCode\Images\Media_Queue::run();
+		remove_filter( 'pre_http_request', $pause, 1 );
+		tm_keep_license();
+		$now  = array_intersect_key( tm_snapshot(), array_flip( $photo ) );
+		$rows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$links} WHERE supplier = 'also' AND images LIKE %s", '%pauza-%' ) ); // phpcs:ignore
+		r10_check( $once && array() === tm_diff( $was, $now ) && count( $photo ) === $rows, 'pauza usred kruga fotografija: nijedna fotografija tog kruga ne stiže u trgovinu, zahtjevi ostaju za nastavak', $rows . ' zahtjeva, ' . count( tm_diff( $was, $now ) ) . ' razlika' );
+		Slots::pause( 'also', false );
+		tm_keep_license();
+		r10_imports();
+		r15_media();
+		$now = array_intersect_key( tm_snapshot(), array_flip( $photo ) );
+		r10_check( count( $photo ) === count( array_filter( $now, static fn( $r ) => $r['image'] > 0 && ! in_array( $r['image'], array_column( $was, 'image' ), true ) ) ), 'nakon nastavka red fotografija dovršava zahtjeve' );
+
+		// A draft hidden for no stock and without any photo is not published again under skip_no_image;
+		// a published product without photos stays as it is. Without the rule V1 brings it back.
+		$stocked = array_values( array_filter( array_slice( $owned, 60 ), static fn( $s ) => 'instock' === $after[ $s ]['instock'] && 'publish' === $after[ $s ]['status'] ) );
+		$draft   = (string) ( $stocked[0] ?? '' );
+		$pub     = (string) ( $stocked[1] ?? '' );
+
+		foreach ( array( $draft => 'draft', $pub => 'publish' ) as $s => $status ) {
+			$p = wc_get_product( (int) $wpdb->get_var( $wpdb->prepare( "SELECT product_id FROM {$links} WHERE supplier = 'also' AND sku = %s", $s ) ) ); // phpcs:ignore
+			$p->set_image_id( 0 );
+			$p->set_gallery_image_ids( array() );
+			$p->set_status( $status );
+			$p->save();
+			$wpdb->update( $links, array( 'hidden' => 'draft' === $status ? ConnectByCode\Import\Product_Writer::SOLD_OUT : '', 'hidden_status' => 'publish', 'hash' => null, 'images' => null, 'images_at' => null ), array( 'supplier' => 'also', 'sku' => $s ) );
+		}
+
+		as_unschedule_all_actions( '', array(), Import::GROUP );
+		Import::request_rewrite( 'also', array( $draft, $pub ) );
+		r10_sync( 'also' );
+		$now = tm_snapshot();
+		r10_check( 'draft' === $now[ $draft ]['status'] && 'publish' === $now[ $pub ]['status'], 'skica bez fotografije se uz „preskoči bez fotografije” ne objavljuje pri povratku zalihe; objavljen proizvod ostaje objavljen', $now[ $draft ]['status'] . '/' . $now[ $pub ]['status'] );
+		Settings::save( array( 'skip_no_image' => false ) );
+		$wpdb->update( $links, array( 'hash' => null ), array( 'supplier' => 'also', 'sku' => $draft ) );
+		Import::request_rewrite( 'also', array( $draft ) );
+		r10_sync( 'also' );
+		r10_check( 'publish' === tm_snapshot()[ $draft ]['status'], 'bez pravila „preskoči bez fotografije”: skica se vraća kao u V1' );
+		Settings::save( array( 'skip_no_image' => true ) );
+
+		// The recovery tool (incident folder): dry run first, then local attachments, then the queue.
+		$lost  = (string) ( $stocked[5] ?? '' );
+		$fresh = (string) ( $stocked[6] ?? '' );
+		$only  = (string) array_key_first( array_filter( $after, static fn( $r ) => null !== $r && 'yes' === $r['only'] ) );
+		$pid   = static fn( string $s ): int => (int) $wpdb->get_var( $wpdb->prepare( "SELECT product_id FROM {$links} WHERE supplier = 'also' AND sku = %s", $s ) ); // phpcs:ignore
+		$keep  = wc_get_product( $pid( $lost ) );
+		$atts  = array_merge( array( (int) $keep->get_image_id() ), array_map( 'intval', $keep->get_gallery_image_ids() ) );
+		$urls  = array_map( static fn( int $a ): string => (string) get_post_meta( $a, '_cbc_source_url', true ), $atts );
+
+		foreach ( array( $lost, $fresh ) as $s ) {
+			$p    = wc_get_product( $pid( $s ) );
+			$gone = array_merge( array( (int) $p->get_image_id() ), array_map( 'intval', $p->get_gallery_image_ids() ) );
+			$p->set_image_id( 0 );
+			$p->set_gallery_image_ids( array() );
+			$p->save();
+
+			// $fresh lost its files too (as most of the 24 on Techmall): only the historic addresses can help.
+			if ( $s === $fresh ) {
+				foreach ( array_filter( $gone ) as $att ) {
+					wp_delete_attachment( $att, true );
+				}
+			}
+		}
+
+		$map = array(
+			$lost  => $urls,
+			$fresh => array( 'https://cdn.cs.1worldsync.com/r214/oporavak-1.jpg', 'https://cdn.cs.1worldsync.com/r214/oporavak-2.jpg' ),
+			$only  => array( 'https://cdn.cs.1worldsync.com/r214/samo-cijene.jpg' ),
+		);
+		add_filter( 'cbc_recovery_urls', static fn() => $map );
+		$tool = getenv( 'CBC_RECOVERY_TOOL' ) ?: '/Users/Robert/Local Sites/cbc-release/incidents/techmall-2026-12-17/cbc-recovery-photos.php';
+		$args = array();
+		require $tool;
+		$before = tm_snapshot();
+		$mark   = r15_mark();
+		$plan   = cbc_recovery_plan();
+		$lines  = cbc_recovery_lines( $plan );
+		$byks   = array_column( $plan, null, 'sku' );
+		r15_info( 'probni rad: ' . implode( ' | ', $lines ) );
+		r10_check( array() === tm_diff( $before, tm_snapshot() ) && array() === r15_requests( $mark ) && '' === $byks[ $lost ]['skip'] && count( $atts ) === count( $byks[ $lost ]['local'] ) && array() === $byks[ $fresh ]['local'] && 'samo cijene i zaliha' === $byks[ $only ]['skip'], 'recovery probni rad: ništa se ne mijenja ni preuzima; nađeni lokalni privitci, „samo cijene” preskočen', wp_json_encode( array_map( static fn( $r ) => array( $r['skip'], $r['local'] ), $byks ) ) );
+		cbc_recovery_apply( 'reattach' );
+		$now = tm_snapshot();
+		r10_check( $atts[0] === $now[ $lost ]['image'] && array_slice( $atts, 1 ) === $now[ $lost ]['gallery'] && 0 === $now[ $fresh ]['image'] && array() === r15_requests( $mark ), 'recovery reattach: postojeći lokalni privitci vraćeni istim redom, bez mreže', wp_json_encode( array( $atts, $now[ $lost ]['image'], $now[ $lost ]['gallery'] ) ) );
+		cbc_recovery_apply( 'queue' );
+		$only_row = (string) $wpdb->get_var( $wpdb->prepare( "SELECT images FROM {$links} WHERE supplier = 'also' AND sku = %s", $only ) ); // phpcs:ignore
+		r10_check( array() === r15_requests( $mark ) && ! str_contains( $only_row, 'samo-cijene' ), 'recovery queue: zahtjevi upisani bez preuzimanja, „samo cijene” bez zahtjeva' );
+		[ , , $a2 ] = r15_counts();
+		r15_media();
+		[ , , $a3 ] = r15_counts();
+		$now = tm_snapshot();
+		r10_check( $now[ $fresh ]['image'] > 0 && 1 === count( $now[ $fresh ]['gallery'] ) && 2 === $a3 - $a2 && $atts[0] === $now[ $lost ]['image'], 'red nakon recoveryja: povijesne adrese preuzete (2 nove), lokalni privitci ponovno korišteni bez preuzimanja', sprintf( 'novih %d', $a3 - $a2 ) );
+		break;
 }
 
 r10_summary();

@@ -14,6 +14,8 @@
 
 namespace ConnectByCode\Suppliers;
 
+use ConnectByCode\Import\Config;
+
 use ConnectByCode\Hub\Hub_Client;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Schema;
@@ -338,6 +340,10 @@ class Slots {
 		}
 
 		License::save_paused( $after );
+
+		// A job writing for a supplier that was just paused stops at its next product or photo (2.1.4), not
+		// only at the end of its step: they check this revision before each write.
+		Config::bump();
 
 		foreach ( array_keys( Sources::all() ) as $supplier ) {
 			$supplier = (string) $supplier;

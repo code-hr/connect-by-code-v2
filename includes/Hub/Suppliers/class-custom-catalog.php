@@ -8,6 +8,7 @@
 namespace ConnectByCode\Hub\Suppliers;
 
 use ConnectByCode\Hub\Catalog\Codes;
+use ConnectByCode\Hub\Catalog\Gaps;
 use ConnectByCode\Hub\Catalog\Field_Registry;
 use ConnectByCode\Hub\Catalog\Lookup;
 use ConnectByCode\Hub\Catalog\Run;
@@ -43,11 +44,22 @@ class Custom_Catalog implements Catalog_Source {
 		$link              = (string) ( $credentials['url'] ?? '' );
 		Custom_File::$base = 1 === preg_match( '#^https?://#i', $link ) ? $link : '';
 
+		// A price file that could not be joined to the catalog is read, but none of its columns reach a product:
+		// its fields are unknown, never empty, until a refresh joins it again (2.1.4). Unread from now on, read
+		// again only once every row is written with it.
+		$unread = Custom_File::has_offers( $credentials ) && '' === $offers['catalog'] ? array( 'cjenik' ) : array();
+
+		if ( array() !== $unread ) {
+			Gaps::unread( $connection, array_merge( Gaps::unread_of( $connection ), $unread ), Gaps::source_message( $unread ) );
+		}
+
 		try {
 			$this->build( $connection, $credentials, $stage, $path, $map, $offers );
 		} finally {
 			Custom_File::$base = '';
 		}
+
+		Gaps::unread( $connection, $unread, Gaps::source_message( $unread ) );
 	}
 
 	/**

@@ -9,7 +9,10 @@
 
 use ConnectByCode\Admin\Activity;
 use ConnectByCode\Admin\Imports;
+use ConnectByCode\Hub\Catalog\Feed;
+use ConnectByCode\Hub\Catalog\Gaps;
 use ConnectByCode\Hub\Catalog\Images;
+use ConnectByCode\Hub\Connections as Hub_Connections;
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Images\Product_Media;
 use ConnectByCode\Import\Import;
@@ -22,7 +25,7 @@ const R15_URL   = 'https://b2b.muk.com.hr/r15/katalog.xml';
 const R15_PATHS = array( 'Keyboard and mouse', 'Monitors', 'Projectors' );
 
 r15_route(
-	static fn( string $host, string $path ): array => 'b2b.muk.com.hr' === $host && '/r15/katalog.xml' === $path ? array( 'api:katalog', R10_FEEDS . '/muk-katalog.xml' ) : array( 'refused', '' ),
+	static fn( string $host, string $path ): array => 'b2b.muk.com.hr' !== $host ? array( 'refused', '' ) : ( '/r15/katalog.xml' === $path ? array( 'api:katalog', R10_FEEDS . '/muk-katalog.xml' ) : ( '/r15/cjenik.xml' === $path ? array( 'api:cjenik', R10_FEEDS . '/muk-cjenik.xml' ) : array( 'refused', '' ) ) ),
 	static fn( string $host ): bool => 'cdn.myshopamine.com' === $host
 );
 
@@ -239,6 +242,90 @@ wp_cache_flush();
 $req = r15_requests( $mark );
 r10_check( str_starts_with( wc_get_product( $links[ $renamed ] )->get_name(), 'R15 ' ) && $s1 - $s0 >= 1 && $s1 - $s0 <= 2, 'promijenjen naziv upisan, ostali nespremljeni', 'spremanja ' . ( $s1 - $s0 ) );
 r10_check( ! isset( $req['photo-cache'] ) && ! isset( $req['photo-missing'] ) && 0 === $a1 - $a0, 'promjena sadržaja bez promjene fotografija ne preuzima fotografije', wp_json_encode( $req ) );
+
+// --- 8b. 2.1.4: a source read whole says "none", one not read whole says nothing. ---
+// MUK's catalog is read whole: a record without dodatneSlike is a product with its main photo only (V1).
+$solo = array_values( array_filter( array_keys( $links ), static fn( $s ) => ! array_key_exists( 'dodatneslike', (array) json_decode( (string) $rows[ $s ]['content'], true ) ) ) );
+r10_check( array() !== $solo, '2.1.4: zapis bez dodatneSlike (izvor pročitan) stvoren s glavnom fotografijom', count( $solo ) . ' takvih proizvoda: ' . implode( ', ', array_slice( $solo, 0, 4 ) ) );
+$none = array_filter( $choice, static fn( $r ) => (int) $r['available'] > 0 && array() === r15_photos( $r ) );
+r10_check( array() === array_intersect_key( $none, $links ), '2.1.4: proizvod stvarno bez ijedne fotografije se ne stvara (preskoči bez fotografije)', count( $none ) . ' bez fotografije, ' . count( array_intersect_key( $none, $links ) ) . ' stvoreno' );
+
+$conn = r10_id( R15_S );
+/** @return string[] Photo addresses the shop asks for a product (its request in cbc_products.images). */
+$asked = static function ( string $sku ): array {
+	global $wpdb;
+	$raw  = (string) $wpdb->get_var( $wpdb->prepare( "SELECT images FROM {$wpdb->prefix}cbc_products WHERE supplier = %s AND sku = %s", R15_S, $sku ) );
+	$urls = array();
+	$json = (array) json_decode( $raw, true );
+	array_walk_recursive( $json, static function ( $v, $k ) use ( &$urls ) { if ( 'url' === $k ) { $urls[] = (string) $v; } } );
+	return array_values( array_unique( $urls ) );
+};
+$column = static function ( string $sku ): string {
+	global $wpdb;
+	return (string) $wpdb->get_var( $wpdb->prepare( "SELECT CONCAT(COALESCE(images, 'NULL'), '|', product_id) FROM {$wpdb->prefix}cbc_products WHERE supplier = %s AND sku = %s", R15_S, $sku ) );
+};
+$g = (string) array_key_first( array_filter( $links, static fn( $id, $s ) => count( r15_photos( $rows[ $s ] ) ) > 2, ARRAY_FILTER_USE_BOTH ) );
+r10_check( '' !== $g && count( $asked( $g ) ) === count( r15_photos( $rows[ $g ] ) ), '2.1.4: proizvod s galerijom traži glavnu i galeriju', $g . ' ' . count( $asked( $g ) ) );
+
+// A second file of the own supplier that cannot be joined to the catalog (no common code): read, unread.
+file_put_contents( R10_FEEDS . '/muk-cjenik.xml', '<?xml version="1.0" encoding="UTF-8"?><cjenik>' . implode( '', array_map( static fn( $i ) => '<artikl><oznaka>ZZ-R15-' . $i . '</oznaka><iznos>' . ( 10 + $i ) . '.50</iznos></artikl>', range( 1, 40 ) ) ) . '</cjenik>' );
+Hub_Connections::merge_credentials( $conn, array( 'offers_url' => 'https://b2b.muk.com.hr/r15/cjenik.xml' ) );
+$log0 = r10_log_last();
+$mark = r15_mark();
+r15_stale( R15_S );
+r10_refresh( R15_S );
+$req = r15_requests( $mark );
+r10_check( array( 'cjenik' ) === Gaps::unread_of( $conn ) && 1 === ( $req['api:cjenik'] ?? 0 ), '2.1.4: vlastiti dobavljač, cjenik bez zajedničke šifre = nepročitan izvor', wp_json_encode( array( Gaps::unread_of( $conn ), $req ) ) );
+$events = array_column( r10_log( R15_S, $log0 ), 'event' );
+r10_check( 1 === count( array_keys( $events, 'connection.partial', true ) ) && '' !== Gaps::unread_message( R15_S ), '2.1.4: jedan zapis u logu i upozorenje na stranici dobavljača', wp_json_encode( array( $events, Gaps::unread_message( R15_S ) ) ) );
+
+// The gallery column as the price file's: its value, present or explicitly empty, is unknown now.
+$gallery_key = 'dodatneslike';
+$was_source  = (string) Db::value( 'SELECT source FROM {catalog_fields} WHERE connection_id = ? AND field_key = ?', array( $conn, $gallery_key ) );
+r10_check( 'katalog' === $was_source, '2.1.4: registar zna izvor stupca galerije', $was_source );
+Db::run( 'UPDATE {catalog_fields} SET source = ? WHERE connection_id = ? AND field_key = ?', array( 'cjenik', $conn, $gallery_key ) );
+$item = Feed::items( $conn, (array) json_decode( (string) Db::value( 'SELECT settings FROM {connections} WHERE id = ?', array( $conn ) ), true ), array( $g ) )[0] ?? array();
+$main = array_slice( r15_photos( $rows[ $g ] ), 0, 1 );
+r10_check( ! empty( $item['photos_unknown'] ) && $main === array_column( (array) ( $item['images'] ?? array() ), 'url' ), '2.1.4: polje iz nepročitanog izvora je nepoznato, poznati dio je glavna fotografija', wp_json_encode( array( $item['photos_unknown'] ?? null, $item['images'] ?? null ) ) );
+Db::run( 'UPDATE {catalog_products} SET content = JSON_SET(content, ?, ?) WHERE connection_id = ? AND sku = ? AND JSON_VALID(content)', array( '$.' . $gallery_key, '', $conn, $g ) );
+$item = Feed::items( $conn, (array) json_decode( (string) Db::value( 'SELECT settings FROM {connections} WHERE id = ?', array( $conn ) ), true ), array( $g ) )[0] ?? array();
+r10_check( ! empty( $item['photos_unknown'] ), '2.1.4: eksplicitno prazna vrijednost iz nepročitanog izvora nije potvrda „nema fotografija”', wp_json_encode( $item['photos_unknown'] ?? null ) );
+
+// The whole choice written again: products keep their photo requests and photos; nothing is removed.
+$before = array_combine( array_keys( $links ), array_map( $column, array_keys( $links ) ) );
+$thumbs = array_map( static fn( $id ) => (int) get_post_thumbnail_id( $id ), $links );
+$galls  = array_map( static fn( $id ) => wc_get_product( $id )->get_gallery_image_ids(), $links );
+$mark   = r15_mark();
+Import::request_rewrite( R15_S );
+r10_sync( R15_S );
+Import::start( R15_S );
+r10_imports();
+r15_media();
+wp_cache_flush();
+$changed = array_keys( array_diff_assoc( array_combine( array_keys( $links ), array_map( $column, array_keys( $links ) ) ), $before ) );
+$moved   = array_keys( array_filter( $links, static fn( $id, $s ) => (int) get_post_thumbnail_id( $id ) !== $thumbs[ $s ] || wc_get_product( $id )->get_gallery_image_ids() !== $galls[ $s ], ARRAY_FILTER_USE_BOTH ) );
+r10_check( array() === $changed && array() === $moved && ! isset( r15_requests( $mark )['photo-refused'] ) && ! isset( r15_requests( $mark )['photo-cache'] ), '2.1.4: cijeli uvoz dok izvor nije pročitan: zahtjevi za fotografije i fotografije nepromijenjeni', wp_json_encode( array( $changed, $moved, r15_requests( $mark ) ) ) );
+
+// A product made now (its WooCommerce product and link are gone): created with the known main photo only.
+global $wpdb;
+wp_delete_post( $links[ $g ], true );
+$wpdb->delete( $wpdb->prefix . 'cbc_products', array( 'supplier' => R15_S, 'sku' => $g ) );
+delete_option( 'cbc_since_' . R15_S ); // A full import, as the first one: the whole choice, missing products made.
+Import::start( R15_S );
+r10_imports();
+$made = r15_links( R15_S )[ $g ] ?? 0;
+r10_check( $made > 0 && $main === $asked( $g ), '2.1.4: novi proizvod s poznatom glavnom fotografijom se stvara (bez nepoznate galerije)', $made . ' ' . wp_json_encode( $asked( $g ) ) );
+
+// The price file joined again (here: gone) and the gallery back in the catalog: the next refresh reads
+// every source whole, and the new product gets its gallery.
+Db::run( 'UPDATE {catalog_fields} SET source = ? WHERE connection_id = ? AND field_key = ?', array( 'katalog', $conn, $gallery_key ) );
+Hub_Connections::merge_credentials( $conn, array( 'offers_url' => '' ) );
+r15_stale( R15_S );
+r10_refresh( R15_S );
+r10_sync( R15_S );
+r10_imports();
+r10_check( array() === Gaps::unread_of( $conn ) && '' === Gaps::unread_message( R15_S ) && r15_photos( $rows[ $g ] ) === $asked( $g ), '2.1.4: izvor ponovno pročitan: upozorenje nestaje, novi proizvod traži i galeriju redom', wp_json_encode( array( Gaps::unread_of( $conn ), $asked( $g ) ) ) );
+$links = r15_links( R15_S );
 
 // --- 9. Plain http (no credentials; answered by the test): accepted as in V1 and the Hub. Basic login over http is the owner's decision. ---
 $mark  = r15_mark();

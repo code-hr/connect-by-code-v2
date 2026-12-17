@@ -122,6 +122,19 @@ Ovaj file čita Claude Code na početku svake sesije. Drži ga kratkim i ažurni
 - **Kartica napretka (trajno):** `Admin\Activity::of()` daje samo uvoz u trgovinu (uvoz ili cijene i zalihe; obrađeno/ukupno, postotak, procjena). Katalog, detalji, fotografije i čekanja nisu kartice ni oznake; `Activity::working()` samo sprječava „Dovršeno” dok rade.
 - Provjera: `korak-r10-cron.sh` 19/19 (čisti PHP kao WP-Cron), `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `korak-r14.sh` 16/16.
 
+**Stanje 2.1.4 (17. 12. 2026., lokalno, necommitano; shema 26; verzija 2.1.4; incident fotografija ALSO na Techmallu; detalji u STATUS-u, `CHANGELOG.md` i `cbc-release/incidents/techmall-2026-12-17/`):**
+- **Nepoznato nije prazno (trajno, svi dobavljači):** dostupnost je po izvoru, nikad po nazivu ključa.
+  - Osvježavanje kataloga bilježi izvore koji nisu pročitani u cijelosti (`Gaps::unread()`, opcija `cbc_source_unread`): ALSO `cnet` (bilo koja CNET datoteka) i `zaliha`; vlastiti dobavljač `cjenik` bez zajedničke šifre. Dodaje se odmah, skida tek nakon cijelog upisa kataloga. Novi izvor dobavljača koji može izostati ide kroz isto.
+  - Izvor polja: `origins()` adaptera, inače registar `catalog_fields`, inače katalog (`Gaps::sources_of()`).
+  - Polje fotografija iz nepročitanog izvora je nepoznato i kad je prazno (`Feed::pictures_known()`): `photos_unknown` + poznati dio u `images`. Postojeći proizvod ne mijenja fotografije ni zahtjev; novi se stvara s poznatim dijelom (`Product_Writer::takes_photos()`), uz „preskoči bez fotografije” samo ako ga ima. Izvor pročitan u cijelosti: prazno ili izostavljeno = „nema” (V1).
+  - Shema 26 (`Also_Catalog::forget_unknown()`) označava `cnet` nepročitanim.
+- **Uklanjanje fotografija (trajno):** samo zahtjev s `confirmed` (potvrđen prazan popis) uklanja; prazan zahtjev bez potvrde `Media_Queue::open()` odbacuje.
+- **Nedostupne datoteke (trajno):** `Hub\Catalog\Gaps::note()` (log jednom po promjeni, upozorenje na stranici dobavljača). Novi neobavezni izvor dobavljača ide kroz isto.
+- **Pauza odmah (trajno):** pauza/nastavak pomiču `Config`; uvoz i red fotografija provjeravaju pauzu prije svakog proizvoda/retka.
+- **Pravila:** varijacija „samo cijene i zaliha” upisuje samo cijenu i zalihu; uz „preskoči bez fotografije” skica bez ijedne fotografije se ne objavljuje pri povratku zalihe.
+- Pregled dobavljača: stupac „Dodan / ažuriran” (`cbc_products.synced_at`, zona trgovine).
+- Provjera (prije ispravka izvora): `korak-r15-techmall.sh` 86/86 (faza `r214`), R08b 15, R10 39, R10-cron 34, R15 MICROLINE 44 / ALSO 24 / ASBIS 18, ALSO sFTP 25, R09 39, R08 27, P3 185, R04 43, R14 16, R16 121.
+
 **Stanje 2.1.3 (17. 12. 2026., lokalno, necommitano; bez nove sheme; verzija 2.1.3; nalazi Techmalla nakon nadogradnje; detalji u STATUS-u i `CHANGELOG.md`):**
 - **Pauza (trajno, svi dobavljači):** ručna pauza zaustavlja samo upis u WooCommerce.
   - Bez `Withdrawal` (pravilo `paused` u Postavkama vrijedi samo za pauzu plana).

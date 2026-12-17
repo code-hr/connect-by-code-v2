@@ -17,6 +17,7 @@
 
 use ConnectByCode\Admin\Admin;
 use ConnectByCode\Admin\Supplier_Page;
+use ConnectByCode\Hub\Catalog\Gaps;
 use ConnectByCode\Hub\Catalog\Store;
 use ConnectByCode\Hub\Connections as Hub_Connections;
 use ConnectByCode\License\License;
@@ -63,13 +64,29 @@ $cbc_catalog = isset( $_GET['cbc_catalog'] ) ? sanitize_key( wp_unslash( $_GET['
 		include CBC_PATH . 'templates/partial-notice.php';
 	} elseif ( Slots::MANUAL === Slots::state( $cbc_supplier_id ) ) {
 		$cbc_notice_type      = 'warning';
-		$cbc_notice_message   = __( 'Dobavljač je pauziran. Odabir i cijene spremaš kad opet radi.', 'connect-by-code' );
+		$cbc_notice_message   = __( 'Dobavljač je pauziran: trgovina se ne mijenja. Postavke, odabir i cijene možeš spremati, a katalog se i dalje priprema; promjene se primjenjuju nakon nastavka rada.', 'connect-by-code' );
 		$cbc_notice_url       = Supplier_Page::url( $cbc_supplier_id, 'settings' );
 		$cbc_notice_url_label = __( 'Nastavi rad', 'connect-by-code' );
 		include CBC_PATH . 'templates/partial-notice.php';
 	}
 
 	$cbc_notice_url = '';
+
+	$cbc_gaps = Gaps::of( $cbc_supplier_id );
+
+	if ( array() !== $cbc_gaps ) {
+		$cbc_notice_type    = 'warning';
+		$cbc_notice_message = Gaps::message( $cbc_gaps );
+		include CBC_PATH . 'templates/partial-notice.php';
+	}
+
+	$cbc_unread = Gaps::unread_message( $cbc_supplier_id );
+
+	if ( '' !== $cbc_unread ) {
+		$cbc_notice_type    = 'warning';
+		$cbc_notice_message = $cbc_unread;
+		include CBC_PATH . 'templates/partial-notice.php';
+	}
 
 	if ( '' !== $cbc_failed ) {
 		$cbc_notice_type    = 'error';

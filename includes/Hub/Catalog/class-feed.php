@@ -11,6 +11,7 @@ namespace ConnectByCode\Hub\Catalog;
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Suppliers\Custom;
 use ConnectByCode\Hub\Suppliers\Custom_File;
+use ConnectByCode\Hub\Suppliers\Registry;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -36,6 +37,18 @@ class Feed {
 
 	/** Custom connections use EAN only from the key mapped to it. Named suppliers keep the column. */
 	private static bool $mapped_ean = false;
+
+	/** This read's connection, its unread sources and the adapter's field places (2.1.4). */
+	private static int $connection = 0;
+
+	/** @var list<string> */
+	private static array $unread = array();
+
+	/** @var array<string, list<array{0: string, 1: string}>> */
+	private static array $origins = array();
+
+	/** @var array<string, bool> Mapped field => whether a source it comes from was not read whole. */
+	private static array $unknown = array();
 
 	/**
 	 * @param array{categories: list<string>, woo: array<string, int>, fields: array<string, string>} $settings
@@ -366,9 +379,34 @@ class Feed {
 	 * @return array{sku: string, fields: object, stock: array{quantity: int|null, in_stock: bool}|null, images: list<array{url: string, hub: bool}>|null, brand: string, ean: string, category: list<array{0: string, 1: string, 2: int}>, specs?: list<array{0: string, 1: string}>}
 	 */
 	private static function mapped_ean( int $connection ): void {
-		$supplier = Db::value( 'SELECT supplier FROM {connections} WHERE id = ?', array( $connection ) );
+		$supplier = (string) Db::value( 'SELECT supplier FROM {connections} WHERE id = ?', array( $connection ) );
 
-		self::$mapped_ean = Custom::is( (string) $supplier );
+		self::$mapped_ean = Custom::is( $supplier );
+		self::$connection = $connection;
+		self::$unread     = Gaps::unread_of( $connection );
+		self::$unknown    = array();
+		self::$origins    = array();
+
+		if ( array() !== self::$unread ) {
+			$source        = Registry::catalog( $supplier );
+			self::$origins = null === $source ? array() : $source->origins();
+		}
+	}
+
+	/**
+	 * Whether a mapped field comes (also) from a source this refresh did not read whole: then its value,
+	 * empty or not, says nothing (2.1.4). A source read whole says "none" with an empty or missing value.
+	 */
+	private static function unread_field( string $key ): bool {
+		if ( array() === self::$unread ) {
+			return false;
+		}
+
+		if ( ! isset( self::$unknown[ $key ] ) ) {
+			self::$unknown[ $key ] = array() !== array_intersect( Gaps::sources_of( self::$connection, $key, self::$origins ), self::$unread );
+		}
+
+		return self::$unknown[ $key ];
 	}
 
 	/**
@@ -405,22 +443,35 @@ class Feed {
 		$first   = array();
 		$picked  = array();
 		$gallery = array();
+		$unknown = false;
 
 		foreach ( $settings['fields'] as $key => $raw ) {
 			foreach ( self::target_list( $raw ) as $target ) {
+				if ( ! in_array( $target, array( 'image', 'images', 'gallery' ), true ) ) {
+					continue;
+				}
+
+				$images = $images ?? array();
+
+				// A field from a source that was not read whole is unknown, whatever it holds now: the photos
+				// it would give are left out and the item says so (the known part still serves a new product).
+				if ( ! self::pictures_known( $settings, (string) $key ) ) {
+					$unknown = true;
+					continue;
+				}
+
 				if ( 'image' === $target ) {
-					$images = $images ?? array();
-					$first  = array_merge( $first, array_slice( self::pictures( $settings, $content, (string) $key ), 0, 1 ) );
+					$first = array_merge( $first, array_slice( self::pictures( $settings, $content, (string) $key ), 0, 1 ) );
 				} elseif ( 'images' === $target ) {
-					$images = $images ?? array();
 					$picked = array_merge( $picked, self::pictures( $settings, $content, (string) $key ) );
-				} elseif ( 'gallery' === $target ) {
-					$images  = $images ?? array();
+				} else {
 					$gallery = array_merge( $gallery, self::pictures( $settings, $content, (string) $key ) );
 				}
 			}
 		}
 
+		// Unknown photos never mean "none": a product in the shop keeps what it shows and its photo request,
+		// and a new product gets only the photos that are known (main photo without the unknown gallery).
 		if ( null !== $images ) {
 			$picked  = array_merge( $first, $picked );
 			$main    = Images::entries( array_values( array_unique( $picked ) ), $private_hosts );
@@ -444,6 +495,11 @@ class Feed {
 				$paths[ (string) $row['category_id'] ] ?? array()
 			),
 		);
+
+		// Only when unknown, so the items (and hashes) of every other product stay as they were.
+		if ( $unknown ) {
+			$item['photos_unknown'] = true;
+		}
 
 		if ( self::takes_specs( $settings ) ) {
 			$item['specs'] = self::specs( $row['specs'] ?? null );
@@ -706,6 +762,20 @@ class Feed {
 	 * @param mixed $target
 	 * @return list<string>
 	 */
+	/**
+	 * Whether the field's pictures are known this time: every source it comes from was read whole (2.1.4).
+	 * ALSO's moved "image" (v1_gallery) is the CNET gallery or the catalog picture, so it needs both.
+	 *
+	 * @param array<string, mixed> $settings
+	 */
+	public static function pictures_known( array $settings, string $key ): bool {
+		if ( self::unread_field( $key ) ) {
+			return false;
+		}
+
+		return ! ( 'image' === $key && ! empty( $settings['v1_gallery'] ) && self::unread_field( 'gallery' ) );
+	}
+
 	/**
 	 * Picture addresses of one mapped field. A mapping moved from the old hub with ALSO's "image"
 	 * (v1_gallery) keeps the hub's meaning: the CNET gallery, or the catalog picture when the product has

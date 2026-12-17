@@ -5,7 +5,9 @@
 # Phases: the V1 state, the upgrade, a hub that does not answer or sends an incomplete or invalid export,
 # an interrupted move, the move, a paused supplier whose catalog is prepared, sFTP down, the first sync
 # with removals held, their confirmation, a second sync without changes; 2.1.3: SCI 403 and the 2.1.2
-# recovery, a check without its job, the regulator's wait, repeated clicks, pause and resume.
+# recovery, a check without its job, the regulator's wait, repeated clicks, pause and resume; 2.1.4: CNET
+# files missing on sFTP, stale removal requests, pause within a step and a photo round, drafts without a
+# photo, the photo recovery tool (CBC_RECOVERY_TOOL).
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN="$(cd "$DIR/../.." && pwd)"
@@ -70,6 +72,11 @@ define_key $(( PORT + 1 ))
 for PHASE in paused cnet-down; do echo "== $PHASE"; run "$PHASE"; done
 define_key "$PORT"
 for PHASE in first-sync accept second-sync r213-heal r213-wait r213-pause; do echo "== $PHASE"; run "$PHASE"; done
+# 2.1.4: the CNET files are not on the account's sFTP (Techmall, 17. 12. 2026.).
+mkdir -p "$SBX/cnet-away"
+mv "$SBX"/sftp/cnet-*.zip "$SBX/cnet-away/"
+echo "== r214"; run r214
+mv "$SBX"/cnet-away/cnet-*.zip "$SBX/sftp/"
 
 WARN="$(grep -E 'PHP (Warning|Notice|Deprecated|Fatal)' "$SBX/debug.log" 2>/dev/null | grep 'connect-by-code' | head -3)"
 if [ -z "$WARN" ]; then echo "OK    debug.log bez upozorenja plugina"; OK=$((OK + 1)); else echo "FAIL  debug.log: $WARN"; FAIL=$((FAIL + 1)); fi

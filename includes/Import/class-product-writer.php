@@ -410,11 +410,16 @@ class Product_Writer {
 		);
 
 		if ( ! $prices_only ) {
-			$stored['hash']   = $hash;
-			$stored['images'] = $shown[2] ? null : Product_Media::queue( $product, $item['images'] ?? null );
+			$stored['hash'] = $hash;
 
-			if ( is_string( $stored['images'] ) ) {
-				Media_Queue::poke();
+			// Photos the source could not say this time (a source of the supplier not read whole) leave the
+			// product's photos and its photo request as they are; a new product gets the known ones (2.1.4).
+			if ( self::takes_photos( $item, $created ) ) {
+				$stored['images'] = $shown[2] ? null : Product_Media::queue( $product, $item['images'] ?? null );
+
+				if ( is_string( $stored['images'] ) ) {
+					Media_Queue::poke();
+				}
 			}
 		}
 
@@ -1321,11 +1326,19 @@ class Product_Writer {
 		$hide   = $this->hides_stock( $in_stock, $on_request );
 
 		if ( ( $listed && in_array( $hidden, array( self::MISSING, self::EXCLUDED, self::PAUSED ), true ) ) || ( self::SOLD_OUT === $hidden && ! $hide ) ) {
+			$to = in_array( $back, array( '', 'trash' ), true ) ? (string) $this->settings['product_status'] : $back;
+
+			// "Preskoči bez slike": a product the plugin set aside comes back published only with a photo; until
+			// one shows, it stays as it is and keeps its reason (2.1.4). Published products are never touched.
+			if ( 'publish' === $to && 'publish' !== $product->get_status() && $this->photo_less( $product ) ) {
+				return array( $hidden, $back, false );
+			}
+
 			if ( 'trash' === $product->get_status() ) {
 				wp_untrash_post( $product->get_id() );
 			}
 
-			$product->set_status( in_array( $back, array( '', 'trash' ), true ) ? (string) $this->settings['product_status'] : $back );
+			$product->set_status( $to );
 
 			$hidden = '';
 			$back   = '';
@@ -1342,6 +1355,37 @@ class Product_Writer {
 		}
 
 		return array( self::SOLD_OUT, $back, Settings::TRASH === $action );
+	}
+
+	/**
+	 * The item's photos are unknown: a mapped picture field whose source did not arrive in this refresh
+	 * (Feed). Unknown is never "no photo": nothing is removed or replaced, and no new product is made from it.
+	 *
+	 * @param array<string, mixed> $item
+	 */
+	public static function photos_unknown( array $item ): bool {
+		return ! empty( $item['photos_unknown'] );
+	}
+
+	/**
+	 * Whether this write sets the product's photos: always when they are known; when part of them is
+	 * unknown only for a product made now, and only with the known photos (a later write adds the rest).
+	 *
+	 * @param array<string, mixed> $item
+	 */
+	private static function takes_photos( array $item, bool $created ): bool {
+		return ! self::photos_unknown( $item ) || ( $created && ! empty( $item['images'] ) );
+	}
+
+	/**
+	 * Under "Preskoči bez slike": the product shows no photo at all (neither its own, a gallery nor an old
+	 * V1 photo address).
+	 */
+	private function photo_less( \WC_Product $product ): bool {
+		return ! empty( $this->settings['skip_no_image'] )
+			&& (int) $product->get_image_id() < 1
+			&& array() === $product->get_gallery_image_ids()
+			&& '' === (string) $product->get_meta( Product_Media::META_IMAGE );
 	}
 
 	private function hides_stock( bool $in_stock, bool $on_request ): bool {
@@ -1577,6 +1621,18 @@ class Product_Writer {
 			return self::UNCHANGED;
 		}
 
+		// "Poveži cijenu i zalihu" on a linked variation: price and stock only, as for a simple product; its
+		// parent, attributes, fields and photos stay the shop's (2.1.4).
+		$linked = null === $link ? null : $this->product( $link );
+
+		if ( null !== $linked && self::prices_only( $linked ) ) {
+			if ( self::user_trashed( $linked, $link ) ) {
+				return self::SKIPPED;
+			}
+
+			return $this->variation_offer( $sku, $linked, $link, $cost, $stock, $offer, $at, $path, $brand );
+		}
+
 		$taxonomy  = $this->variation_taxonomy( $variation );
 		$parent_id = $this->ensure_parent( $parent, $attrs, $taxonomy );
 
@@ -1625,7 +1681,12 @@ class Product_Writer {
 
 		\WC_Product_Variable::sync( $parent_id );
 		$this->merge_parent_options( $parent_id, $attrs, $taxonomy );
-		$this->parent_image( $parent_id, is_array( $item['images'] ?? null ) ? $item['images'] : array() );
+
+		$unknown = ! self::takes_photos( $item, $created );
+
+		if ( ! $unknown ) {
+			$this->parent_image( $parent_id, is_array( $item['images'] ?? null ) ? $item['images'] : array() );
+		}
 
 		$columns = array(
 			'product_id' => $id,
@@ -1637,16 +1698,58 @@ class Product_Writer {
 			'winner'     => 1,
 			'synced_at'  => current_time( 'mysql', true ),
 			'hash'       => $hash,
-			'images'     => Product_Media::queue( $product, $item['images'] ?? null ),
-		) + ( $at > 0 ? array( 'offer_at' => $at ) : array() );
+		) + ( $unknown ? array() : array( 'images' => Product_Media::queue( $product, $item['images'] ?? null ) ) ) + ( $at > 0 ? array( 'offer_at' => $at ) : array() );
 
-		if ( is_string( $columns['images'] ) ) {
+		if ( is_string( $columns['images'] ?? null ) ) {
 			Media_Queue::poke();
 		}
 
 		$this->save_link( $sku, null !== $link, $columns );
 
 		return $created ? self::CREATED : self::UPDATED;
+	}
+
+	/**
+	 * Price and stock of a linked variation the shop keeps as its own ("Poveži cijenu i zalihu"): nothing else
+	 * of it, its parent or its photos is written.
+	 *
+	 * @param list<string> $path
+	 */
+	private function variation_offer( string $sku, \WC_Product $product, object $link, ?float $cost, ?array $stock, string $offer, int $at, array $path, string $brand ): string {
+		if ( $link->offer_hash === $offer ) {
+			return self::UNCHANGED;
+		}
+
+		try {
+			$this->price( $product, $cost, $path, $brand, $sku );
+			$this->stock( $product, $stock );
+			$id = (int) $product->save();
+		} catch ( \Throwable $e ) {
+			return self::FAILED;
+		}
+
+		if ( $id < 1 ) {
+			return self::FAILED;
+		}
+
+		if ( $product->get_parent_id() > 0 ) {
+			\WC_Product_Variable::sync( $product->get_parent_id() );
+		}
+
+		$this->save_link(
+			$sku,
+			true,
+			array(
+				'product_id' => $id,
+				'offer_hash' => $offer,
+				'cost'       => $cost,
+				'stock'      => self::quantity( $stock ),
+				'in_stock'   => null === $stock ? null : (int) self::in_stock( $stock ),
+				'synced_at'  => current_time( 'mysql', true ),
+			) + ( $at > 0 ? array( 'offer_at' => $at ) : array() )
+		);
+
+		return self::UPDATED;
 	}
 
 	/**

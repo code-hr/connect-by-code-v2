@@ -112,6 +112,33 @@ $again = $writer->offer(
 );
 r10_check( Product_Writer::UNCHANGED === $again && $price === r08_product( R08B_W, $sku )->get_regular_price(), 'varijacija: stariji cjenik ne prepisuje noviji', $again );
 
+// ------------------------------------------------- 2.1.4: a variation marked "samo cijene i zaliha"
+
+$sku  = 'W08-3-Crvena';
+$v    = r08_product( R08B_W, $sku );
+$was  = null === $v ? array() : array( $v->get_name(), $v->get_description(), (int) $v->get_image_id(), $v->get_regular_price() );
+$hash = (string) $wpdb->get_var( $wpdb->prepare( "SELECT hash FROM {$wpdb->prefix}cbc_products WHERE supplier = %s AND sku = %s", R08B_W, $sku ) );
+update_post_meta( (int) $v->get_id(), Product_Writer::PRICES_ONLY, 'yes' );
+$item                          = r08b_item( R08B_W, $sku );
+$item['fields']                = (array) $item['fields'];
+$item['fields']['regular_price'] = '88';
+$item['fields']['description'] = 'R08b novi opis koji ne smije stići';
+$item['fields']['name']        = 'R08b novi naziv koji ne smije stići';
+$item['stock']                 = array( 'quantity' => 7, 'in_stock' => true, 'on_request' => false );
+$item['offer_at']              = (int) $item['offer_at'] + 2000000;
+$writer                        = new Product_Writer( R08B_W );
+$written                       = $writer->write( $item );
+wp_cache_flush();
+$v    = r08_product( R08B_W, $sku );
+$now  = null === $v ? array() : array( $v->get_name(), $v->get_description(), (int) $v->get_image_id(), $v->get_regular_price() );
+$hash2 = (string) $wpdb->get_var( $wpdb->prepare( "SELECT hash FROM {$wpdb->prefix}cbc_products WHERE supplier = %s AND sku = %s", R08B_W, $sku ) );
+r10_check(
+	null !== $v && Product_Writer::UPDATED === $written && $was[0] === $now[0] && $was[1] === $now[1] && $was[2] === $now[2] && $was[3] !== $now[3] && 7 === (int) $v->get_stock_quantity() && $hash === $hash2,
+	'2.1.4 varijacija „samo cijene i zaliha”: upisuje samo cijenu i zalihu; naziv, opis, slika i hash sadržaja ostaju',
+	$written . ' ' . wp_json_encode( array( $was, $now, (int) ( $v ? $v->get_stock_quantity() : -1 ), $hash === $hash2 ) )
+);
+delete_post_meta( (int) $v->get_id(), Product_Writer::PRICES_ONLY );
+
 // ------------------------------------------------- a setting saved during one product's write (import)
 
 $items  = array();

@@ -16,6 +16,7 @@
 namespace ConnectByCode\Images;
 
 use ConnectByCode\Hub\Calls;
+use ConnectByCode\Import\Config;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
@@ -357,6 +358,12 @@ class Media_Queue {
 	 * @param array<string, array<string, mixed>>               $got
 	 */
 	private static function settle( array $state, array $plan, array $got ): void {
+		// Paused while this round downloaded (2.1.4): nothing more goes into the shop. The row keeps its
+		// request and due time and goes on after "Nastavi rad"; what was downloaded is found again by URL.
+		if ( ! self::live( (string) $state['row']->supplier ) ) {
+			return;
+		}
+
 		// A content write asked for other photos while this round downloaded: its request wins. What this
 		// round placed stays in the media library and is found again by URL and content.
 		if ( ! self::current( $state['row'] ) ) {
@@ -693,12 +700,22 @@ class Media_Queue {
 			}
 		}
 
-		$ids = array_values( array_filter( array_map( 'intval', is_array( $decoded['ids'] ?? null ) ? $decoded['ids'] : array() ) ) );
+		$ids   = array_values( array_filter( array_map( 'intval', is_array( $decoded['ids'] ?? null ) ? $decoded['ids'] : array() ) ) );
+		$stage = in_array( $decoded['stage'] ?? '', array( 'featured', 'retry' ), true ) ? (string) $decoded['stage'] : 'gallery';
+
+		// A request to take every photo away holds only when the source confirmed it has none (2.1.4). One
+		// without that (made before 2.1.4, when a file of the supplier that did not come looked the same as
+		// "no photo") is dropped and the product keeps its photos.
+		if ( 'retry' !== $stage && array() === $entries && array() === $ids && empty( $decoded['retry'] ) && empty( $decoded['confirmed'] ) ) {
+			self::store( $row, null, null );
+
+			return null;
+		}
 
 		return array(
 			'row'     => $row,
 			'product' => $product,
-			'stage'   => in_array( $decoded['stage'] ?? '', array( 'featured', 'retry' ), true ) ? (string) $decoded['stage'] : 'gallery',
+			'stage'   => $stage,
 			'retry'   => array_values( array_filter( is_array( $decoded['retry'] ?? null ) ? $decoded['retry'] : array(), static fn( $entry ): bool => is_array( $entry ) && is_string( $entry['url'] ?? null ) ) ),
 			'queued'  => (int) ( $decoded['queued'] ?? 0 ),
 			'lost'    => empty( $decoded['lost'] ) ? '' : ( 'gone' === $decoded['lost'] ? 'gone' : 'failed' ),
@@ -740,6 +757,24 @@ class Media_Queue {
 				(string) $row->sku
 			)
 		);
+	}
+
+	/** The configuration revision this run last read its pauses with. */
+	private static ?int $revision = null;
+
+	/**
+	 * Whether the supplier still works. A pause moves the configuration revision, so the pauses are read
+	 * again from the table only when it moved (one query per row otherwise).
+	 */
+	private static function live( string $supplier ): bool {
+		$now = Config::now();
+
+		if ( $now !== self::$revision ) {
+			Config::refresh();
+			self::$revision = $now;
+		}
+
+		return Slots::active( $supplier );
 	}
 
 	/**

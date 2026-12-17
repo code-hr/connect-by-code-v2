@@ -1137,6 +1137,11 @@ class Import {
 			if ( ! empty( $state['reread'] ) ) {
 				unset( $state['reread'] );
 				$writer = new Product_Writer( $supplier );
+
+				// The revision moves with a pause too: paused meanwhile, nothing more is written (2.1.4).
+				if ( ! Slots::active( $supplier ) ) {
+					break;
+				}
 			}
 
 			try {

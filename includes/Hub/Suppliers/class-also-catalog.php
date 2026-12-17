@@ -17,6 +17,7 @@ use ConnectByCode\Hub\Catalog\Details;
 use ConnectByCode\Hub\Catalog\Field_Registry;
 use ConnectByCode\Hub\Catalog\Source_Fields;
 use ConnectByCode\Hub\Catalog\Files;
+use ConnectByCode\Hub\Catalog\Gaps;
 use ConnectByCode\Hub\Catalog\Gtin;
 use ConnectByCode\Hub\Catalog\Lookup;
 use ConnectByCode\Hub\Catalog\Offer_Writer;
@@ -120,6 +121,16 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 
 		$files = $this->files( $connection, $credentials, array_keys( self::SFTP_FILES ) );
 
+		// Which CNET data this refresh really has. Without sFTP the account has none of it (empty, as always);
+		// with sFTP a file that did not come is unknown, so its fields stay out of the content and the shop
+		// keeps the photos and texts it has (2.1.4).
+		$sftp  = Also::has_sftp( $credentials );
+		$known = array(
+			'short_description' => ! $sftp || isset( $files['product'] ),
+			'description'       => ! $sftp || isset( $files['product'], $files['text'] ),
+			'gallery'           => ! $sftp || isset( $files['resource'] ),
+		);
+
 		$stage( 'reading', 40, 'Čitam zalihu, kategorije, slike i opise…' );
 
 		$seen_at = Run::seen_at( $connection );
@@ -159,7 +170,7 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 		Xml::each(
 			$catalog,
 			'viewCustomerDiscount',
-			static function ( \DOMElement $element ) use ( $writer, $stock, $names, $texts, $gallery, $rows, $resources, &$categories, &$done, $stage, $total ): void {
+			static function ( \DOMElement $element ) use ( $writer, $stock, $names, $texts, $gallery, $rows, $resources, $known, &$categories, &$done, $stage, $total ): void {
 				$fields = Xml::fields( $element );
 				$sku    = $fields['BrojArtikla'] ?? '';
 
@@ -167,7 +178,7 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 					return;
 				}
 
-				$product             = self::product( $sku, $fields, $stock, $names, $texts[ $sku ] ?? null, $gallery[ $sku ] ?? array(), $categories, $element );
+				$product             = self::product( $sku, $fields, $stock, $names, $texts[ $sku ] ?? null, $gallery[ $sku ] ?? array(), $categories, $element, $known );
 				$product['content'] += self::source_fields( $rows[0], $rows[1][ $sku ] ?? array(), null !== $resources ? (array) $resources->offsetGet( $sku ) : array() );
 				$writer->add( $product );
 
@@ -182,6 +193,9 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 
 		$stage( 'finishing', 97, 'Slažem kategorije i brendove…' );
 		Store::finish( $connection, $seen_at, array_values( $categories ) );
+
+		// Every row now carries what this refresh read: only the files still missing stay unread.
+		Gaps::unread( $connection, $sftp ? self::unread_sources( array_keys( array_diff_key( self::SFTP_FILES, $files ) ) ) : array() );
 	}
 
 	/**
@@ -532,6 +546,11 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 	 */
 	private function files( int $connection, array $credentials, array $keys ): array {
 		if ( ! Also::has_sftp( $credentials ) ) {
+			// Without sFTP the account has none of these files: nothing is unread (CNET fields are empty, as in V1).
+			if ( count( $keys ) === count( self::SFTP_FILES ) ) {
+				Gaps::note( $connection, array() );
+			}
+
 			return array();
 		}
 
@@ -549,10 +568,12 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 			}
 		}
 
+		$missing = array();
+
 		if ( array() !== $stale ) {
 			try {
-				// A file the account never had stays out; the hub only noted it in its own log.
-				$this->also->download_files( $credentials, $stale );
+				// A file the account does not have stays out, unknown: its fields are left out of the content.
+				$missing = $this->also->download_files( $credentials, $stale );
 			} catch ( Supplier_Error $error ) {
 				if ( ! $error->retry ) {
 					throw $error;
@@ -570,7 +591,82 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 			}
 		}
 
-		return array_filter( $paths, 'is_file' );
+		$have = array_filter( $paths, 'is_file' );
+		$gaps = array();
+
+		// Files that are not here at all (an earlier copy serves while one does not come again).
+		foreach ( array_diff_key( $paths, $have ) as $key => $path ) {
+			$remote          = self::SFTP_FILES[ $key ][0];
+			$gaps[ $remote ] = $missing[ $remote ] ?? 'unknown';
+		}
+
+		// Only the catalog refresh asks for every file; the price refresh (stock.txt alone) says nothing of the others.
+		if ( count( $keys ) === count( self::SFTP_FILES ) ) {
+			Gaps::note( $connection, $gaps );
+			// A source that did not come is unread from now on; one that came again only after the whole catalog
+			// is written with it (refresh()), so no row stripped earlier ever reads as "none".
+			Gaps::unread( $connection, array_merge( Gaps::unread_of( $connection ), self::unread_sources( array_keys( array_diff_key( $paths, $have ) ) ) ) );
+		}
+
+		return $have;
+	}
+
+	/**
+	 * Sources a missing sFTP file leaves unread: any CNET file makes CNET unknown, stock.txt the stock.
+	 *
+	 * @param list<string> $missing File keys.
+	 * @return list<string>
+	 */
+	private static function unread_sources( array $missing ): array {
+		$sources = array();
+
+		if ( array() !== array_intersect( $missing, array( 'product', 'text', 'resource' ) ) ) {
+			$sources[] = 'cnet';
+		}
+
+		if ( in_array( 'stock', $missing, true ) ) {
+			$sources[] = 'zaliha';
+		}
+
+		return $sources;
+	}
+
+	/**
+	 * Upgrade to 2.1.4: 2.1.3 stored the CNET fields of a file that did not come as empty, so the shop read
+	 * "no photos" and removed them. Each ALSO connection's stored content loses those fields while their file
+	 * is not here, so they are unknown until a refresh brings it (the shop keeps what it shows).
+	 */
+	public static function forget_unknown(): void {
+		$fields = array(
+			'resource' => array( 'gallery' ),
+			'product'  => array( 'short_description', 'description' ),
+			'text'     => array( 'description' ),
+		);
+
+		foreach ( Db::column( "SELECT id FROM {connections} WHERE supplier = 'also'" ) as $connection ) {
+			$drop = array();
+
+			foreach ( $fields as $key => $names ) {
+				if ( ! is_file( Files::path( (int) $connection, 'also-' . $key . '.txt' ) ) ) {
+					$drop = array_merge( $drop, $names );
+				}
+			}
+
+			$drop = array_values( array_unique( $drop ) );
+
+			if ( array() === $drop ) {
+				continue;
+			}
+
+			// The fields left out are unknown until a refresh reads CNET whole, never "none".
+			Gaps::unread( (int) $connection, array_merge( Gaps::unread_of( (int) $connection ), array( 'cnet' ) ) );
+
+			// Valid JSON only: JSON_REMOVE gives NULL for anything else, and a row is never emptied.
+			Db::run(
+				'UPDATE {catalog_products} SET content = JSON_REMOVE(content, ' . implode( ', ', array_fill( 0, count( $drop ), '?' ) ) . ') WHERE connection_id = ? AND JSON_VALID(content)',
+				array_merge( array_map( static fn ( string $name ): string => '$.' . $name, $drop ), array( (int) $connection ) )
+			);
+		}
 	}
 
 	/**
@@ -589,9 +685,10 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 	 * @param array{0: string, 1: string}|null                              $text       Description and marketing text.
 	 * @param list<string>                                                  $gallery
 	 * @param array<string, array{id: string, parent: string, name: string}> $categories Tree so far, by id.
+	 * @param array<string, bool>                                           $known      CNET fields this refresh has.
 	 * @return array<string, mixed>
 	 */
-	private static function product( string $sku, array $fields, array $stock, array $names, ?array $text, array $gallery, array &$categories, \DOMElement $element ): array {
+	private static function product( string $sku, array $fields, array $stock, array $names, ?array $text, array $gallery, array &$categories, \DOMElement $element, array $known = array() ): array {
 		$codes    = self::codes( $fields['EAN_Code'] ?? '' );
 		$name     = self::text( $fields['Opis'] ?? '' );
 		$picture  = self::text( $fields['image'] ?? '' );
@@ -604,18 +701,32 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 			'category' => $category,
 			'ean'      => Gtin::best( $codes ),
 		) + self::offer( $sku, $fields, $stock ) + array(
-			'content' => array(
-				'part_no'           => self::text( $fields['Klasifikacija'] ?? '' ),
-				'warranty'          => self::warranty( $fields['Garantni_rok'] ?? '' ),
-				'description'       => null === $text || '' === $text[1] ? '' : '<p>' . htmlspecialchars( $text[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) . '</p>',
-				'short_description' => null === $text ? '' : $text[0],
-				// The catalog picture and the CNET gallery are separate fields: only what the shop mapped is imported.
-				'image'             => str_starts_with( $picture, 'http' ) ? array( $picture ) : array(),
-				'gallery'           => $gallery,
-				'type'              => '' === $category ? '' : $categories[ $category ]['name'],
-				'barcodes'          => $codes,
+			'content' => self::without(
+				array(
+					'part_no'           => self::text( $fields['Klasifikacija'] ?? '' ),
+					'warranty'          => self::warranty( $fields['Garantni_rok'] ?? '' ),
+					'description'       => null === $text || '' === $text[1] ? '' : '<p>' . htmlspecialchars( $text[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) . '</p>',
+					'short_description' => null === $text ? '' : $text[0],
+					// The catalog picture and the CNET gallery are separate fields: only what the shop mapped is imported.
+					'image'             => str_starts_with( $picture, 'http' ) ? array( $picture ) : array(),
+					'gallery'           => $gallery,
+					'type'              => '' === $category ? '' : $categories[ $category ]['name'],
+					'barcodes'          => $codes,
+				),
+				array_keys( array_filter( $known, static fn ( bool $have ): bool => ! $have ) )
 			) + Source_Fields::xml( $element, 'katalog' ),
 		);
+	}
+
+	/**
+	 * Content without the fields whose file did not come (unknown, never empty).
+	 *
+	 * @param array<string, mixed> $content
+	 * @param list<string>         $unknown
+	 * @return array<string, mixed>
+	 */
+	private static function without( array $content, array $unknown ): array {
+		return array() === $unknown ? $content : array_diff_key( $content, array_flip( $unknown ) );
 	}
 
 	/**

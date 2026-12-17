@@ -1,5 +1,36 @@
 # Connect by CODE. — promjene
 
+## 2.1.4 (pripremljeno 17. 12. 2026., nije objavljeno)
+
+Sigurnosni popravak nakon incidenta na Techmallu (17. 12. 2026.): ALSO-ove CNET datoteke nisu bile na sFTP-u, a 2.1.3 je to pročitao kao „proizvod nema fotografija” i uklonio postojeće fotografije. Shema 26.
+
+### Nedostupni ili nepotpuni izvori (svi dobavljači)
+- Dostupnost se prati po izvoru, ne po nazivu polja. Izvor koji osvježavanje nije pročitalo u cijelosti (ALSO: CNET datoteka nema, zaliha bez stock.txt; vlastiti dobavljač: cjenik koji se ne može povezati s katalogom) je nepročitan.
+- Polje fotografija iz nepročitanog izvora je nepoznato, i kad je vrijednost prazna. Proizvod u trgovini zadržava fotografije, a red fotografija ne dobiva zahtjev za uklanjanje.
+- Izvor pročitan u cijelosti: prazna ili izostavljena vrijednost znači „nema”, kao u V1 (npr. MUK zapis bez dodatnih slika je proizvod samo s glavnom fotografijom).
+- Novi proizvod s poznatom glavnom fotografijom stvara se i kad je galerija nepoznata; galerija se dodaje kad se izvor pročita. Uz „Preskoči nove proizvode bez fotografije” proizvod bez ijedne poznate fotografije se ne stvara.
+- Izvor postaje nepročitan čim osvježavanje to utvrdi, a ponovno pročitan tek nakon što je cijeli katalog upisan s njim.
+- Upozorenje na stranici dobavljača i jedan zapis u logu po promjeni.
+- Samo potvrđen prazan popis (izvor stvarno kaže „nema fotografije”) uklanja fotografije, kao u V1.
+- Zahtjevi za uklanjanje koje je 2.1.3 ostavio u redu bez te potvrde se odbacuju, i nakon nadogradnje i nakon nastavka rada. Fotografije ostaju.
+
+### ALSO
+- CNET datoteka koje nema (Product, Text, Resource) više nije „prazna”: galerija i opisi iz nje ostaju u trgovini kakvi jesu dok datoteka ne stigne.
+- Log jednom po promjeni bilježi „Dio veze nije dostupan” s nazivima datoteka i razlogom (nema je na poslužitelju, pristup odbijen). Stranica dobavljača prikazuje upozorenje dok stanje traje.
+- Nadogradnja uklanja prazna CNET polja koja je 2.1.3 spremio u lokalni katalog dok datoteke nema i označava CNET kao nepročitan do prvog osvježavanja.
+- Osvježavanje cijena (samo stock.txt) više ne briše upozorenje o CNET datotekama.
+
+### Pauza
+- Pauza zaustavlja uvoz na sljedećem proizvodu, a red fotografija na sljedećem retku. Ranije je posao u tijeku završavao svoj korak.
+- Obavijest na stranici pauziranog dobavljača kaže stvarno stanje: trgovina se ne mijenja, a spremanje i priprema kataloga rade.
+
+### Pravila proizvoda
+- „Poveži cijenu i zalihu” vrijedi i za varijacije: upisuju se samo cijena i zaliha.
+- Uz „Preskoči nove proizvode bez fotografije” Connect ne objavljuje ponovno skicu bez ijedne fotografije kad se zaliha vrati. Objavljeni proizvodi se ne mijenjaju zato što nemaju fotografiju. Bez tog pravila vrijedi V1.
+
+### Pregled dobavljača
+- Tablica proizvoda ima stupac „Dodan / ažuriran”: datum i vrijeme zadnjeg upisa proizvoda u trgovinu (vremenska zona trgovine).
+
 ## 2.1.3 (pripremljeno 17. 12. 2026., nije objavljeno)
 
 Popravci nakon prve nadogradnje klijenta (Techmall): veza koja zapne nakon prijenosa, ALSO SCI i čekanje regulatora, te nova pauza dobavljača. Sve iz 2.1.2 ostaje. Bez nove sheme, bez ponovne migracije.

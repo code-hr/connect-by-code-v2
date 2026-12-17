@@ -7929,6 +7929,9 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   white-space: nowrap;
   font-weight: 500;
 }
+.cdc-supplier-overview .cdc-product-table__date {
+  white-space: nowrap;
+}
 .cdc-supplier-overview .cdc-product-table__price [data-tooltip] {
   position: relative;
   cursor: help;

@@ -313,13 +313,15 @@ class Product_Media {
 			);
 		}
 
+		// An empty list is the source's confirmed "no photo" (Feed: an unknown one never gets here): only such
+		// a request takes the photos away (Media_Queue::open()).
 		return (string) wp_json_encode(
 			array(
 				'stage'   => array() === $list || $gallery_only ? 'gallery' : 'featured',
 				'queued'  => time(),
 				'ids'     => array(),
 				'entries' => $list,
-			)
+			) + ( array() === $list ? array( 'confirmed' => true ) : array() )
 		);
 	}
 

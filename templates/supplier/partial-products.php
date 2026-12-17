@@ -73,13 +73,14 @@ $cbc_empty = array() === $cbc_products['rows'];
 				<th><?php echo esc_html__( 'Kategorija (Woo)', 'connect-by-code' ); ?></th>
 				<th class="cdc-product-table__cost"><?php echo esc_html__( 'Cijena (dobavljač)', 'connect-by-code' ); ?></th>
 				<th class="cdc-product-table__price"><?php echo esc_html__( 'Cijena (prodajna)', 'connect-by-code' ); ?></th>
+				<th class="cdc-product-table__date"><?php echo esc_html__( 'Dodan / ažuriran', 'connect-by-code' ); ?></th>
 				<th><?php echo esc_html__( 'Status', 'connect-by-code' ); ?></th>
 			</tr>
 		</thead>
 		<tbody>
 			<?php if ( '' !== $cbc_products_error ) : ?>
 			<tr class="cdc-data-table__empty-row">
-				<td colspan="7">
+				<td colspan="8">
 					<div class="cdc-data-table__empty">
 						<div class="cdc-data-table__empty-content">
 							<strong><?php echo esc_html__( 'Tablica proizvoda se nije učitala.', 'connect-by-code' ); ?></strong>
@@ -90,7 +91,7 @@ $cbc_empty = array() === $cbc_products['rows'];
 			</tr>
 			<?php elseif ( $cbc_empty ) : ?>
 			<tr class="cdc-data-table__empty-row">
-				<td colspan="7">
+				<td colspan="8">
 					<div class="cdc-data-table__empty">
 						<div class="cdc-data-table__empty-content">
 							<?php if ( '' !== $cbc_products['q'] ) : ?>
@@ -147,6 +148,7 @@ $cbc_empty = array() === $cbc_products['rows'];
 					<span><?php echo esc_html( $cbc_dash ); ?></span>
 					<?php endif; ?>
 				</td>
+				<td class="cdc-product-table__date"><?php echo esc_html( '' !== $cbc_item['when'] ? $cbc_item['when'] : $cbc_dash ); ?></td>
 				<td>
 					<span class="cdc-product-table__badge <?php echo esc_attr( $cbc_item['state_class'] ); ?>"><?php echo esc_html( $cbc_item['state'] ); ?></span>
 				</td>

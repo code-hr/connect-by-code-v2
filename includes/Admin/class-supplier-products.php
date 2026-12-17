@@ -52,7 +52,7 @@ class Supplier_Products {
 			? array()
 			: $wpdb->get_results(
 				$wpdb->prepare(
-					'SELECT c.sku, c.ean, c.cost, c.in_stock, c.winner, c.category_path, c.brand, c.hidden, c.last, c.product_id, p.post_title, p.post_status, p.post_type, p.post_parent FROM ' . $table . " c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where} ORDER BY CASE c.last WHEN 'created' THEN 0 WHEN 'updated' THEN 1 WHEN 'deleted' THEN 2 ELSE 3 END, p.post_title ASC, c.sku ASC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
+					'SELECT c.sku, c.ean, c.cost, c.in_stock, c.winner, c.category_path, c.brand, c.hidden, c.last, c.synced_at, c.product_id, p.post_title, p.post_status, p.post_type, p.post_parent FROM ' . $table . " c INNER JOIN {$wpdb->posts} p ON p.ID = c.product_id WHERE {$where} ORDER BY CASE c.last WHEN 'created' THEN 0 WHEN 'updated' THEN 1 WHEN 'deleted' THEN 2 ELSE 3 END, p.post_title ASC, c.sku ASC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema, where built above.
 					...$select
 				)
 			);
@@ -121,6 +121,7 @@ class Supplier_Products {
 				'cost'         => $cost > 0 ? self::money( $cost ) : '',
 				'price'        => $sale > 0 ? self::money( $sale ) : '',
 				'tip'          => self::price_tip( $cost, $sale, $explain, $winner ),
+				'when'         => self::when( (string) ( $row->synced_at ?? '' ) ),
 				'state'        => $state['label'],
 				'state_class'  => $state['class'],
 			);
@@ -331,6 +332,15 @@ class Supplier_Products {
 		$url   = $photo > 0 ? wp_get_attachment_image_url( $photo, 'thumbnail' ) : '';
 
 		return is_string( $url ) && '' !== $url ? $url : '';
+	}
+
+	/**
+	 * When the shop last wrote the product (synced_at, UTC), in the site's time zone.
+	 */
+	private static function when( string $utc ): string {
+		$time = '' !== $utc && '0000-00-00 00:00:00' !== $utc ? strtotime( $utc . ' UTC' ) : false;
+
+		return false === $time ? '' : (string) wp_date( 'j. n. Y. H:i', $time );
 	}
 
 	private static function money( float $value ): string {

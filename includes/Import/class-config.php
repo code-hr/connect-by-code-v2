@@ -75,7 +75,8 @@ final class Config {
 	 * Drops every setting this process holds, so the next read comes from the table.
 	 */
 	public static function refresh(): void {
-		foreach ( array_merge( self::WATCHED, array( 'alloptions', 'notoptions', self::OPTION ) ) as $key ) {
+		// cbc_hub_site holds the suppliers' pauses (License::paused()).
+		foreach ( array_merge( self::WATCHED, array( 'alloptions', 'notoptions', self::OPTION, 'cbc_hub_site' ) ) as $key ) {
 			wp_cache_delete( $key, 'options' );
 		}
 

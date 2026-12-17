@@ -23,7 +23,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	private const VERSION = 25;
+	private const VERSION = 26;
 
 	private const OPTION = 'cbc_db_version';
 
@@ -175,6 +175,11 @@ class Schema {
 		// Photos 2.1.0 gave up on (25): written again once, so they return to the queue and its recovery.
 		if ( $installed > 0 && $installed < 25 ) {
 			\ConnectByCode\Images\Media_Queue::revive();
+		}
+
+		// CNET fields 2.1.3 stored empty while their file did not come (26): unknown again, never "no photos".
+		if ( $installed > 0 && $installed < 26 ) {
+			\ConnectByCode\Hub\Suppliers\Also_Catalog::forget_unknown();
 		}
 
 		update_option( self::OPTION, self::VERSION );
