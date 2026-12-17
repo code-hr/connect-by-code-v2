@@ -16,6 +16,7 @@
 namespace ConnectByCode\Import;
 
 use ConnectByCode\Images\Media_Queue;
+use ConnectByCode\Migration\First_Sync;
 use ConnectByCode\Migration\Sync_Hold;
 use ConnectByCode\Images\Product_Media;
 use ConnectByCode\Pricing\Calculator;
@@ -745,6 +746,11 @@ class Product_Writer {
 
 		$action = (string) $this->settings[ self::MISSING === $reason || self::PAUSED === $reason ? $reason : 'excluded' ];
 
+		// The first syncs after the move from the old hub: an offer leaving a shared product waits too.
+		if ( null !== $product && (int) $link->offers > 1 && self::PAUSED !== $reason && First_Sync::keeps( $this->supplier, $sku, 'offer', false ) ) {
+			return self::UNCHANGED;
+		}
+
 		if ( null !== $product && (int) $link->offers > 1 ) {
 			return $this->remember(
 				$sku,
@@ -769,6 +775,11 @@ class Product_Writer {
 		}
 
 		if ( Settings::LEAVE === $action || $reason === $link->hidden || self::user_trashed( $product, $link ) ) {
+			return self::UNCHANGED;
+		}
+
+		// The first syncs after the move from the old hub: the new local catalog only says what would go.
+		if ( self::PAUSED !== $reason && First_Sync::keeps( $this->supplier, $sku, $reason, Settings::DELETE === $action ) ) {
 			return self::UNCHANGED;
 		}
 
@@ -1106,7 +1117,8 @@ class Product_Writer {
 	 * Price and stock still move. Name, text and images stay.
 	 */
 	public static function prices_only( \WC_Product $product ): bool {
-		return ! self::is_locked( $product ) && 'yes' === (string) $product->get_meta( self::PRICES_ONLY );
+		// V1 0.5.24 marked a product taken over with "Poveži cijenu i zalihu" with '1', its edit screen with 'yes'.
+		return ! self::is_locked( $product ) && in_array( (string) $product->get_meta( self::PRICES_ONLY ), array( 'yes', '1' ), true );
 	}
 
 	/**
@@ -1124,7 +1136,7 @@ class Product_Writer {
 			$wpdb->prepare(
 				"SELECT c.sku FROM {$table} c
 				JOIN {$wpdb->posts} p ON p.ID = c.product_id AND p.post_status <> 'trash'
-				LEFT JOIN {$wpdb->postmeta} m ON m.post_id = c.product_id AND m.meta_key IN (%s, %s) AND m.meta_value = 'yes'
+				LEFT JOIN {$wpdb->postmeta} m ON m.post_id = c.product_id AND m.meta_key IN (%s, %s) AND m.meta_value IN ('yes', '1')
 				WHERE c.supplier = %s AND c.product_id > 0 AND c.owner = 1 AND m.meta_id IS NULL", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 				self::LOCKED,
 				self::PRICES_ONLY,
@@ -1220,7 +1232,7 @@ class Product_Writer {
 		$prices_only = Settings::PRIOR_PRICES === $mode;
 
 		if ( $prices_only ) {
-			update_post_meta( $id, self::PRICES_ONLY, '1' );
+			update_post_meta( $id, self::PRICES_ONLY, 'yes' );
 		} else {
 			delete_post_meta( $id, self::PRICES_ONLY );
 		}

@@ -410,13 +410,13 @@ class Feed {
 			foreach ( self::target_list( $raw ) as $target ) {
 				if ( 'image' === $target ) {
 					$images = $images ?? array();
-					$first  = array_merge( $first, array_slice( Images::urls( $content[ $key ] ?? null ), 0, 1 ) );
+					$first  = array_merge( $first, array_slice( self::pictures( $settings, $content, (string) $key ), 0, 1 ) );
 				} elseif ( 'images' === $target ) {
 					$images = $images ?? array();
-					$picked = array_merge( $picked, Images::urls( $content[ $key ] ?? null ) );
+					$picked = array_merge( $picked, self::pictures( $settings, $content, (string) $key ) );
 				} elseif ( 'gallery' === $target ) {
 					$images  = $images ?? array();
-					$gallery = array_merge( $gallery, Images::urls( $content[ $key ] ?? null ) );
+					$gallery = array_merge( $gallery, self::pictures( $settings, $content, (string) $key ) );
 				}
 			}
 		}
@@ -706,6 +706,44 @@ class Feed {
 	 * @param mixed $target
 	 * @return list<string>
 	 */
+	/**
+	 * Picture addresses of one mapped field. A mapping moved from the old hub with ALSO's "image"
+	 * (v1_gallery) keeps the hub's meaning: the CNET gallery, or the catalog picture when the product has
+	 * none, as one list in the same order, so the item (and its hash) stays as V1 wrote it.
+	 *
+	 * @param array<string, mixed> $settings
+	 * @param array<string, mixed> $content
+	 * @return list<string>
+	 */
+	public static function pictures( array $settings, array $content, string $key ): array {
+		if ( 'image' === $key && ! empty( $settings['v1_gallery'] ) ) {
+			$gallery = Images::urls( $content['gallery'] ?? null );
+
+			if ( array() !== $gallery ) {
+				return $gallery;
+			}
+		}
+
+		return Images::urls( $content[ $key ] ?? null );
+	}
+
+	/**
+	 * Whether ALSO settings still carry the old hub's "image" mapping: "image" goes to a picture target
+	 * and no field is mapped to the gallery itself.
+	 *
+	 * @param array<string, mixed> $settings
+	 */
+	public static function v1_gallery( array $settings ): bool {
+		$fields   = is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array();
+		$pictures = array( 'image', 'images', 'gallery' );
+
+		if ( array() === array_intersect( $pictures, self::target_list( $fields['image'] ?? '' ) ) ) {
+			return false;
+		}
+
+		return array() === array_intersect( $pictures, self::target_list( $fields['gallery'] ?? '' ) );
+	}
+
 	private static function target_list( $target ): array {
 		if ( is_string( $target ) ) {
 			return '' === $target ? array() : array( $target );

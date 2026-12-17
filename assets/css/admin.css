@@ -1276,6 +1276,30 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   flex-shrink: 0;
   white-space: nowrap;
 }
+.cdc-notice:has(.cdc-notice__detail:not([hidden])) {
+  flex-wrap: wrap;
+}
+.cdc-notice .cdc-notice__detail {
+  flex-basis: 100%;
+  margin-left: 32px;
+  font-size: 12px;
+}
+.cdc-notice .cdc-notice__detail[hidden] {
+  display: none;
+}
+.cdc-notice .cdc-notice__detail summary {
+  cursor: pointer;
+  color: #646970;
+}
+.cdc-notice .cdc-notice__detail code {
+  display: block;
+  margin: 6px 0;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: rgba(0, 0, 0, 0.04);
+  border-radius: 4px;
+}
 
 .under-footer {
   display: flex;

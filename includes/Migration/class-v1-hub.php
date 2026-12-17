@@ -29,6 +29,7 @@
 namespace ConnectByCode\Migration;
 
 use ConnectByCode\Hub\Calls;
+use ConnectByCode\Hub\Catalog\Feed;
 use ConnectByCode\Hub\Connections;
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Schedule;
@@ -502,8 +503,11 @@ class V1_Hub {
 	private static function finish( array $state ): void {
 		// The kept-SKU list lived on the old hub: the first change pass sends it to the local one. The shop's read
 		// cursors stay; the local catalog is newer than them, so that pass reads every row once (same hash, no save).
+		// A product the old hub had and the new local catalog never had is not in any change feed: the first run
+		// also asks for every linked SKU (SKU reconcile), so it goes by the shop's rules, after First_Sync's check.
 		foreach ( array_keys( (array) ( $state['made'] ?? array() ) ) as $supplier ) {
 			delete_option( 'cbc_held_done_' . sanitize_key( (string) $supplier ) );
+			Import::note_choice( (string) $supplier );
 		}
 
 		$stock = self::stock_marks();
@@ -511,6 +515,9 @@ class V1_Hub {
 		delete_option( 'cbc_hub_held' );
 		delete_option( Sync_Hold::OPTION );
 		delete_option( Sync_Hold::PRIOR );
+
+		// The first syncs of each moved supplier only note what the new local catalog would take out of the shop.
+		First_Sync::start( array_map( 'strval', array_keys( (array) ( $state['made'] ?? array() ) ) ) );
 
 		$state['done_at'] = time();
 		$state['photos']  = Legacy_Photos::requeue();
@@ -637,7 +644,7 @@ class V1_Hub {
 						(int) ( $connection['cert_expires_at'] ?? 0 ),
 						substr( (string) ( $connection['status'] ?? 'connected' ), 0, 16 ),
 						self::paused( $supplier, $prior ) ? 1 : 0,
-						is_array( $connection['settings'] ?? null ) ? (string) wp_json_encode( $connection['settings'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) : null,
+						self::settings( $supplier, $connection['settings'] ?? null ),
 						(int) ( $connection['configured_at'] ?? 0 ) > 0 ? gmdate( 'Y-m-d H:i:s', (int) $connection['configured_at'] ) : null,
 						max( 60, (int) ( $schedule['catalog_every'] ?? 86400 ) ),
 						max( 60, (int) ( $schedule['offers_every'] ?? 7200 ) ),
@@ -808,7 +815,57 @@ class V1_Hub {
 
 		$answer['connections'] = array_values( array_filter( $answer['connections'], 'is_array' ) );
 
-		return $answer;
+		// Never a half move: a connection without its credentials or a configured one without its mapping
+		// and choice would sync with defaults (or take products out), so the whole move waits.
+		return self::incomplete( $answer['connections'] ) ? 'incomplete' : $answer;
+	}
+
+	/**
+	 * Whether the export misses something the shop needs: a supplier this plugin does not know, missing
+	 * credentials, a configured connection without fields or categories, or a supplier V1 has that the hub
+	 * did not send.
+	 *
+	 * @param list<array<string, mixed>> $connections
+	 */
+	private static function incomplete( array $connections ): bool {
+		$sent = array();
+
+		foreach ( $connections as $connection ) {
+			$supplier = (string) ( $connection['supplier'] ?? '' );
+
+			if ( in_array( self::skip( $connection, array( $supplier => (int) ( Connections::find( $supplier )['id'] ?? 0 ) ) ), array( 'unknown', 'credentials' ), true ) || array() === (array) $connection['credentials'] ) {
+				return true;
+			}
+
+			$settings = $connection['settings'] ?? null;
+
+			if ( (int) ( $connection['configured_at'] ?? 0 ) > 0 && ( ! is_array( $settings ) || ! is_array( $settings['fields'] ?? null ) || array() === $settings['fields'] || ! is_array( $settings['categories'] ?? null ) || array() === $settings['categories'] || ! is_array( $settings['woo'] ?? array() ) ) ) {
+				return true;
+			}
+
+			$sent[] = $supplier;
+		}
+
+		return array() !== array_diff( array_map( 'strval', array_keys( (array) get_option( 'cbc_sources', array() ) ) ), $sent );
+	}
+
+	/**
+	 * Settings as the hub kept them. ALSO's "image" was the CNET gallery, or the catalog picture when the
+	 * product has none; locally they are two fields, so a moved mapping of "image" keeps the hub's meaning
+	 * (Feed: v1_gallery) until the shop maps the gallery itself.
+	 *
+	 * @param mixed $settings
+	 */
+	private static function settings( string $supplier, $settings ): ?string {
+		if ( ! is_array( $settings ) ) {
+			return null;
+		}
+
+		if ( 'also' === $supplier && Feed::v1_gallery( $settings ) ) {
+			$settings['v1_gallery'] = true;
+		}
+
+		return (string) wp_json_encode( $settings, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	}
 
 	/**
@@ -876,6 +933,8 @@ class V1_Hub {
 			'offline'    => __( 'Stari poslužitelj nije odgovorio.', 'connect-by-code' ),
 			'pause'      => __( 'Stari poslužitelj nije zaustavio sve dobavljače.', 'connect-by-code' ),
 			'hub_url'    => __( 'Adresa starog poslužitelja nije sigurna.', 'connect-by-code' ),
+			'incomplete' => __( 'Stari poslužitelj nije poslao sve postavke dobavljača (pristupne podatke, polja ili kategorije).', 'connect-by-code' ),
+			'format'     => __( 'Stari poslužitelj je poslao neispravne podatke.', 'connect-by-code' ),
 		);
 
 		if ( ( $state['error'] ?? '' ) !== $code ) {

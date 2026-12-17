@@ -302,6 +302,11 @@ class Catalog {
 			$rebuild                = ! empty( $previous['variable'] ) || wp_json_encode( Custom_Catalog::variation_map( $previous['variations'] ?? null ) ) !== wp_json_encode( $variations );
 		}
 
+		// A mapping moved from the old hub keeps ALSO's old "image" meaning until the gallery is mapped itself.
+		if ( ! empty( $previous['v1_gallery'] ) && Feed::v1_gallery( $settings ) ) {
+			$settings['v1_gallery'] = true;
+		}
+
 		// Mapped fields of the per item details: the feed then carries them (Feed::takes_specs()).
 		$details = Source_Fields::per_item_mapped( $id, $fields );
 
@@ -669,6 +674,12 @@ class Catalog {
 		// The first mapping still renames the rows: the shop waits instead of reading half-named products.
 		if ( $read && null !== ( $connection['identity_at'] ?? null ) ) {
 			throw new Http_Error( 503, 'preparing', 'Pripremam šifre proizvoda. Uvoz se nastavlja automatski.' );
+		}
+
+		// A connection configured before its local catalog was ever read (moved from the old hub): an empty
+		// catalog would answer that every linked product is gone. The shop waits for the first whole read.
+		if ( $read && null === Db::value( 'SELECT refreshed_at FROM {catalogs} WHERE connection_id = ?', array( (int) $connection['id'] ) ) ) {
+			throw new Http_Error( 503, 'preparing', 'Katalog dobavljača još nije pročitan. Uvoz se nastavlja automatski.' );
 		}
 
 		return $settings;

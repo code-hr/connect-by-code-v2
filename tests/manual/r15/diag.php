@@ -139,7 +139,9 @@ r10_check( str_contains( $message, sprintf( 'Novi pokušaj za %d min (u %s).', $
 r10_check( str_contains( $message, 'Tehnički podaci: GetCategoriesList, faza: istek vremena, cURL 28 (Operation timed out' ) && str_contains( $message, 'trajanje ' ) && diag_clean( $message ), 'čarobnjak: tehnički redak bez tajni i upita', $message );
 
 $view = r10_call( 'GET', '/v1/connections/msan' );
-r10_check( $message === (string) ( $view['connection']['message'] ?? '' ), 'ista poruka stiže u čarobnjak (connection.message)', (string) ( $view['connection']['message'] ?? wp_json_encode( $view ) ) );
+// 2.1.2: the technical line goes apart (connection.detail, folded and copyable), the main text stays short.
+$shown = trim( (string) ( $view['connection']['message'] ?? '' ) . ' ' . (string) ( $view['connection']['detail'] ?? '' ) );
+r10_check( $message === $shown && ! str_contains( (string) ( $view['connection']['message'] ?? '' ), 'Tehnički podaci' ), 'ista poruka stiže u čarobnjak (connection.message + connection.detail)', $shown );
 
 // The queue's retry (30 s later) waits for the regulator without a new request, and says the same moment.
 $GLOBALS['diag_urls'] = array();

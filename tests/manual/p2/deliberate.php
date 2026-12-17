@@ -27,6 +27,9 @@
  *    ALSO "image" is the catalog's image; the CNET gallery is its own key (gallery), where the Hub's image list
  *    was the CNET gallery whenever CNET had one.
  *  - R04: a JSON array of several values is a list (own JSON supplier's "images"), where the Hub gave none.
+ *  - R04g: the catalog answer tells the state of the per-item source's fields (item_fields).
+ *  - 2.1.2: a connection tells until when it waits for the supplier (waiting_until) and carries the technical line
+ *    apart from its message (detail).
  *  - Key order inside an item's fields (an object the shop reads by name).
  */
 
@@ -41,6 +44,35 @@ function cbc_p2_deliberate( $hub, $local, array &$noted, string $label = '' ) {
 	$count = static function ( string $what ) use ( &$noted ): void {
 		$noted[ $what ] = ( $noted[ $what ] ?? 0 ) + 1;
 	};
+
+	if ( array_key_exists( 'item_fields', $local ) && ! array_key_exists( 'item_fields', $hub ) ) {
+		unset( $local['item_fields'] );
+		$count( 'item_fields' );
+	}
+
+	$rows = isset( $local['connections'] ) && is_array( $local['connections'] ) ? array_keys( $local['connections'] ) : array();
+
+	foreach ( array_merge( array( null ), $rows ) as $at ) {
+		$row  = null === $at ? ( $local['connection'] ?? null ) : $local['connections'][ $at ];
+		$them = null === $at ? ( $hub['connection'] ?? null ) : ( $hub['connections'][ $at ] ?? null );
+
+		if ( ! is_array( $row ) || ! is_array( $them ) ) {
+			continue;
+		}
+
+		foreach ( array( 'waiting_until', 'detail' ) as $key ) {
+			if ( array_key_exists( $key, $row ) && ! array_key_exists( $key, $them ) ) {
+				unset( $row[ $key ] );
+				$count( 'waiting' );
+			}
+		}
+
+		if ( null === $at ) {
+			$local['connection'] = $row;
+		} else {
+			$local['connections'][ $at ] = $row;
+		}
+	}
 
 	if ( isset( $local['items'] ) && is_array( $local['items'] ) ) {
 		foreach ( $local['items'] as $i => $row ) {

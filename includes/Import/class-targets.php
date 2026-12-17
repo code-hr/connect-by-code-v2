@@ -112,6 +112,18 @@ class Targets {
 	/** Product taxonomies that are WooCommerce's own or managed by Connect: never a "tax_" destination. */
 	private const OWN_TAXONOMIES = array( 'product_cat', 'product_tag', 'product_type', 'product_shipping_class', 'product_visibility', 'product_brand', 'pos_product_visibility' );
 
+	/**
+	 * Plugins whose destinations are grouped under the plugin's own name: main files that may be active
+	 * (the first active one names the group, from its header) and the name when none can be read.
+	 */
+	private const PLUGINS = array(
+		'yith' => array( array( 'yith-woocommerce-brands-add-on-premium/init.php', 'yith-woocommerce-brands-add-on/init.php' ), 'YITH WooCommerce Brands' ),
+		'acf'  => array( array( 'advanced-custom-fields-pro/acf.php', 'advanced-custom-fields/acf.php' ), 'ACF' ),
+	);
+
+	/** Taxonomies of a known plugin: taxonomy => PLUGINS key. */
+	private const PLUGIN_TAXONOMIES = array( 'yith_product_brand' => 'yith' );
+
 	/** ACF field types with a check and a write here (one value). */
 	private const ACF_TYPES = array( 'text', 'textarea', 'wysiwyg', 'number', 'email', 'url', 'select', 'radio' );
 
@@ -415,14 +427,16 @@ class Targets {
 	private static function build(): array {
 		$schema  = self::schema();
 		$columns = self::columns();
+		// WooCommerce's own fields are one group; the attributes (global ones and those from specifications) another.
+		$fields  = __( 'Polja proizvoda', 'connect-by-code' );
 		$groups  = array(
-			'product'    => (string) ( get_post_type_object( 'product' )->labels->singular_name ?? __( 'Product', 'woocommerce' ) ),
-			'general'    => __( 'General', 'woocommerce' ),
-			'inventory'  => __( 'Inventory', 'woocommerce' ),
-			'shipping'   => __( 'Shipping', 'woocommerce' ),
-			'media'      => __( 'Images', 'woocommerce' ),
-			'attributes' => __( 'Attributes', 'woocommerce' ),
-			'advanced'   => __( 'Advanced', 'woocommerce' ),
+			'product'    => $fields,
+			'general'    => $fields,
+			'inventory'  => $fields,
+			'shipping'   => $fields,
+			'media'      => $fields,
+			'attributes' => __( 'Atributi', 'connect-by-code' ),
+			'advanced'   => $fields,
 		);
 		$own     = array(
 			'regular_price'  => __( 'Nabavna cijena', 'connect-by-code' ),
@@ -470,7 +484,61 @@ class Targets {
 			$out += self::meta();
 		}
 
+		return self::grouped( $out );
+	}
+
+	/**
+	 * The same destinations with each group's items together, groups in the order they first appear.
+	 *
+	 * @param array<string, array<string, mixed>> $targets
+	 * @return array<string, array<string, mixed>>
+	 */
+	private static function grouped( array $targets ): array {
+		$groups = array();
+
+		foreach ( $targets as $id => $target ) {
+			$groups[ (string) $target['group'] ][ $id ] = $target;
+		}
+
+		$out = array();
+
+		foreach ( $groups as $items ) {
+			$out += $items;
+		}
+
 		return $out;
+	}
+
+	/**
+	 * Name of a known plugin from the header of its active main file (get_plugin_data()), else the fallback.
+	 * Only the listed main files are read; no other plugin file or folder is looked at.
+	 */
+	private static function plugin_name( string $key ): string {
+		[ $files, $fallback ] = self::PLUGINS[ $key ];
+
+		$active = (array) get_option( 'active_plugins', array() );
+
+		if ( is_multisite() ) {
+			$active = array_merge( $active, array_keys( (array) get_site_option( 'active_sitewide_plugins', array() ) ) );
+		}
+
+		foreach ( $files as $file ) {
+			if ( ! in_array( $file, $active, true ) || ! is_file( WP_PLUGIN_DIR . '/' . $file ) ) {
+				continue;
+			}
+
+			if ( ! function_exists( 'get_plugin_data' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/plugin.php';
+			}
+
+			$name = trim( (string) ( get_plugin_data( WP_PLUGIN_DIR . '/' . $file, false, false )['Name'] ?? '' ) );
+
+			if ( '' !== $name ) {
+				return $name;
+			}
+		}
+
+		return $fallback;
 	}
 
 	/** @return array<string, mixed> */
@@ -487,7 +555,8 @@ class Targets {
 	}
 
 	/**
-	 * Product taxonomies of other plugins (e.g. YITH Brands) under their registered names.
+	 * Product taxonomies of other plugins under their registered names: a known plugin's (YITH Brands) in
+	 * its own group, the rest under "Taksonomije".
 	 *
 	 * @return array<string, array<string, mixed>>
 	 */
@@ -506,7 +575,8 @@ class Targets {
 			$label = (string) ( $taxonomy->labels->singular_name ?? '' );
 			$label = '' !== $label ? $label : (string) ( $taxonomy->labels->name ?? $name );
 
-			$out[ $id ] = self::entry( $label, $group, 'terms', 'sv', 'taxonomies', true ) + array(
+			$plugin     = self::PLUGIN_TAXONOMIES[ $name ] ?? '';
+			$out[ $id ] = self::entry( $label, '' !== $plugin ? self::plugin_name( $plugin ) : $group, 'terms', 'sv', 'taxonomies', true ) + array(
 				'kind'     => 'taxonomy',
 				'taxonomy' => $name,
 			);
@@ -516,7 +586,7 @@ class Targets {
 	}
 
 	/**
-	 * Single-value ACF fields of the product's field groups, under their group's title.
+	 * Single-value ACF fields of the product's field groups, under the ACF plugin's name.
 	 *
 	 * @return array<string, array<string, mixed>>
 	 */
@@ -525,7 +595,8 @@ class Targets {
 			return array();
 		}
 
-		$out = array();
+		$out    = array();
+		$plugin = self::plugin_name( 'acf' );
 
 		foreach ( (array) acf_get_field_groups( array( 'post_type' => 'product' ) ) as $group ) {
 			foreach ( (array) acf_get_fields( $group ) as $field ) {
@@ -537,7 +608,7 @@ class Targets {
 					continue;
 				}
 
-				$out[ $id ] = self::entry( (string) ( $field['label'] ?? $name ), (string) ( $group['title'] ?? 'ACF' ), 'acf', 'sv', 'acf', true ) + array(
+				$out[ $id ] = self::entry( (string) ( $field['label'] ?? $name ), $plugin, 'acf', 'sv', 'acf', true ) + array(
 					'kind'    => 'acf',
 					'key'     => (string) ( $field['key'] ?? $name ),
 					'field'   => $type,
@@ -557,7 +628,7 @@ class Targets {
 	 */
 	private static function meta(): array {
 		$out   = array();
-		$group = __( 'Custom Fields' );
+		$group = __( 'Prilagođena polja', 'connect-by-code' );
 
 		foreach ( get_registered_meta_keys( 'post', 'product' ) as $key => $args ) {
 			$key  = (string) $key;

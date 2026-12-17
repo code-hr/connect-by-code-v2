@@ -547,7 +547,15 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 					throw $error;
 				}
 
-				// While sFTP is unreachable the earlier copies serve, as on the hub.
+				// While sFTP is unreachable the earlier copies serve, as on the hub. With no earlier copy at all
+				// (the first refresh, e.g. right after the move from the old hub) the catalog waits: without the
+				// CNET gallery and stock.txt it would replace the shop's photos and quantities, so absence counts
+				// only when the account surely has no such file.
+				foreach ( $stale as $path ) {
+					if ( ! is_file( $path ) ) {
+						throw new Retry_Later( 900, 'ALSO sFTP trenutačno nije dostupan, a zaliha, slike i opisi još nisu preuzeti. Katalog se osvježava kad sFTP odgovori.' );
+					}
+				}
 			}
 		}
 

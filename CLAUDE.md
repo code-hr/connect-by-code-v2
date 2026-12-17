@@ -122,6 +122,25 @@ Ovaj file čita Claude Code na početku svake sesije. Drži ga kratkim i ažurni
 - **Kartica napretka (trajno):** `Admin\Activity::of()` daje samo uvoz u trgovinu (uvoz ili cijene i zalihe; obrađeno/ukupno, postotak, procjena). Katalog, detalji, fotografije i čekanja nisu kartice ni oznake; `Activity::working()` samo sprječava „Dovršeno” dok rade.
 - Provjera: `korak-r10-cron.sh` 19/19 (čisti PHP kao WP-Cron), `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `korak-r14.sh` 16/16.
 
+**Stanje 2.1.2 (17. 12. 2026., lokalno, necommitano; bez nove sheme; verzija 2.1.2; nadogradnja V1 → 2.1.2 kroz WP Admin, prvi klijenti Techmall.hr i Megabajt; detalji u STATUS-u):**
+- **Prva sinkronizacija nakon prijenosa (trajno):** `V1_Hub::finish()` pokreće `Migration\First_Sync` i SKU reconcile (`Import::note_choice`) za svakog prenesenog dobavljača.
+  - Svako uklanjanje (osim pauze) tada ide u `cbc_first_sync` umjesto u trgovinu (`Product_Writer::remove()`).
+  - `First_Sync::keeps()` bilježi SKU uz razlog i ishod (`missing`/`excluded`/`offer`, `:delete` za trajno brisanje); i uklanjanje ponude čeka.
+  - Samo se prihvaća samo bez ijednog trajnog brisanja i do max(3, 1 % veza). Inače: `migration.error`, obavijest (broj trajnih brisanja) i „Potvrdi uklanjanje” (`admin_post_cbc_first_sync_accept`, samo `manage_options`).
+  - Potvrda pamti pravila (`missing`, `excluded`). Promjena prije izvršenja vraća čekanje.
+  - `cbc_first_sync_apply` ponovno pita katalog (`Import::recheck`) i uklanja samo uz isti razlog i ishod.
+  - Uklanjanje nađeno nakon potvrde ide u `later` i čeka novu potvrdu.
+  - Test: `korak-r16-first-sync.sh` 13/13.
+- **Nepročitan katalog (trajno):** `Api\Catalog::configured()` daje `503 preparing` dok `catalogs.refreshed_at` ne postoji. Uvoz koji bi pitao prazan lokalni katalog čeka. Bez toga je reconcile odmah nakon prijenosa vidio sve veze kao uklonjene.
+- **Izvoz:** `V1_Hub::export()` daje `incomplete` za nepotpun izvoz (dobavljač, pristupni podaci, postavke bez polja ili kategorija, dobavljač iz `cbc_sources` bez veze); ništa se ne upisuje.
+- **ALSO „Slike” (trajno):** preneseno `image` → slika bez mapirane galerije dobiva `v1_gallery` (`Feed::pictures()`): CNET galerija, inače slika kataloga. Vrijedi samo za prenesena mapiranja. Kad trgovina mapira `gallery`, oznaka nestaje.
+  - Prvi sFTP bez ijedne kopije daje `Retry_Later` (900 s), nikad katalog bez zalihe, slika i opisa.
+- **„Poveži cijenu i zalihu” (trajno):** `Product_Writer::prices_only()` prihvaća `yes` i V1-ov `1`. Novo preuzimanje upisuje `yes`.
+- **Nedovršene veze:** `Slots::loose()` prikazuje i neuspjele nepostavljene veze sa stanjem. „Pokušaj ponovno” je `Hub\Connections::retry()` (samo `failed` bez `configured_at`, kroz regulator); otkazivanje i uklanjanje idu kroz `cbc_connection_release`.
+- **Čarobnjak:** `connection.waiting` (`waiting_until`) daje obavijest umjesto zaslona čekanja, uz tiho osvježavanje svakih 30 s. „Tehnički podaci:” idu u `detail` (zatvoreno, „Kopiraj”). SCSS `_footer.scss` kompajlira vlasnik.
+- **Odredišta:** `Targets::menu()` grupe Polja proizvoda, Atributi, dodatak po nazivu iz zaglavlja (`PLUGINS`: YITH, ACF), Taksonomije, Prilagođena polja; grupe su u jednom bloku.
+- Provjera: `korak-r15-techmall.sh` 43/43 (izolirani WP, ALSO XML/sFTP/CNET/SCI iz kopija, ACF + YITH, 1 235 veza u 112 kategorija, simulirani izvoz starog Huba; prva i druga sinkronizacija 0 spremanja i 0 novih fotografija); R16 121, P2 81, R15 ALSO 24, ALSO sFTP 25, diag 25, R14 16, R10 39, R10-cron 34, R09 39, R08 27, R04e 43; ostalo u STATUS-u.
+
 **Stanje 2.1.1 (17. 12. 2026., lokalno, necommitano; shema 25; verzija 2.1.1, oznaka `v2.1.0` netaknuta; `CHANGELOG.md`, detalji u STATUS-u):**
 - **Oporavak fotografija (trajno, svi dobavljači):** fotografija odustala nakon 3 pokušaja ostaje u retku kao stanje `retry` (`Media_Queue::later()`/`recover()`): privremena greška 6 h → 1 d → 3 d → tjedno (`RECOVER`), 404/410 tek za 30 dana (`GONE`), jedan zahtjev po krugu kroz `Calls::media()` (regulator, Retry-After = `held`). Stara fotografija ostaje dok nova nije spremljena (glavna se mijenja tek nakon `place()`, galerija se samo dopunjuje). `images_at` = najraniji rok; `_cbc_photo_lost` se briše kad stignu sve. Upis sadržaja i dalje gradi novi red (`Product_Media::queue()`).
 - **Nadogradnja na 25:** `Media_Queue::revive()` briše hash samo redaka čiju je fotografiju 2.1.0 odustao (`images` NULL + `_cbc_photo_lost`) i traži prepisivanje dobavljača (`Import::request_rewrite( $supplier, $skus )`); ostali redci zadržavaju hash i ne spremaju se.

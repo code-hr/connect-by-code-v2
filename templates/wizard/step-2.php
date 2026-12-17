@@ -35,9 +35,24 @@ defined( 'ABSPATH' ) || exit;
             </div>
         </div>
 
+        <div class="cdc-notice cdc-notice--warning" id="cbc-connection-wait" role="status" style="display:none;">
+            <span class="cdc-notice__icon dashicons dashicons-clock"></span>
+            <p data-cbc-error-text></p>
+            <details class="cdc-notice__detail" data-cbc-detail hidden>
+                <summary><?php esc_html_e( 'Tehnički podaci', 'connect-by-code' ); ?></summary>
+                <code data-cbc-detail-text></code>
+                <button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm" data-cbc-detail-copy data-cbc-copied="<?php esc_attr_e( 'Kopirano', 'connect-by-code' ); ?>"><?php esc_html_e( 'Kopiraj', 'connect-by-code' ); ?></button>
+            </details>
+        </div>
+
         <div class="cdc-notice cdc-notice--error" id="cbc-connection-error" role="alert" style="display:none;">
             <span class="cdc-notice__icon dashicons dashicons-warning"></span>
             <p data-cbc-error-text></p>
+            <details class="cdc-notice__detail" data-cbc-detail hidden>
+                <summary><?php esc_html_e( 'Tehnički podaci', 'connect-by-code' ); ?></summary>
+                <code data-cbc-detail-text></code>
+                <button type="button" class="cdc-btn cdc-btn--ghost cdc-btn--sm" data-cbc-detail-copy data-cbc-copied="<?php esc_attr_e( 'Kopirano', 'connect-by-code' ); ?>"><?php esc_html_e( 'Kopiraj', 'connect-by-code' ); ?></button>
+            </details>
             <button type="button" class="cdc-notice__close" aria-label="Zatvori">
                 <span class="dashicons dashicons-no-alt"></span>
             </button>

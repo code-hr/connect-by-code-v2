@@ -146,6 +146,8 @@ class Connections {
 			'progress'        => max( 0, min( 100, (int) ( $raw['progress'] ?? 0 ) ) ),
 			'cert_expires_at' => max( 0, (int) ( $raw['cert_expires_at'] ?? 0 ) ),
 			'retry_at'        => max( 0, (int) ( $raw['retry_at'] ?? 0 ) ),
+			'waiting_until'   => max( 0, (int) ( $raw['waiting_until'] ?? 0 ) ),
+			'detail'          => sanitize_text_field( (string) ( $raw['detail'] ?? '' ) ),
 			'mapped'          => ! empty( $raw['mapped'] ),
 			'confirmed'       => is_array( $raw['map'] ?? null ),
 			'label'           => sanitize_text_field( (string) ( $raw['label'] ?? '' ) ),

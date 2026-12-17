@@ -142,10 +142,10 @@ class Slots {
 	}
 
 	/**
-	 * Connections that take a plan slot but are not a saved supplier in the shop.
-	 * A successful connect does that before the wizard is saved.
+	 * Connections that are not a saved supplier in the shop: still connecting, failed (these take no plan
+	 * slot, Hub\Slots::holds()) or connected and never configured. Shown to finish or remove them.
 	 *
-	 * @return list<array{id: string, label: string, added: int}>
+	 * @return list<array{id: string, label: string, added: int, state: string}>
 	 */
 	public static function loose(): array {
 		$body = Hub_Client::request( 'GET', '/v1/site', null, 10 );
@@ -172,7 +172,7 @@ class Slots {
 			$status     = (string) ( $connection['status'] ?? '' );
 			$paused     = (string) ( $connection['paused'] ?? '' );
 
-			if ( self::MANUAL === $paused || ( 0 === $configured && 'failed' === $status ) ) {
+			if ( self::MANUAL === $paused || $configured > 0 ) {
 				continue;
 			}
 
@@ -192,10 +192,29 @@ class Slots {
 				'id'    => $id,
 				'label' => $label,
 				'added' => (int) ( $connection['created_at'] ?? 0 ),
+				'state' => in_array( $status, array( 'checking', 'failed' ), true ) ? $status : 'connected',
 			);
 		}
 
 		return $rows;
+	}
+
+	/**
+	 * A failed connection that was never saved is checked again with the credentials it has. The check
+	 * waits for the supplier's interval like any call (Calls::run()); refused secrets stay refused.
+	 *
+	 * @return true|\WP_Error
+	 */
+	public static function retry( string $supplier ) {
+		if ( null !== Sources::get( $supplier ) ) {
+			return new \WP_Error( 'supplier', __( 'Spremljenog dobavljača uređuješ u njegovim postavkama.', 'connect-by-code' ) );
+		}
+
+		if ( ! \ConnectByCode\Hub\Connections::retry( $supplier ) ) {
+			return new \WP_Error( 'state', __( 'Veza se ne može ponovno provjeriti: nije neuspjela ili više ne postoji.', 'connect-by-code' ) );
+		}
+
+		return true;
 	}
 
 	/**
@@ -273,6 +292,7 @@ class Slots {
 		Margins::forget( $supplier );
 		Import::forget( $supplier );
 		Sources::forget( $supplier );
+		\ConnectByCode\Migration\First_Sync::drop( $supplier );
 
 		$paused = License::paused();
 

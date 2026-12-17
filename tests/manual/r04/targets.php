@@ -90,12 +90,13 @@ if ( 'business' === $r04e_mode ) {
 	r04_check( array() === $wrong && array() === $raw, 'prevedeni nazivi WooCommercea i nazivi Connecta (nijedan interni ključ kao naziv)', implode( '; ', array_merge( $wrong, $raw ) ) );
 
 	$groups = array(
-		'name'          => 'Proizvod',
-		'regular_price' => 'Općenito',
-		'stock'         => 'Inventar',
-		'weight'        => 'Dostava',
-		'gallery'       => 'Slike',
-		'menu_order'    => 'Napredno',
+		'name'           => 'Polja proizvoda',
+		'regular_price'  => 'Polja proizvoda',
+		'stock'          => 'Polja proizvoda',
+		'weight'         => 'Polja proizvoda',
+		'gallery'        => 'Polja proizvoda',
+		'menu_order'     => 'Polja proizvoda',
+		'specifications' => 'Atributi',
 	);
 	$wrong  = array();
 
@@ -105,7 +106,7 @@ if ( 'business' === $r04e_mode ) {
 		}
 	}
 
-	r04_check( array() === $wrong, 'skupine po karticama WooCommercea (prevedene)', implode( '; ', $wrong ) );
+	r04_check( array() === $wrong, 'standardna polja WooCommercea u skupini „Polja proizvoda”, specifikacije u „Atributi”', implode( '; ', $wrong ) );
 	r04_check( ! in_array( $all['brand']['label'] ?? 'brand', array( 'brand', '' ), true ), 'brend pod nazivom taksonomije WooCommercea (jednina)', (string) ( $all['brand']['label'] ?? '-' ) );
 
 	// A suggestion is one destination or a list (a picture list: main photo and gallery, R08b).
@@ -123,15 +124,43 @@ if ( 'business' === $r04e_mode ) {
 
 	r04_check( 'attribute' === ( $all['pa_boja']['kind'] ?? '' ) && 'Atributi' === ( $all['pa_boja']['group'] ?? '' ) && '' === ( $all['pa_boja']['right'] ?? 'x' ), 'globalni atribut je odredište bez licencnog prava', (string) ( $all['pa_boja']['label'] ?? '-' ) );
 	r04_check( 'taxonomies' === ( $all['tax_yith_product_brand']['right'] ?? '' ), 'YITH Brands je taksonomija uz pravo taxonomies', (string) ( $all['tax_yith_product_brand']['label'] ?? '-' ) );
+	r04_check( in_array( $all['tax_yith_product_brand']['group'] ?? '', array( 'YITH WooCommerce Brands Add-On', 'YITH WooCommerce Brands Add-On Premium', 'YITH WooCommerce Brands' ), true ), 'YITH Brands u skupini s nazivom dodatka iz zaglavlja', (string) ( $all['tax_yith_product_brand']['group'] ?? '-' ) );
+
+	if ( ! taxonomy_exists( 'cbc_r04_extra' ) ) {
+		register_taxonomy( 'cbc_r04_extra', 'product', array( 'public' => true, 'label' => 'R04 dodatna' ) );
+		Targets::reset();
+		$all = Targets::all();
+	}
+
+	r04_check( 'Taksonomije' === ( $all['tax_cbc_r04_extra']['group'] ?? '' ), 'neprepoznata taksonomija drugog dodatka u skupini „Taksonomije”', (string) ( $all['tax_cbc_r04_extra']['group'] ?? '-' ) );
 	r04_check( ! isset( $all['tax_cbc_hidden_tax'], $all['tax_product_cat'], $all['tax_product_visibility'], $all['tax_product_brand'] ) && array() === preg_grep( '/^tax_pa_/', array_keys( $all ) ), 'skrivene, vlastite i taksonomije koje vodi Connect nisu taksonomije odredišta' );
 
 	$acf = array_keys( array_filter( $all, static fn ( array $target ): bool => 'acf' === $target['kind'] ) );
 	sort( $acf );
-	r04_check( array( 'acf_cbc_color', 'acf_cbc_note', 'acf_cbc_power' ) === $acf && 'Podaci R04e' === ( $all['acf_cbc_note']['group'] ?? '' ), 'ACF: polja jedne vrijednosti u skupini svoje grupe polja (bez galerije i višestrukog odabira)', implode( ', ', $acf ) );
+	r04_check( array( 'acf_cbc_color', 'acf_cbc_note', 'acf_cbc_power' ) === $acf && in_array( $all['acf_cbc_note']['group'] ?? '', array( 'Advanced Custom Fields', 'Advanced Custom Fields PRO', 'ACF' ), true ), 'ACF: polja jedne vrijednosti u skupini s nazivom dodatka ACF, ne grupe polja (bez galerije i višestrukog odabira)', implode( ', ', $acf ) . ' / ' . ( $all['acf_cbc_note']['group'] ?? '-' ) );
 
 	$meta = array_keys( array_filter( $all, static fn ( array $target ): bool => 'meta' === $target['kind'] ) );
 	sort( $meta );
 	r04_check( array( 'meta_cbc_test_count', 'meta_cbc_test_note' ) === $meta && 'Bilješka testa' === ( $all['meta_cbc_test_note']['label'] ?? '' ), 'registrirana meta: samo javna jedna skalarna vrijednost (bez zaštićenih, popisa i objekata)', implode( ', ', $meta ) );
+	r04_check( 'Prilagođena polja' === ( $all['meta_cbc_test_note']['group'] ?? '' ), 'registrirana meta u skupini „Prilagođena polja”', (string) ( $all['meta_cbc_test_note']['group'] ?? '-' ) );
+
+	// Each group's items together, in the menu the wizard and the Polja page get.
+	$seen  = array();
+	$last  = null;
+	$split = array();
+
+	foreach ( Targets::menu() as $row ) {
+		if ( $row[3] !== $last ) {
+			if ( isset( $seen[ $row[3] ] ) ) {
+				$split[] = $row[3];
+			}
+
+			$seen[ $row[3] ] = true;
+			$last            = $row[3];
+		}
+	}
+
+	r04_check( array() === $split, 'stavke iste skupine su zajedno', implode( ', ', array_keys( $seen ) ) );
 
 	// --- Server validation and the rule of several fields. --------------------------------------------
 	r04_check( Targets::multiple( 'images' ) && Targets::multiple( 'gallery' ) && ! Targets::multiple( 'image' ) && ! Targets::multiple( 'name' ), 'više polja smije samo u Slike i Galerija proizvoda' );

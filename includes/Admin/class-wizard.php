@@ -83,6 +83,11 @@ class Wizard {
 				'required'       => __( 'Ispuni označena polja.', 'connect-by-code' ),
 				'network'        => __( 'Veza sa serverom je prekinuta. Pokušaj ponovo.', 'connect-by-code' ),
 				'timeout'        => __( 'Provjera još traje na serveru. Možeš zatvoriti stranicu, dohvat se nastavlja sam.', 'connect-by-code' ),
+				/* translators: 1: supplier name, 2: time */
+				'waitDown'       => __( '%1$s trenutačno nije dostupan. Sljedeći pokušaj povezivanja u %2$s.', 'connect-by-code' ),
+				/* translators: 1: supplier name, 2: time */
+				'waitTurn'       => __( '%1$s prima sljedeći poziv u %2$s. Povezivanje tada kreće samo.', 'connect-by-code' ),
+				'waitLeave'      => __( 'Stranicu možeš napustiti, povezivanje se nastavlja u pozadini. Stanje je i pod „Nedovršene veze”.', 'connect-by-code' ),
 				'alsoWait'       => __( 'ALSO prima jedan pokušaj povezivanja unutar sat vremena. Pokušajte ponovo za %d min.', 'connect-by-code' ),
 				'catalogQueued'  => __( 'Server priprema preuzimanje kataloga…', 'connect-by-code' ),
 				'retry'          => __( 'Pokušaj ponovo', 'connect-by-code' ),
@@ -792,6 +797,10 @@ class Wizard {
 			'message'  => $message,
 			'progress' => max( 0, min( 100, (int) ( $connection['progress'] ?? 0 ) ) ),
 			'retry_at' => (int) ( $connection['retry_at'] ?? 0 ),
+			'waiting'  => (int) ( $connection['waiting_until'] ?? 0 ),
+			'at'       => (int) ( $connection['waiting_until'] ?? 0 ) > 0 ? wp_date( 'H:i', (int) $connection['waiting_until'] ) : '',
+			'label'    => (string) $supplier['label'],
+			'detail'   => (string) ( $connection['detail'] ?? '' ),
 			'mapped'   => ! empty( $connection['mapped'] ),
 			'probe'    => is_array( $connection['probe'] ?? null ) ? $connection['probe'] : null,
 		);

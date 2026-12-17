@@ -39,6 +39,10 @@ $cbc_slots_done_texts = array(
 	'released' => '' !== $cbc_slots_label
 		? sprintf( __( 'Veza %s je odvezana. Mjesto na planu je slobodno.', 'connect-by-code' ), $cbc_slots_label )
 		: __( 'Veza je odvezana. Mjesto na planu je slobodno.', 'connect-by-code' ),
+	'retried'  => '' !== $cbc_slots_label
+		/* translators: %s: connection name */
+		? sprintf( __( 'Veza %s se ponovno provjerava. Ako dobavljač traži razmak između poziva, provjera čeka svoj termin.', 'connect-by-code' ), $cbc_slots_label )
+		: __( 'Veza se ponovno provjerava. Ako dobavljač traži razmak između poziva, provjera čeka svoj termin.', 'connect-by-code' ),
 	/* translators: %s: supplier name */
 	'deleted' => $cbc_slots_count > 1
 		/* translators: %s: number of suppliers */
@@ -51,6 +55,7 @@ $cbc_slots_error_texts = array(
 	'paused'   => __( 'Dobavljač je pauziran. Nastavi ga pa ponovi radnju.', 'connect-by-code' ),
 	'supplier' => __( 'Odabrani dobavljač nije povezan na serveru.', 'connect-by-code' ),
 	'server'   => __( 'Server trenutno ne prima promjenu. Pokušaj ponovo za minutu.', 'connect-by-code' ),
+	'state'    => __( 'Veza se ne može ponovno provjeriti: nije neuspjela ili više ne postoji.', 'connect-by-code' ),
 );
 
 $cbc_notice_url = '';

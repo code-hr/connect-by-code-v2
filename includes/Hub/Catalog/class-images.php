@@ -107,7 +107,7 @@ class Images {
 		// Only the fields the shop mapped to pictures (Slika proizvoda, Slike, Galerija proizvoda) are photos of the product.
 		foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $target ) {
 			if ( array() !== array_intersect( array( 'image', 'images', 'gallery' ), array_map( 'strval', (array) $target ) ) ) {
-				$urls = array_merge( $urls, self::urls( is_array( $content ) ? ( $content[ $key ] ?? null ) : null ) );
+				$urls = array_merge( $urls, Feed::pictures( $settings, is_array( $content ) ? $content : array(), (string) $key ) );
 			}
 		}
 

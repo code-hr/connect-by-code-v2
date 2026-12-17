@@ -22,11 +22,13 @@
   const POLL_EVERY = 2000;
   const POLL_SLOW = 15000;
   const POLL_LIMIT = 70 * 60 * 1000;
+  const POLL_WAIT = 30000;
 
   const panels = form.querySelectorAll(".cdc-wizard-panel");
   const stepEls = document.querySelectorAll(".cdc-wizard-step");
   const supplierNotice = document.getElementById("cbc-supplier-notice");
   const errorNotice = document.getElementById("cbc-connection-error");
+  const waitNotice = document.getElementById("cbc-connection-wait");
   const successNotice = document.getElementById("cbc-connection-success");
   const busyEl = document.getElementById("cbc-wizard-busy");
   const busyStatus = document.getElementById("cbc-wizard-busy-status");
@@ -570,8 +572,66 @@
   }
 
   function hideNotices() {
-    [errorNotice, successNotice].forEach(hideNotice);
+    [errorNotice, successNotice, waitNotice].forEach(hideNotice);
   }
+
+  // The technical line of a connection message (cURL, HTTP, duration, method), apart and easy to copy.
+  function setDetail(notice, detail) {
+    const box = notice && notice.querySelector("[data-cbc-detail]");
+
+    if (!box) {
+      return;
+    }
+
+    const text = box.querySelector("[data-cbc-detail-text]");
+
+    box.hidden = !detail;
+
+    if (text) {
+      text.textContent = detail || "";
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    const button =
+      event.target instanceof Element &&
+      event.target.closest("[data-cbc-detail-copy]");
+
+    if (!button) {
+      return;
+    }
+
+    const text = button
+      .closest("[data-cbc-detail]")
+      .querySelector("[data-cbc-detail-text]");
+    const value = text ? text.textContent : "";
+    const done = function () {
+      const label = button.textContent;
+
+      button.textContent = button.getAttribute("data-cbc-copied") || label;
+      window.setTimeout(function () {
+        button.textContent = label;
+      }, 2000);
+    };
+
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(value).then(done, function () {});
+      return;
+    }
+
+    const range = document.createRange();
+
+    range.selectNodeContents(text);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+
+    try {
+      document.execCommand("copy");
+      done();
+    } catch (error) {
+      // The text stays selected for the user to copy.
+    }
+  });
 
   function hideNotice(notice) {
     if (notice) {
@@ -732,9 +792,27 @@
     });
   }
 
-  function fail(message) {
+  function fail(message, detail) {
     stopBusy(false);
+    hideNotice(waitNotice);
+    setDetail(errorNotice, detail);
     showNotice(errorNotice, message || texts.network);
+  }
+
+  // A check that waits for its next attempt (the supplier was not reachable, or its call interval): no
+  // overlay, a notice with the exact time, and a quiet look every half minute.
+  function showWaiting(connection) {
+    const name = connection.label || "";
+    const text = (connection.error ? texts.waitDown : texts.waitTurn) || "";
+
+    hideNotice(errorNotice);
+    setDetail(waitNotice, connection.detail);
+    showNotice(
+      waitNotice,
+      text.replace("%1$s", name).replace("%2$s", connection.at) +
+        " " +
+        (texts.waitLeave || ""),
+    );
   }
 
   function handle(result, supplier, started) {
@@ -746,6 +824,7 @@
     const connection = result.data;
 
     if ("connected" === connection.status) {
+      hideNotice(waitNotice);
       stopBusy(true);
 
       if (
@@ -779,8 +858,27 @@
         return;
       }
 
-      fail(connection.message);
+      fail(connection.message, connection.detail);
       return;
+    }
+
+    if (connection.waiting > Math.floor(Date.now() / 1000)) {
+      if (busy) {
+        stopBusy(false);
+      }
+
+      showWaiting(connection);
+      // The wait does not count against the time a running check may take.
+      pollTimer = window.setTimeout(function () {
+        poll(supplier, Date.now());
+      }, POLL_WAIT);
+      return;
+    }
+
+    hideNotice(waitNotice);
+
+    if (!busy) {
+      startBusy(supplier);
     }
 
     if (Date.now() - started > POLL_LIMIT) {
@@ -796,21 +894,25 @@
 
     pollTimer = window.setTimeout(
       function () {
-        const body = new FormData();
-
-        body.set("action", "cbc_connection_status");
-        body.set("cbc_supplier", supplier);
-
-        post(body)
-          .then(function (next) {
-            handle(next, supplier, started);
-          })
-          .catch(function () {
-            fail(texts.network);
-          });
+        poll(supplier, started);
       },
       Date.now() - started > 5 * 60 * 1000 ? POLL_SLOW : POLL_EVERY,
     );
+  }
+
+  function poll(supplier, started) {
+    const body = new FormData();
+
+    body.set("action", "cbc_connection_status");
+    body.set("cbc_supplier", supplier);
+
+    post(body)
+      .then(function (next) {
+        handle(next, supplier, started);
+      })
+      .catch(function () {
+        fail(texts.network);
+      });
   }
 
   function waitMinutes() {
@@ -926,6 +1028,12 @@
 
     body.set("action", "cbc_connect_supplier");
     body.set("cbc_supplier", supplier);
+
+    // A quiet look at a waiting check stops: this connect starts its own.
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = 0;
+    }
 
     startBusy(supplier);
 

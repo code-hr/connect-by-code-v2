@@ -28,6 +28,7 @@ use ConnectByCode\Hub\Hub_Client;
 use ConnectByCode\Hub\Jobs\Catalog_Specs;
 use ConnectByCode\Hub\Turn;
 use ConnectByCode\License\License;
+use ConnectByCode\Migration\First_Sync;
 use ConnectByCode\Migration\Sync_Hold;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
@@ -873,6 +874,7 @@ class Import {
 			if ( self::DONE === $state['status'] && $state['as_of'] > 0 && self::OFFERS !== $state['kind'] ) {
 				update_option( 'cbc_since_' . $supplier, (int) $state['as_of'], false );
 				self::settle_choice( $supplier, $state );
+				First_Sync::ended( $supplier, (int) $state['started_at'] );
 			}
 
 			if ( self::DONE === $state['status'] && self::OFFERS === $state['kind'] ) {
@@ -1986,6 +1988,36 @@ class Import {
 		$state['fetch'] = array();
 
 		return $state;
+	}
+
+	/**
+	 * Held removals of the first syncs after the move (First_Sync), asked again as the catalog stands now.
+	 * The caller holds the supplier's lock.
+	 *
+	 * @param list<string> $skus
+	 * @throws Config_Changed When the settings keep moving.
+	 * @throws \RuntimeException When the local hub does not answer.
+	 */
+	public static function recheck( string $supplier, array $skus ): void {
+		$items = self::items( $supplier, $skus );
+
+		if ( is_wp_error( $items ) ) {
+			throw new \RuntimeException( $items->get_error_code() );
+		}
+
+		$writer = null;
+
+		foreach ( $skus as $sku ) {
+			$item = $items[ strtolower( $sku ) ] ?? array(
+				'sku'  => $sku,
+				'part' => 'removed',
+			);
+
+			// Only a removal still true goes; a product back in the catalog waits for its normal pass.
+			if ( in_array( (string) ( $item['part'] ?? '' ), array( 'removed', 'excluded' ), true ) ) {
+				Product_Writer::steady( $supplier, $writer, static fn ( Product_Writer $writer ): string => self::apply( $writer, $item ) );
+			}
+		}
 	}
 
 	/**

@@ -18,6 +18,7 @@ use ConnectByCode\Import\Restock;
 use ConnectByCode\License\License;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
+use ConnectByCode\Migration\First_Sync;
 use ConnectByCode\Migration\V1_Hub;
 use ConnectByCode\Pricing\Repricer;
 use ConnectByCode\Settings\Settings;
@@ -93,7 +94,9 @@ class Admin {
 		add_action( 'admin_post_cbc_supplier_pause', array( $this, 'pause_supplier' ) );
 		add_action( 'admin_post_cbc_supplier_delete', array( $this, 'delete_supplier' ) );
 		add_action( 'admin_post_cbc_connection_release', array( $this, 'release_connection' ) );
+		add_action( 'admin_post_cbc_connection_retry', array( $this, 'retry_connection' ) );
 		add_action( 'admin_post_cbc_catalog_accept', array( $this, 'accept_catalog' ) );
+		add_action( 'admin_post_cbc_first_sync_accept', array( $this, 'accept_first_sync' ) );
 		add_action( 'admin_post_cbc_suppliers_pause', array( $this, 'pause_suppliers' ) );
 		add_action( 'admin_post_cbc_suppliers_delete', array( $this, 'delete_suppliers' ) );
 		add_action( 'admin_post_cbc_keep_suppliers', array( $this, 'keep_suppliers' ) );
@@ -714,6 +717,35 @@ class Admin {
 	}
 
 	/**
+	 * POST cbc_supplier, cbc_label: a failed connection that was never saved is checked again.
+	 */
+	public function retry_connection(): void {
+		$this->guard();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked in guard().
+		$supplier = isset( $_POST['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_POST['cbc_supplier'] ) ) : '';
+		$label    = isset( $_POST['cbc_label'] ) ? sanitize_text_field( wp_unslash( $_POST['cbc_label'] ) ) : '';
+		// phpcs:enable
+
+		if ( '' === $supplier ) {
+			$this->back( array() );
+		}
+
+		$result = Slots::retry( $supplier );
+
+		if ( is_wp_error( $result ) ) {
+			$this->back( self::slots_result( $result, '' ) );
+		}
+
+		$this->back(
+			array(
+				'cbc_slots' => 'retried',
+				'cbc_label' => rawurlencode( $label ),
+			)
+		);
+	}
+
+	/**
 	 * POST cbc_supplier: the administrator confirms a held catalog drop (Store::finish()). The products the
 	 * supplier no longer has go out of the catalog now and leave the shop by its rules on the next sync.
 	 */
@@ -755,6 +787,31 @@ class Admin {
 		}
 
 		wp_safe_redirect( add_query_arg( 'cbc_catalog', 'accepted', Supplier_Page::url( $supplier ) ) );
+		exit;
+	}
+
+	/**
+	 * POST cbc_supplier: the removals the first sync after the move from the old hub held go on (First_Sync).
+	 */
+	public function accept_first_sync(): void {
+		if ( ! current_user_can( self::ADMIN ) ) {
+			wp_die( esc_html__( 'Uklanjanje potvrđuje samo administrator.', 'connect-by-code' ), 403 );
+		}
+
+		check_admin_referer( self::NONCE, 'cbc_nonce' );
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$supplier = isset( $_POST['cbc_supplier'] ) ? sanitize_key( wp_unslash( $_POST['cbc_supplier'] ) ) : '';
+		$check    = null === Sources::get( $supplier ) ? null : First_Sync::of( $supplier );
+
+		if ( null === $check ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=connect-by-code-suppliers' ) );
+			exit;
+		}
+
+		First_Sync::accept( $supplier );
+
+		wp_safe_redirect( add_query_arg( 'cbc_catalog', 'removals', Supplier_Page::url( $supplier ) ) );
 		exit;
 	}
 
@@ -808,7 +865,7 @@ class Admin {
 			return array( 'cbc_slots' => $done );
 		}
 
-		return array( 'cbc_slots_error' => in_array( $result->get_error_code(), array( 'limit', 'paused', 'supplier' ), true ) ? $result->get_error_code() : 'server' );
+		return array( 'cbc_slots_error' => in_array( $result->get_error_code(), array( 'limit', 'paused', 'supplier', 'state' ), true ) ? $result->get_error_code() : 'server' );
 	}
 
 	public function activate_license(): void {

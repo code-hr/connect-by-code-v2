@@ -51,7 +51,7 @@ class Product_Lock {
 				'id'          => Product_Writer::PRICES_ONLY,
 				'label'       => __( 'Ažuriraj samo zalihe i cijenu', 'connect-by-code' ),
 				'description' => __( 'Naziv, opis i slike ostaju. Cijena i zaliha stižu od dobavljača, a nestanak iz kataloga i dalje ide po Postavkama.', 'connect-by-code' ),
-				'value'       => $product->get_meta( Product_Writer::PRICES_ONLY ),
+				'value'       => Product_Writer::prices_only( $product ) ? 'yes' : '',
 				'cbvalue'     => 'yes',
 			)
 		);

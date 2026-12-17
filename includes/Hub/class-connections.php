@@ -26,6 +26,9 @@ class Connections {
 
 	public const FAILED = 'failed';
 
+	/** Where the technical line of a message starts (Calls::fault()). */
+	private const DETAIL = 'Tehnički podaci:';
+
 	/** Tables holding rows of a connection. */
 	private const OWNED = array( 'catalogs', 'catalog_categories', 'catalog_products', 'connection_held', 'events', 'catalog_lookup', 'catalog_codes', 'catalog_fields' );
 
@@ -76,6 +79,33 @@ class Connections {
 		);
 
 		return $connection;
+	}
+
+	/**
+	 * A failed check runs again with the stored credentials, never configured connections only. Unlike
+	 * save() nothing is forgiven: the call regulator and a refused login hold as before.
+	 */
+	public static function retry( string $supplier ): bool {
+		$check = bin2hex( random_bytes( 8 ) );
+
+		if ( 1 !== Db::run(
+			"UPDATE {connections} SET status = 'checking', error = NULL, message = NULL, progress = 0, check_token = ?, checked_at = NULL
+			WHERE supplier = ? AND status = 'failed' AND configured_at IS NULL",
+			array( $check, $supplier )
+		) ) {
+			return false;
+		}
+
+		Slots::forget();
+		Queue::push(
+			'connection_check',
+			array(
+				'connection' => (int) ( self::find( $supplier )['id'] ?? 0 ),
+				'check'      => $check,
+			)
+		);
+
+		return true;
 	}
 
 	/**
@@ -386,7 +416,17 @@ class Connections {
 			'configured_at'   => null === ( $connection['configured_at'] ?? null ) ? 0 : (int) strtotime( $connection['configured_at'] . ' UTC' ),
 			'created_at'      => empty( $connection['created_at'] ) ? 0 : (int) strtotime( (string) $connection['created_at'] . ' UTC' ),
 			'retry_at'        => self::retry_at( $connection ),
+			'waiting_until'   => self::waiting_until( $connection ),
+			'detail'          => '',
 		);
+
+		// The technical line (Calls::fault()) goes apart from the message: shown under details, easy to copy.
+		$at = strpos( $view['message'], self::DETAIL );
+
+		if ( false !== $at ) {
+			$view['detail']  = trim( substr( $view['message'], $at ) );
+			$view['message'] = trim( substr( $view['message'], 0, $at ) );
+		}
 
 		if ( Custom::is( (string) $connection['supplier'] ) ) {
 			$credentials = self::credentials( $connection );
@@ -448,6 +488,31 @@ class Connections {
 	 *
 	 * @param array<string, mixed> $connection
 	 */
+	/**
+	 * While a check waits for its next attempt (the supplier's interval, a retry after a failure) and that
+	 * is more than half a minute away: when it starts. 0 while it runs or is about to.
+	 *
+	 * @param array<string, mixed> $connection
+	 */
+	private static function waiting_until( array $connection ): int {
+		if ( self::CHECKING !== (string) $connection['status'] || ! function_exists( 'as_next_scheduled_action' ) ) {
+			return 0;
+		}
+
+		$payload = array(
+			'connection' => (int) $connection['id'],
+			'check'      => (string) $connection['check_token'],
+		);
+
+		if ( Queue::running( 'connection_check', $payload ) ) {
+			return 0;
+		}
+
+		$at = Queue::waiting( 'connection_check', $payload );
+
+		return $at > time() + 30 ? $at : 0;
+	}
+
 	private static function retry_at( array $connection ): int {
 		if ( 'also' !== ( $connection['supplier'] ?? '' ) ) {
 			return 0;

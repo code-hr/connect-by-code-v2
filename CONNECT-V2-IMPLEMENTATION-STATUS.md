@@ -594,6 +594,26 @@ Provjera: `tests/manual/korak-r14.sh` 20/20 (izolirani WordPress, bez mreže; uk
 
 Provjera: `korak-r10-cron.sh` 19/19, `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `also` 24/24, `msan` 24/24, `korak-r04.sh` (`R04_ONLY_ITEMS=1`) 75/75, `korak-r14.sh` 16/16. `korak-r15-also-sftp.sh` pada OOM-om u samom testu (`r15_catalog_rows()` 68 MB sadržaja), isto na HEAD-u.
 
+### 2.1.2 (17. 12. 2026.): sigurna nadogradnja V1 → 2.1.2, lokalno, necommitano, bez nove sheme
+
+Cilj: standardna nadogradnja WordPressa (ZIP, „Zamijeni postojeće”), bez ponovnog povezivanja, izvoza ili mapiranja. Prvi klijenti su Techmall.hr i Megabajt. Ništa nije commitano, pushano ni objavljeno, a dobavljačima nije poslan nijedan stvarni zahtjev.
+
+| Stanje | Promjena | Datoteke |
+|---|---|---|
+| PASS | **Prva sinkronizacija pod nadzorom.** Nakon prijenosa svako uklanjanje (osim pauze) ide u `cbc_first_sync`. Trajno brisanje i uklanjanje ponude uvijek čekaju potvrdu. Ostalo do max(3, 1 %) prihvaća se samo, a iznad toga čeka (`migration.error`, obavijest s brojem trajnih brisanja, „Potvrdi uklanjanje” samo za `manage_options`). Potvrda vrijedi uz pravila uz koja je dana. Izvršenje (AS `cbc_first_sync_apply`) ponovno pita katalog i uklanja samo uz isti razlog i ishod. Ono što se pojavi nakon potvrde čeka novu potvrdu. Test: `korak-r16-first-sync.sh` 13/13 (druga i treća sinkronizacija, ponovno pokretanje, Action Scheduler, ponovljeni apply, promjena pravila, ponovna provjera). | `Migration/class-first-sync.php`, `Product_Writer::remove()`, `Import::recheck()`, `page-supplier.php`, `Admin` |
+| PASS | **SKU reconcile nakon prijenosa** (`Import::note_choice`): proizvod koji je stari Hub imao, a novi lokalni katalog nikad, nije ni u jednom delta feedu. Bez reconcilea bi zauvijek ostao objavljen. | `V1_Hub::finish()` |
+| PASS | **Nepročitan katalog = `503 preparing`.** Test je pokazao da reconcile prije prvog čitanja lokalnog kataloga vidi 1 230 od 1 235 veza kao uklonjene: zadržao ih je First_Sync, bez njega bi bili obrisani. | `Hub/Api/class-catalog.php` `configured()` |
+| PASS | **Nepotpun izvoz** (`incomplete`): ništa se ne upisuje, sinkronizacija stoji, „Preskoči prijenos” nije ponuđen. | `V1_Hub::export()`, `incomplete()` |
+| PASS | **ALSO „Slike” po značenju starog Huba** (`v1_gallery`: CNET galerija, inače slika kataloga) samo za prenesena mapiranja. Prvi sFTP bez kopije daje `Retry_Later`, a postojeće fotografije ostaju. | `Feed::pictures()`/`v1_gallery()`, `Images::of()`, `Api\Catalog`, `Also_Catalog::files()` |
+| PASS | **„Poveži cijenu i zalihu”** (greška V1 0.5.24: oznaka `1`, provjera samo `yes`): proizvod ostaje „samo cijena i zaliha”. | `Product_Writer::prices_only()`, `content_skus()`, `claim_prior()`, `Product_Lock` |
+| PASS | **Nedovršene veze:** neuspjele se prikazuju i ne troše mjesto licence. Radnje su po stanju, a ponovni pokušaj ide kroz regulator; spremljeni dobavljači se ne diraju. | `Suppliers\Slots`, `Hub\Connections::retry()`, `partial-loose.php`, `partial-slots.php`, `Admin` |
+| VERIFY | **Čarobnjak:** obavijest čekanja umjesto zaslona čekanja, tehnički podaci zatvoreni s „Kopiraj”. SCSS nije kompajliran, provjera u pregledniku je na vlasniku. | `wizard.js`, `step-2.php`, `_footer.scss`, `Admin\Wizard`, `Hub\Connections::view()` |
+| PASS | **Grupe odredišta:** Polja proizvoda, Atributi, dodatak po nazivu (YITH, ACF/ACF PRO), Taksonomije, Prilagođena polja; ključevi se ne mijenjaju. | `Import\Targets` |
+| PASS | **Stari Hub (lokalna kopija `connect-hub`, bez nove izmjene):** izvoz V1 tokenom, samo podaci trgovine, `busy`, `export_until`, migracija 030, arhiva. Zadano zatvoreno. | `tests/hub-export.sh` 23/23 |
+| LIMIT | Techmall test emulira V1 stanje ovim pluginom u značenju starog Huba, ne kodom V1. Stvarnu V1 kopiju i bazu starog Huba pokriva R16. MariaDB, produkcijski izvoz i stvarni ALSO nisu provjereni. | — |
+
+Provjera: `korak-r15-techmall.sh` 43/43, `korak-r16.sh` 121/121, `korak-r15-diag.sh` 25/25 (test usklađen: `detail`), `korak-r14.sh` 16/16 (ZIP isključenja), `korak-r10.sh` 39/39 (povremeni pad 38/39 bio je samo test: P001 i P002 dijele privitak po SHA-256, a red fotografija uzima retke s istim rokom bilo kojim redom; provjera sada traži adresu P001 među izvorima), `korak-r10-cron.sh` 34/34, `korak-r15.sh also` 24/24, `korak-r15-also-sftp.sh` 25/25, `korak-r09.sh` 39/39, `korak-r08.sh` (scenariji) 27/27, `korak-r04.sh` (`R04_ONLY_TARGETS=1`) 43/43, `korak-2-1-p2.sh` 81/81 (popis namjernih razlika: `item_fields` R04g, `waiting_until`/`detail` 2.1.2), connect-hub `tests/hub-export.sh` 23/23.
+
 ### 2.1.1 (17. 12. 2026.): završne izmjene, lokalno, necommitano, shema 25
 
 Verzija 2.1.1 (`CBC_VERSION`, zaglavlje plugina; oznaka `v2.1.0` netaknuta). Ništa nije commitano, pushano ni objavljeno, a dobavljačima nije poslan nijedan stvarni zahtjev. Popis promjena: `CHANGELOG.md` (izvan ZIP-a).

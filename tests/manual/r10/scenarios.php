@@ -194,7 +194,9 @@ $p1    = r10_product( R10_S, 'P001' );
 r10_check( ! isset( $saved['error'] ) && null !== $p1, 'S: povezan, uvoz i red fotografija završeni', ( $saved['error'] ?? '' ) . ' ' . $runs . ' prolaza, ' . round( $took, 2 ) . ' s' );
 
 $main = (int) $p1->get_image_id();
-r10_check( $main > 0 && R10_IMG . 'p1_600.jpg' === r10_sources( $main )[0] && ! array_filter( r10_sources( $main ), static fn ( $url ) => str_contains( $url, '_300' ) ), 'Glavna fotografija = mapirana visoka rezolucija', wp_json_encode( r10_sources( $main ) ) );
+// P001 and P002 share one attachment (same bytes, other URL, below): the queue takes rows with the same due time
+// in any order, so the attachment's first source may be either; P001's own address must be one of them.
+r10_check( $main > 0 && in_array( R10_IMG . 'p1_600.jpg', r10_sources( $main ), true ) && ! array_filter( r10_sources( $main ), static fn ( $url ) => str_contains( $url, '_300' ) ), 'Glavna fotografija = mapirana visoka rezolucija', wp_json_encode( r10_sources( $main ) ) );
 
 $gallery = array_map( 'intval', $p1->get_gallery_image_ids() );
 r10_check( 2 === count( $gallery ) && in_array( R10_GAL . 'g1a.jpg', r10_sources( $gallery[0] ), true ) && in_array( R10_GAL . 'g1b.png', r10_sources( $gallery[1] ), true ), 'Galerija = ostale fotografije mapiranog ključa, redoslijed izvora', wp_json_encode( array_map( 'r10_sources', $gallery ) ) );

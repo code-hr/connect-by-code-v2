@@ -1,5 +1,49 @@
 # Connect by CODE. — promjene
 
+## 2.1.2 (pripremljeno 17. 12. 2026., nije objavljeno)
+
+Sigurna nadogradnja V1 0.5.24 → 2.1.2 kroz WordPress (učitavanje ZIP-a, „Zamijeni postojeće”): bez ponovnog povezivanja, izvoza ili ponovnog mapiranja. Sve iz 2.1.1 ostaje. Bez nove sheme.
+
+### Prijenos sa starog poslužitelja
+- Nepotpun izvoz (nepoznat dobavljač, bez pristupnih podataka, spremljene postavke bez mapiranja ili kategorija, dobavljač iz V1 kojeg izvoz nema) se ne prenosi. Prijenos čeka, a sinkronizacija stoji.
+- **Prva sinkronizacija nakon prijenosa:** provjerava sve povezane proizvode prema novom lokalnom katalogu. Proizvodi koje bi uklonila (nema ih u katalogu ili odabiru) čekaju.
+  - Trajno brisanje (pravilo „Trajno obriši”) uvijek čeka potvrdu, bez obzira na broj.
+  - Ostalo do 3 proizvoda ili 1 % veza ide prema pravilima trgovine. Više od toga čeka potvrdu.
+  - Potvrda: obavijest na stranici dobavljača s gumbom „Potvrdi uklanjanje” (samo administrator) i zapis u logu.
+  - Potvrda vrijedi samo za pravila uz koja je dana. Promijenjeno pravilo traži novu potvrdu.
+  - Prije izvršenja svaki se proizvod ponovno provjerava u katalogu. Uklanja se samo ako i dalje vrijedi isti razlog i isti ishod.
+  - Uklanjanje nađeno nakon potvrde čeka svoju potvrdu.
+  - Uklanjanje ponude sa zajedničkog proizvoda također čeka.
+  - Pauza dobavljača se ne mijenja.
+- Uvoz čeka dok lokalni katalog prenesenog dobavljača nije jednom cijeli pročitan. Prazan katalog više ne može značiti da su svi proizvodi nestali.
+- ALSO: preneseno mapiranje „Slike” zadržava značenje starog poslužitelja: CNET galerija, a slika iz kataloga samo kad galerije nema. Nove V2 veze i mapiranja se ne mijenjaju.
+- ALSO: dok sFTP prvi put ne odgovori (nema ranije kopije), katalog se ne prihvaća bez zalihe, slika i opisa. Postojeće fotografije i podaci ostaju, a osvježavanje se ponavlja.
+
+### Proizvodi „Poveži cijenu i zalihu”
+- Proizvod trgovine preuzet tim pravilom u V1 ostaje „samo cijena i zaliha” i nakon nadogradnje (V1 ga je označavao s `1`, a provjeravao samo `yes`). Naziv, opisi, slike i kategorije trgovine se ne prepisuju. Okvir na stranici proizvoda prikazuje oznaku.
+
+### Nedovršene veze
+- Popis prikazuje i veze kojima povezivanje nije uspjelo. Takva veza ne zauzima mjesto licence.
+- Radnje po stanju:
+  - povezivanje u tijeku: „Otkaži povezivanje”;
+  - neuspjelo: „Pokušaj ponovno”, „Uredi podatke”, „Ukloni vezu”;
+  - povezano, a nije postavljeno: „Nastavi”, „Ukloni vezu”.
+- Ponovni pokušaj ide kroz regulator.
+
+### Povezivanje
+- Dok dobavljač ne odgovara, čarobnjak prikazuje obavijest s vremenom sljedećeg pokušaja umjesto zaslona čekanja. Stranicu se smije napustiti.
+- Tehnički podaci su u zatvorenom dijelu obavijesti, uz gumb „Kopiraj”.
+- Transport, TLS, certifikati, rokovi i regulator nisu mijenjani.
+
+### Mapiranje
+- Odredišta WooCommercea su grupirana:
+  - Polja proizvoda;
+  - Atributi;
+  - dodatak po stvarnom nazivu (YITH Brands; ACF, odnosno ACF PRO);
+  - Taksonomije;
+  - Prilagođena polja.
+- Grupe su u jednom bloku, isto u čarobnjaku i na stranici Polja. Ključevi mapiranja i prava se ne mijenjaju.
+
 ## 2.1.1 (pripremljeno 17. 12. 2026., nije objavljeno)
 
 Nalazi prvog pilota na shop.code.hr i završne izmjene prije 2.1.1. Shema 25.

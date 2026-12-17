@@ -23,6 +23,7 @@ use ConnectByCode\Import\Schema;
 use ConnectByCode\Import\Sync;
 use ConnectByCode\Import\Withdrawal;
 use ConnectByCode\License\License;
+use ConnectByCode\Migration\First_Sync;
 use ConnectByCode\Migration\V1_Hub;
 use ConnectByCode\Migration\V2_State;
 use ConnectByCode\Pricing\Repricer;
@@ -41,6 +42,7 @@ class Plugin {
 		Media_Queue::boot();
 		Legacy_Photos::boot();
 		V1_Hub::boot();
+		First_Sync::boot();
 		Settings::register();
 		Updater::register();
 		Import::boot();

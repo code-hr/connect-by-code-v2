@@ -20,6 +20,7 @@ use ConnectByCode\Admin\Supplier_Page;
 use ConnectByCode\Hub\Catalog\Store;
 use ConnectByCode\Hub\Connections as Hub_Connections;
 use ConnectByCode\License\License;
+use ConnectByCode\Migration\First_Sync;
 use ConnectByCode\Suppliers\Connections;
 use ConnectByCode\Suppliers\Slots;
 use ConnectByCode\Suppliers\Sources;
@@ -85,6 +86,10 @@ $cbc_catalog = isset( $_GET['cbc_catalog'] ) ? sanitize_key( wp_unslash( $_GET['
 		$cbc_notice_type    = 'success';
 		$cbc_notice_message = __( 'Smanjenje kataloga je potvrđeno. Artikli kojih dobavljač više nema uklanjaju se prema pravilima trgovine.', 'connect-by-code' );
 		include CBC_PATH . 'templates/partial-notice.php';
+	} elseif ( 'removals' === $cbc_catalog ) {
+		$cbc_notice_type    = 'success';
+		$cbc_notice_message = __( 'Uklanjanje je potvrđeno. Svaki proizvod se ponovno provjerava prema trenutačnom katalogu i uklanja prema pravilima trgovine.', 'connect-by-code' );
+		include CBC_PATH . 'templates/partial-notice.php';
 	} elseif ( 'busy' === $cbc_catalog ) {
 		$cbc_notice_type    = 'warning';
 		$cbc_notice_message = __( 'Katalog se upravo osvježava. Potvrdi smanjenje ponovo za minutu.', 'connect-by-code' );
@@ -113,6 +118,52 @@ $cbc_catalog = isset( $_GET['cbc_catalog'] ) ? sanitize_key( wp_unslash( $_GET['
 			<input type="hidden" name="cbc_supplier" value="<?php echo esc_attr( $cbc_supplier_id ); ?>">
 			<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
 			<button type="submit" class="cdc-btn cdc-btn--ghost cdc-btn--sm"><?php esc_html_e( 'Potvrdi smanjenje kataloga', 'connect-by-code' ); ?></button>
+		</form>
+		<?php endif; ?>
+	</div>
+	<?php endif; ?>
+
+	<?php
+	$cbc_first = First_Sync::of( $cbc_supplier_id );
+
+	if ( null !== $cbc_first && ! $cbc_first['accepted'] && $cbc_first['held'] > 0 ) :
+		$cbc_first_admin = current_user_can( Admin::ADMIN );
+		?>
+	<div class="cdc-notice cdc-notice--warning" role="alert">
+		<span class="cdc-notice__icon dashicons dashicons-warning"></span>
+		<p>
+			<?php
+			echo esc_html(
+				sprintf(
+					/* translators: 1: products held, 2: products of the supplier in the shop, 3: some SKUs */
+					__( 'Nakon prijenosa sa starog poslužitelja prva sinkronizacija uklonila bi %1$s od %2$s proizvoda ovog dobavljača (nema ih u novom katalogu ili odabiru). Ništa nije uklonjeno. Primjeri šifri: %3$s.', 'connect-by-code' ),
+					number_format_i18n( $cbc_first['held'] ),
+					number_format_i18n( $cbc_first['links'] ),
+					implode( ', ', array_slice( $cbc_first['skus'], 0, 10 ) )
+				)
+			);
+
+			if ( $cbc_first['permanent'] > 0 ) {
+				echo ' ' . esc_html(
+					sprintf(
+						/* translators: %s: products the rule "Trajno obriši" would delete */
+						__( 'Od toga bi %s proizvoda bilo trajno obrisano (pravilo „Trajno obriši”).', 'connect-by-code' ),
+						number_format_i18n( $cbc_first['permanent'] )
+					)
+				);
+			}
+
+			if ( ! $cbc_first_admin ) {
+				echo ' ' . esc_html__( 'Uklanjanje potvrđuje administrator trgovine.', 'connect-by-code' );
+			}
+			?>
+		</p>
+		<?php if ( $cbc_first_admin ) : ?>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="cdc-notice__action">
+			<input type="hidden" name="action" value="cbc_first_sync_accept">
+			<input type="hidden" name="cbc_supplier" value="<?php echo esc_attr( $cbc_supplier_id ); ?>">
+			<?php wp_nonce_field( Admin::NONCE, 'cbc_nonce' ); ?>
+			<button type="submit" class="cdc-btn cdc-btn--ghost cdc-btn--sm"><?php esc_html_e( 'Potvrdi uklanjanje', 'connect-by-code' ); ?></button>
 		</form>
 		<?php endif; ?>
 	</div>
