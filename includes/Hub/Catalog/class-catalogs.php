@@ -9,10 +9,12 @@
 namespace ConnectByCode\Hub\Catalog;
 
 use ConnectByCode\Hub\Calls;
+use ConnectByCode\Hub\Connections;
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Events;
 use ConnectByCode\Hub\Queue;
 use ConnectByCode\Hub\Retry_Later;
+use ConnectByCode\Hub\Slots;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -52,6 +54,72 @@ class Catalogs {
 		);
 
 		Queue::push( 'catalog_refresh', array( 'connection' => $connection ) );
+	}
+
+	/**
+	 * What an import that waits for this supplier's catalog waits for (2.1.3), and the job that brings it:
+	 * a check or a refresh no job would run is queued here, so the wait always has an end. 'stuck' means only
+	 * the shop can end it (a refused login, a plan without room): the import stops waiting and says so.
+	 *
+	 * @return array{seconds: int, message: string, stuck: bool}
+	 */
+	public static function ensure( string $supplier ): array {
+		Connections::heal();
+
+		$connection = Connections::find( $supplier );
+		$wait       = static fn ( int $seconds, string $message, bool $stuck = false ): array => array(
+			'seconds' => max( 60, $seconds ),
+			'message' => $message,
+			'stuck'   => $stuck,
+		);
+
+		if ( null === $connection ) {
+			return $wait( 0, 'Dobavljač više nije povezan.', true );
+		}
+
+		$id = (int) $connection['id'];
+
+		if ( ! Slots::prepares( $connection ) ) {
+			return $wait( 0, 'Plan licence trenutačno ne pokriva ovog dobavljača.', true );
+		}
+
+		if ( null !== ( $connection['identity_at'] ?? null ) ) {
+			return $wait( 60, 'Pripremam šifre proizvoda. Uvoz se nastavlja automatski.' );
+		}
+
+		// A refused login or a wrong file needs the shop; the supplier's or the network's failure is checked
+		// again within the hour (Connections::heal()).
+		if ( Connections::FAILED === (string) $connection['status'] ) {
+			$message = '' !== (string) ( $connection['message'] ?? '' ) ? (string) $connection['message'] : 'Provjera veze s dobavljačem nije uspjela.';
+
+			return Connections::temporary( $connection )
+				? $wait( HOUR_IN_SECONDS, $message . ' Nova provjera kreće automatski.' )
+				: $wait( 0, $message, true );
+		}
+
+		if ( Connections::CHECKING === (string) $connection['status'] ) {
+			$at = Queue::waiting( 'connection_check', array( 'connection' => $id, 'check' => (string) $connection['check_token'] ) );
+
+			return $wait( $at - time(), (string) ( $connection['message'] ?? '' ) !== '' ? (string) $connection['message'] : 'Provjeravam vezu s dobavljačem. Uvoz se nastavlja kad katalog bude pročitan.' );
+		}
+
+		if ( self::busy( $id ) && ! self::settle( $id ) ) {
+			$row = (array) self::find( $id );
+			$at  = Queue::waiting( 'catalog_refresh', array( 'connection' => $id ) );
+
+			return $wait( $at - time(), (string) ( $row['message'] ?? '' ) !== '' ? (string) $row['message'] : 'Katalog dobavljača se preuzima i čita. Uvoz se nastavlja automatski.' );
+		}
+
+		$row = self::find( $id );
+
+		if ( null === $row || null === $row['refreshed_at'] ) {
+			self::queue( $id );
+			Events::add( $id, 'catalog.queued', 'Katalog dobavljača je zakazan za preuzimanje. Uvoz čeka da bude pročitan.' );
+
+			return $wait( 60, 'Katalog dobavljača je zakazan za preuzimanje. Uvoz se nastavlja automatski.' );
+		}
+
+		return $wait( 60, 'Katalog dobavljača je spreman. Uvoz se nastavlja.' );
 	}
 
 	/**

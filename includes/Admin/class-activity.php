@@ -30,21 +30,25 @@ final class Activity {
 	 * The supplier's import into the shop while it runs, as one entry (empty otherwise).
 	 *
 	 * @param array<string, mixed>|null $import Import::view() of the supplier.
-	 * @return list<array{key: string, label: string, detail: string, percent: ?int}>
+	 * An import that waits for the supplier's catalog says why and when, without a bar: nothing is processed.
+	 *
+	 * @return list<array{key: string, label: string, detail: string, percent: ?int, waiting: bool}>
 	 */
 	public static function of( string $supplier, ?array $import ): array {
 		if ( null === $import || ! $import['busy'] ) {
 			return array();
 		}
 
-		$key = Import::OFFERS === $import['kind'] ? 'offers' : 'import';
+		$key     = Import::OFFERS === $import['kind'] ? 'offers' : 'import';
+		$waiting = (string) ( $import['waiting'] ?? '' );
 
 		return array(
 			array(
 				'key'     => $key,
 				'label'   => self::label( $key ),
-				'detail'  => (string) $import['phase'],
-				'percent' => $import['total'] > 0 ? max( 0, min( 100, (int) $import['percent'] ) ) : null,
+				'detail'  => '' !== $waiting ? $waiting : (string) $import['phase'],
+				'percent' => '' === $waiting && $import['total'] > 0 ? max( 0, min( 100, (int) $import['percent'] ) ) : null,
+				'waiting' => '' !== $waiting,
 			),
 		);
 	}

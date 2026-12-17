@@ -93,6 +93,8 @@
 		const percent = counted ? first.percent : 100;
 
 		card.classList.toggle( 'is-soft', ! counted );
+		// Waiting for the supplier's catalog: the reason and the moment, no bar (nothing is processed).
+		card.classList.toggle( 'is-waiting', !! first.waiting );
 		card.setAttribute( 'data-cbc-phase', phaseKey );
 
 		set( card, '[data-cbc-import-title]', first.label + ': ' + row.label );

@@ -282,6 +282,21 @@ class Import {
 
 		update_option( self::CHANGES_DUE . $supplier, (int) round( microtime( true ) * 1000000 ), false );
 
+		// A run that waits for this catalog goes on now; one the wait ended (await()) starts again.
+		$state = self::stored( $supplier );
+
+		if ( null !== $state && ! empty( $state['waiting'] ) && self::active( $state, (string) $state['run'] ) ) {
+			self::schedule( $supplier, (string) $state['run'], 0, self::STEPS );
+
+			return;
+		}
+
+		if ( null !== $state && ! empty( $state['parked'] ) && self::FAILED === $state['status'] && self::since( $supplier ) < 1 ) {
+			self::start( $supplier );
+
+			return;
+		}
+
 		if ( self::since( $supplier ) < 1 || self::waiting_until( $supplier ) > 0 || ! self::lock( $supplier ) ) {
 			return;
 		}
@@ -535,7 +550,7 @@ class Import {
 		);
 
 		$state['status']      = self::FAILED;
-		$state['message']     = __( 'Dobavljač je pauziran.', 'connect-by-code' );
+		$state['message']     = __( 'Uvoz je zaustavljen jer je dobavljač pauziran. Proizvodi ostaju kakvi jesu; „Nastavi rad” pokreće novi uvoz.', 'connect-by-code' );
 		$state['updated_at']  = time();
 		$state['finished_at'] = time();
 
@@ -838,6 +853,13 @@ class Import {
 			return;
 		}
 
+		// Paused meanwhile: nothing more is written; the step that ran finished its rows.
+		if ( ! Slots::active( $supplier ) ) {
+			self::stop( $supplier );
+
+			return;
+		}
+
 		if ( ! self::lock( $supplier ) ) {
 			self::schedule( $supplier, $run, self::BUSY, self::OFFERS === ( self::stored( $supplier )['kind'] ?? '' ) ? self::PRIORITY : self::STEPS );
 			return;
@@ -862,13 +884,19 @@ class Import {
 			self::listen();
 		}
 
+		if ( ! empty( $state['preparing'] ) ) {
+			$state = self::await( $supplier, $state );
+		} else {
+			unset( $state['waiting'], $state['wait'] );
+		}
+
 		$state['updated_at'] = time();
 
 		if ( self::active( self::stored( $supplier ), $run ) ) {
 			update_option( self::option( $supplier ), $state, false );
 
 			if ( self::RUNNING === $state['status'] ) {
-				self::schedule( $supplier, $run, $state['errors'] > 0 ? self::RETRY : 0, self::OFFERS === $state['kind'] ? self::PRIORITY : self::STEPS );
+				self::schedule( $supplier, $run, $state['errors'] > 0 ? (int) ( $state['wait'] ?? self::RETRY ) : 0, self::OFFERS === $state['kind'] ? self::PRIORITY : self::STEPS );
 			}
 
 			if ( self::DONE === $state['status'] && $state['as_of'] > 0 && self::OFFERS !== $state['kind'] ) {
@@ -959,7 +987,7 @@ class Import {
 			return false;
 		}
 
-		$due = $state['updated_at'] + ( $state['errors'] > 0 ? self::RETRY : 0 ) + self::STALLED;
+		$due = $state['updated_at'] + ( $state['errors'] > 0 ? (int) ( $state['wait'] ?? self::RETRY ) : 0 ) + self::STALLED;
 
 		if ( time() < $due ) {
 			return false;
@@ -1048,8 +1076,8 @@ class Import {
 			$percent = 100;
 		} elseif ( $total > 0 ) {
 			$percent = min( 100, (int) floor( $done * 100 / $total ) );
-		} elseif ( $running ) {
-			// No countable total yet (e.g. waiting for the catalog): no number, the bar only shows it works.
+		} elseif ( $running && empty( $state['waiting'] ) ) {
+			// No countable total yet (the feed is still read): no number, the bar only shows it works.
 			$soft    = true;
 			$percent = 0;
 		} else {
@@ -1063,6 +1091,7 @@ class Import {
 			'busy'        => $busy,
 			'percent'     => $percent,
 			'soft'        => $soft,
+			'waiting'     => $running ? (string) ( $state['waiting'] ?? '' ) : '',
 			'total'       => $total,
 			'done'        => $done,
 			'created'     => (int) $state['created'],
@@ -2287,11 +2316,12 @@ class Import {
 			return $state;
 		}
 
-		// The server still prepares the supplier's products (the first mapping names them): the run waits
-		// and goes on by itself, without counting a failure.
+		// The server still prepares the supplier's products (its catalog, the first mapping): the run waits
+		// for the job that brings them (await()), without counting a failure.
 		if ( 'preparing' === $error->get_error_code() ) {
-			$state['errors']  = 1;
-			$state['message'] = $error->get_error_message();
+			$state['errors']    = 1;
+			$state['message']   = $error->get_error_message();
+			$state['preparing'] = 1;
 
 			return $state;
 		}
@@ -2303,6 +2333,43 @@ class Import {
 			$state['status']      = self::FAILED;
 			$state['finished_at'] = time();
 		}
+
+		return $state;
+	}
+
+	/**
+	 * The run waits for the supplier's catalog (2.1.3): until the moment the job that brings it starts, with
+	 * its real reason, never every minute for nothing. A missing check or refresh is queued
+	 * (Catalogs::ensure()). A cause only the shop can end (a refused login, a plan without room) ends the run
+	 * as failed instead of looking busy; the finished catalog starts it again (changes_soon()). The reason
+	 * goes to the log once per change.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<string, mixed>
+	 */
+	private static function await( string $supplier, array $state ): array {
+		$ready = Catalogs::ensure( $supplier );
+
+		unset( $state['preparing'] );
+
+		if ( $ready['message'] !== ( $state['waiting'] ?? '' ) ) {
+			Log::add( 'import.wait', $supplier, $ready['message'] );
+		}
+
+		$state['message'] = $ready['message'];
+
+		if ( $ready['stuck'] ) {
+			unset( $state['waiting'], $state['wait'] );
+
+			$state['status']      = self::FAILED;
+			$state['finished_at'] = time();
+			$state['parked']      = 1;
+
+			return $state;
+		}
+
+		$state['waiting'] = $ready['message'];
+		$state['wait']    = $ready['seconds'];
 
 		return $state;
 	}

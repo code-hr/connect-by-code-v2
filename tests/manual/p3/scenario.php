@@ -126,6 +126,14 @@ function cbc_p3_scenario( array $env ): array {
 
 		$call( "{$supplier}: postavke bez kategorija", 'POST', "/v1/connections/{$s}/settings", array( 'categories' => array(), 'fields' => $fields ) );
 		$call( "{$supplier}: postavke", 'POST', "/v1/connections/{$s}/settings", array( 'categories' => $categories, 'fields' => $fields ) );
+		// 2.1.1 (pilot-1): details per product (MICROLINE ItemData, ALSO datasheets) are read only for chosen
+		// products the shop shows with this supplier's content (Product_Writer::content_skus()). The Hub read them
+		// for the whole choice; the local side first gets those products in the shop (what its import does), so
+		// the details are read and stored for them and compared with the Hub's below.
+		if ( isset( $env['shop'], $input['categories'] ) ) {
+			( $env['shop'] )( $s, $categories );
+		}
+
 		$drain( "{$supplier}: nakon postavki" );
 		$after = $call( "{$supplier}: katalog nakon postavki", 'GET', "/v1/connections/{$s}/catalog" );
 

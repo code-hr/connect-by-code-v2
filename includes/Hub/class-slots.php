@@ -50,6 +50,25 @@ class Slots {
 	}
 
 	/**
+	 * Whether the connection calls its supplier and keeps its local catalog: a working one, and one the
+	 * shop paused while the plan has room for it next to the others. A pause stops writes to the shop,
+	 * never the preparation of the supplier's data (2.1.3); a plan pause stops both.
+	 *
+	 * @param array<string, mixed> $connection
+	 */
+	public static function prepares( array $connection ): bool {
+		$state = self::paused( $connection );
+
+		if ( self::MANUAL !== $state ) {
+			return '' === $state;
+		}
+
+		$limit = Shop_Slots::limit();
+
+		return $limit < 1 || count( array_filter( Db::rows( 'SELECT * FROM {connections}' ), array( self::class, 'holds' ) ) ) <= $limit;
+	}
+
+	/**
 	 * Whether this supplier may take or keep a slot: a new connection, new credentials or a resume.
 	 */
 	public static function room( string $supplier ): bool {

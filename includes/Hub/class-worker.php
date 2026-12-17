@@ -1,7 +1,7 @@
 <?php
 /**
  * Runs the hub's jobs as Action Scheduler actions, with the hub's rules: three attempts (30 s, then 60 s
- * apart), a wait the job asks for does not use one up, and a paused connection stops its job at once.
+ * apart), a wait the job asks for does not use one up, and a connection paused beyond the plan's room stops its job at once.
  * A job that was cut off (PHP died, the action timed out) gets its next attempt, as the hub's recovery did;
  * after the last one its catalog or check shows the failure instead of waiting forever. A long job keeps
  * its action fresh, so Action Scheduler never takes it for a dead one while it still works.
@@ -102,9 +102,9 @@ class Worker {
 	}
 
 	/**
-	 * Called during long work: stops the job when the shop paused its supplier meanwhile.
+	 * Called during long work: stops the job when its connection may no longer call the supplier.
 	 *
-	 * @throws Permanent_Failure When paused.
+	 * @throws Permanent_Failure When paused beyond the plan's room.
 	 */
 	public static function alive(): void {
 		self::beat();
@@ -160,14 +160,24 @@ class Worker {
 	}
 
 	/**
-	 * @throws Permanent_Failure When the connection is paused.
+	 * @throws Permanent_Failure When the connection is paused beyond the plan's room (Slots::prepares()).
 	 */
 	public static function guard( int $connection ): void {
 		$row = Connections::by_id( $connection );
 
-		if ( null !== $row && 1 === (int) ( $row['paused'] ?? 0 ) ) {
+		if ( self::stopped( $row ) ) {
 			throw new Permanent_Failure( 'Paused.' );
 		}
+	}
+
+	/**
+	 * A paused connection's jobs go on (a pause only stops writes to the shop), unless the plan has no
+	 * room for it: then nothing calls its supplier.
+	 *
+	 * @param array<string, mixed>|null $row
+	 */
+	private static function stopped( ?array $row ): bool {
+		return null !== $row && 1 === (int) ( $row['paused'] ?? 0 ) && ! Slots::prepares( $row );
 	}
 
 	/**
@@ -180,8 +190,8 @@ class Worker {
 		if ( $id > 0 ) {
 			$row = Connections::by_id( $id );
 
-			// Renaming rows asks nothing of the supplier and holds the shop's reads: it goes on while paused.
-			if ( null !== $row && 1 === (int) ( $row['paused'] ?? 0 ) && 'custom_identity' !== $type ) {
+			// Renaming rows asks nothing of the supplier and holds the shop's reads: it goes on regardless.
+			if ( self::stopped( $row ) && 'custom_identity' !== $type ) {
 				// A refresh between two slices does not go on: its mark must not hold the shop's reads.
 				if ( isset( self::HEAVY[ $type ] ) ) {
 					Catalog\Catalogs::halt( $id, self::HEAVY[ $type ] );

@@ -1,5 +1,41 @@
 # Connect by CODE. — promjene
 
+## 2.1.3 (pripremljeno 17. 12. 2026., nije objavljeno)
+
+Popravci nakon prve nadogradnje klijenta (Techmall): veza koja zapne nakon prijenosa, ALSO SCI i čekanje regulatora, te nova pauza dobavljača. Sve iz 2.1.2 ostaje. Bez nove sheme, bez ponovne migracije.
+
+### Pauza dobavljača (novo pravilo, svi dobavljači)
+- Ručna pauza zaustavlja samo upis u trgovinu. Proizvodi, ponude, cijene, zalihe, statusi i fotografije ostaju točno kakvi jesu: bez označavanja „nije na stanju”, skica, smeća ili brisanja.
+- Dok je dobavljač pauziran, veza, provjera, pristupni podaci, katalog, cijene i zalihe pripremaju se lokalno po rasporedu (kroz regulator). Kategorije, polja, marže, PDV i raspored mogu se mijenjati i spremati.
+- Pauza tijekom uvoza zaustavlja ga nakon koraka u tijeku. Ponovni izračun cijena i red fotografija preskaču pauziranog dobavljača.
+- Kod proizvoda s više dobavljača pauza sama ne mijenja pobjednika: zadnja ponuda pauziranog dobavljača ostaje kakva jest.
+- „Nastavi rad” pokreće jedan uvoz sa spremljenim mapiranjem i pripremljenim katalogom te cijene po pravilima spremljenima tijekom pauze. Ponovljeni klik ne stvara drugi uvoz.
+- Pravilo „Kad plan ne pokriva dobavljača” (Postavke → Proizvodi) vrijedi samo kad licenca ima manje mjesta nego dobavljača.
+
+### Veza nakon prijenosa i nadogradnje
+- Veza koju stari poslužitelj ostavi u stanju „provjera” ili „neuspjelo” na trgovini se ponovno provjerava sa spremljenim pristupnim podacima. Pauza i regulator se poštuju, bez ponovnog povezivanja i mapiranja.
+- Provjera bez pripadajućeg posla dobiva svoj posao. Povezana veza bez lokalnog kataloga dobiva preuzimanje kataloga. Oboje se provjerava pri svakom pokretanju rasporeda.
+- Neuspjela provjera zbog dobavljača ili mreže ponavlja se nakon sat vremena. Odbijena prijava, kriva datoteka ili ključ poslužitelja čekaju radnju trgovca.
+- Nadogradnja s 2.1.2 sama popravlja vezu koju je 2.1.2 zaustavio zbog ALSO SCI odgovora 403.
+
+### ALSO
+- SCI (tehnički listovi) je dodatni izvor: njegova greška više ne ruši vezu. Katalog, cijene i zalihe rade, a specifikacije čekaju. Zapis u logu je „Dio veze nije dostupan”.
+- HTTP 403 nije dokaz krivog SCI broja (ALSO tako odgovara i poslužitelju kojem ne dopušta pristup). Poruka navodi oba uzroka, a SCI se ne zaključava kao odbijena prijava.
+- Već spremljene specifikacije, ACF polja i fotografije ostaju kad SCI nije dostupan.
+- Preuzeti XML katalog ponovno se koristi samo ako je svjež i istog računa (broj kupca). Nedovršena datoteka (`.part`) nikad se ne koristi.
+
+### Regulator i čekanje
+- Uklonjena lažna poruka „60 min”. Čekanje uvijek navodi stvarni razlog i sat sljedećeg pokušaja: interval dobavljača, poziv u tijeku, licenca ili prijenos. Posao se nastavlja sam, bez ponovnog klika.
+- Nove pristupne podatke spremljene tijekom intervala dobavljača trgovina sprema i provjerava na kraju intervala. Veza se više ne označava kao neuspjela.
+- Ponovljeni „Poveži” s istom prijavom ne pokreće novu provjeru ni dodatno preuzimanje.
+- Uvoz koji čeka katalog prikazuje razlog i sljedeći pokušaj, bez trake napretka. Ne provjerava se svakih 60 s. Nedostajući posao kataloga se zakazuje, a uvoz se nastavlja čim je katalog spreman.
+- Uzrok koji traži trgovca (odbijena prijava, plan) završava uvoz s jasnom porukom umjesto beskonačnog čekanja.
+
+### Sučelje i log
+- Kartica Cijene odmah prikazuje spremljene vrijednosti dobavljača (marža, minimalna zarada, PDV, zaokruživanje), i prije učitavanja kataloga. Postavke nikad ne izgledaju kao vrijednosti dobavljača.
+- Novi zapisi u logu: Provjera veze, Dio veze nije dostupan, Katalog zakazan, Uvoz čeka katalog (jednom po promjeni razloga). U logu su i „Veza provjerena” i „Katalog osvježen”.
+- SCSS: `assets/css/_sync-progress.scss` (`.is-waiting`); kompajlira se `assets/css/admin.scss` → `admin.css`.
+
 ## 2.1.2 (pripremljeno 17. 12. 2026., nije objavljeno)
 
 Sigurna nadogradnja V1 0.5.24 → 2.1.2 kroz WordPress (učitavanje ZIP-a, „Zamijeni postojeće”): bez ponovnog povezivanja, izvoza ili ponovnog mapiranja. Sve iz 2.1.1 ostaje. Bez nove sheme.

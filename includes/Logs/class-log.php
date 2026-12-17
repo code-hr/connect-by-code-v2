@@ -33,8 +33,9 @@ class Log {
 	/** Same option the supplier list caches the server's suppliers in. */
 	private const SUPPLIERS = 'cbc_hub_suppliers';
 
-	/** Server news that is not a write into the shop. Errors of those parts stay visible. */
-	private const QUIET = array( 'connection.ok', 'catalog.ok', 'offers.ok' );
+	/** Server news that is not a write into the shop. Errors of those parts stay visible; since 2.1.3 an
+	 * accepted check and a read catalog are listed too (the merchant sees a connection get ready). */
+	private const QUIET = array( 'offers.ok' );
 
 	/**
 	 * @return array<string, string> Event => title.
@@ -45,10 +46,13 @@ class Log {
 		return array(
 			'connection.ok'    => __( 'Veza provjerena', 'connect-by-code' ),
 			'connection.plain' => __( 'Nešifrirana veza', 'connect-by-code' ),
+			'connection.check' => __( 'Provjera veze', 'connect-by-code' ),
+			'connection.partial' => __( 'Dio veze nije dostupan', 'connect-by-code' ),
 			'connection.error' => $parts['connection'][0],
 			'catalog.ok'       => __( 'Katalog osvježen', 'connect-by-code' ),
 			'catalog.error'    => $parts['catalog'][0],
 			'catalog.accepted' => __( 'Smanjenje kataloga potvrđeno', 'connect-by-code' ),
+			'catalog.queued'   => __( 'Katalog zakazan', 'connect-by-code' ),
 			'offers.ok'        => $parts['offers'][1],
 			'offers.error'     => $parts['offers'][0],
 			'supplier.added'   => __( 'Dobavljač dodan', 'connect-by-code' ),
@@ -60,6 +64,7 @@ class Log {
 			'import.full'      => __( 'Uvoz', 'connect-by-code' ),
 			'import.changes'   => __( 'Ažuriranje', 'connect-by-code' ),
 			'import.error'     => $parts['import'][0],
+			'import.wait'      => __( 'Uvoz čeka katalog', 'connect-by-code' ),
 			'images.ok'        => $parts['images'][1],
 			'images.error'     => $parts['images'][0],
 			'license.ok'       => __( 'Licenca je aktivna', 'connect-by-code' ),

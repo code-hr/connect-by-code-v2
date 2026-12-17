@@ -15,7 +15,6 @@ use ConnectByCode\Hub\Jobs\Connection_Check;
 use ConnectByCode\Hub\Queue;
 use ConnectByCode\Hub\Schedule;
 use ConnectByCode\Hub\Slots;
-use ConnectByCode\Hub\Suppliers\Also;
 use ConnectByCode\Hub\Suppliers\Custom;
 use ConnectByCode\Hub\Suppliers\Custom_File;
 use ConnectByCode\Hub\Suppliers\Registry;
@@ -57,11 +56,9 @@ class Connections {
 			}
 		}
 
+		// A paused supplier is connected and checked like any other (2.1.3): the pause only keeps its data
+		// out of WooCommerce.
 		$existing = Store::find( $id );
-
-		if ( null !== $existing && (int) $existing['paused'] ) {
-			throw new Http_Error( 403, 'paused', 'Dobavljač je pauziran. Nastavi ga pa spremi nove pristupne podatke.' );
-		}
 
 		if ( ! Slots::room( $id ) ) {
 			throw new Http_Error( 403, 'limit', self::limit() );
@@ -114,7 +111,28 @@ class Connections {
 				);
 			}
 
-			if ( Catalogs::busy( $connection_id ) ) {
+			// The same accepted login asks for no new check: its catalog is prepared once (Catalogs::queue()
+			// keeps one refresh), within the supplier's interval. Repeated clicks change nothing.
+			if ( Catalogs::busy( $connection_id ) || ( Store::CONNECTED === (string) $existing['status'] && ! Custom::is( $id ) ) ) {
+				Store::remember_form( $existing, $form );
+
+				if ( ! Catalogs::busy( $connection_id ) ) {
+					Catalogs::queue( $connection_id );
+				}
+
+				return array(
+					'ok'         => true,
+					'connection' => Store::view( $existing, Slots::paused( $existing ) ),
+				);
+			}
+
+			// The same login while its check waits (the supplier's interval, the license): that check goes on.
+			$job = array(
+				'connection' => $connection_id,
+				'check'      => (string) $existing['check_token'],
+			);
+
+			if ( Store::CHECKING === (string) $existing['status'] && ( Queue::pending( 'connection_check', $job ) || Queue::running( 'connection_check', $job ) ) ) {
 				Store::remember_form( $existing, $form );
 
 				return array(
@@ -122,18 +140,6 @@ class Connections {
 					'connection' => Store::view( $existing, Slots::paused( $existing ) ),
 				);
 			}
-		}
-
-		$wait = 'also' === $id && null !== $existing ? Also::catalog_wait( $prepared['credentials'] ) : 0;
-
-		if ( $wait > 0 ) {
-			Store::finish( (int) $existing['id'], Store::FAILED, 'supplier_busy', Also::busy_message( $wait ) );
-			Queue::cancel( 'connection_check', (int) $existing['id'] );
-
-			return array(
-				'ok'         => true,
-				'connection' => Store::view( (array) Store::find( $id ), Slots::paused( $existing ) ),
-			);
 		}
 
 		if ( null !== $existing && Custom::is( $id ) ) {

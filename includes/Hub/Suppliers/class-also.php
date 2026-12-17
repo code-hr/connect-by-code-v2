@@ -11,6 +11,7 @@
 namespace ConnectByCode\Hub\Suppliers;
 
 use ConnectByCode\Hub\Calls;
+use ConnectByCode\Hub\Events;
 use ConnectByCode\Hub\Catalog\Files;
 use ConnectByCode\Hub\Net;
 use ConnectByCode\Hub\Retry_Later;
@@ -248,18 +249,11 @@ class Also implements Supplier {
 				$fresh = true;
 			}
 
+			// The account's hourly XML is the login check. While its interval runs, or the license, the move
+			// from the old hub or a call under way holds it, the regulator's Retry_Later says which and when;
+			// the queue starts the check on time without using an attempt.
 			if ( ! $fresh ) {
-				$wait = self::catalog_wait( $credentials );
-
-				if ( $wait > 0 ) {
-					throw new Supplier_Error( 'supplier_busy', self::busy_message( $wait ), true );
-				}
-
-				try {
-					Calls::run( self::catalog_call( $credentials ), fn (): int => $this->download_catalog( $credentials, $path, self::CATALOG_TIMEOUT ) );
-				} catch ( Retry_Later $later ) {
-					throw new Supplier_Error( 'supplier_busy', self::busy_message( $later->seconds ), true );
-				}
+				Calls::run( self::catalog_call( $credentials ), fn (): int => $this->download_catalog( $credentials, $path, self::CATALOG_TIMEOUT ) );
 
 				file_put_contents( $marked, $customer );
 			}
@@ -297,7 +291,26 @@ class Also implements Supplier {
 		}
 
 		if ( '' !== ( $credentials['sci'] ?? '' ) ) {
+			$this->probe_sheets( $credentials, $connection );
+		}
+	}
+
+	/**
+	 * The SCI number only adds datasheets (specifications): its answer never fails the connection. The XML
+	 * catalog, prices and stock work without it; a refusal or an outage is kept as a note and the
+	 * specification job tries again within the regulator.
+	 *
+	 * @param array<string, string> $credentials
+	 */
+	private function probe_sheets( array $credentials, int $connection ): void {
+		try {
 			$this->datasheet( $credentials, self::PROBE_PRODUCT, 20 );
+		} catch ( Retry_Later $later ) {
+			return;
+		} catch ( Supplier_Error $error ) {
+			if ( $connection > 0 ) {
+				Events::add( $connection, 'connection.partial', Calls::explained( 'Tehnički listovi (SCI): ' . $error->getMessage() . ' Katalog, cijene i zalihe rade; specifikacije čekaju.' ), $error->reason );
+			}
 		}
 	}
 
@@ -337,10 +350,23 @@ class Also implements Supplier {
 		return Calls::call( 'also', $credentials, 'sftp', 0, 'sftp:' . strtolower( trim( (string) ( $credentials['sftp_user'] ?? '' ) ) ) );
 	}
 
+	/**
+	 * Whether the downloaded XML is this account's: its mark names the customer number. A file from before
+	 * the marks (none) counts as the connection's own.
+	 *
+	 * @param array<string, string> $credentials
+	 */
+	public static function owns( string $path, array $credentials ): bool {
+		$marked = $path . '.customer';
+
+		return ! is_file( $marked ) || trim( (string) file_get_contents( $marked ) ) === (string) ( $credentials['customer'] ?? '' );
+	}
+
 	public static function busy_message( int $wait ): string {
 		return sprintf(
-			'ALSO prima jedan XML katalog na sat. Pokušajte ponovo za %d min.',
-			max( 1, (int) ceil( $wait / 60 ) )
+			'ALSO prima jedan XML katalog na sat. Preuzimanje kreće automatski za %1$d min (u %2$s).',
+			max( 1, (int) ceil( $wait / 60 ) ),
+			wp_date( 'H:i', time() + max( 1, $wait ) )
 		);
 	}
 
@@ -502,8 +528,10 @@ class Also implements Supplier {
 
 		self::transport( $response['errno'] );
 
+		// ALSO answers 403 both to an unknown SCI number and to a server it does not let in (its services
+		// are limited by hosting), so it is no proof of a wrong number and never locks the secrets.
 		if ( 403 === $response['status'] ) {
-			throw new Supplier_Error( 'sci_rejected', 'ALSO ne prepoznaje taj SCI broj. Provjeri ga u ALSO-u.' );
+			throw new Supplier_Error( 'sci_denied', 'ALSO je odbio pristup tehničkim listovima (HTTP 403). Uzrok može biti SCI broj ili ograničenje pristupa s poslužitelja ove trgovine; provjeri ga s ALSO-om.' );
 		}
 
 		if ( in_array( $response['status'], array( 400, 404 ), true ) ) {

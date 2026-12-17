@@ -26,6 +26,9 @@ class Connections {
 
 	public const FAILED = 'failed';
 
+	/** Failures of a set-up connection that heal() checks again: the supplier or the network, not the shop. */
+	private const TEMPORARY = array( 'supplier_busy', 'supplier_offline', 'unexpected', 'rate', 'disk_full', 'server_error' );
+
 	/** Where the technical line of a message starts (Calls::fault()). */
 	private const DETAIL = 'Tehnički podaci:';
 
@@ -69,6 +72,7 @@ class Connections {
 
 		Slots::forget();
 		Calls::forgive( $supplier );
+		Events::add( (int) $connection['id'], 'connection.check', 'Provjera veze je pokrenuta.' );
 
 		Queue::push(
 			'connection_check',
@@ -109,6 +113,80 @@ class Connections {
 	}
 
 	/**
+	 * Checks the stored credentials again, e.g. a connection moved from the old hub. Nothing is forgiven:
+	 * the call regulator and a refused login hold as before. Mapping, choice and settings stay.
+	 */
+	public static function recheck( int $id ): void {
+		$check = bin2hex( random_bytes( 8 ) );
+
+		Db::run(
+			"UPDATE {connections} SET status = 'checking', error = NULL, message = NULL, progress = 0, check_token = ?, checked_at = NULL WHERE id = ?",
+			array( $check, $id )
+		);
+
+		Slots::forget();
+		Events::add( $id, 'connection.check', 'Provjera veze je pokrenuta.' );
+		Queue::push(
+			'connection_check',
+			array(
+				'connection' => $id,
+				'check'      => $check,
+			)
+		);
+	}
+
+	/**
+	 * Connections no job would ever change (2.1.3): a check without its job (moved from the old hub, or its
+	 * job was lost) gets one, and a set-up connection whose check failed for a temporary reason is checked
+	 * again an hour later, within the call regulator. Answers that need the shop (a refused login, a wrong
+	 * file, a host key) stay until the shop acts. Runs with every schedule check; safe to repeat.
+	 */
+	public static function heal(): void {
+		// 2.1.2 took ALSO's SCI 403 for a refused number: it locked the SCI call and failed the whole
+		// connection. The lock goes (the regulator's times stay) and the connection is checked again.
+		Db::run( "UPDATE {calls} SET auth = NULL, auth_reason = NULL, auth_message = NULL WHERE auth_reason = 'sci_rejected'" );
+
+		$rows = Db::rows( "SELECT *, " . sprintf( Db::UNIX, 'checked_at' ) . " AS checked FROM {connections} WHERE status IN ('checking', 'failed')" );
+
+		foreach ( $rows as $row ) {
+			$id = (int) $row['id'];
+
+			if ( ! Slots::prepares( $row ) ) {
+				continue;
+			}
+
+			if ( self::FAILED === (string) $row['status'] ) {
+				if ( 'sci_rejected' === (string) $row['error'] || ( null !== $row['configured_at'] && self::temporary( $row ) && (int) $row['checked'] < time() - HOUR_IN_SECONDS ) ) {
+					self::recheck( $id );
+				}
+
+				continue;
+			}
+
+			$job = array(
+				'connection' => $id,
+				'check'      => (string) $row['check_token'],
+			);
+
+			if ( '' === $job['check'] ) {
+				self::recheck( $id );
+			} elseif ( ! Queue::pending( 'connection_check', $job ) && ! Queue::running( 'connection_check', $job ) ) {
+				Events::add( $id, 'connection.check', 'Provjera veze je pokrenuta.' );
+				Queue::push( 'connection_check', $job );
+			}
+		}
+	}
+
+	/**
+	 * Whether a failed check failed for the supplier or the network (heal() tries it again), not for the shop.
+	 *
+	 * @param array<string, mixed> $connection
+	 */
+	public static function temporary( array $connection ): bool {
+		return in_array( (string) ( $connection['error'] ?? '' ), self::TEMPORARY, true );
+	}
+
+	/**
 	 * @return array<string, mixed>|null
 	 */
 	public static function find( string $supplier ): ?array {
@@ -139,11 +217,17 @@ class Connections {
 		return Db::rows( 'SELECT * FROM {connections} ORDER BY id' );
 	}
 
+	/**
+	 * The shop's pause: its catalog keeps being prepared (Slots::prepares()), only the shop stops writing
+	 * it into WooCommerce. A connection the plan has no room for stops its jobs.
+	 */
 	public static function pause( int $id, bool $paused ): void {
 		Db::run( 'UPDATE {connections} SET paused = ? WHERE id = ?', array( (int) $paused, $id ) );
 		Slots::forget();
 
-		if ( $paused ) {
+		$row = self::by_id( $id );
+
+		if ( $paused && null !== $row && ! Slots::prepares( $row ) ) {
 			Queue::stop_connection( $id );
 		}
 

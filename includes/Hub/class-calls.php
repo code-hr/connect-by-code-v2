@@ -53,7 +53,7 @@ class Calls {
 	private const LOCKED = 3600;
 
 	/** Reasons that mean the supplier refused these secrets. */
-	private const AUTH = array( 'rejected', 'auth', 'sftp_rejected', 'sci_rejected', 'locked', 'denied', 'partner' );
+	private const AUTH = array( 'rejected', 'auth', 'sftp_rejected', 'locked', 'denied', 'partner' );
 
 	/** Reasons that mean the supplier asked for a pause. */
 	private const THROTTLE = array( 'rate', 'supplier_busy' );
@@ -710,6 +710,6 @@ class Calls {
 			'also'      => 'ALSO-a',
 		)[ $call['supplier'] ] ?? 'dobavljača';
 
-		return sprintf( 'Novi dohvat s %s kreće za %d min. Nastavljam automatski.', $name, max( 1, (int) ceil( $wait / 60 ) ) );
+		return sprintf( 'Novi dohvat s %s kreće za %d min (u %s). Nastavljam automatski.', $name, max( 1, (int) ceil( $wait / 60 ) ), wp_date( 'H:i', time() + max( 1, $wait ) ) );
 	}
 }

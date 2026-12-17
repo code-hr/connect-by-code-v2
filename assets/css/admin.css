@@ -3465,6 +3465,11 @@ body[class*=connect-by-code_page_] .wrap .cdc-overview a.cdc-overview__data.acti
   animation: cdc-sync-shimmer 1.4s ease-in-out infinite;
 }
 
+.cdc-sync-progress.is-waiting .cdc-sync-progress__bar-row,
+.cdc-sync-progress.is-waiting .cdc-sync-progress__meta {
+  display: none;
+}
+
 @keyframes cdc-sync-shimmer {
   0% {
     background-position: 100% 0;

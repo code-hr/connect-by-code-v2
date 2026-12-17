@@ -458,7 +458,8 @@ class Product_Writer {
 	/**
 	 * Puts the winning offer's price and stock on a product that several SKUs offer, and hides or brings
 	 * back the product by the winner's stock. A product with one offer stays as its own import writes it;
-	 * the offer left alone takes over from the winner, or brings the paused rule when its supplier is paused.
+	 * the offer left alone takes over from the winner, or brings the paused rule when the plan paused its
+	 * supplier. An offer of a supplier the shop paused stays exactly as it is.
 	 *
 	 * @return bool Whether the product changed.
 	 */
@@ -471,6 +472,10 @@ class Product_Writer {
 			}
 
 			$alone = $offers[0];
+
+			if ( Slots::MANUAL === Slots::state( (string) $alone->supplier ) ) {
+				return false;
+			}
 
 			Offers::alone( $alone );
 
@@ -544,12 +549,13 @@ class Product_Writer {
 	}
 
 	/**
-	 * The winner comes from the suppliers that work; an offer of a paused one wins only when it stands alone.
+	 * The winner comes from the offers that count: a supplier the shop paused keeps its last offer, so the
+	 * pause alone changes no winner; an offer of a plan-paused one wins only when it stands alone.
 	 *
 	 * @param list<object> $offers
 	 */
 	private function crowned( array $offers ): object {
-		$live   = array_values( array_filter( $offers, static fn ( object $offer ): bool => Slots::active( (string) $offer->supplier ) ) );
+		$live   = array_values( array_filter( $offers, static fn ( object $offer ): bool => Slots::counts( (string) $offer->supplier ) ) );
 		$winner = Offers::pick( array() === $live ? $offers : $live, Offers::rule() );
 
 		Offers::crown( $offers, $winner );

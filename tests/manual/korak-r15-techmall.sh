@@ -3,8 +3,9 @@
 # copies (XML, sFTP stock/CNET on a local asyncssh server, made-up SCI), ACF and YITH Brands of the shop
 # symlinked into the sandbox, the old hub's export answered by the test (tests/manual/techmall/run.php).
 # Phases: the V1 state, the upgrade, a hub that does not answer or sends an incomplete or invalid export,
-# an interrupted move, the move, a paused supplier, sFTP down, the first sync with removals held, their
-# confirmation, a second sync without changes.
+# an interrupted move, the move, a paused supplier whose catalog is prepared, sFTP down, the first sync
+# with removals held, their confirmation, a second sync without changes; 2.1.3: SCI 403 and the 2.1.2
+# recovery, a check without its job, the regulator's wait, repeated clicks, pause and resume.
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN="$(cd "$DIR/../.." && pwd)"
@@ -60,15 +61,15 @@ run() {
 	echo "$out" | grep -q '^SUMMARY' || { echo "FAIL  $1 nije završio: $(echo "$out" | tail -n 3 | cut -c1-300) $(grep -E 'PHP (Fatal|Warning)' "$SBX/debug.log" | tail -n 1 | cut -c1-400)"; FAIL=$((FAIL + 1)); }
 }
 
-for PHASE in prepare upgrade hub-off interrupt transfer again paused; do
+for PHASE in prepare upgrade hub-off interrupt transfer again; do
 	echo "== $PHASE"; run "$PHASE"
 	[ "$PHASE" != prepare ] || [ "$FAIL" -eq 0 ] || { echo "UKUPNO ok=$OK fail=$FAIL (V1 stanje nije pripremljeno)"; exit 1; }
 done
-echo "== cnet-down"
+# sFTP down while paused (2.1.3: the paused supplier's catalog is prepared) and after the resume.
 define_key $(( PORT + 1 ))
-run cnet-down
+for PHASE in paused cnet-down; do echo "== $PHASE"; run "$PHASE"; done
 define_key "$PORT"
-for PHASE in first-sync accept second-sync; do echo "== $PHASE"; run "$PHASE"; done
+for PHASE in first-sync accept second-sync r213-heal r213-wait r213-pause; do echo "== $PHASE"; run "$PHASE"; done
 
 WARN="$(grep -E 'PHP (Warning|Notice|Deprecated|Fatal)' "$SBX/debug.log" 2>/dev/null | grep 'connect-by-code' | head -3)"
 if [ -z "$WARN" ]; then echo "OK    debug.log bez upozorenja plugina"; OK=$((OK + 1)); else echo "FAIL  debug.log: $WARN"; FAIL=$((FAIL + 1)); fi

@@ -12,7 +12,11 @@
  * HUB_SETTINGS.json: the fields the Hub's side saved per supplier; the local side saves the same.
  */
 
+use ConnectByCode\Hub\Catalog\Store;
+use ConnectByCode\Hub\Connections;
+use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Hub_Client;
+use ConnectByCode\Import\Schema;
 
 require __DIR__ . '/scenario.php';
 require dirname( __DIR__ ) . '/p2/local-env.php';
@@ -30,6 +34,7 @@ cbc_p2_license( 'business' );
 cbc_p3_net( (int) $fix );
 $hold = cbc_p3_hold();
 cbc_p2_tables( true );
+$shop_posts = array();
 
 try {
 	$env = array(
@@ -58,10 +63,33 @@ try {
 
 			return (array) $hub[ $supplier ];
 		},
+		// The chosen products as the shop's own, with this supplier's content (owner, not locked, not prices
+		// only), in the isolated WordPress: a product post and a link row in the test's copy of cbc_products.
+		'shop'     => static function ( string $supplier, array $categories ) use ( &$shop_posts ): void {
+			global $wpdb;
+
+			$links = Schema::products();
+			$wpdb->query( "CREATE TABLE IF NOT EXISTS {$links} LIKE {$wpdb->base_prefix}cbc_products" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- test table.
+
+			[ $where, $params ] = Store::selection( (int) Connections::find( $supplier )['id'], $categories );
+
+			foreach ( Db::column( "SELECT sku FROM {catalog_products} WHERE {$where}", $params ) as $sku ) {
+				$post = wp_insert_post( array( 'post_type' => 'product', 'post_status' => 'publish', 'post_title' => 'P3 ' . $sku ) );
+				$shop_posts[] = $post;
+				$wpdb->insert( $links, array( 'supplier' => $supplier, 'sku' => (string) $sku, 'product_id' => $post, 'owner' => 1 ) );
+			}
+		},
 	);
 
 	file_put_contents( $out, wp_json_encode( cbc_p3_scenario( $env ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ) );
 } finally {
+	global $wpdb;
+
+	foreach ( $shop_posts as $post ) {
+		wp_delete_post( (int) $post, true );
+	}
+
+	$wpdb->query( 'DROP TABLE IF EXISTS ' . Schema::products() ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the test's own copy (test prefix).
 	cbc_p3_remove_jobs();
 	cbc_p2_tables( false );
 	cbc_p3_release( $hold );

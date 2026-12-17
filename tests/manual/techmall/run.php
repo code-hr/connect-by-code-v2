@@ -55,8 +55,10 @@ add_filter(
 		if ( 1 === preg_match( '#^https://cby\.also\.com/cop/product/([^/]+)/#', $url, $m ) ) {
 			r15_log( 'sci', $url );
 			$body = '<html><body><table><tr class="mspec"><td class="name">Colour</td><td class="value">Black</td></tr></table></body></html>';
+			// As Techmall's host got it (2.1.3): ALSO answers 403 to every datasheet.
+			$code = is_file( $dir . '/sci-403' ) ? 403 : ( '1000000' === $m[1] ? 404 : 200 );
 
-			return array( 'headers' => array( 'content-type' => 'text/html' ), 'body' => '1000000' === $m[1] ? '' : $body, 'response' => array( 'code' => '1000000' === $m[1] ? 404 : 200, 'message' => '' ), 'cookies' => array(), 'filename' => null );
+			return array( 'headers' => array( 'content-type' => 'text/html' ), 'body' => 200 === $code ? $body : '', 'response' => array( 'code' => $code, 'message' => '' ), 'cookies' => array(), 'filename' => null );
 		}
 
 		if ( TM_HUB !== wp_parse_url( $url, PHP_URL_HOST ) ) {
@@ -226,6 +228,20 @@ function tm_diff( array $before, array $after, array $except = array() ): array 
 	}
 
 	return $diff;
+}
+
+/** Runs the price recalculation steps Action Scheduler holds (cbc_reprice). */
+function tm_reprice(): void {
+	for ( $guard = 0; $guard < 200; $guard++ ) {
+		$ids = as_get_scheduled_actions( array( 'hook' => ConnectByCode\Pricing\Repricer::HOOK, 'status' => ActionScheduler_Store::STATUS_PENDING, 'per_page' => 1 ), 'ids' );
+
+		if ( array() === $ids ) {
+			return;
+		}
+
+		r10_process( (int) $ids[0], 'cbc-r10' );
+		r10_clear_caches();
+	}
 }
 
 function tm_connections(): int {
@@ -564,11 +580,20 @@ switch ( $phase ) {
 
 	// ---------------------------------------------------------------------------------------------------
 	case 'paused':
+		// 2.1.3: a pause stops writes to the shop, not the preparation of the catalog (sFTP is down here,
+		// so the refresh waits for its first copy, as on cnet-down).
 		$mark = r15_mark();
 		Import::start( 'also' );
 		r10_imports();
-		r10_jobs();
-		r10_check( array() === array_filter( r15_requests( $mark ), static fn( $k ) => 'api:catalog' === $k || 'sci' === $k, ARRAY_FILTER_USE_KEY ) && array() === tm_diff( tm_load( 'snap' ), tm_snapshot() ), 'pauziran dobavljač nakon prijenosa: bez zahtjeva dobavljaču, proizvodi nepromijenjeni', wp_json_encode( r15_requests( $mark ) ) );
+		ConnectByCode\Hub\Schedule::run();
+		r10_jobs( 5 );
+		r10_imports();
+		$req = r15_requests( $mark );
+		r10_check( 1 === (int) ( $req['api:catalog'] ?? 0 ) && null !== Db::value( "SELECT 1 FROM {catalogs} WHERE connection_id = ?", array( r10_id( 'also' ) ) ), 'pauziran preneseni dobavljač: raspored priprema katalog (jedan XML poziv, regulator)', wp_json_encode( $req ) );
+		r10_check( ! Import::busy( 'also' ) && array() === as_get_scheduled_actions( array( 'hook' => ConnectByCode\Import\Withdrawal::HOOK, 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' ), 'pauziran: nijedan uvoz ni povlačenje proizvoda' );
+		r10_check( array() === tm_diff( tm_load( 'snap' ), tm_snapshot() ), 'pauziran: proizvodi, cijene, zalihe, statusi, slike, ACF i YITH nepromijenjeni' );
+		$view = r10_call( 'GET', '/v1/connections/also/catalog' );
+		r10_check( ! isset( $view['error'] ) && array() === tm_diff( tm_load( 'snap' ), tm_snapshot() ), 'pauziran: katalog, kategorije i polja se čitaju, bez upisa u trgovinu', (string) ( $view['error'] ?? '' ) );
 		break;
 
 	// ---------------------------------------------------------------------------------------------------
@@ -581,7 +606,11 @@ switch ( $phase ) {
 		$jobs = r10_jobs( 5 );
 		$cat  = r10_catalog( 'also' );
 		Import::changes( 'also' );
-		r10_imports();
+		r10_imports( 5 );
+		$view = Import::view( 'also' );
+		$card = ConnectByCode\Admin\Activity::of( 'also', $view );
+		r10_check( 0 === (int) ( r15_requests( $mark )['api:catalog'] ?? 0 ), 'svjež XML istog računa ponovno korišten (bez drugog poziva)', wp_json_encode( r15_requests( $mark ) ) );
+		r10_check( null !== $view && '' !== $view['waiting'] && ! $view['soft'] && ( array() === $card || ( null === $card[0]['percent'] && ! empty( $card[0]['waiting'] ) ) ), 'uvoz koji čeka katalog: stvarni razlog, bez trake i lažnog napretka', (string) ( $view['waiting'] ?? '' ) . ' ' . wp_json_encode( $card ) );
 		$wait = Db::value( "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->actionscheduler_actions} WHERE hook = 'cbc_hub_catalog_refresh' AND status = 'pending'" );
 		r15_info( 'zahtjevi: ' . wp_json_encode( r15_requests( $mark ) ) . '; čeka osvježavanje kataloga: ' . $wait );
 		r10_check( 'ready' !== ( $cat['status'] ?? '' ) && (int) $wait > 0 && array() === tm_diff( tm_load( 'snap' ), tm_snapshot() ), 'CNET/sFTP privremeno nedostupan bez ranije kopije: katalog čeka, fotografije, galerije i zalihe ostaju', ( $cat['status'] ?? '-' ) . ' ' . (string) ( $cat['message'] ?? '' ) );
@@ -672,6 +701,142 @@ switch ( $phase ) {
 		r10_check( array() === tm_diff( $only, $after, array( 'hash', 'price', 'stock', 'instock' ) ), 'proizvodi „samo cijena i zaliha”: naziv, opisi, slike i kategorije trgovine ostaju', implode( ',', array_keys( $only ) ) );
 		$locked = array_filter( $snap, static fn( $r ) => null !== $r && 'yes' === $r['locked'] );
 		r10_check( array() === tm_diff( $locked, $after, array( 'hash' ) ), 'zaključani proizvodi nepromijenjeni', implode( ',', array_keys( $locked ) ) );
+		break;
+
+	// ---------------------------------------------------------------------------------------------------
+	case 'r213-heal':
+		// Techmall on 2.1.2: XML 200, sFTP ok, SCI 403 -> sci_rejected, the connection failed, the SCI call
+		// locked, no catalog job. The upgrade heals it without a new move, a reconnect or a remap.
+		touch( TM_DIR . '/sci-403' );
+		$id    = r10_id( 'also' );
+		$snap  = tm_snapshot();
+		[ $n0 ] = r15_counts();
+		$creds = Connections::credentials( Connections::by_id( $id ) );
+		$xml   = ConnectByCode\Hub\Catalog\Files::path( $id, ConnectByCode\Hub\Suppliers\Also::CATALOG_FILE );
+		touch( $xml, time() - 4000 );
+		Db::run( 'UPDATE {calls} SET attempt_at = ?, previous_at = 0, allowed_at = 0, lease_until = 0, failures = 0 WHERE supplier = ?', array( time() - 4000, 'also' ) );
+		Db::run( "UPDATE {calls} SET auth = ?, auth_reason = 'sci_rejected', auth_message = 'ALSO ne prepoznaje taj SCI broj.' WHERE supplier = 'also' AND method = 'datasheet'", array( ConnectByCode\Hub\Calls::call( 'also', $creds, 'datasheet' )['secret'] ) );
+		Db::run( "UPDATE {connections} SET status = 'failed', error = 'sci_rejected', message = 'ALSO ne prepoznaje taj SCI broj. Provjeri ga u ALSO-u.' WHERE id = ?", array( $id ) );
+		as_unschedule_all_actions( '', array(), Import::GROUP );
+		$mark = r15_mark();
+		ConnectByCode\Hub\Schedule::run();
+		ConnectByCode\Hub\Schedule::run();
+		$pending = count( as_get_scheduled_actions( array( 'hook' => 'cbc_hub_connection_check', 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' ) );
+		r10_check( 1 === $pending && 'checking' === Connections::by_id( $id )['status'], '2.1.2 → 2.1.3: SCI 403 iz 2.1.2 ponovno se provjerava, jedan posao i kad se raspored pokrene dvaput', $pending . ' poslova' );
+		r10_jobs( 20 );
+		$row     = Connections::by_id( $id );
+		$partial = Db::row( "SELECT reason, message FROM {events} WHERE connection_id = ? AND event = 'connection.partial' ORDER BY id DESC LIMIT 1", array( $id ) );
+		$req     = r15_requests( $mark );
+		r10_check( 'connected' === $row['status'] && null === $row['error'], 'SCI 403 ne ruši vezu: XML i sFTP rade, veza je povezana', $row['status'] . ' ' . (string) $row['error'] );
+		r10_check( null !== $partial && 'sci_denied' === $partial['reason'] && str_contains( (string) $partial['message'], 'HTTP 403' ) && ! str_contains( (string) $partial['message'], '1234567890123456' ), 'SCI 403 zapisan kao djelomična dostupnost (sci_denied), bez SCI broja u poruci', (string) ( $partial['message'] ?? '' ) );
+		r10_check( 0 === (int) Db::value( "SELECT COUNT(*) FROM {calls} WHERE auth_reason = 'sci_rejected' OR auth_reason = 'sci_denied'" ), 'SCI poziv nije zaključan kao odbijena prijava' );
+		r10_check( 1 === (int) ( $req['api:catalog'] ?? 0 ) && 'ready' === ( r10_catalog( 'also' )['status'] ?? '' ), 'jedan XML poziv: provjera ga preuzima, katalog ga ponovno koristi i bude spreman', wp_json_encode( $req ) );
+		r10_sync( 'also' );
+		[ $n1 ] = r15_counts();
+		r10_check( array() === tm_diff( $snap, tm_snapshot(), array( 'hash' ) ) && $n0 === $n1, 'nedostupni SCI: specifikacije, ACF, slike, cijene i zalihe zadržani, bez novih proizvoda', count( tm_diff( $snap, tm_snapshot(), array( 'hash' ) ) ) . ' razlika' );
+		break;
+
+	// ---------------------------------------------------------------------------------------------------
+	case 'r213-wait':
+		$id    = r10_id( 'also' );
+		$creds = Connections::credentials( Connections::by_id( $id ) );
+		$xml   = ConnectByCode\Hub\Catalog\Files::path( $id, ConnectByCode\Hub\Suppliers\Also::CATALOG_FILE );
+		as_unschedule_all_actions( '', array(), Import::GROUP );
+
+		// A check moved from the old hub as "checking" without any job here.
+		Db::run( "UPDATE {connections} SET status = 'checking', error = NULL, message = NULL, check_token = 'tm-from-hub' WHERE id = ?", array( $id ) );
+		ConnectByCode\Hub\Schedule::run();
+		ConnectByCode\Hub\Schedule::run();
+		$jobs = ConnectByCode\Hub\Queue::pending( 'connection_check', array( 'connection' => $id, 'check' => 'tm-from-hub' ) );
+		r10_check( $jobs && 1 === count( as_get_scheduled_actions( array( 'hook' => 'cbc_hub_connection_check', 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' ) ), 'preneseni „checking” bez posla dobiva točno jedan posao provjere' );
+		r10_jobs( 10 );
+		r10_check( 'connected' === Connections::by_id( $id )['status'], 'provjera bez posla završava sama (svjež XML istog računa, bez poziva)' );
+
+		// The XML is an hour old and was called 10 min ago: the check waits for the regulator's real moment.
+		touch( $xml, time() - 4000 );
+		Db::run( 'UPDATE {calls} SET attempt_at = ?, allowed_at = 0, lease_until = 0 WHERE supplier = ? AND method = ?', array( time() - 600, 'also', ConnectByCode\Hub\Suppliers\Also::CATALOG_ENDPOINT ) );
+		$mark = r15_mark();
+		$save = r10_call( 'POST', '/v1/connections', array( 'supplier' => 'also', 'credentials' => array( 'customer' => '100000', 'password' => 'drugi-pokusaj' ) + TM_LOGIN ) );
+		$ids  = as_get_scheduled_actions( array( 'hook' => 'cbc_hub_connection_check', 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' );
+		r10_process( (int) ( $ids[0] ?? 0 ), 'cbc-r10' );
+		$row  = Connections::by_id( $id );
+		$next = ConnectByCode\Hub\Queue::waiting( 'connection_check', array( 'connection' => $id, 'check' => (string) $row['check_token'] ) );
+		r10_check( ! isset( $save['error'] ) && 'checking' === $row['status'] && null === $row['error'] && str_contains( (string) $row['message'], 'za 50 min (u ' ) && str_contains( (string) $row['message'], 'automatski' ), 'nove lozinke tijekom intervala: spremljene, provjera čeka stvarnih 50 min (ne „60 min”, ne neuspjeh)', (string) $row['message'] );
+		r10_check( $next >= time() + 2900 && $next <= time() + 3100 && 0 === (int) ( r15_requests( $mark )['api:catalog'] ?? 0 ), 'nastavak zakazan za kraj intervala, bez poziva prije toga', ( $next - time() ) . ' s' );
+
+		// A call of the same account under way: its own reason, not ALSO's hour.
+		// (The hour passed: its attempt and the moment the regulator kept are in the past.)
+		Db::run( 'UPDATE {calls} SET attempt_at = ?, allowed_at = 0, lease_until = ? WHERE supplier = ? AND method = ?', array( time() - 4000, time() + 30, 'also', ConnectByCode\Hub\Suppliers\Also::CATALOG_ENDPOINT ) );
+		$ids = as_get_scheduled_actions( array( 'hook' => 'cbc_hub_connection_check', 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' );
+		r10_process( (int) ( $ids[0] ?? 0 ), 'cbc-r10' );
+		$row = Connections::by_id( $id );
+		r10_check( 'checking' === $row['status'] && str_contains( (string) $row['message'], 'već u tijeku' ) && ! str_contains( (string) $row['message'], 'na sat' ), 'poziv u tijeku: vlastiti razlog i kratko čekanje, ne lažnih 60 min', (string) $row['message'] );
+
+		// The interval ends: the queued check goes on by itself, once.
+		Db::run( 'UPDATE {calls} SET lease_until = 0 WHERE supplier = ?', array( 'also' ) );
+		r10_jobs( 10 );
+		r10_check( 'connected' === Connections::by_id( $id )['status'] && 1 === (int) ( r15_requests( $mark )['api:catalog'] ?? 0 ), 'nakon intervala provjera se nastavlja sama: jedan XML poziv, povezano', wp_json_encode( r15_requests( $mark ) ) );
+
+		// "Poveži" clicked again and again with the same login: no new check, at most one refresh.
+		as_unschedule_all_actions( '', array(), Import::GROUP );
+		$mark = r15_mark();
+
+		foreach ( range( 1, 3 ) as $click ) {
+			r10_call( 'POST', '/v1/connections', array( 'supplier' => 'also', 'credentials' => array( 'customer' => '100000', 'password' => 'drugi-pokusaj' ) + TM_LOGIN ) );
+		}
+
+		$checks  = count( as_get_scheduled_actions( array( 'hook' => 'cbc_hub_connection_check', 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' ) );
+		$refresh = count( as_get_scheduled_actions( array( 'hook' => 'cbc_hub_catalog_refresh', 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' ) );
+		r10_jobs( 10 );
+		r10_check( 0 === $checks && $refresh <= 1 && 'connected' === Connections::by_id( $id )['status'] && array() === array_filter( r15_requests( $mark ), static fn( $k ) => 'api:catalog' === $k, ARRAY_FILTER_USE_KEY ), 'tri klika „Poveži” s istom prijavom: bez nove provjere, najviše jedno osvježavanje (spreman katalog: nijedno), bez poziva unutar intervala', $checks . '/' . $refresh );
+		break;
+
+	// ---------------------------------------------------------------------------------------------------
+	case 'r213-pause':
+		$id = r10_id( 'also' );
+		as_unschedule_all_actions( '', array(), Import::GROUP );
+		r10_sync( 'also' );
+		$snap    = tm_snapshot();
+		[ $n0 ]  = r15_counts();
+		$before  = (int) Db::value( 'SELECT COUNT(*) FROM ' . Schema::products() . ' WHERE supplier = ?', array( 'also' ) );
+		$paused  = Slots::pause( 'also', true );
+		tm_keep_license();
+		r10_check( true === $paused && 'manual' === Slots::state( 'also' ) && array() === as_get_scheduled_actions( array( 'hook' => ConnectByCode\Import\Withdrawal::HOOK, 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' ), 'pauza: bez povlačenja proizvoda (nedostupno, skica, smeće)' );
+		r10_check( array() === tm_diff( $snap, tm_snapshot() ), 'pauza: proizvodi, cijene, zalihe, statusi, slike, ACF, YITH i kategorije nepromijenjeni' );
+
+		// While paused: the catalog is refreshed and the rules change; nothing reaches WooCommerce.
+		$refreshed = (string) Db::value( 'SELECT refreshed_at FROM {catalogs} WHERE connection_id = ?', array( $id ) );
+		sleep( 1 );
+		ConnectByCode\Hub\Catalog\Catalogs::queue( $id );
+		r10_jobs( 20 );
+		Import::changes( 'also' );
+		Import::offers_soon( 'also' );
+		r10_imports();
+		r15_media();
+		r10_check( (string) Db::value( 'SELECT refreshed_at FROM {catalogs} WHERE connection_id = ?', array( $id ) ) !== $refreshed && 'ready' === r10_catalog( 'also' )['status'], 'pauza: katalog se osvježava lokalno', $refreshed );
+		r10_check( array() === tm_diff( $snap, tm_snapshot() ) && ! Import::busy( 'also' ), 'pauza: osvježen katalog, cijene i zalihe ne mijenjaju trgovinu, nema uvoza ni fotografija' );
+		$current = (array) json_decode( (string) Connections::by_id( $id )['settings'], true );
+		$answer  = r10_call( 'POST', '/v1/connections/also/settings', array( 'categories' => $current['categories'], 'woo' => $current['woo'] ?? array(), 'fields' => $current['fields'], 'intake' => Settings::intake() ) );
+		Margins::save( 'also', array( 'pricing' => array( 'margin' => 9, 'min_profit' => 1.5, 'vat' => 0, 'rounding' => null ) ) );
+		ConnectByCode\Pricing\Repricer::start(); // As the supplier's Cijene tab does after saving.
+		tm_reprice();
+		r10_imports();
+		r10_check( ! isset( $answer['error'] ) && array() === tm_diff( $snap, tm_snapshot() ), 'pauza: spremanje mapiranja, kategorija i marže (5 → 9 %) ne mijenja trgovinu', (string) ( $answer['error'] ?? '' ) );
+
+		// "Nastavi rad", twice: one import with the saved mapping, no duplicate.
+		Slots::pause( 'also', false );
+		Slots::pause( 'also', false );
+		tm_keep_license();
+		$queued = count( as_get_scheduled_actions( array( 'hook' => 'cbc_import', 'status' => ActionScheduler_Store::STATUS_PENDING ), 'ids' ) );
+		r10_imports();
+		r10_sync( 'also' );
+		tm_reprice();
+		[ $n1 ] = r15_counts();
+		$after  = tm_snapshot();
+		$diff   = tm_diff( $snap, $after, array( 'hash', 'price' ) );
+		$moved  = array_filter( $snap, static fn( $r, $sku ) => null !== $r && '' === $r['locked'] && 'yes' !== $r['only'] && null !== ( $after[ $sku ] ?? null ) && $after[ $sku ]['price'] !== $r['price'], ARRAY_FILTER_USE_BOTH );
+		r10_check( 1 === $queued && $n0 === $n1 && $before === (int) Db::value( 'SELECT COUNT(*) FROM ' . Schema::products() . ' WHERE supplier = ?', array( 'also' ) ), 'nastavak (dva klika): jedan uvoz, isti proizvodi i veze, bez duplikata', $queued . ' uvoza, ' . ( $n1 - $n0 ) . ' novih' );
+		r10_check( count( $moved ) > 0 && array() === $diff, 'nastavak: cijene po marži spremljenoj tijekom pauze upisane, sve ostalo (ID-evi, slike, ACF, YITH, kategorije) nepromijenjeno', count( $moved ) . ' novih cijena, ' . count( $diff ) . ' drugih razlika' );
 		break;
 }
 

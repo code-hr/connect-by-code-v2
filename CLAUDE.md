@@ -122,6 +122,23 @@ Ovaj file čita Claude Code na početku svake sesije. Drži ga kratkim i ažurni
 - **Kartica napretka (trajno):** `Admin\Activity::of()` daje samo uvoz u trgovinu (uvoz ili cijene i zalihe; obrađeno/ukupno, postotak, procjena). Katalog, detalji, fotografije i čekanja nisu kartice ni oznake; `Activity::working()` samo sprječava „Dovršeno” dok rade.
 - Provjera: `korak-r10-cron.sh` 19/19 (čisti PHP kao WP-Cron), `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `korak-r14.sh` 16/16.
 
+**Stanje 2.1.3 (17. 12. 2026., lokalno, necommitano; bez nove sheme; verzija 2.1.3; nalazi Techmalla nakon nadogradnje; detalji u STATUS-u i `CHANGELOG.md`):**
+- **Pauza (trajno, svi dobavljači):** ručna pauza zaustavlja samo upis u WooCommerce.
+  - Bez `Withdrawal` (pravilo `paused` u Postavkama vrijedi samo za pauzu plana).
+  - `Product_Writer::settle()` ne dira ponudu pauziranog dobavljača. `crowned()` broji i njegovu zadnju ponudu (`Slots::counts()`).
+  - Uvoz staje na granici koraka (`Import::run()`). `Repricer` i red fotografija preskaču pauziranog; `Repricer` pamti dug (`cbc_reprice_due`) i radi ga pri nastavku.
+  - Hub dalje provjerava, preuzima i priprema (`Hub\Slots::prepares()`: ručna pauza dok plan ima mjesta). Spremanje veze, postavki i kataloga radi dok je pauziran.
+  - „Nastavi rad” = jedan uvoz + `Repricer::resume()`.
+- **Životni ciklus veze (trajno):** `Connections::heal()` u `Schedule::run()`:
+  - `checking` bez posla dobiva posao;
+  - `failed` s privremenim razlogom (`TEMPORARY`) i `configured_at` provjerava se ponovno nakon 1 h;
+  - 2.1.2 `sci_rejected` (i `Calls.auth`) se ponovno provjerava.
+  `Schedule::queue_due()` ima `LEFT JOIN` (veza bez retka kataloga je dospjela). `V1_Hub::finish()` ponovno provjerava preneseno što nije `connected`.
+- **Uvoz koji čeka katalog (trajno):** `Import::await()` → `Catalogs::ensure()`: stvarni razlog i vrijeme, nedostajući posao se zakazuje, uzrok koji traži trgovca završava uvoz (`parked`), a `changes_soon()` ga nastavlja. Kartica `is-waiting` je bez trake (`Activity::of()['waiting']`). Novi kod koji čeka katalog ide kroz `Catalogs::ensure()`.
+- **Regulator (trajno):** čekanje je uvijek `Retry_Later` iz `Calls::claim()` (stvarni razlog i sat). Adapter ga ne pretvara u `supplier_busy` i ne smišlja trajanje. `supplier_busy`/`rate` u provjeri postaje `Retry_Later` po `Calls::next()`. Spremanje veze tijekom intervala sprema i čeka. Ista prijava kod povezane veze samo zakazuje katalog.
+- **ALSO (trajno):** SCI je neobavezan. 403 = `sci_denied` (nije `AUTH`, ne zaključava, poruka navodi SCI broj ili ograničenje poslužitelja), događaj `connection.partial`, specifikacije se ne brišu. XML se ponovno koristi samo uz oznaku računa (`Also::owns()`).
+- Provjera: `korak-r15-techmall.sh` 68/68 (`r213-heal`, `r213-wait`, `r213-pause`), R16 121, first-sync 13, diag 25, R15 ALSO 24, MICROLINE 44, ALSO sFTP 25, R10 39, R10-cron 34, R11 89, R14 16, R08b 25, P2 81, P3 185 (pilot-1 detalji: lokalna strana stavlja odabrane proizvode u trgovinu), P4 128.
+
 **Stanje 2.1.2 (17. 12. 2026., lokalno, necommitano; bez nove sheme; verzija 2.1.2; nadogradnja V1 → 2.1.2 kroz WP Admin, prvi klijenti Techmall.hr i Megabajt; detalji u STATUS-u):**
 - **Prva sinkronizacija nakon prijenosa (trajno):** `V1_Hub::finish()` pokreće `Migration\First_Sync` i SKU reconcile (`Import::note_choice`) za svakog prenesenog dobavljača.
   - Svako uklanjanje (osim pauze) tada ide u `cbc_first_sync` umjesto u trgovinu (`Product_Writer::remove()`).

@@ -50,16 +50,14 @@ class Connection_Check {
 				$supplier->check( Connections::credentials( $connection ) );
 			}
 		} catch ( Supplier_Error $error ) {
-			if ( $error->retry && 'supplier_busy' === $error->reason && $supplier instanceof Also ) {
-				$wait = Also::catalog_wait( Connections::credentials( $connection ) );
+			// The supplier asked for a pause (a busy server, 429): the check waits for the moment the
+			// regulator keeps, without using an attempt, and the connection never reads as failed.
+			if ( $error->retry && in_array( $error->reason, array( 'supplier_busy', 'rate' ), true ) ) {
+				$wait = max( 60, Calls::next() );
 
-				if ( $wait <= 0 ) {
-					$wait = Also::CATALOG_EVERY;
-				}
+				Connections::mark( $id, $check, Connections::CHECKING, null, Calls::explained( $error->getMessage() ) );
 
-				self::failed( $id, $check, $error->reason, Also::busy_message( $wait ) );
-
-				return;
+				throw new Retry_Later( $wait, $error->getMessage() );
 			}
 
 			if ( $error->retry && $attempt < Queue::MAX_ATTEMPTS ) {
@@ -72,11 +70,13 @@ class Connection_Check {
 
 			return;
 		} catch ( Retry_Later $later ) {
-			// The supplier's limit: the queue waits without using up an attempt. A check that has not failed
-			// yet says when it starts; after a failure the message already gives the regulator's moment.
-			$current = Connections::by_id( $id );
+			// A wait (the supplier's interval, the license, the move from the old hub, a call under way): the
+			// queue starts the check again on time without using an attempt. The check says why it waits,
+			// unless it waits out the backoff of its own failure: that message (the real cause and the same
+			// moment) stays.
+			$now = Connections::by_id( $id );
 
-			if ( null !== $current && Connections::CHECKING === (string) $current['status'] && null === $current['error'] ) {
+			if ( null === $now || Connections::CHECKING !== (string) $now['status'] || '' === (string) $now['error'] ) {
 				Connections::mark( $id, $check, Connections::CHECKING, null, $later->getMessage() );
 			}
 

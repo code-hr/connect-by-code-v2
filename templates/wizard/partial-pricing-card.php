@@ -6,11 +6,15 @@
  */
 
 use ConnectByCode\Pricing\Calculator;
+use ConnectByCode\Pricing\Margins;
 use ConnectByCode\Settings\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
 $cbc_pricing   = Settings::pricing();
+// A saved supplier shows its own values at once, also while its catalog is not read (a pause, a first
+// download): never the Postavke values as if they were its own. wizard.js sets the same ones on load.
+$cbc_own       = isset( $cbc_supplier_id ) && '' !== (string) $cbc_supplier_id ? Margins::get( (string) $cbc_supplier_id )['pricing'] : array();
 $cbc_roundings = Calculator::roundings();
 $cbc_number    = static fn ( float $value ): string => rtrim( rtrim( number_format( $value, 4, '.', '' ), '0' ), '.' );
 $cbc_help      = static fn ( string $text ): string => '<button type="button" class="help dashicons dashicons-editor-help" data-tooltip="' . esc_attr( $text ) . '" aria-label="' . esc_attr( $text ) . '"></button>';
@@ -45,7 +49,7 @@ $cbc_amounts   = array(
 			<div class="cdc-suffix-input">
 				<input type="number" id="cbc_supplier_<?php echo esc_attr( $cbc_key ); ?>" data-cbc-pricing="<?php echo esc_attr( $cbc_key ); ?>"
 					class="cdc-wizard-card__body-item-input-field" min="0" step="any"
-					placeholder="<?php echo esc_attr( $cbc_number( (float) $cbc_pricing[ $cbc_key ] ) ); ?>" value="">
+					placeholder="<?php echo esc_attr( $cbc_number( (float) $cbc_pricing[ $cbc_key ] ) ); ?>" value="<?php echo esc_attr( null === ( $cbc_own[ $cbc_key ] ?? null ) ? '' : $cbc_number( (float) $cbc_own[ $cbc_key ] ) ); ?>">
 				<span class="suffix"><?php echo esc_html( $cbc_field[1] ); ?></span>
 			</div>
 		</div>
@@ -55,7 +59,7 @@ $cbc_amounts   = array(
 			<?php
 			$cbc_dd_name    = 'cbc_supplier_rounding';
 			$cbc_dd_id      = 'cbc_supplier_rounding';
-			$cbc_dd_value   = '';
+			$cbc_dd_value   = (string) ( $cbc_own['rounding'] ?? '' );
 			$cbc_dd_choices = $cbc_rounding;
 			include CBC_PATH . 'templates/partial-dropdown.php';
 			?>

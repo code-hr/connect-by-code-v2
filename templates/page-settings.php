@@ -265,7 +265,7 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 									'out_of_stock' => array( __( 'Kad nisu na stanju', 'connect-by-code' ), __( 'Proizvod se vraća sam čim dobavljač opet ima zalihu.', 'connect-by-code' ), Settings::hide_actions() ),
 									'missing'      => array( __( 'Kad nestanu iz kataloga', 'connect-by-code' ), __( 'Dobavljač više ne nudi artikl. Proizvod se vraća sam ako se artikl opet pojavi.', 'connect-by-code' ), Settings::hide_actions() ),
 									'excluded'     => array( __( 'Kad maknete kategoriju ili brend', 'connect-by-code' ), __( 'Za proizvode čija kategorija ili brend više nisu u odabiru uvoza.', 'connect-by-code' ), Settings::excluded_actions() ),
-									'paused'       => array( __( 'Kad je dobavljač pauziran', 'connect-by-code' ), __( 'Ručno ili zbog plana s manje dobavljača. Cijene i zalihe tada ne stižu. Novo pravilo odmah vrijedi i za već pauzirane, a kad dobavljač opet radi, puni uvoz vraća proizvode.', 'connect-by-code' ), Settings::paused_actions() ),
+									'paused'       => array( __( 'Kad plan ne pokriva dobavljača', 'connect-by-code' ), __( 'Plan s manje dobavljača pauzira višak. Cijene i zalihe tada ne stižu. Novo pravilo odmah vrijedi i za već pauzirane, a kad dobavljač opet radi, uvoz vraća proizvode. Ručna pauza nikad ne mijenja proizvode.', 'connect-by-code' ), Settings::paused_actions() ),
 								);
 								foreach ( $cbc_rules_list as $cbc_key => $cbc_rule ) :
 									?>

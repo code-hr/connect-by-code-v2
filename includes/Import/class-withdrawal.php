@@ -1,7 +1,7 @@
 <?php
 /**
- * Products of a supplier that stops: paused, it leaves them as the settings ask, again whenever that rule
- * changes; removed, it takes its offer off every product and leaves the ones only it offered in the shop
+ * Products of a supplier that stops: paused by the plan, it leaves them as the settings ask, again
+ * whenever that rule changes (the shop's own pause never touches them); removed, it takes its offer off every product and leaves the ones only it offered in the shop
  * or puts them in the trash. Runs in steps in the background, like the import.
  *
  * @package ConnectByCode
@@ -46,7 +46,7 @@ class Withdrawal {
 			return;
 		}
 
-		foreach ( Slots::paused() as $supplier ) {
+		foreach ( Slots::paused( Slots::PLAN ) as $supplier ) {
 			self::start( $supplier, self::PAUSE );
 		}
 	}
@@ -77,8 +77,9 @@ class Withdrawal {
 		$mode     = (string) $mode;
 		$after    = (string) $after;
 
-		// Resumed in the meantime: the full import brings the products back.
-		if ( self::PAUSE === $mode && Slots::active( $supplier ) ) {
+		// Only a plan pause leaves the products by the rule: resumed meanwhile, or paused by the shop
+		// (also a step queued by 2.1.2), nothing changes.
+		if ( self::PAUSE === $mode && Slots::PLAN !== Slots::state( $supplier ) ) {
 			return;
 		}
 

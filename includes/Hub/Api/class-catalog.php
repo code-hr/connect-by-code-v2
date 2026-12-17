@@ -632,9 +632,10 @@ class Catalog {
 	 * The shop's connection to this supplier, or the hub's refusal.
 	 *
 	 * @param bool $refresh The license must be active: calls that change or read the catalog choice.
-	 * @param bool $working Only while the supplier is not paused: calls that fetch or serve its data.
+	 * @param bool $working Only while the connection prepares its data (Slots::prepares()): a pause the
+	 *                      plan has room for keeps the catalog, its choice and settings usable.
 	 * @return array<string, mixed>
-	 * @throws Http_Error Without a license, an active license, the connection, or while paused.
+	 * @throws Http_Error Without a license, an active license, the connection, or paused beyond the plan.
 	 */
 	public static function connection( string $supplier, bool $refresh, bool $working = false ): array {
 		if ( ! License::has_license() ) {
@@ -651,7 +652,7 @@ class Catalog {
 			throw new Http_Error( 404, 'connection', 'Ovaj dobavljač još nije povezan.' );
 		}
 
-		if ( $working && '' !== Slots::paused( $connection ) ) {
+		if ( $working && ! Slots::prepares( $connection ) ) {
 			throw new Http_Error( 403, 'paused', 'Dobavljač je pauziran. Nastavi ga u postavkama dobavljača.' );
 		}
 

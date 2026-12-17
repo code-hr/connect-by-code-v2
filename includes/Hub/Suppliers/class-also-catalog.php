@@ -199,6 +199,7 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 		$fetched  = 0;
 		$failures = 0;
 		$wait     = 0;
+		$stop     = null;
 
 		// A write interrupted in an earlier slice goes on first; the items it writes are already fetched.
 		if ( is_string( Run::cursor( 'write' ) ) ) {
@@ -221,8 +222,10 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 				$wait = max( 5, $later->seconds );
 				break;
 			} catch ( Supplier_Error $error ) {
+				// A refusal (SCI 403) stops the run; datasheets read so far are written, saved ones stay.
 				if ( ! $error->retry ) {
-					throw $error;
+					$stop = $error;
+					break;
 				}
 
 				self::postpone( $sku );
@@ -239,6 +242,11 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 		}
 
 		self::write( $connection );
+
+		if ( null !== $stop ) {
+			throw $stop;
+		}
+
 		Store::specs_done( $connection );
 
 		if ( $wait > 0 ) {
@@ -489,12 +497,15 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 
 		$path = Files::path( $connection, Also::CATALOG_FILE );
 
-		if ( Files::fresh( $path, $fresh ) ) {
+		// Reused only while recent and of the same account (the mark the check writes); a file of another
+		// customer number, or an unfinished .part, is never read as this account's catalog.
+		if ( Files::fresh( $path, $fresh ) && Also::owns( $path, $credentials ) ) {
 			return $path;
 		}
 
 		try {
 			Calls::run( Also::catalog_call( $credentials ), fn (): int => $this->also->download_catalog( $credentials, $path, $timeout ) );
+			file_put_contents( $path . '.customer', (string) ( $credentials['customer'] ?? '' ) );
 		} catch ( Supplier_Error $error ) {
 			if ( 'supplier_busy' === $error->reason ) {
 				$again = max( Also::catalog_wait( $credentials ), 60 );

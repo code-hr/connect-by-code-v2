@@ -30,7 +30,7 @@ $cbc_post_url  = admin_url( 'admin-post.php' );
 if ( '' === $cbc_state ) {
 	$cbc_state_text = __( 'Server osvježava katalog, cijene i zalihe, i trgovina upisuje izmjene po rasporedu.', 'connect-by-code' );
 } elseif ( Slots::MANUAL === $cbc_state ) {
-	$cbc_state_text = __( 'Pauziran ručno. Nastavak rada vraća proizvode punim uvozom.', 'connect-by-code' );
+	$cbc_state_text = __( 'Pauziran ručno. Proizvodi u trgovini se ne mijenjaju, a katalog se i dalje priprema. „Nastavi rad” upisuje pripremljeni katalog.', 'connect-by-code' );
 } else {
 	$cbc_state_text = Imports::paused_title( $cbc_state );
 }
@@ -44,7 +44,7 @@ $cbc_resume_blocked = Slots::MANUAL === $cbc_state && ! Slots::free();
 			<span class="dashicons dashicons-controls-pause"></span>
 			<div class="cdc-wizard-card__title">
 				<strong><?php echo esc_html__( 'Rad dobavljača', 'connect-by-code' ); ?></strong>
-				<p><?php echo esc_html__( 'Pauza zaustavlja uvoz i osvježavanje na serveru. Veza, odabir i marže ostaju spremljeni.', 'connect-by-code' ); ?></p>
+				<p><?php echo esc_html__( 'Pauza zaustavlja svaki upis u trgovinu. Veza, katalog, odabir, polja i marže i dalje se mogu pripremati i mijenjati.', 'connect-by-code' ); ?></p>
 			</div>
 		</div>
 		<div class="cdc-wizard-card__body">
@@ -56,7 +56,7 @@ $cbc_resume_blocked = Slots::MANUAL === $cbc_state && ! Slots::free();
 			<p class="cdc-supplier-settings__rule">
 				<?php
 				/* translators: %s: what happens to the products, e.g. Označi da nije na stanju */
-				echo esc_html( sprintf( __( 'Proizvodi pauziranog dobavljača: %s.', 'connect-by-code' ), $cbc_rule ) );
+				echo esc_html( sprintf( __( 'Kad plan licence ne pokriva dobavljača, njegovi proizvodi: %s.', 'connect-by-code' ), $cbc_rule ) );
 				?>
 				<a href="<?php echo esc_url( $cbc_rules_url ); ?>"><?php echo esc_html__( 'Promijeni pravilo', 'connect-by-code' ); ?></a>
 			</p>
@@ -74,7 +74,7 @@ $cbc_resume_blocked = Slots::MANUAL === $cbc_state && ! Slots::free();
 					<input type="hidden" name="cbc_paused" value="1">
 					<button type="submit" class="cdc-btn cdc-btn--ghost"
 						data-cdc-confirm-title="<?php echo esc_attr( sprintf( /* translators: %s: supplier name */ __( 'Pauzirati dobavljača %s?', 'connect-by-code' ), $cbc_label ) ); ?>"
-						data-cdc-confirm="<?php echo esc_attr( __( 'Uvoz staje i server više ne osvježava ovog dobavljača.', 'connect-by-code' ) . ' ' . Slots::products_note() . ' ' . __( 'Mjesto u planu se oslobađa.', 'connect-by-code' ) ); ?>"
+						data-cdc-confirm="<?php echo esc_attr( __( 'Uvoz u trgovinu staje.', 'connect-by-code' ) . ' ' . Slots::products_note( Slots::MANUAL ) . ' ' . __( 'Mjesto u planu se oslobađa.', 'connect-by-code' ) ); ?>"
 						data-cdc-confirm-ok="<?php echo esc_attr__( 'Pauziraj', 'connect-by-code' ); ?>">
 						<span class="dashicons dashicons-controls-pause" aria-hidden="true"></span>
 						<?php echo esc_html__( 'Pauziraj dobavljača', 'connect-by-code' ); ?>

@@ -15,9 +15,10 @@ foreach ( $cbc_rows as $cbc_row ) :
 	$cbc_works   = (array) ( $cbc_row['activity'] ?? array() );
 	$cbc_first   = $cbc_works[0] ?? null;
 	$cbc_counted = null !== $cbc_first && null !== $cbc_first['percent'];
+	$cbc_waiting = null !== $cbc_first && ! empty( $cbc_first['waiting'] );
 	$cbc_pct     = $cbc_counted ? (int) $cbc_first['percent'] : 100;
 	?>
-<div class="cdc-sync-progress<?php echo $cbc_counted ? '' : ' is-soft'; ?>" data-cbc-import="<?php echo esc_attr( $cbc_row['id'] ); ?>"<?php echo $cbc_busy ? ' data-cbc-import-busy' : ''; ?><?php echo null !== $cbc_first ? '' : ' hidden'; ?>>
+<div class="cdc-sync-progress<?php echo $cbc_counted ? '' : ' is-soft'; ?><?php echo $cbc_waiting ? ' is-waiting' : ''; ?>" data-cbc-import="<?php echo esc_attr( $cbc_row['id'] ); ?>"<?php echo $cbc_busy ? ' data-cbc-import-busy' : ''; ?><?php echo null !== $cbc_first ? '' : ' hidden'; ?>>
 	<div class="cdc-sync-progress__head">
 		<span class="cdc-sync-progress__icon" aria-hidden="true">
 			<span class="dashicons dashicons-update"></span>

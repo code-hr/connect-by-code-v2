@@ -265,7 +265,9 @@ r10_check( 'gotovo' === $result && 2 === $calls && $thrown && 5 === $moving, 're
 // ------------------------------------------------- withdrawal: the paused rule saved during a row
 
 Settings::save( array( 'paused' => Settings::DRAFT ) );
-Slots::pause( R08B_X, true );
+// 2.1.3: the paused rule is the plan's (a manual pause never withdraws).
+ConnectByCode\License\License::save_paused( array( R08B_X => Slots::PLAN ) + ConnectByCode\License\License::paused() );
+Withdrawal::start( R08B_X, Withdrawal::PAUSE );
 $seen = 0;
 $cut  = static function () use ( &$seen ): void {
 	if ( 5 === ++$seen ) {

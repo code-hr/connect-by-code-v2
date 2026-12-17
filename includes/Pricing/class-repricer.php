@@ -33,6 +33,9 @@ class Repricer {
 	/** Seconds to wait while an import step or image copy holds the supplier. */
 	private const BUSY = 30;
 
+	/** Paused suppliers whose prices wait for new rules: worked out when they resume (resume()). */
+	private const DUE = 'cbc_reprice_due';
+
 	public static function boot(): void {
 		add_action( self::HOOK, array( self::class, 'run' ), 10, 2 );
 		add_action( 'cbc_plan_changed', array( self::class, 'start' ), 10, 0 );
@@ -51,7 +54,32 @@ class Repricer {
 		foreach ( array_keys( Sources::all() ) as $supplier ) {
 			if ( Slots::active( (string) $supplier ) ) {
 				self::schedule( (string) $supplier, '', 0 );
+			} else {
+				self::owe( (string) $supplier );
 			}
+		}
+	}
+
+	/**
+	 * The supplier works again: prices that new rules changed while it was paused are worked out now.
+	 */
+	public static function resume( string $supplier ): void {
+		$due = (array) get_option( self::DUE, array() );
+
+		if ( ! in_array( $supplier, $due, true ) ) {
+			return;
+		}
+
+		update_option( self::DUE, array_values( array_diff( $due, array( $supplier ) ) ), false );
+		self::schedule( $supplier, '', 0 );
+	}
+
+	private static function owe( string $supplier ): void {
+		$due = (array) get_option( self::DUE, array() );
+
+		if ( ! in_array( $supplier, $due, true ) ) {
+			$due[] = $supplier;
+			update_option( self::DUE, $due, false );
 		}
 	}
 
@@ -70,6 +98,13 @@ class Repricer {
 
 		$supplier = sanitize_key( (string) $supplier );
 		$after    = (string) $after;
+
+		// Paused meanwhile: nothing is written; the whole run waits for the resume.
+		if ( ! Slots::active( $supplier ) ) {
+			self::owe( $supplier );
+
+			return;
+		}
 
 		if ( ! Import::lock( $supplier ) ) {
 			self::schedule( $supplier, $after, self::BUSY );

@@ -22,6 +22,7 @@ use ConnectByCode\Logs\Log;
 use ConnectByCode\Migration\Sync_Hold;
 use ConnectByCode\Import\Schema;
 use ConnectByCode\Hub\Turn;
+use ConnectByCode\Suppliers\Slots;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -188,7 +189,7 @@ class Media_Queue {
 	private static function next(): void {
 		global $wpdb;
 
-		$at = $wpdb->get_var( 'SELECT MIN(images_at) FROM ' . Schema::products() . ' WHERE images_at IS NOT NULL AND product_id > 0' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+		$at = $wpdb->get_var( 'SELECT MIN(images_at) FROM ' . Schema::products() . ' WHERE images_at IS NOT NULL AND product_id > 0' . self::working() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema, suppliers prepared in working().
 
 		if ( null === $at || ! function_exists( 'as_enqueue_async_action' ) ) {
 			return;
@@ -231,6 +232,22 @@ class Media_Queue {
 	}
 
 	/**
+	 * SQL that leaves out paused suppliers: a pause writes nothing into the shop, photos included. Their rows
+	 * keep their due time and go on once the supplier works again.
+	 */
+	private static function working(): string {
+		global $wpdb;
+
+		$paused = Slots::paused();
+
+		if ( array() === $paused ) {
+			return '';
+		}
+
+		return $wpdb->prepare( ' AND supplier NOT IN (' . implode( ', ', array_fill( 0, count( $paused ), '%s' ) ) . ')', $paused ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- placeholders only.
+	}
+
+	/**
 	 * Due rows for one round: main photos first, then newest; suppliers take turns.
 	 *
 	 * @return list<object>
@@ -241,7 +258,7 @@ class Media_Queue {
 		$table = Schema::products();
 		$rows  = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT supplier, sku, product_id, images FROM {$table} WHERE images_at IS NOT NULL AND images_at <= %d AND product_id > 0 ORDER BY images LIKE '%%\"stage\":\"featured\"%%' DESC, images_at DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				"SELECT supplier, sku, product_id, images FROM {$table} WHERE images_at IS NOT NULL AND images_at <= %d AND product_id > 0" . self::working() . " ORDER BY images LIKE '%%\"stage\":\"featured\"%%' DESC, images_at DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 				time(),
 				self::CANDIDATES
 			)

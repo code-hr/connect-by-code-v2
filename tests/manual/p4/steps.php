@@ -103,7 +103,10 @@ switch ( $step ) {
 		$age( $id, array( 'refreshed_at' => 700000, 'catalog_queued_at' => null, 'offers_queued_at' => null ) );
 
 		cbc_p4_call( 'POST', '/v1/connections/asbis/pause', array( 'paused' => true ) );
-		cbc_p4_check( 'pauzirani dobavljač se ne osvježava', array( 0, array() ), array( Schedule::run(), $types() ) );
+		cbc_p4_check( 'pauzirani dobavljač (ručna pauza): katalog se i dalje priprema (2.1.3)', array( 1, array( 'catalog_refresh' => 1 ) ), array( Schedule::run(), $types() ) );
+		$clear();
+		Catalogs::mark( $id, Catalogs::READY, '', 100 );
+		$age( $id, array( 'refreshed_at' => 700000, 'catalog_queued_at' => null, 'offers_queued_at' => null ) );
 		cbc_p4_call( 'POST', '/v1/connections/asbis/pause', array( 'paused' => false ) );
 		$next = (int) as_next_scheduled_action( Schedule::HOOK, array(), 'connect-by-code' );
 		cbc_p4_check( 'nastavak: provjera rasporeda unutar minute', true, $next > 0 && $next <= time() + 61 );

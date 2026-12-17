@@ -3,9 +3,11 @@
  * Which saved suppliers work on the shop's plan. The server decides; the shop keeps its last answer.
  *
  * A supplier pauses when the shop pauses it. When the shop has more suppliers than a smaller plan allows,
- * all of them pause until the shop picks the ones that work; the others stay paused by the shop. While a
- * supplier is paused nothing of it comes in and its products stand as the settings ask. Once it works
- * again, a full import brings them back.
+ * all of them pause until the shop picks the ones that work; the others stay paused by the shop.
+ *
+ * The shop's own pause (2.1.3) only stops writes into WooCommerce: its products, offers, prices, stock and
+ * statuses stay exactly as they are, while its catalog keeps being prepared locally. A pause by the plan
+ * also leaves its products as the settings ask. Once it works again, one import brings the supplier's data.
  *
  * @package ConnectByCode
  */
@@ -20,6 +22,7 @@ use ConnectByCode\License\License;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
 use ConnectByCode\Pricing\Margins;
+use ConnectByCode\Pricing\Repricer;
 use ConnectByCode\Settings\Settings;
 
 defined( 'ABSPATH' ) || exit;
@@ -41,6 +44,14 @@ class Slots {
 
 	public static function active( string $supplier ): bool {
 		return '' === self::state( $supplier );
+	}
+
+	/**
+	 * Whether the supplier's offers still count for its products: the shop's pause freezes them as they
+	 * are (the winner does not change by the pause), only a plan pause takes them out.
+	 */
+	public static function counts( string $supplier ): bool {
+		return self::PLAN !== self::state( $supplier );
 	}
 
 	/**
@@ -345,26 +356,40 @@ class Slots {
 		Import::stop( $supplier );
 		Alerts::forget( $supplier );
 
-		$why = self::MANUAL === $reason
-			? __( 'Pauziran ručno.', 'connect-by-code' )
-			/* translators: 1: plan name, 2: supplier slots */
-			: sprintf( __( 'Plan %1$s dopušta %2$s dobavljača, pa svi čekaju tvoj odabir.', 'connect-by-code' ), ucfirst( License::plan() ), number_format_i18n( self::limit() ) );
+		if ( self::MANUAL === $reason ) {
+			Log::add( 'supplier.paused', $supplier, __( 'Pauziran ručno.', 'connect-by-code' ) . ' ' . self::products_note( $reason ) );
 
-		Log::add( 'supplier.paused', $supplier, $why . ' ' . self::products_note() );
+			return;
+		}
+
+		/* translators: 1: plan name, 2: supplier slots */
+		$why = sprintf( __( 'Plan %1$s dopušta %2$s dobavljača, pa svi čekaju tvoj odabir.', 'connect-by-code' ), ucfirst( License::plan() ), number_format_i18n( self::limit() ) );
+
+		Log::add( 'supplier.paused', $supplier, $why . ' ' . self::products_note( $reason ) );
 
 		Withdrawal::start( $supplier, Withdrawal::PAUSE );
 	}
 
+	/**
+	 * Resumed: one import brings what the local catalog prepared meanwhile. Until the catalog is ready the
+	 * import waits for it with the real reason (Import::trouble()), never for nothing.
+	 */
 	private static function resumed( string $supplier ): void {
-		Log::add( 'supplier.resumed', $supplier, __( 'Dobavljač opet radi. Puni uvoz vraća proizvode.', 'connect-by-code' ) );
+		Log::add( 'supplier.resumed', $supplier, __( 'Dobavljač opet radi. Uvoz upisuje pripremljeni katalog.', 'connect-by-code' ) );
 
 		Import::start( $supplier );
+		Repricer::resume( $supplier );
 	}
 
 	/**
-	 * What happens to the products of a paused supplier, by the settings.
+	 * What happens to the products of a paused supplier: the shop's pause leaves them as they are, a plan
+	 * pause as the settings ask.
 	 */
-	public static function products_note(): string {
+	public static function products_note( string $reason = self::PLAN ): string {
+		if ( self::MANUAL === $reason ) {
+			return __( 'Proizvodi u trgovini ostaju kakvi jesu, a katalog dobavljača se i dalje priprema.', 'connect-by-code' );
+		}
+
 		switch ( Settings::get()['paused'] ) {
 			case Settings::LEAVE:
 				return __( 'Proizvodi ostaju kakvi jesu.', 'connect-by-code' );

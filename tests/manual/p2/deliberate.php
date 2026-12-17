@@ -30,6 +30,8 @@
  *  - R04g: the catalog answer tells the state of the per-item source's fields (item_fields).
  *  - 2.1.2: a connection tells until when it waits for the supplier (waiting_until) and carries the technical line
  *    apart from its message (detail).
+ *  - 2.1.3: a manually paused connection keeps its catalog prepared and readable (pause stops only the shop's
+ *    writes), where the Hub answered 403 paused.
  *  - Key order inside an item's fields (an object the shop reads by name).
  */
 
@@ -162,6 +164,11 @@ function cbc_p2_deliberate( $hub, $local, array &$noted, string $label = '' ) {
 		$local['rounds'] = $rounds;
 	}
 
+	if ( 'paused' === ( $hub['error'][1] ?? '' ) && ! isset( $local['error'] ) && str_ends_with( $label, 'dok je pauziran' ) ) {
+		$local = $hub;
+		$count( 'pause' );
+	}
+
 	if ( 'rejected' === ( $hub['connection']['error'] ?? '' ) && 'host_key' === ( $local['connection']['error'] ?? '' ) && str_contains( (string) ( $local['connection']['message'] ?? '' ), 'Pristupni podaci nisu poslani' ) ) {
 		$local['connection']['error']   = 'rejected';
 		$local['connection']['message'] = $hub['connection']['message'];
@@ -206,7 +213,7 @@ function cbc_p2_probes( &$hub, &$local, callable $count ): void {
 
 function cbc_p2_deliberate_note( array $noted ): string {
 	return sprintf(
-		'namjerne razlike 2.1.0: offer_at %d (R09), popis polja %d (R04/R04b/R10), novi prijedlog %d (R15), excluded %d (R08b), registarski ključevi probe %d (R04), custom_identity %d (R04d), prvi SFTP ključ %d (R13), ASBIS bez zamjene glavnom slikom %d (R10), ALSO slika kataloga bez CNET galerije %d (R10), JSON popis slika %d (R04)',
+		'namjerne razlike 2.1.0: offer_at %d (R09), popis polja %d (R04/R04b/R10), novi prijedlog %d (R15), excluded %d (R08b), registarski ključevi probe %d (R04), custom_identity %d (R04d), prvi SFTP ključ %d (R13), ASBIS bez zamjene glavnom slikom %d (R10), ALSO slika kataloga bez CNET galerije %d (R10), JSON popis slika %d (R04), čitanje pauzirane veze %d (2.1.3)',
 		$noted['offer_at'] ?? 0,
 		$noted['fields'] ?? 0,
 		$noted['suggested'] ?? 0,
@@ -216,6 +223,7 @@ function cbc_p2_deliberate_note( array $noted ): string {
 		$noted['host_key'] ?? 0,
 		$noted['image_main'] ?? 0,
 		$noted['cnet'] ?? 0,
-		$noted['list'] ?? 0
+		$noted['list'] ?? 0,
+		$noted['pause'] ?? 0
 	);
 }

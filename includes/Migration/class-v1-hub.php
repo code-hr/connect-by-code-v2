@@ -510,6 +510,17 @@ class V1_Hub {
 			Import::note_choice( (string) $supplier );
 		}
 
+		// The old hub's check status says nothing about this host: a connection it left checking or failed is
+		// checked here, with the saved credentials, the regulator and the pause as they are (2.1.3). A
+		// connected one gets its first local catalog from the schedule. Nothing is remapped or reconnected.
+		foreach ( (array) ( $state['made'] ?? array() ) as $id ) {
+			$row = Connections::by_id( (int) $id );
+
+			if ( null !== $row && Connections::CONNECTED !== (string) $row['status'] ) {
+				Connections::recheck( (int) $id );
+			}
+		}
+
 		$stock = self::stock_marks();
 
 		delete_option( 'cbc_hub_held' );

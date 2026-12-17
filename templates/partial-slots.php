@@ -27,10 +27,10 @@ $cbc_slots_working = array_map( $cbc_slots_name, array_values( array_diff( array
 $cbc_slots_done_texts = array(
 	'paused'  => $cbc_slots_count > 1
 		/* translators: %s: number of suppliers */
-		? sprintf( __( 'Pauzirano je %s dobavljača.', 'connect-by-code' ), number_format_i18n( $cbc_slots_count ) ) . ' ' . Slots::products_note()
-		: __( 'Dobavljač je pauziran.', 'connect-by-code' ) . ' ' . Slots::products_note(),
+		? sprintf( __( 'Pauzirano je %s dobavljača.', 'connect-by-code' ), number_format_i18n( $cbc_slots_count ) ) . ' ' . Slots::products_note( Slots::MANUAL )
+		: __( 'Dobavljač je pauziran.', 'connect-by-code' ) . ' ' . Slots::products_note( Slots::MANUAL ),
 	'paused_none' => __( 'Odabrani dobavljači su već pauzirani.', 'connect-by-code' ),
-	'resumed' => __( 'Dobavljač opet radi. Puni uvoz je pokrenut.', 'connect-by-code' ),
+	'resumed' => __( 'Dobavljač opet radi. Uvoz upisuje pripremljeni katalog.', 'connect-by-code' ),
 	'kept'    => array() === $cbc_slots_working
 		? __( 'Odabir je spremljen. Svi dobavljači su pauzirani.', 'connect-by-code' )
 		/* translators: %s: supplier names */

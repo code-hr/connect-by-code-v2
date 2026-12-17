@@ -23,7 +23,7 @@ $cbc_filter_label  = static function ( string $name, int $count ): string {
 	return $name . ' (' . number_format_i18n( $count ) . ')';
 };
 $cbc_post_url      = admin_url( 'admin-post.php' );
-$cbc_pause_note    = __( 'Uvoz staje i server više ne osvježava odabrane dobavljače.', 'connect-by-code' ) . ' ' . Slots::products_note() . ' ' . __( 'Mjesto u planu se oslobađa.', 'connect-by-code' );
+$cbc_pause_note    = __( 'Uvoz u trgovinu staje.', 'connect-by-code' ) . ' ' . Slots::products_note( Slots::MANUAL ) . ' ' . __( 'Mjesto u planu se oslobađa.', 'connect-by-code' );
 ?>
 <div class="cdc-filter-bar" data-supplier-tools data-post="<?php echo esc_url( $cbc_post_url ); ?>" data-nonce="<?php echo esc_attr( wp_create_nonce( Admin::NONCE ) ); ?>">
 	<div class="cdc-search">

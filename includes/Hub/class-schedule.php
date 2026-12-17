@@ -99,16 +99,12 @@ class Schedule {
 			return 'setup';
 		}
 
-		if ( 1 === (int) ( $connection['paused'] ?? 0 ) ) {
-			return 'paused';
-		}
-
 		if ( ! License::is_active() ) {
 			return 'license';
 		}
 
-		if ( ! isset( Slots::active()[ (int) $connection['id'] ] ) ) {
-			return 'plan';
+		if ( ! Slots::prepares( $connection ) ) {
+			return 1 === (int) ( $connection['paused'] ?? 0 ) ? 'paused' : 'plan';
 		}
 
 		return Catalogs::WAITING === ( $row['status'] ?? '' ) ? 'supplier' : '';
@@ -178,6 +174,8 @@ class Schedule {
 			$next   = 0;
 
 			if ( License::is_active() ) {
+				Connections::heal();
+
 				[ $queued, $next ] = self::queue_due();
 			}
 
@@ -206,16 +204,16 @@ class Schedule {
 	private static function queue_due(): array {
 		Slots::forget();
 
+		// A connection without a catalog row yet (moved from the old hub, never refreshed here) is due now.
 		$rows = Db::rows(
-			"SELECT c.id, c.catalog_every, c.offers_every, k.status,
+			"SELECT c.id, c.supplier, c.paused, c.configured_at, c.status AS connection_status, c.catalog_every, c.offers_every, k.status,
 				" . sprintf( Db::UNIX, 'k.refreshed_at' ) . ' AS refreshed, ' . sprintf( Db::UNIX, 'k.offers_at' ) . ' AS offers,
 				' . sprintf( Db::UNIX, 'k.catalog_queued_at' ) . ' AS catalog_queued, ' . sprintf( Db::UNIX, 'k.offers_queued_at' ) . " AS offers_queued
 			FROM {connections} c
-			JOIN {catalogs} k ON k.connection_id = c.id
-			WHERE c.status = 'connected' AND c.configured_at IS NOT NULL AND c.paused = 0"
+			LEFT JOIN {catalogs} k ON k.connection_id = c.id
+			WHERE c.status = 'connected' AND c.configured_at IS NOT NULL"
 		);
 
-		$active = Slots::active();
 		$now    = time();
 		$queued = 0;
 		$next   = 0;
@@ -227,7 +225,7 @@ class Schedule {
 				continue;
 			}
 
-			if ( ! isset( $active[ $id ] ) ) {
+			if ( ! Slots::prepares( array( 'status' => $row['connection_status'] ) + $row ) ) {
 				continue;
 			}
 

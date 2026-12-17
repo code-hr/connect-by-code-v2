@@ -43,12 +43,12 @@ $auths = static fn (): int => is_file( $sftp_log ) ? substr_count( (string) file
 $dirs  = static fn (): array => glob( rtrim( $private, '/' ) . '/catalog-*/*', GLOB_ONLYDIR ) ?: array();
 
 try {
-	// 1. A paused supplier's queued check does not run: no call to the supplier.
+	// 1. 2.1.3: a manual pause stops only the shop's writes; the queued check still runs (through the regulator).
 	$call( 'POST', '/v1/connections', array( 'supplier' => 'asbis', 'credentials' => $inputs['asbis']['credentials'] ) );
 	$call( 'POST', '/v1/connections/asbis/pause', array( 'paused' => true ) );
 	$before = $calls();
 	$drain  = cbc_p3_drain();
-	$check( 'pauza: posao provjere se ne izvršava, nema poziva dobavljaču', array( 0, 'checking' ), array( $calls() - $before, (string) ( $view( 'asbis' )['status'] ?? '' ) ) );
+	$check( 'pauza: provjera veze se i dalje izvršava (2.1.3)', array( true, 'connected' ), array( $calls() > $before, (string) ( $view( 'asbis' )['status'] ?? '' ) ) );
 	$call( 'POST', '/v1/connections/asbis/pause', array( 'paused' => false ) );
 
 	// 2. Connected again: the catalog files are in the private folder, the memory stays small, and the
