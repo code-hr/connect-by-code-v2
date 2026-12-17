@@ -169,7 +169,7 @@ class Imports {
 		$catalog    = (int) ( $source['catalog_categories'] ?? 0 );
 		$paused     = Slots::state( $id );
 		$activity   = '' === $paused ? Activity::of( $id, $import ) : array();
-		$state      = self::state( $import, Alerts::of( $id ), $paused, $activity, $story );
+		$state      = self::state( $import, Alerts::of( $id ), $paused, $activity, $story, '' === $paused && Activity::working( $id ) );
 		$catalog_n  = Activity::catalog( $id );
 
 		return array(
@@ -210,9 +210,10 @@ class Imports {
 	 * @param string                    $paused  Slots::state().
 	 * @param list<array<string, mixed>> $activity Activity::of(), most important first.
 	 * @param array<string, int>        $story   Import::story().
+	 * @param bool                      $working Background work of the supplier still runs (Activity::working()).
 	 * @return array{key: string, class: string, label: string, title: string}
 	 */
-	private static function state( ?array $import, ?array $problem, string $paused, array $activity = array(), array $story = array() ): array {
+	private static function state( ?array $import, ?array $problem, string $paused, array $activity = array(), array $story = array(), bool $working = false ): array {
 		if ( '' !== $paused ) {
 			return array(
 				'key'   => 'inactive',
@@ -233,7 +234,7 @@ class Imports {
 			);
 		}
 
-		// Something runs or waits: the most important names the badge, the tooltip lists everything at once.
+		// The import into the shop runs: its label and its own phase.
 		if ( array() !== $activity ) {
 			return array(
 				'key'   => 'connected',
@@ -258,8 +259,15 @@ class Imports {
 			'key'   => 'connected',
 			'class' => 'is-active',
 			'label' => __( 'Aktivan', 'connect-by-code' ),
-			/* translators: %s: when the last sync finished */
-			'title' => $done > 0 ? sprintf( __( 'Dovršeno. Zadnja sinkronizacija %s.', 'connect-by-code' ), Format::when( $done ) ) : '',
+			'title' => $done > 0 ? sprintf(
+				// Background work (catalog, details, photos) still runs: the last sync is not called done.
+				$working
+					/* translators: %s: when the last sync finished */
+					? __( 'Zadnja sinkronizacija %s.', 'connect-by-code' )
+					/* translators: %s: when the last sync finished */
+					: __( 'Dovršeno. Zadnja sinkronizacija %s.', 'connect-by-code' ),
+				Format::when( $done )
+			) : '',
 		);
 	}
 

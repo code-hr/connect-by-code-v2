@@ -9,6 +9,7 @@
 
 namespace ConnectByCode\Hub\Jobs;
 
+use ConnectByCode\Hub\Calls;
 use ConnectByCode\Hub\Catalog\Catalogs;
 use ConnectByCode\Hub\Catalog\Field_Registry;
 use ConnectByCode\Hub\Catalog\Source_Fields;
@@ -91,7 +92,7 @@ class Catalog_Refresh {
 					Catalogs::WAITING,
 					'',
 					0,
-					sprintf( '%s Novi pokušaj za %d s.', $error->getMessage(), Queue::retry_delay( $attempt ) ),
+					Calls::explained( Calls::retrying( $error, Queue::retry_delay( $attempt ) ) ),
 					$error->reason
 				);
 
@@ -153,7 +154,7 @@ class Catalog_Refresh {
 	public static function failed( int $id, string $message, string $reason ): void {
 		Catalogs::abandon( $id );
 		Catalogs::mark( $id, Catalogs::FAILED, '', 0, $message, $reason );
-		Events::add( $id, 'catalog.error', $message, $reason );
+		Events::add( $id, 'catalog.error', Calls::explained( $message ), $reason );
 		Catalogs::again( $id );
 	}
 

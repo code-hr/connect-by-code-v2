@@ -60,6 +60,8 @@ class Log {
 			'import.full'      => __( 'Uvoz', 'connect-by-code' ),
 			'import.changes'   => __( 'Ažuriranje', 'connect-by-code' ),
 			'import.error'     => $parts['import'][0],
+			'images.ok'        => $parts['images'][1],
+			'images.error'     => $parts['images'][0],
 			'license.ok'       => __( 'Licenca je aktivna', 'connect-by-code' ),
 			'license.plan'     => __( 'Plan promijenjen', 'connect-by-code' ),
 			'license.off'      => __( 'Licenca uklonjena', 'connect-by-code' ),
@@ -86,12 +88,12 @@ class Log {
 	}
 
 	/**
-	 * Price and stock count as catalog news.
+	 * Price and stock count as catalog news, photos as sync news.
 	 */
 	public static function type( string $event ): string {
 		$part = strtok( $event, '.' );
 
-		return 'offers' === $part ? 'catalog' : (string) $part;
+		return array( 'offers' => 'catalog', 'images' => 'import' )[ $part ] ?? (string) $part;
 	}
 
 	public static function is_error( string $event ): bool {
@@ -413,6 +415,10 @@ class Log {
 			$sql[]    = '( event LIKE %s OR event LIKE %s )';
 			$values[] = 'catalog.%';
 			$values[] = 'offers.%';
+		} elseif ( 'import' === $type ) {
+			$sql[]    = '( event LIKE %s OR event LIKE %s )';
+			$values[] = 'import.%';
+			$values[] = 'images.%';
 		} elseif ( isset( self::types()[ $type ] ) ) {
 			$sql[]    = 'event LIKE %s';
 			$values[] = $type . '.%';

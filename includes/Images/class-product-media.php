@@ -528,6 +528,7 @@ class Product_Media {
 	 * @return array<string, array{result: string, file?: string, etag?: string, modified?: string, wait?: int}>
 	 */
 	public static function fetch( array $jobs ): array {
+		self::tools();
 		self::sweep();
 
 		$out = array();
@@ -801,6 +802,8 @@ class Product_Media {
 	 * @param array{etag?: string, modified?: string} $got
 	 */
 	private static function attach( \WC_Product $product, string $sku, string $url, string $file, string $sha, array $got ): int {
+		self::tools();
+
 		$type    = Images::type( $file );
 		$size    = wp_getimagesize( $file );
 		$uploads = wp_upload_dir();
@@ -854,7 +857,7 @@ class Product_Media {
 			'file'       => _wp_relative_upload_path( $target ),
 			'filesize'   => (int) filesize( $target ),
 			'sizes'      => array(),
-			'image_meta' => function_exists( 'wp_read_image_metadata' ) ? (array) wp_read_image_metadata( $target ) : array(),
+			'image_meta' => (array) wp_read_image_metadata( $target ),
 		);
 
 		$id = wp_insert_attachment(
@@ -1022,6 +1025,21 @@ class Product_Media {
 		}
 
 		return false;
+	}
+
+	/**
+	 * WordPress's file and image helpers (wp_tempnam(), wp_read_image_metadata()) live in wp-admin/includes,
+	 * which only wp-admin and admin-ajax load. The queue also runs from WP-Cron, the wake route (REST) and
+	 * Action Scheduler's own runners, so they are loaded here; nothing else of wp-admin is.
+	 */
+	public static function tools(): void {
+		if ( ! function_exists( 'wp_tempnam' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+
+		if ( ! function_exists( 'wp_read_image_metadata' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/image.php';
+		}
 	}
 
 	/**

@@ -342,7 +342,7 @@ for ( $try = 0; $try < 3; $try++ ) {
 	r10_media();
 }
 $row7 = $wpdb->get_row( "SELECT images FROM {$wpdb->prefix}cbc_products WHERE supplier = '" . R10_S . "' AND sku = 'P007'" );
-r10_check( null === $row7->images && (int) r10_product( R10_S, 'P007' )->get_image_id() === $old7 && (int) r10_product( R10_S, 'P008' )->get_image_id() === $old8, 'Nakon 3 pokušaja (500, 404): proizvodi zadržavaju postojeće fotografije', wp_json_encode( array( r10_product( R10_S, 'P007' )->get_image_id(), $old7, r10_product( R10_S, 'P008' )->get_image_id(), $old8 ) ) );
+r10_check( str_contains( (string) $row7->images, '"stage":"retry"' ) && (int) r10_product( R10_S, 'P007' )->get_image_id() === $old7 && (int) r10_product( R10_S, 'P008' )->get_image_id() === $old8, 'Nakon 3 pokušaja (500, 404): proizvodi zadržavaju postojeće fotografije, nova čeka oporavak', wp_json_encode( array( r10_product( R10_S, 'P007' )->get_image_id(), $old7, r10_product( R10_S, 'P008' )->get_image_id(), $old8 ) ) );
 
 // ---------------------------------------------------------------- a held host does not hold the others
 

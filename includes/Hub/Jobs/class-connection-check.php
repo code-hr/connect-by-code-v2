@@ -7,6 +7,7 @@
 
 namespace ConnectByCode\Hub\Jobs;
 
+use ConnectByCode\Hub\Calls;
 use ConnectByCode\Hub\Catalog\Catalogs;
 use ConnectByCode\Hub\Connections;
 use ConnectByCode\Hub\Events;
@@ -62,22 +63,24 @@ class Connection_Check {
 			}
 
 			if ( $error->retry && $attempt < Queue::MAX_ATTEMPTS ) {
-				Connections::mark(
-					$id,
-					$check,
-					Connections::CHECKING,
-					$error->reason,
-					sprintf( '%s Novi pokušaj za %d s.', $error->getMessage(), Queue::retry_delay( $attempt ) )
-				);
+				Connections::mark( $id, $check, Connections::CHECKING, $error->reason, Calls::explained( Calls::retrying( $error, Queue::retry_delay( $attempt ) ) ) );
 
 				throw $error;
 			}
 
-			self::failed( $id, $check, $error->reason, $error->getMessage() );
+			self::failed( $id, $check, $error->reason, Calls::explained( $error->getMessage() ) );
 
 			return;
 		} catch ( Retry_Later $later ) {
-			throw $later; // The supplier's limit: the queue waits without using up an attempt.
+			// The supplier's limit: the queue waits without using up an attempt. A check that has not failed
+			// yet says when it starts; after a failure the message already gives the regulator's moment.
+			$current = Connections::by_id( $id );
+
+			if ( null !== $current && Connections::CHECKING === (string) $current['status'] && null === $current['error'] ) {
+				Connections::mark( $id, $check, Connections::CHECKING, null, $later->getMessage() );
+			}
+
+			throw $later;
 		} catch ( \Throwable $error ) {
 			if ( $attempt >= Queue::MAX_ATTEMPTS ) {
 				self::failed( $id, $check, 'server_error', 'Provjera nije uspjela zbog neočekivane greške u obradi na ovoj trgovini.' );

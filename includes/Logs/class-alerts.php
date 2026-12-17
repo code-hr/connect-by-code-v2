@@ -41,6 +41,7 @@ class Alerts {
 			'catalog'    => array( __( 'Katalog se ne osvježava', 'connect-by-code' ), __( 'Katalog se opet osvježava', 'connect-by-code' ) ),
 			'offers'     => array( __( 'Cijene i zalihe ne stižu', 'connect-by-code' ), __( 'Cijene i zalihe opet stižu', 'connect-by-code' ) ),
 			'import'     => array( __( 'Uvoz u trgovinu je zaustavljen', 'connect-by-code' ), __( 'Uvoz u trgovinu opet radi', 'connect-by-code' ) ),
+			'images'     => array( __( 'Fotografije se ne preuzimaju', 'connect-by-code' ), __( 'Fotografije se opet preuzimaju', 'connect-by-code' ) ),
 			'license'    => array( __( 'Licenca nije aktivna', 'connect-by-code' ), __( 'Licenca je opet aktivna', 'connect-by-code' ) ),
 			'migration'  => array( __( 'Prijenos sa starog poslužitelja čeka', 'connect-by-code' ), __( 'Prijenos sa starog poslužitelja je gotov', 'connect-by-code' ) ),
 		);

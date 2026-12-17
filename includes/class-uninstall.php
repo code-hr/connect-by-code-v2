@@ -11,6 +11,7 @@ namespace ConnectByCode;
 
 use ConnectByCode\Hub\Catalog\Files;
 use ConnectByCode\Hub\Tables;
+use ConnectByCode\Images\Media_Queue;
 use ConnectByCode\Images\Product_Media;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Product_Writer;
@@ -40,6 +41,7 @@ class Uninstall {
 		Product_Media::erase();
 		delete_post_meta_by_key( Product_Writer::SPEC_KEYS );
 		delete_post_meta_by_key( Product_Writer::ORIGIN );
+		delete_post_meta_by_key( Media_Queue::LOST );
 
 		$wpdb->query(
 			$wpdb->prepare(

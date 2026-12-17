@@ -71,54 +71,33 @@ $state = static function ( ?array $import = null ) use ( $sup ): array {
 };
 $keys = static fn( array $a ): string => implode( ',', array_column( $a, 'key' ) );
 
-// Catalog: download first, then processing with a real count.
-Db::run( "UPDATE {catalogs} SET status = 'loading', stage = 'products', progress = 3, message = 'Preuzimam katalog…' WHERE connection_id = ?", array( $conn ) );
-$a = $state();
-$says( 'download' === $keys( $a ) && null === $a[0]['percent'], 'preuzimanje izvora: bez izmišljenog postotka', wp_json_encode( $a ) );
-Db::run( "UPDATE {catalogs} SET stage = 'saving', progress = 61, message = 'Spremam artikle… 1.200 od 4.800' WHERE connection_id = ?", array( $conn ) );
-$a = $state();
-$says( 'catalog' === $keys( $a ) && 25 === $a[0]['percent'], 'obrada kataloga: postotak iz stvarnog broja (1.200 od 4.800 = 25 %)', wp_json_encode( $a ) );
-
-// At once: catalog processing, price list download, import writing prices, photos.
-$offers = as_schedule_single_action( time(), Queue::hook( 'catalog_offers' ), array( array( 'connection' => $conn ) ), Import::GROUP );
-$media  = as_schedule_single_action( time(), Media_Queue::HOOK, array(), Import::GROUP );
-$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}actionscheduler_actions SET status = 'in-progress' WHERE action_id = %d", $offers ) );
-$import = array( 'busy' => true, 'kind' => Import::OFFERS, 'total' => 200, 'percent' => 40, 'phase' => 'Upisujem cijene i zalihe: 80 od 200.' );
-$a      = $state( $import );
-$says( 'offers,catalog,photos' === $keys( $a ) && 40 === $a[0]['percent'], 'istodobno: cijene i zalihe (40 %), obrada kataloga i fotografije, svaka zasebno', $keys( $a ) );
+// Background work alone (catalog download and processing, details, photos, waits): no card, no phase in the
+// badge; only the last sync is no longer called done while it runs.
+Db::run( "UPDATE {catalogs} SET status = 'loading', stage = 'saving', progress = 61, message = 'Spremam artikle… 1.200 od 4.800' WHERE connection_id = ?", array( $conn ) );
+update_option( 'cbc_import_' . $sup, array( 'run' => 'r14', 'status' => Import::DONE, 'kind' => Import::FULL, 'phase' => 'done', 'total' => 10, 'done' => 10, 'started_at' => time() - 600, 'phase_at' => time() - 600, 'finished_at' => time() - 300, 'visible_at' => time() - 600, 'created' => 10, 'updated' => 0, 'unchanged' => 0, 'skipped' => 0, 'failed' => 0, 'removed' => 0, 'errors' => 0, 'message' => '', 'updated_at' => time() ), false );
+update_option( 'cbc_sync_story_' . $sup, array( 'imported_at' => time() - 300, 'imported' => 10, 'updated_at' => 0, 'updated' => 0 ), false );
+$specs = as_schedule_single_action( time(), Queue::hook( 'catalog_specs' ), array( array( 'connection' => $conn ) ), Import::GROUP );
+$media = as_schedule_single_action( time(), Media_Queue::HOOK, array(), Import::GROUP );
+$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}actionscheduler_actions SET status = 'in-progress' WHERE action_id = %d", $specs ) );
+$a = $state( Import::view( $sup ) );
+$says( array() === $a, 'katalog, detalji i fotografije u pozadini: bez kartice i bez tehničkih faza', $keys( $a ) );
 Activity::forget();
 $row = Imports::rows()[0];
-$says( 'Cijene i zalihe' === $row['status']['label'] && 3 === substr_count( $row['status']['title'], "\n" ) + 1, 'oznaka: najvažnija aktivnost, opis: sve tri', $row['status']['label'] . ' / ' . str_replace( "\n", ' | ', $row['status']['title'] ) );
+$says( 'Aktivan' === $row['status']['label'] && ! str_contains( $row['status']['title'], 'Dovršeno' ) && str_contains( $row['status']['title'], 'Zadnja sinkronizacija' ), 'dok posao u pozadini radi, zadnja sinkronizacija nije označena kao dovršena', $row['status']['label'] . ' / ' . $row['status']['title'] );
 
-// The import finishes: the catalog and photos still run, nothing says "done".
-$a = $state( array( 'busy' => false ) + $import );
-$says( 'offers,catalog,photos' === $keys( $a ), 'završen upis cijena ne označava ostalo završenim (cjenik dobavljača i dalje radi)', $keys( $a ) );
-$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}actionscheduler_actions WHERE action_id IN (%d, %d)", $offers, $media ) );
+// The import into the shop: one card, its own count and percentage.
+$import = array( 'busy' => true, 'kind' => Import::OFFERS, 'total' => 200, 'percent' => 40, 'phase' => 'Upisujem cijene i zalihe: 80 od 200.' );
+$a      = $state( $import );
+$says( 'offers' === $keys( $a ) && 40 === $a[0]['percent'] && 'Upisujem cijene i zalihe: 80 od 200.' === $a[0]['detail'], 'uvoz cijena: jedna kartica, obrađeno/ukupno i postotak (pozadinski poslovi se ne prikazuju)', wp_json_encode( $a, JSON_UNESCAPED_UNICODE ) );
+Activity::forget();
+$says( 'import' === $keys( $state( array( 'kind' => Import::FULL ) + $import ) ), 'uvoz proizvoda: ista kartica', '' );
+$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}actionscheduler_actions WHERE action_id IN (%d, %d)", $specs, $media ) );
 Db::run( "UPDATE {catalogs} SET status = 'ready', stage = NULL, message = NULL WHERE connection_id = ?", array( $conn ) );
-$a = $state();
-$says( array() === $a, 'sve stvarno završeno: bez aktivnosti', $keys( $a ) );
-
-// Waiting for the supplier's interval: the catalog job's own message and the call's allowed time.
-$call = str_repeat( 'a', 64 );
-Db::run( 'DELETE FROM {calls} WHERE call_key = ?', array( $call ) );
-Db::run( "INSERT INTO {calls} (call_key, supplier, method, connection_id, allowed_at) VALUES (?, ?, 'GET r14', ?, ?)", array( $call, $sup, $conn, time() + 600 ) );
-Db::run( "UPDATE {catalogs} SET status = 'waiting', message = 'Dobavljač dopušta jedan poziv u 5 min.' WHERE connection_id = ?", array( $conn ) );
-$a = $state();
-$says( 'waiting' === $keys( $a ) && str_contains( $a[0]['detail'], 'Sljedeći poziv dobavljaču dopušten je' ), 'čekanje intervala dobavljača: razlog i vrijeme sljedećeg poziva', $a[0]['detail'] ?? '' );
-Db::run( "UPDATE {catalogs} SET status = 'ready', message = NULL WHERE connection_id = ?", array( $conn ) );
-$later = as_schedule_single_action( time() + 600, Queue::hook( 'catalog_offers' ), array( array( 'connection' => $conn ) ), Import::GROUP );
-$a     = $state();
-$says( 'waiting' === $keys( $a ), 'cjenik čeka interval (posao zakazan iza dopuštenog trenutka)', $keys( $a ) );
-Db::run( 'DELETE FROM {calls} WHERE call_key = ?', array( $call ) );
-as_unschedule_all_actions( Queue::hook( 'catalog_offers' ), array( array( 'connection' => $conn ) ), Import::GROUP );
-
-// Scheduled.
-Db::run( "UPDATE {catalogs} SET status = 'queued' WHERE connection_id = ?", array( $conn ) );
-$next = as_schedule_single_action( time() + 900, Queue::hook( 'catalog_refresh' ), array( array( 'connection' => $conn ) ), Import::GROUP );
-$a    = $state();
-$says( 'scheduled' === $keys( $a ), 'zakazano osvježavanje kataloga', $a[0]['detail'] ?? '' );
-as_unschedule_all_actions( Queue::hook( 'catalog_refresh' ), array( array( 'connection' => $conn ) ), Import::GROUP );
-Db::run( "UPDATE {catalogs} SET status = 'ready' WHERE connection_id = ?", array( $conn ) );
+Activity::forget();
+$row = Imports::rows()[0];
+$says( array() === $row['activity'] && str_starts_with( $row['status']['title'], 'Dovršeno.' ), 'sve stvarno završeno: „Dovršeno”', $row['status']['title'] );
+delete_option( 'cbc_import_' . $sup );
+delete_option( 'cbc_sync_story_' . $sup );
 
 // The import's own percentage: a real count, or none (no climbing bar).
 update_option( 'cbc_import_' . $sup, array( 'run' => 'r14', 'status' => Import::RUNNING, 'kind' => Import::FULL, 'phase' => 'feed', 'total' => 0, 'done' => 0, 'started_at' => time() - 120, 'phase_at' => time() - 120, 'finished_at' => 0, 'visible_at' => time() - 120, 'created' => 0, 'updated' => 0, 'unchanged' => 0, 'skipped' => 0, 'failed' => 0, 'removed' => 0, 'errors' => 0, 'message' => '', 'updated_at' => time() ), false );

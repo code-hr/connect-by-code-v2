@@ -23,7 +23,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	private const VERSION = 23;
+	private const VERSION = 25;
 
 	private const OPTION = 'cbc_db_version';
 
@@ -170,6 +170,11 @@ class Schema {
 		// Registered fields from before seen_at (20, 21) start their month now; none goes on the upgrade.
 		if ( $installed > 0 && $installed < 21 ) {
 			\ConnectByCode\Hub\Db::run( 'UPDATE {catalog_fields} SET seen_at = UTC_TIMESTAMP() WHERE seen_at IS NULL' );
+		}
+
+		// Photos 2.1.0 gave up on (25): written again once, so they return to the queue and its recovery.
+		if ( $installed > 0 && $installed < 25 ) {
+			\ConnectByCode\Images\Media_Queue::revive();
 		}
 
 		update_option( self::OPTION, self::VERSION );

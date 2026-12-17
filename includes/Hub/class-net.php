@@ -24,6 +24,9 @@ class Net {
 	/** Largest answer kept in memory. */
 	private const MAX_BODY = 64 * 1024 * 1024;
 
+	/** How long the last request took, in ms, for the call gate's record. */
+	private static int $took = -1;
+
 	/**
 	 * GET with extra cURL options (client certificates). Errno 0 means an HTTP answer arrived.
 	 *
@@ -233,7 +236,7 @@ class Net {
 		fclose( $handle );
 		// phpcs:enable
 
-		Calls::observe( $out['status'], $errno );
+		Calls::observe( $out['status'], $errno, '', $out['error'], (int) round( (float) curl_getinfo( $curl, CURLINFO_TOTAL_TIME ) * 1000 ) );
 
 		self::stopped( $stop, CURLE_FILESIZE_EXCEEDED === $errno ? Size::MAX + 1 : $bytes );
 
@@ -299,6 +302,8 @@ class Net {
 		add_filter( 'http_allowed_safe_ports', $port );
 		add_filter( 'http_request_host_is_external', array( self::class, 'dev_host' ), 10, 2 );
 
+		$start = microtime( true );
+
 		try {
 			return wp_safe_remote_request(
 				$url,
@@ -315,6 +320,7 @@ class Net {
 				+ ( isset( $options[ CURLOPT_CAINFO ] ) ? array( 'sslcertificates' => (string) $options[ CURLOPT_CAINFO ] ) : array() )
 			);
 		} finally {
+			self::$took = (int) round( ( microtime( true ) - $start ) * 1000 );
 			remove_action( 'http_api_curl', $set );
 			remove_filter( 'http_allowed_safe_ports', $port );
 			remove_filter( 'http_request_host_is_external', array( self::class, 'dev_host' ), 10 );
@@ -520,7 +526,7 @@ class Net {
 		$message = $error->get_error_message();
 		$errno   = preg_match( '/cURL error (\d+)/', $message, $match ) ? (int) $match[1] : CURLE_COULDNT_CONNECT;
 
-		Calls::observe( 0, $errno );
+		Calls::observe( 0, $errno, '', $message, self::$took );
 
 		return array(
 			'status' => 0,
@@ -535,6 +541,6 @@ class Net {
 	 * @param array<string, mixed> $response
 	 */
 	private static function answered( array $response ): void {
-		Calls::observe( (int) wp_remote_retrieve_response_code( $response ), 0, (string) wp_remote_retrieve_header( $response, 'retry-after' ) );
+		Calls::observe( (int) wp_remote_retrieve_response_code( $response ), 0, (string) wp_remote_retrieve_header( $response, 'retry-after' ), '', self::$took );
 	}
 }

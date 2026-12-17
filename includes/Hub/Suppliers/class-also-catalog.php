@@ -13,6 +13,7 @@ namespace ConnectByCode\Hub\Suppliers;
 
 use ConnectByCode\Hub\Calls;
 use ConnectByCode\Hub\Catalog\Run;
+use ConnectByCode\Hub\Catalog\Details;
 use ConnectByCode\Hub\Catalog\Field_Registry;
 use ConnectByCode\Hub\Catalog\Source_Fields;
 use ConnectByCode\Hub\Catalog\Files;
@@ -20,6 +21,7 @@ use ConnectByCode\Hub\Catalog\Gtin;
 use ConnectByCode\Hub\Catalog\Lookup;
 use ConnectByCode\Hub\Catalog\Offer_Writer;
 use ConnectByCode\Hub\Catalog\Product_Writer;
+use ConnectByCode\Import\Product_Writer as Shop_Writer;
 use ConnectByCode\Hub\Catalog\Spec_Writer;
 use ConnectByCode\Hub\Catalog\Store;
 use ConnectByCode\Hub\Db;
@@ -67,8 +69,6 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 	/** Garantni_rok value that means "no stated warranty". */
 	private const NO_WARRANTY = 99;
 
-	/** Datasheets are fetched again after this many seconds. */
-	private const DETAILS_FRESH = 7 * 86400;
 
 	/** sFTP files whose columns the shop maps, with their path prefix (CNET) or none (stock). */
 	private const SOURCE_FILES = array(
@@ -81,8 +81,6 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 	/** Rows of each sFTP file read for its columns before the first refresh. */
 	private const SCAN_ROWS = 200;
 
-	/** A product whose datasheet did not answer is tried again after this many seconds. */
-	private const DETAILS_RETRY = 86400;
 
 	/** A specifications run hands the worker back after this many seconds and continues as the next run. */
 	private const DETAILS_BUDGET = 120;
@@ -898,14 +896,19 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 		} else {
 			[ $where, $params ] = Store::selection( $connection, $categories );
 
-			$skus = Db::column( "SELECT sku FROM {catalog_products} WHERE {$where} ORDER BY available DESC, sku", $params );
+			// Of the choice, only what the shop really shows with this supplier's content: products the
+			// import skipped (stock, photo, an existing product left alone), offers on another supplier's
+			// product, locked and prices only ones would never show the details. New products come first
+			// (never fetched, see due()) as soon as the import created them.
+			$shop = Shop_Writer::content_skus( 'also' );
+			$skus = array_values( array_filter( Db::column( "SELECT sku FROM {catalog_products} WHERE {$where} ORDER BY available DESC, sku", $params ), static fn ( $sku ): bool => isset( $shop[ (string) $sku ] ) ) );
 		}
 
 		return array_map( 'strval', $skus );
 	}
 
 	/**
-	 * The wanted products without a datasheet from the last week: never fetched first, then the oldest.
+	 * The wanted products whose datasheet is due (Details::due(): never fetched first, the oldest between).
 	 *
 	 * @param list<string> $wanted
 	 * @return list<string>
@@ -924,12 +927,7 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 			}
 		}
 
-		$stale = time() - self::DETAILS_FRESH;
-		$due   = array_filter( $wanted, static fn ( string $sku ): bool => ( $fetched[ $sku ] ?? 0 ) < $stale );
-
-		usort( $due, static fn ( string $a, string $b ): int => ( $fetched[ $a ] ?? 0 ) <=> ( $fetched[ $b ] ?? 0 ) );
-
-		return $due;
+		return Details::due( 'also', $wanted, $fetched );
 	}
 
 	/**
@@ -938,7 +936,8 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 	private static function remember( string $sku, ?array $specs ): void {
 		Db::run(
 			'INSERT INTO {supplier_items} (supplier, sku, specs, fetched_at) VALUES (?, ?, ?, UTC_TIMESTAMP())
-			ON DUPLICATE KEY UPDATE specs = VALUES(specs), fetched_at = VALUES(fetched_at)',
+			ON DUPLICATE KEY UPDATE specs = COALESCE(VALUES(specs), specs), fetched_at = VALUES(fetched_at)',
+			// An empty answer keeps the datasheet the item had: the shop never loses valid details to it.
 			array( 'also', $sku, null === $specs || array() === $specs ? null : json_encode( $specs, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE ) )
 		);
 	}
@@ -950,7 +949,7 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 		Db::run(
 			'INSERT INTO {supplier_items} (supplier, sku, specs, fetched_at) VALUES (?, ?, NULL, UTC_TIMESTAMP() - INTERVAL ? SECOND)
 			ON DUPLICATE KEY UPDATE fetched_at = VALUES(fetched_at)',
-			array( 'also', $sku, self::DETAILS_FRESH - self::DETAILS_RETRY )
+			array( 'also', $sku, Details::postpone( 'also', $sku ) )
 		);
 	}
 

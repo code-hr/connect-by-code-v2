@@ -8,6 +8,7 @@
 
 namespace ConnectByCode\Hub\Catalog;
 
+use ConnectByCode\Hub\Calls;
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Events;
 use ConnectByCode\Hub\Queue;
@@ -186,7 +187,8 @@ class Catalogs {
 		}
 
 		Db::run( 'UPDATE {catalogs} SET offers_error = ?, offers_message = ? WHERE connection_id = ?', array( $reason, $message, $connection ) );
-		Events::add( $connection, 'offers.error', $message, $reason );
+		// The technical line only in the log: a repeated refusal stays one entry (compared without it).
+		Events::add( $connection, 'offers.error', Calls::explained( $message ), $reason );
 	}
 
 	/**

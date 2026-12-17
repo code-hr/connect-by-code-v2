@@ -184,6 +184,9 @@ r10_check( 0 === $n1 - $n0 && 0 === $s1 - $s0 && 0 === $a1 - $a0 && ! isset( $re
 // --- 7. Controlled price list: two prices and one availability in the selection, one price outside it. ---
 $pick    = array_slice( array_keys( $links ), 0, 3 );
 $outside = (string) array_key_first( array_filter( $rows, static fn( $r ) => ! in_array( $r['category_id'], R15_CHOICE, true ) && (int) $r['available'] > 0 ) );
+unset( $rows, $choice ); // ~9 000 catalog rows with content: the rest of the test (one process) needs the memory.
+gc_collect_cycles();
+gc_mem_caches();
 r15_edit(
 	'GetProductsPriceList',
 	static function ( string $xml ) use ( $pick, $outside ): string {

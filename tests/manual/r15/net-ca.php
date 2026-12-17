@@ -33,6 +33,8 @@ $own = $get( (string) getenv( 'R15_CA' ) );
 r10_check( 200 === $own['status'] && $own['bytes'] > 0, 'CA dobavljača stiže do cURL-a (poslužitelj s vlastitim CA)', $own['status'] . ' ' . $own['error'] );
 $other = $get( (string) getenv( 'R15_OTHER_CA' ) );
 r10_check( 60 === $other['errno'], 'tuđi CA i dalje odbija poslužitelj (provjera ostaje stroga)', $other['errno'] . ' ' . $other['error'] );
+$row = (array) \ConnectByCode\Hub\Db::row( "SELECT last_errno, last_phase, last_error FROM {calls} WHERE method = 'image:b2b.msan.hr'" );
+r10_check( 60 === (int) $row['last_errno'] && 'certificate' === $row['last_phase'] && '' !== $row['last_error'] && ! str_contains( (string) $row['last_error'], '/' ) && ! str_contains( (string) $row['last_error'], 'cURL error' ), 'stvarna TLS greška: faza certifikat i očišćena poruka cURL-a u retku regulatora', wp_json_encode( $row ) );
 $wp = $get( ABSPATH . WPINC . '/certificates/ca-bundle.crt' );
 r10_check( 60 === $wp['errno'], 'paket WordPressa ne prihvaća poslužitelj privatnog CA (kao stvarni MSAN)', (string) $wp['errno'] );
 r10_summary();

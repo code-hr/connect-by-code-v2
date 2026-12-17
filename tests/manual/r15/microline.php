@@ -95,6 +95,12 @@ r10_check( 1 === ( $req['api:ItemListAndData'] ?? 0 ) && 1 === ( $req['api:Price
 // --- 2. Fields of every source. ---
 $fields = array_column( Db::rows( 'SELECT source, COUNT(*) n FROM {catalog_fields} WHERE connection_id = ? GROUP BY source', array( r10_id( 'microline' ) ) ), 'n', 'source' );
 r10_check( (int) ( $fields['katalog'] ?? 0 ) >= 20 && (int) ( $fields['cjenik'] ?? 0 ) >= 15 && (int) ( $fields['detalji'] ?? 0 ) >= 30, 'otkrivena polja sva tri izvora (Katalog, Cjenik, Detalji artikla)', wp_json_encode( $fields ) );
+// What the wizard draws (wizard.js fieldGroups(): one group per source, its fields by `source`): the answer of
+// the admin's catalog call, not only the registry.
+$wizard = ConnectByCode\Suppliers\Catalog::get( 'microline' );
+$shown  = is_array( $wizard ) ? array_count_values( array_map( static fn( $f ) => (string) ( $f['source'] ?? '' ), (array) ( $wizard['fields'] ?? array() ) ) ) : array();
+$groups = is_array( $wizard ) ? array_column( (array) ( $wizard['sources'] ?? array() ), 'name', 'id' ) : array();
+r10_check( isset( $groups['detalji'] ) && (int) ( $shown['detalji'] ?? 0 ) >= 30 && '' === (string) ( $wizard['itemFields'] ?? 'x' ), 'čarobnjak prikazuje skupinu „' . ( $groups['detalji'] ?? 'Detalji artikla' ) . '” s naučenim poljima, bez oznake učitavanja', wp_json_encode( $shown ) . ' itemFields=' . (string) ( $wizard['itemFields'] ?? '' ) );
 
 // --- 3. Categories: hierarchy as the supplier gives it. ---
 $tree = Db::rows( 'SELECT category_id, path, products FROM {catalog_categories} WHERE connection_id = ? AND category_id IN (?, ?)', array( r10_id( 'microline' ), 'ad', 'ad.100' ) );
@@ -121,8 +127,10 @@ r15_info( sprintf( 'odabir: %d proizvoda u %d kategorija; dostupno %d; bez fotog
 $mark  = r15_mark();
 $start = microtime( true );
 $q0    = $GLOBALS['wpdb']->num_queries;
+$specs_before = count( as_get_scheduled_actions( array( 'hook' => 'cbc_hub_catalog_specs', 'status' => ActionScheduler_Store::STATUS_PENDING, 'per_page' => 50 ), 'ids' ) );
 Import::start( 'microline' );
 $steps  = r10_imports();
+$specs_after = count( as_get_scheduled_actions( array( 'hook' => 'cbc_hub_catalog_specs', 'status' => ActionScheduler_Store::STATUS_PENDING, 'per_page' => 50 ), 'ids' ) );
 $write  = microtime( true ) - $start;
 $links  = r15_links( 'microline' );
 $state  = (array) get_option( 'cbc_import_microline' );
@@ -131,6 +139,7 @@ r15_info( sprintf( 'prvi uvoz u WooCommerce: %.1f s, %d koraka, %d SQL upita Wor
 r10_check( count( $links ) === count( $expect ) && array() === array_diff_key( $links, $expect ), 'uvezeni su točno dostupni proizvodi odabranih kategorija (bez zalihe i bez fotografije preskočeni)', count( $links ) . ' / očekivano ' . count( $expect ) );
 r10_check( array() === array_diff_key( $links, $choice ), 'nijedan proizvod izvan odabranih kategorija' );
 r10_check( array() === array_diff_key( r15_requests( $mark ), array( 'photo' => 1, 'photo-refused' => 1 ) ), 'uvoz ne zove API dobavljača', wp_json_encode( r15_requests( $mark ) ) );
+r10_check( 0 === $specs_before && 1 === $specs_after, 'uvoz s novim proizvodima odmah stavlja u red jedan posao detalja (bez čekanja sljedećeg kataloga)', $specs_before . ' → ' . $specs_after );
 
 // --- 5. One product as the shop sees it. ---
 $sku     = (string) array_key_first( array_filter( $links, static fn( $id, $s ) => '' !== (string) $rows[ $s ]['ean'] && '' !== (string) Db::value( 'SELECT specs FROM {supplier_items} WHERE sku = ?', array( $s ) ), ARRAY_FILTER_USE_BOTH ) );
@@ -332,6 +341,84 @@ Schedule::run();
 $next = (int) as_next_scheduled_action( 'cbc_hub_schedule', array(), Import::GROUP );
 r15_info( sprintf( 'raspored: katalog svakih %d h, cijene svakih %d h; sljedeći katalog %s, sljedeće cijene %s; provjera rasporeda %s', $times['catalog_every'] / 3600, $times['offers_every'] / 3600, gmdate( 'H:i', (int) $times['next_catalog'] ), gmdate( 'H:i', (int) $times['next_offers'] ), $next ? gmdate( 'H:i', $next ) : '-' ) );
 r10_check( $next > time() && abs( $next - min( (int) $times['next_catalog'], (int) $times['next_offers'] ) ) <= 120, 'automatika: sljedeća provjera zakazana na prvi rok (UTC)', gmdate( 'H:i:s', $next ) );
+
+// --- 13. Item details only for what the shop shows with Microline's content. ---
+$asked = array();
+add_filter(
+	'pre_http_request',
+	static function ( $pre, $args, $url ) use ( &$asked ) {
+		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
+
+		if ( str_ends_with( (string) wp_parse_url( $url, PHP_URL_PATH ), 'ItemData.ashx' ) && 'cbc-provjera-prijave' !== ( $query['itemKey'] ?? '' ) ) {
+			$asked[] = (string) ( $query['itemKey'] ?? '' );
+		}
+
+		return $pre;
+	},
+	1,
+	3
+);
+$linked   = r15_links( 'microline' );
+$locked   = (string) array_keys( $linked )[0];
+$priced   = (string) array_keys( $linked )[1];
+$kept_sku = (string) array_key_first( array_filter( $linked, static fn( $id, $s ) => ! in_array( (string) $s, array( $locked, $priced ), true ) && '' !== (string) Db::value( 'SELECT specs FROM {supplier_items} WHERE supplier = ? AND sku = ?', array( 'microline', (string) $s ) ), ARRAY_FILTER_USE_BOTH ) );
+$kept     = (string) Db::value( 'SELECT specs FROM {supplier_items} WHERE supplier = ? AND sku = ?', array( 'microline', $kept_sku ) );
+update_post_meta( $linked[ $locked ], '_cbc_locked', 'yes' );
+update_post_meta( $linked[ $priced ], '_cbc_prices_only', 'yes' );
+$all_rows = r15_catalog_rows( 'microline' );
+$unused   = array_keys( array_diff_key( array_filter( $all_rows, static fn( $r ) => in_array( $r['category_id'], array_merge( R15_CHOICE, array( $add ) ), true ) ), $linked ) );
+Db::run( 'UPDATE {supplier_items} SET fetched_at = UTC_TIMESTAMP() - INTERVAL 40 DAY WHERE supplier = ?', array( 'microline' ) ); // Past 30 days and the spread.
+Db::run( 'UPDATE {calls} SET allowed_at = 0, lease_until = 0, attempt_at = 0' );
+ConnectByCode\Hub\Queue::push( 'catalog_specs', array( 'connection' => r10_id( 'microline' ) ) );
+r10_jobs( 6 );
+$allowed = array_diff( array_map( 'strval', array_keys( $linked ) ), array( $locked, $priced ) );
+r15_info( sprintf( 'detalji: zatraženo %d artikala; u odabiru bez proizvoda u trgovini %d, zaključan 1, samo cijene 1', count( array_unique( $asked ) ), count( $unused ) ) );
+r10_check( array() !== $asked && array() === array_diff( $asked, $allowed ), 'detalji samo za proizvode u trgovini s Microlineovim sadržajem', count( array_diff( $asked, $allowed ) ) . ' izvan' );
+r10_check( ! in_array( $locked, $asked, true ) && ! in_array( $priced, $asked, true ) && array() === array_intersect( $asked, $unused ), 'bez detalja za zaključan proizvod, „samo cijene” i preskočene artikle odabira', '' );
+r10_check( '' !== $kept && $kept === (string) Db::value( 'SELECT specs FROM {supplier_items} WHERE supplier = ? AND sku = ?', array( 'microline', $kept_sku ) ), 'neuspio zahtjev zadržava prije spremljene detalje', $kept_sku );
+
+// Prices and stock, then a mapping without specifications or details: no item is asked.
+$asked = array();
+Catalogs::queue_offers( r10_id( 'microline' ) );
+r10_jobs( 6 );
+r10_check( array() === $asked, 'cjenik ne traži detalje', count( $asked ) . ' zahtjeva' );
+$settings = (array) json_decode( (string) Db::value( 'SELECT settings FROM {connections} WHERE supplier = ?', array( 'microline' ) ), true );
+$settings['fields'] = array_filter( (array) $settings['fields'], static fn( $target, $key ) => 'specs' !== $key && 'specifications' !== $target, ARRAY_FILTER_USE_BOTH );
+unset( $settings['details'] );
+Db::run( 'UPDATE {connections} SET settings = ? WHERE supplier = ?', array( wp_json_encode( $settings ), 'microline' ) );
+ConnectByCode\Hub\Queue::push( 'catalog_specs', array( 'connection' => r10_id( 'microline' ) ) );
+r10_jobs( 6 );
+r10_check( array() === $asked, 'bez mapiranih specifikacija i detalja posao detalja ne zove dobavljača', count( $asked ) . ' zahtjeva' );
+
+// --- 14. Details are asked again after 30 days, spread over the next week; new items never starve the old. ---
+$settings['fields']['specs'] = 'specifications';
+Db::run( 'UPDATE {connections} SET settings = ? WHERE supplier = ?', array( wp_json_encode( $settings ), 'microline' ) );
+$asked = array();
+Db::run( 'UPDATE {supplier_items} SET fetched_at = UTC_TIMESTAMP() - INTERVAL 29 DAY WHERE supplier = ?', array( 'microline' ) );
+Db::run( 'UPDATE {calls} SET allowed_at = 0, lease_until = 0, attempt_at = 0' );
+ConnectByCode\Hub\Queue::push( 'catalog_specs', array( 'connection' => r10_id( 'microline' ) ) );
+r10_jobs( 6 );
+r10_check( array() === $asked, 'detalji stari 29 dana se ne traže ponovno', count( $asked ) . ' zahtjeva' );
+
+$skus  = array_map( static fn( $i ) => 'T' . $i, range( 1, 2000 ) );
+$ages  = array_map( static fn( $sku ) => ConnectByCode\Hub\Catalog\Details::age( 'microline', $sku ), $skus );
+$days  = count( array_unique( array_map( static fn( $age ) => intdiv( $age, DAY_IN_SECONDS ), $ages ) ) );
+r10_check( min( $ages ) >= 30 * DAY_IN_SECONDS && max( $ages ) < 37 * DAY_IN_SECONDS && 7 === $days && ConnectByCode\Hub\Catalog\Details::age( 'microline', 'T1' ) === ConnectByCode\Hub\Catalog\Details::age( 'microline', 'T1' ), 'rok detalja 30 dana, stabilno raspoređen po artiklu kroz sljedećih 7 dana', $days . ' dana, ' . intdiv( min( $ages ), DAY_IN_SECONDS ) . '–' . intdiv( max( $ages ), DAY_IN_SECONDS ) );
+
+$fetched = array();
+foreach ( $skus as $i => $sku ) {
+	$fetched[ $sku ] = $i < 1000 ? 0 : time() - 40 * DAY_IN_SECONDS - $i; // 1000 new, 1000 stale (older first by index).
+}
+$fetched['T1999'] = time() - 20 * DAY_IN_SECONDS; // Fresh: never due.
+$order = ConnectByCode\Hub\Catalog\Details::due( 'microline', $skus, $fetched );
+$head  = array_slice( $order, 0, 100 );
+$old   = array_values( array_filter( $head, static fn( $sku ) => $fetched[ $sku ] > 0 ) );
+r10_check( 25 === count( $old ) && 0 === $fetched[ $order[0] ] && $fetched[ $order[3] ] > 0 && 'T2000' === $old[0], 'novi artikli prvi, svako 4. mjesto najstariji zastarjeli (bez izgladnjivanja)', count( $old ) . ' od 100, prvi stari ' . ( $old[0] ?? '-' ) );
+r10_check( 1999 === count( $order ) && ! in_array( 'T1999', $order, true ), 'svježi artikl nije na redu', count( $order ) . ' na redu' );
+
+$sku = 'T7';
+$at  = time() - ConnectByCode\Hub\Catalog\Details::postpone( 'microline', $sku );
+r10_check( array() === ConnectByCode\Hub\Catalog\Details::due( 'microline', array( $sku ), array( $sku => $at ) ) && array( $sku ) === ConnectByCode\Hub\Catalog\Details::due( 'microline', array( $sku ), array( $sku => $at - DAY_IN_SECONDS - 1 ) ), 'artikl bez odgovora ponovno za 1 dan', '' );
 
 r15_info( sprintf( 'ukupno %.0f s; vrh memorije %.1f MB; zahtjevi u testu: %s', microtime( true ) - $t0, memory_get_peak_usage() / 1048576, wp_json_encode( r15_requests() ) ) );
 r15_no_missing();

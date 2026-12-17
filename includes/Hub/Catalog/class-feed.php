@@ -276,6 +276,19 @@ class Feed {
 	}
 
 	/**
+	 * The mapping takes something of the specifications or of per item details: a field mapped to
+	 * „Atributi iz specifikacija”, the adapter's specification key mapped anywhere, or a field of the details.
+	 * Without that, no specification run asks a supplier or reads a specification file.
+	 *
+	 * @param array<string, mixed> $settings
+	 */
+	public static function wants_details( array $settings ): bool {
+		$fields = is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array();
+
+		return self::takes_specs( $settings ) || ( '' !== ( $fields['specs'] ?? '' ) && array() !== ( $fields['specs'] ?? '' ) );
+	}
+
+	/**
 	 * Whether the shop takes what per item details give: the specification table or other mapped fields
 	 * of the answer (settings.details, Api\Catalog::save()).
 	 *

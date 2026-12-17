@@ -136,16 +136,32 @@ $hr = count( array_filter( $tree, static fn( $p ) => 1 === preg_match( '/Monitor
 r10_check( $hr > 10, 'hrvatski nazivi kategorija iz apoc-hr', $hr . ' od ' . count( $tree ) . ', npr. ' . (string) ( array_values( array_filter( $tree, static fn( $p ) => 2 === substr_count( $p, ' › ' ) ) )[0] ?? '' ) );
 
 // --- 2. Choice (by product of the offline ALSO test's categories), mapping with sFTP and SCI fields. ---
-$rows   = r15_catalog_rows( 'also' );
-$probe  = array();
+// The catalog is read page by page (its content is ~70 MB with sFTP and CNET): only SKU => category stays.
+$rows  = array();
+$probe = array();
+$after = '';
 
-foreach ( $rows as $s => $r ) {
-	$c = (array) json_decode( (string) $r['content'], true );
+do {
+	$page = Db::rows( 'SELECT sku, category_id, available, content FROM {catalog_products} WHERE connection_id = ? AND active = 1 AND sku > ? ORDER BY sku LIMIT 500', array( r10_id( 'also' ), $after ) );
 
-	if ( (int) $r['available'] > 0 && array() !== (array) ( $c['image'] ?? array() ) && '' !== (string) ( $c['description'] ?? '' ) && array() !== (array) ( $c['gallery'] ?? array() ) ) {
-		$probe[ (string) $r['category_id'] ][] = $s;
+	foreach ( $page as $r ) {
+		$s          = (string) $r['sku'];
+		$after      = $s;
+		$rows[ $s ] = (string) $r['category_id'];
+		$c          = (array) json_decode( (string) $r['content'], true );
+
+		if ( (int) $r['available'] > 0 && array() !== (array) ( $c['image'] ?? array() ) && '' !== (string) ( $c['description'] ?? '' ) && array() !== (array) ( $c['gallery'] ?? array() ) ) {
+			$probe[ (string) $r['category_id'] ][] = $s;
+		}
 	}
-}
+} while ( 500 === count( $page ) );
+
+unset( $page, $c );
+$content = static function ( string $sku ): array {
+	static $seen = array();
+
+	return $seen[ $sku ] ??= (array) json_decode( (string) Db::value( 'SELECT content FROM {catalog_products} WHERE connection_id = ? AND sku = ?', array( r10_id( 'also' ), $sku ) ), true );
+};
 
 uasort( $probe, static fn( $a, $b ) => count( $a ) <=> count( $b ) );
 $choice = array();
@@ -175,15 +191,21 @@ $answer     = r10_call( 'POST', '/v1/connections/also/settings', array( 'categor
 $sheets0    = count( $GLOBALS['sheets'] );
 r10_jobs();
 r10_check( ! isset( $answer['error'] ) && array() !== $choice, 'spremanje mapiranja (uz Specifikacije → Atributi) i odabira', wp_json_encode( $choice ) . ' ' . (string) ( $answer['error'] ?? '' ) );
-$chosen = array_filter( $rows, static fn( $r ) => in_array( (string) $r['category_id'], $choice, true ) );
-$asked  = array_unique( array_slice( $GLOBALS['sheets'], $sheets0 ) );
-r10_check( array() !== $asked && array() === array_diff( $asked, array_keys( $chosen ) ), 'SCI tehnički listovi samo za odabrane proizvode, kroz regulator', count( $asked ) . ' listova, odabir ' . count( $chosen ) );
+$chosen = array_filter( $rows, static fn( $category ) => in_array( $category, $choice, true ) );
+// Pilot-1: datasheets only for products the shop has with ALSO's content, so none before the first import.
+r10_check( count( $GLOBALS['sheets'] ) === $sheets0, 'prije uvoza nijedan SCI tehnički list (detalji samo za proizvode u trgovini)', ( count( $GLOBALS['sheets'] ) - $sheets0 ) . ' listova' );
 
 // --- 3. Import with quantities from stock.txt. ---
 Sources::save( 'also', array( 'label' => 'ALSO', 'logo' => '', 'connection' => 'XML', 'products' => 0, 'categories' => count( $choice ), 'catalog_categories' => (int) $cat['categories'], 'saved_at' => time(), 'import_quantity' => true ) );
 Import::start( 'also' );
 r10_imports();
 $links = r15_links( 'also' );
+// The import that created products queued one details job (Catalog_Specs::soon()); its datasheets reach the
+// shop with the next change run, as on the shop.
+r10_jobs();
+$asked = array_unique( array_slice( $GLOBALS['sheets'], $sheets0 ) );
+r10_check( array() !== $asked && array() === array_diff( $asked, array_map( 'strval', array_keys( $links ) ) ), 'SCI tehnički listovi samo za uvezene proizvode, kroz regulator', count( $asked ) . ' listova, u trgovini ' . count( $links ) . ', odabir ' . count( $chosen ) );
+r10_sync( 'also' );
 $stock = array();
 
 foreach ( (array) file( (string) getenv( 'R15_SFTP_ROOT' ) . '/stock.txt', FILE_IGNORE_NEW_LINES ) as $line ) {
@@ -204,25 +226,25 @@ foreach ( $links as $sku => $pid ) {
 		'qty'     => $p->get_stock_quantity(),
 		'file'    => $stock[ $sku ] ?? null,
 		'desc'    => strlen( wp_strip_all_tags( $p->get_description() ) ),
-		'gallery' => count( (array) ( json_decode( (string) $rows[ $sku ]['content'], true )['gallery'] ?? array() ) ),
+		'gallery' => count( (array) ( $content( (string) $sku )['gallery'] ?? array() ) ),
 		'attrs'   => $attrs,
 		'cats'    => implode( ' › ', wp_get_post_terms( $pid, 'product_cat', array( 'fields' => 'names' ) ) ),
 		'next'    => implode( ',', wp_get_post_terms( $pid, 'pa_dostupno-od', array( 'fields' => 'names' ) ) ),
-		'next_in' => (string) ( json_decode( (string) $rows[ $sku ]['content'], true )[ $next_key ] ?? '' ),
+		'next_in' => (string) ( $content( (string) $sku )[ $next_key ] ?? '' ),
 	);
 }
 
 r15_info( 'uvezeno ' . count( $links ) . ': ' . wp_json_encode( array_slice( $report, 0, 3, true ), JSON_UNESCAPED_UNICODE ) );
-r15_info( 'galerija u WooCommerceu čeka red fotografija (bez mreže u ovom testu): ' . count( (array) ( json_decode( (string) $rows[ (string) array_key_first( $links ) ]['content'], true )['gallery'] ?? array() ) ) . ' adresa' );
+r15_info( 'galerija u WooCommerceu čeka red fotografija (bez mreže u ovom testu): ' . count( (array) ( $content( (string) array_key_first( $links ) )['gallery'] ?? array() ) ) . ' adresa' );
 r10_check( count( $links ) > 0 && array() === array_filter( $report, static fn( $r ) => '' === $r['next_in'] || $r['next'] !== $r['next_in'] ), 'AvailableNextDate (Zaliha) mapiran na atribut „Dostupno od” upisan u WooCommerce', wp_json_encode( array_column( $report, 'next' ) ) );
 r10_check( count( $links ) > 0 && array() === array_filter( $report, static fn( $r ) => null !== $r['file'] && $r['qty'] !== $r['file'] ), 'količina iz stock.txt u WooCommerceu', count( array_filter( $report, static fn( $r ) => null !== $r['file'] ) ) . ' / ' . count( $links ) );
-$texts = array_filter( $report, static fn( $r, $s ) => '' !== (string) ( json_decode( (string) $rows[ $s ]['content'], true )['description'] ?? '' ), ARRAY_FILTER_USE_BOTH );
+$texts = array_filter( $report, static fn( $r, $s ) => '' !== (string) ( $content( (string) $s )['description'] ?? '' ), ARRAY_FILTER_USE_BOTH );
 r10_check( count( $texts ) > 0 && array() === array_filter( $texts, static fn( $r ) => 0 === $r['desc'] ), 'opis iz CNET Text u WooCommerceu (proizvodi koje CNET opisuje)', count( $texts ) . ' / ' . count( $links ) );
 r10_check( count( $links ) > 0 && array() === array_filter( $report, static fn( $r ) => 0 === $r['gallery'] ), 'galerija iz CNET Resource (adrese za red fotografija)', wp_json_encode( array_column( $report, 'gallery' ) ) );
 r10_check( count( $links ) > 0 && array() === array_filter( $report, static fn( $r ) => ! in_array( 'Colour', $r['attrs'], true ) || ! in_array( 'Weight', $r['attrs'], true ) ), 'specifikacije iz SCI tehničkih listova kao vidljivi atributi (simulirani listovi)', wp_json_encode( array_column( $report, 'attrs' ) ) );
 // --- 4. A new stock.txt export: only the file's own time and one product's next date change. ---
 $change = (string) array_key_first( array_filter( $report, static fn( $r ) => '' !== $r['next_in'] ) );
-unset( $rows, $chosen, $probe, $view, $listed, $tree );
+unset( $rows, $chosen, $probe, $view, $listed, $tree, $content );
 gc_collect_cycles();
 r15_info( sprintf( 'memorija testa prije novog osvježavanja %.0f MB', memory_get_usage() / 1048576 ) );
 $file   = (string) getenv( 'R15_SFTP_ROOT' ) . '/stock.txt';

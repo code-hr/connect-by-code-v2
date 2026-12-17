@@ -96,9 +96,7 @@
 		card.setAttribute( 'data-cbc-phase', phaseKey );
 
 		set( card, '[data-cbc-import-title]', first.label + ': ' + row.label );
-		set( card, '[data-cbc-import-phase]', works.map( function ( work ) {
-			return work.detail ? work.label + ': ' + work.detail : work.label;
-		} ).join( ' · ' ) );
+		set( card, '[data-cbc-import-phase]', first.detail || '' );
 		set( card, '[data-cbc-import-pct]', counted ? percent + '%' : '' );
 		set( card, '[data-cbc-import-elapsed]', job ? job.elapsed : '—' );
 		set( card, '[data-cbc-import-remaining]', job ? job.remaining : '—' );

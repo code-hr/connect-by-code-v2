@@ -26,7 +26,7 @@ foreach ( $cbc_rows as $cbc_row ) :
 			<h2 data-cbc-import-title>
 				<?php echo esc_html( ( null !== $cbc_first ? $cbc_first['label'] : __( 'Uvoz u tijeku', 'connect-by-code' ) ) . ': ' . $cbc_row['label'] ); ?>
 			</h2>
-			<p data-cbc-import-phase><?php echo esc_html( implode( ' · ', array_map( static fn( array $w ): string => '' !== $w['detail'] ? $w['label'] . ': ' . $w['detail'] : $w['label'], $cbc_works ) ) ); ?></p>
+			<p data-cbc-import-phase><?php echo esc_html( null !== $cbc_first ? $cbc_first['detail'] : '' ); ?></p>
 		</div>
 	</div>
 	<div class="cdc-sync-progress__bar-row">

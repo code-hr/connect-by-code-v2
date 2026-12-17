@@ -24,7 +24,8 @@ GIT_INDEX_FILE="$TMPIDX" git -C "$PLUGIN" add -A . >/dev/null 2>&1
 TREE="$(GIT_INDEX_FILE="$TMPIDX" git -C "$PLUGIN" write-tree)"
 git -C "$PLUGIN" archive --worktree-attributes --format=tar --prefix=connect-by-code/ "$TREE" | tar -t > "$SBX/zip.txt"
 TOP="$(cut -d/ -f2 "$SBX/zip.txt" | sort -u | tr '\n' ' ')"
-BAD="$(grep -Ei '/(tests|central|docs|bin|profiles|\.claude|\.vscode)/|\.md$|\.p12$|\.pfx$|\.key$|\.env|wp-config|fixtures|\.sql$' "$SBX/zip.txt" | head -5 | tr '\n' ' ')"
+# vendor/README.md stays: the licenses of the bundled libraries (phpseclib, defuse; R18-FINAL keeps only the root README out).
+BAD="$(grep -Ei '/(tests|central|docs|bin|profiles|\.claude|\.vscode)/|\.md$|\.p12$|\.pfx$|\.key$|\.env|wp-config|fixtures|\.sql$' "$SBX/zip.txt" | grep -v '^connect-by-code/vendor/README\.md$' | head -5 | tr '\n' ' ')"
 if [ -z "$BAD" ] && [ "$TOP" = " assets connect-by-code.php includes templates uninstall.php vendor " ]; then
 	echo "OK    distribucijski ZIP: samo kod plugina ($(wc -l < "$SBX/zip.txt" | tr -d ' ') datoteka; bez testova, centralnog koda, dokumentacije i tajni)"; OK=$((OK + 1))
 else

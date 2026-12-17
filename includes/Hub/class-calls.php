@@ -19,6 +19,10 @@
  * Photos are their own kind: no catalog interval and no lease, only the holds a photo host asks for.
  * Nothing here retries; the job queue does, and a wait here never uses up one of its attempts.
  *
+ * Every settled call keeps what the network said on its row (last_*: cURL code, a cleaned cURL message,
+ * HTTP status, the phase that failed, how long it took): never a body, header, query, path or secret.
+ * fault() gives the last failed call of this process as one line for the shop's log.
+ *
  * @package ConnectByCode
  */
 
@@ -62,6 +66,35 @@ class Calls {
 
 	/** Credential keys that change without the shop touching its secrets. */
 	private const VOLATILE = array( '_form', 'probe' );
+
+	/**
+	 * Where a cURL error happened. 1 (protocol) is the address check: a host without a public address
+	 * gets no protocol at all (Net::call()), so it reads as a name that did not resolve.
+	 */
+	private const PHASES = array(
+		'dns'         => array( 1, 5, 6 ),
+		'connect'     => array( 7, 45 ),
+		'timeout'     => array( 28 ),
+		'tls'         => array( 35, 53, 54, 59, 64, 66, 80, 90, 91, 98 ),
+		'certificate' => array( 51, 58, 60, 77, 82, 83 ),
+		'transfer'    => array( 16, 18, 52, 55, 56, 92 ),
+	);
+
+	/** Phases as the shop's log names them. */
+	private const PHASE_NAMES = array(
+		'dns'         => 'DNS',
+		'connect'     => 'spajanje',
+		'timeout'     => 'istek vremena',
+		'tls'         => 'TLS',
+		'certificate' => 'certifikat',
+		'transfer'    => 'prijenos',
+		'http'        => 'HTTP',
+		'response'    => 'obrada odgovora',
+		'local'       => 'lokalno',
+	);
+
+	/** @var array<string, mixed>|null The last call this process settled. */
+	private static ?array $last = null;
 
 	/** @var list<array<string, mixed>> Running calls, innermost last. */
 	private static array $stack = array();
@@ -138,7 +171,7 @@ class Calls {
 		$call  = self::claim( $call );
 		$index = count( self::$stack );
 
-		self::$stack[ $index ] = $call;
+		self::$stack[ $index ] = $call + array( 'started' => microtime( true ) );
 
 		try {
 			$result = $request();
@@ -217,10 +250,11 @@ class Calls {
 	}
 
 	/**
-	 * What the request got: an HTTP status with its Retry-After, or a cURL error. A transfer that reached
-	 * the supplier (also sFTP after the connection opened) counts as sent.
+	 * What the request got: an HTTP status with its Retry-After, or a cURL error with its message, and how
+	 * long the request took (ms; -1 when not measured). A transfer that reached the supplier (also sFTP
+	 * after the connection opened) counts as sent.
 	 */
-	public static function observe( int $status, int $errno = 0, string $retry_after = '' ): void {
+	public static function observe( int $status, int $errno = 0, string $retry_after = '', string $error = '', int $ms = -1 ): void {
 		$index = count( self::$stack ) - 1;
 
 		if ( $index < 0 ) {
@@ -229,6 +263,8 @@ class Calls {
 
 		self::$stack[ $index ]['status'] = $status;
 		self::$stack[ $index ]['errno']  = $errno;
+		self::$stack[ $index ]['error']  = 0 === $errno ? '' : self::clean( $error );
+		self::$stack[ $index ]['ms']     = $ms;
 		self::$stack[ $index ]['after']  = self::seconds( $retry_after );
 		self::$stack[ $index ]['sent']   = self::$stack[ $index ]['sent'] || $status > 0 || ( 0 !== $errno && ! in_array( $errno, self::UNSENT, true ) );
 	}
@@ -256,6 +292,93 @@ class Calls {
 				Db::run( 'UPDATE {calls} SET lease_until = ? WHERE call_key = ? AND lease = ?', array( $now + self::LEASE, $call['key'], $call['lease'] ) );
 			}
 		}
+	}
+
+	/**
+	 * The last call this process settled, when it failed, as one line for the shop's log: method, phase,
+	 * cURL code and its cleaned message, HTTP status and duration. '' when it succeeded or none ran.
+	 */
+	public static function fault(): string {
+		$call = self::$last;
+
+		if ( null === $call || '' === (string) $call['phase'] ) {
+			return '';
+		}
+
+		$parts = array( (string) $call['method'], 'faza: ' . ( self::PHASE_NAMES[ $call['phase'] ] ?? (string) $call['phase'] ) );
+
+		if ( 0 !== (int) $call['errno'] ) {
+			$parts[] = 'cURL ' . (int) $call['errno'] . ( '' !== (string) $call['error'] ? ' (' . $call['error'] . ')' : '' );
+		}
+
+		if ( (int) $call['status'] > 0 ) {
+			$parts[] = 'HTTP ' . (int) $call['status'];
+		}
+
+		$parts[] = 'trajanje ' . number_format( (int) $call['took'] / 1000, 1, ',', '' ) . ' s';
+
+		return 'Tehnički podaci: ' . implode( ', ', $parts ) . '.';
+	}
+
+	/**
+	 * The message with the failed request's technical line (fault()), when there was one.
+	 */
+	public static function explained( string $message ): string {
+		$fault = self::fault();
+
+		return '' === $fault ? $message : $message . ' ' . $fault;
+	}
+
+	/**
+	 * A failed job's message with when its next attempt starts: the later of the queue's retry and this
+	 * gate's earliest start (next()), so the admin never promises a moment the regulator then refuses. A
+	 * supplier's pause already says when.
+	 */
+	public static function retrying( Supplier_Error $error, int $retry ): string {
+		if ( in_array( $error->reason, self::THROTTLE, true ) ) {
+			return $error->getMessage();
+		}
+
+		$seconds = max( 1, $retry, self::next() );
+		$at      = wp_date( 'H:i', time() + $seconds );
+
+		return $error->getMessage() . ' ' . ( $seconds < 120
+			? sprintf( 'Novi pokušaj za %d s (u %s).', $seconds, $at )
+			: sprintf( 'Novi pokušaj za %d min (u %s).', (int) ceil( $seconds / 60 ), $at ) );
+	}
+
+	/**
+	 * A new job starts: fault() and next() speak only of its own calls.
+	 */
+	public static function fresh(): void {
+		self::$last = null;
+	}
+
+	/**
+	 * Seconds until the last call this process settled may start again (its interval, a hold, backoff).
+	 */
+	public static function next(): int {
+		return null === self::$last ? 0 : self::wait( self::$last );
+	}
+
+	/**
+	 * A cURL message safe to keep: no address beyond scheme and host, no query, no file path (temporary
+	 * certificate files), nothing that looks like a key=value secret, one line, at most 200 characters.
+	 */
+	public static function clean( string $message ): string {
+		$message = (string) preg_replace( '/^\s*cURL error \d+:\s*/i', '', $message );
+		$message = (string) preg_replace( '/\b((?:proxy-)?authorization|cookie|set-cookie)\b[^\r\n]*/i', '$1: [skriveno]', $message );
+		$message = (string) preg_replace_callback(
+			'#\b([a-z][a-z0-9+.-]*)://[^\s\'"<>]*#i',
+			static fn ( array $m ): string => strtolower( $m[1] ) . '://' . strtolower( (string) wp_parse_url( $m[0], PHP_URL_HOST ) ),
+			$message
+		);
+		$message = (string) preg_replace( '#(?<![\w:/.])(?:[A-Za-z]:)?[/\\\\][^\s,;\'"()]+#', '[datoteka]', $message );
+		$message = (string) preg_replace( '/\?\S*/', '', $message );
+		$message = (string) preg_replace( '/\b(pin|pass\w*|key|token|secret|auth\w*|user\w*)\s*[=:]\s*\S+/i', '$1=[skriveno]', $message );
+		$message = trim( (string) preg_replace( '/[\x00-\x20\x7f]+/', ' ', $message ) );
+
+		return mb_substr( $message, 0, 200 );
 	}
 
 	/**
@@ -322,6 +445,8 @@ class Calls {
 			'status' => 0,
 			'errno'  => 0,
 			'after'  => 0,
+			'error'  => '',
+			'ms'     => -1,
 			'beat'   => time(),
 		);
 
@@ -425,9 +550,13 @@ class Calls {
 	 * @param array<string, mixed> $call
 	 */
 	private static function settle( array $call, string $outcome, int $hold = 0, ?Supplier_Error $error = null ): void {
-		$now  = time();
-		$sets = array( 'lease = NULL', 'lease_until = 0', 'status = ?' );
-		$args = array( $outcome );
+		$now           = time();
+		$call['took']  = (int) $call['ms'] >= 0 ? (int) $call['ms'] : (int) round( ( microtime( true ) - (float) ( $call['started'] ?? microtime( true ) ) ) * 1000 );
+		$call['phase'] = 'ok' === $outcome && 0 === (int) $call['errno'] ? '' : self::phase( $call, $outcome ); // A photo's transport error settles as ok, and still says where.
+		self::$last    = $call;
+
+		$sets = array( 'lease = NULL', 'lease_until = 0', 'status = ?', 'last_errno = ?', 'last_http = ?', 'last_phase = ?', 'last_error = ?', 'last_ms = ?', 'last_at = ?' );
+		$args = array( $outcome, min( 65535, max( 0, (int) $call['errno'] ) ), min( 65535, max( 0, (int) $call['status'] ) ), $call['phase'], (string) $call['error'], min( 4294967295, max( 0, $call['took'] ) ), $now );
 
 		switch ( $outcome ) {
 			case 'ok':
@@ -470,6 +599,34 @@ class Calls {
 		$args[] = $call['lease'];
 
 		Db::run( 'UPDATE {calls} SET ' . implode( ', ', $sets ) . ' WHERE call_key = ? AND lease = ?', $args );
+	}
+
+	/**
+	 * Where a call that did not succeed failed: from the cURL code, else the HTTP status, else the answer
+	 * came (or nothing was sent) and the adapter refused what it read.
+	 *
+	 * @param array<string, mixed> $call
+	 */
+	private static function phase( array $call, string $outcome ): string {
+		$errno = (int) $call['errno'];
+
+		if ( 0 !== $errno ) {
+			foreach ( self::PHASES as $phase => $codes ) {
+				if ( in_array( $errno, $codes, true ) ) {
+					return $phase;
+				}
+			}
+
+			return 'transfer';
+		}
+
+		$status = (int) $call['status'];
+
+		if ( $status > 0 && ( $status < 200 || $status >= 300 ) ) {
+			return 'http';
+		}
+
+		return $status > 0 || $call['sent'] || 'unsent' !== $outcome ? 'response' : 'local';
 	}
 
 	/**

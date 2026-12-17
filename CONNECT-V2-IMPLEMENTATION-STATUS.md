@@ -1,4 +1,4 @@
-# Connect by CODE. V2.1.0 — stanje implementacije
+# Connect by CODE. V2.1.1 — stanje implementacije
 
 Prati napredak koraka iz `CONNECT-V2-MASTER-PLAN.md` (trajna specifikacija). Ova datoteka sadrži samo trenutačno stanje i mijenja se nakon svakog koraka, uz dokaz (kod, ciljani test ili odluku vlasnika).
 
@@ -27,7 +27,7 @@ Putanje u tablicama su relativne prema `includes/`.
 | R00 Revizija | PASS | Ova datoteka |
 | R01 Instalacija, licenca, hosting | IMPLEMENT | Nema deaktivacijskog kuka ni preflighta; licenca je ispravna |
 | R02 Dobavljači, povezivanje | OPTIMIZE | Tajne se vraćaju u obrazac; dvostruka provjera; Custom provjera čita cijelu datoteku u jednom poslu |
-| R03 Regulator poziva | VERIFY | R03a: jedan regulator `Hub\Calls` za sve dobavljače i ulaze (38/38); fotografije kroz isti regulator i SSRF put (R10); 502/503/504 bez Retry-After i kad adapter sam čita status = privremena greška s backoffom (R08); limiti ASBIS/MICROLINE nepotvrđeni |
+| R03 Regulator poziva | VERIFY | R03a: jedan regulator `Hub\Calls` za sve dobavljače i ulaze (38/38); fotografije kroz isti regulator i SSRF put (R10); 502/503/504 bez Retry-After i kad adapter sam čita status = privremena greška s backoffom (R08); limiti ASBIS/MICROLINE nepotvrđeni; mrežna dijagnostika svakog poziva (cURL kod, poruka, HTTP, faza, trajanje) i vrijeme čekanja iz regulatora (R03b, 25/25) |
 | R04 Mapiranje, normalizacija | VERIFY | Sva izvorna polja po izvorima za sve dobavljače, izvori po artiklu (MICROLINE Detalji artikla), bez „Izvedena polja”, revizija konfiguracije, identitet u pozadini (R04d, 113/113); jedan registar WooCommerce odredišta (R04e); polja izvora po artiklu prije mapiranja (R04f, 161/161); polja Detalja artikla već u čarobnjaku prvog povezivanja (R04g, 148/148); čeka ručnu provjeru u pregledniku; ALSO sFTP/CNET sva polja od R15; MSAN specifikacije kao jedno polje, ostali stupci specifikacija i barkodova nisu zasebna polja |
 | R05 Preuzimanje, cache | OPTIMIZE | ZIP omjer po arhivi, bez broja datoteka; nema uvjetnog GET-a; brisanje veze dok posao radi |
 | R06 Katalog, kontrolne točke | VERIFY | Zaštita od masovnog nestanka i oštećenih datoteka (R06, 14. 12.); otvoreno: fencing, XML rezerva O(n²), nepodijeljene petlje cjenika, indeksi promjena |
@@ -254,6 +254,10 @@ Promjena mapiranja usred rada i `apply_identity` testirani su u R04d.
 
 **Testirano (R04g):** `korak-r04.sh` uz `R04_ONLY_SCENARIOS=1` 148/148 (`r04/items.php`, `r04/items-js.cjs`; `sample.php` i `mapping.php` usklađeni s najviše tri kandidata); samo R04g `R04_ONLY_ITEMS=1` 75/75: uspjeh (katalog spreman prije ItemData, jedan zahtjev, 31 polje), ponovno otvaranje bez zahtjeva, spor odgovor (katalog 1,1 s, detalji 4 s), dva warninga pa uspjeh (3 zahtjeva), svi warning (3 zahtjeva, `missing`, sljedeći prolaz drugi artikli), timeout (1 zahtjev, `missing`, regulator drži sljedeći), kratko čekanje regulatora, SIGKILL tijekom zahtjeva i nastavak, čarobnjak u jsdom-u (status, osvježavanje polja, nespremljeni odabir ostaje, samo `cbc_catalog`). `korak-r08.sh` scenariji 27/27, `korak-r15.sh microline` 32/32.
 
+
+**R03b (16. 12. 2026., lokalno, necommitano, shema 24): mrežna dijagnostika poziva dobavljača.** Nalaz pilota shop.code.hr (MSAN GetCategoriesList: `failed`, `failures` 1, `supplier_offline`, bez uzroka): `Msan::transport()` sve cURL greške osim 35/56/58/60/77 pretvara u „MSAN se ne javlja.”, a `Net::failed()` poruku cURL-a vraća, ali je nitko ne sprema. Uz `failed` + 1 + bez `auth` uzrok je jedan od: cURL 28 (istek, i spajanja), 52/55/18/16/92 (prijenos), 1 (adresa bez javne IP), HTTP ≥ 500 ili tekst „server error” u tijelu; 6/7 bi bili `unsent`, 35/56 `auth`, 58/60/77 drugi razlog. Poruka „30 s” dolazila je iz `Queue::retry_delay()`, a regulator drži interval GetCategoriesList (600 + 20 s) od pokušaja. Ispravak CA iz R15 (`sslcertificates`) vrijedi i za provjeru veze (`Msan::get()` → `Net::get()` → `Net::call()`). Lokalni testovi nikad nisu prošli kroz cURL s OpenSSL-om: svi PHP-ovi Local WP-a i `php-nosodium` koriste macOS libcurl 8.7.1 (SecureTransport/LibreSSL, bez TLS 1.3), pilot cURL 8.23 s OpenSSL 3.5. Izmjena: redak regulatora čuva `last_*`, „Tehnički podaci” u logu i čarobnjaku, vrijeme čekanja iz regulatora.
+
+**Testirano (R03b):** `korak-r15-diag.sh` 25/25 (čišćenje poruka, svih 8 faza kroz `Net` i `Calls`, MSAN provjera s cURL 28: redak regulatora kao na pilotu + uzrok, čarobnjak „11 min (u HH:MM)” = termin posla, drugi pokušaj bez zahtjeva, zadnji pokušaj HTTP 502 u događaju i V1 logu, cjenik jedan zapis); `korak-r15-ca.sh` 5/5 (stvarna TLS greška 60 kroz lokalni `openssl s_server`); R10 39/39, R04 (`R04_ONLY_ITEMS=1`) 75/75, R15 MICROLINE 32/32, redirect 29/29, security 21/21; R15 MSAN 23/24 (pad „promijenjen naziv upisan” postoji i bez R03b, na HEAD-u).
 
 ### R05 — preuzimanje, privatni cache, datoteke: OPTIMIZE
 
@@ -574,6 +578,36 @@ Prolaz okidača traje ≤ 8 ms; prijava troši 2 SQL upita. **Nalaz:** vrhove za
 | IMPLEMENT | Lokalni agregati poziva, bajtova, cache pogodaka i backloga te centralni prikaz (R12 prijava) uz produkciju R12. | `Wake\Beat::body()` |
 
 Provjera: `tests/manual/korak-r14.sh` 20/20 (izolirani WordPress, bez mreže; uključuje ZIP i debug.log).
+
+### Pilot-1 shop.code.hr (17. 12. 2026.): nalazi i ispravci, lokalno
+
+| Stanje | Nalaz → ispravak | Datoteke |
+|---|---|---|
+| PASS | 21 neuspjelo `cbc_media`: `wp_tempnam()` je u `wp-admin/includes/file.php`, a WP-Cron i ruta buđenja ga ne učitavaju (admin-ajax ga ima, pa je dio fotografija prošao). `Product_Media::tools()` učitava `file.php` i `image.php`; metapodaci slike (`wp_read_image_metadata`) više nisu tiho prazni izvan wp-admina. Redovi nisu dirani (greška prije upisa), pa se nakon nadogradnje sami nastavljaju (`poke()`), bez ponovnog preuzimanja i duplikata. | `Images\Product_Media`, `Media_Queue` |
+| PASS | Pregled je pokazivao 0 problema: pad reda nije bio zapisan nigdje osim u AS-u. Sada `images.error` / `images.ok` (dio `images`), sljedeći pokušaj za 5 min umjesto na svakom zahtjevu; `next()` ne broji vlastito izvršavanje (prije je samo `poke()` zakazivao sljedeći rok). | `Media_Queue`, `Logs\Alerts`, `Logs\Log` |
+| PASS | Odustala fotografija vs. bez fotografije: `_cbc_photo_lost` (`gone`/`failed`). | `Media_Queue::LOST`, uninstall |
+| PASS | Detalji: ALSO je tražio SCI za cijeli odabir bez obzira na mapiranje; MICROLINE za cijeli odabir (i preskočene, zaključane, „samo cijene”, ponude na tuđem proizvodu). Sada samo uz mapirane specifikacije/detalje i samo proizvodi u trgovini sa sadržajem dobavljača; MSAN/ASBIS ne čitaju datoteku specifikacija bez mapiranja. Novi proizvodi odmah nakon uvoza. Prazan odgovor čuva spremljeno. „Svakih 35 s”: dio od ~30 s (AS) + 5 s, isti posao u nastavcima. | `Jobs\Catalog_Specs`, `Catalog\Feed`, `Microline_Catalog`, `Also_Catalog`, `Import\Product_Writer`, `Import` |
+| PASS | Kartica: samo uvoz u trgovinu; bez kartica katalog/detalji/fotografije/čekanje. Polling: 3 upita (prije 5 + AS + fotografije). | `Admin\Activity`, `Imports`, `import.js`, `partial-import-progress.php` |
+| PASS | 69 otkazanih `cbc_import`: očekivano. `Import::drive()` (cbc_sync) i `nudge()` (polling pri zastoju) izvršavaju korak u istom zahtjevu i otkazuju njegovu čekajuću akciju; `schedule()` zamjenjuje čekajući korak istog uvoza. Ništa se ne gubi (stanje uvoza je u opciji). | — |
+| VERIFY | Okidač: SIGHUP prekida petlju; brava `GET_LOCK` se oslobađa s vezom, zakup retka istječe za 120 s, ponovljeno buđenje trgovina odbija (jednokratni token, 20 s). Prijedlog za connect.code.hr (nije mijenjano): cron s `setsid`/`nohup` ili zanemariti SIGHUP u `cbc_wake_tick()`. | `central/` |
+| VERIFY | MSAN GetCategoriesList ×3 na pilotu: uzrok čeka R03b dijagnostiku sa stvarnog poziva. R15 MSAN „promijenjen naziv upisan” povremeno pada (i na HEAD-u); sada 24/24. | — |
+
+Provjera: `korak-r10-cron.sh` 19/19, `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `also` 24/24, `msan` 24/24, `korak-r04.sh` (`R04_ONLY_ITEMS=1`) 75/75, `korak-r14.sh` 16/16. `korak-r15-also-sftp.sh` pada OOM-om u samom testu (`r15_catalog_rows()` 68 MB sadržaja), isto na HEAD-u.
+
+### 2.1.1 (17. 12. 2026.): završne izmjene, lokalno, necommitano, shema 25
+
+Verzija 2.1.1 (`CBC_VERSION`, zaglavlje plugina; oznaka `v2.1.0` netaknuta). Ništa nije commitano, pushano ni objavljeno, a dobavljačima nije poslan nijedan stvarni zahtjev. Popis promjena: `CHANGELOG.md` (izvan ZIP-a).
+
+| Stanje | Promjena | Datoteke |
+|---|---|---|
+| PASS | **Oporavak fotografija.** Nakon 3 pokušaja fotografija ostaje u retku (`stage: retry`, po fotografiji `after`, `round`, `gone`, `main`): privremena greška 6 h → 1 d → 3 d → tjedno, 404/410 nakon 30 dana. Svaki krug je jedan zahtjev kroz `Calls::media()` (regulator, Retry-After). Glavna fotografija se mijenja tek kad je nova spremljena, a stara se uklanja samo ako je ništa ne koristi (`retire()`). Galerija se samo dopunjuje. Nove fotografije trgovca prekidaju čekanje. Dedup po URL-u i SHA-256 je nepromijenjen. | `Images\Media_Queue` |
+| PASS | **Nadogradnja (25).** Redci koje je 2.1.0 odustao (`images` NULL + `_cbc_photo_lost`) gube hash i dobavljač dobiva prepisivanje (`Import::request_rewrite( $supplier, $skus )`). Sljedeća sinkronizacija ih ponovno upisuje i fotografije idu u red. Ostali redci zadržavaju hash i ne spremaju se. Redci koje je prekinula PHP greška ostali su u redu i nastavljaju sami. | `Media_Queue::revive()`, `Import\Schema` |
+| PASS | **Detalji 30 dana.** `Hub\Catalog\Details` (MICROLINE, ALSO): rok je 30 dana + stabilni pomak po artiklu (0–7 dana). Novi artikli su prvi, a svako 4. mjesto ide najstarijem zastarjelom. Artikl bez odgovora čeka 1 dan. Cijene i zalihe nikad ne traže detalje. | `Hub/Catalog/class-details.php`, adapteri |
+| PASS | **Čarobnjak prikazuje naučena polja:** odgovor `Suppliers\Catalog::get('microline')` (ono što `wizard.js` `fieldGroups()` crta) ima skupinu „Detalji artikla” s 33 polja i prazan `itemFields`. | `r15/microline.php` |
+| PASS | **Testovi bez punog kataloga u memoriji:** ALSO sFTP čita katalog po stranicama (prije OOM, i na HEAD-u). SCI listovi se provjeravaju nakon uvoza (pilot-1: detalji samo za proizvode u trgovini). Povremeni pad MSAN-a („promijenjen naziv upisan”): testni proces je držao ~200 MB redaka kataloga, pa je `Turn::spent()` (75 % od 256 MB) ispravno predavao svaki dio kataloga. Test sada oslobađa retke. Produkcijska logika nije mijenjana. | `r15/also-sftp.php`, `r15/msan.php` |
+| LIMIT | Upis sadržaja istog proizvoda gradi novi red fotografija (`queue()`), pa 404 fotografija pri svakoj stvarnoj promjeni sadržaja dobiva još do 3 pokušaja. Oporavljena galerijska fotografija dodaje se na kraj galerije. Centralni okidač, cron i connect.code.hr nisu dirani. | — |
+
+Provjera: `korak-r10-cron.sh` 34/34 (+ oporavak: 500 nakon 6 h, ponovno 500 → 1 dan, zatim nova glavna umjesto stare; 404 bez upita do 30 dana; nadogradnja retka 2.1.0), `korak-r10.sh` 39/39, `korak-r15.sh microline` 44/44, `also` 24/24, `msan` 24/24, `asbis` 18/18, `muk` 25/25, `korak-r15-also-sftp.sh` 25/25, `korak-r15-diag.sh` 25/25, `korak-r15-ca.sh` 5/5, `korak-r09.sh` 39/39, `korak-r08.sh` 33/33, `korak-r14.sh` 16/16, `korak-r04.sh` (`R04_ONLY_ITEMS=1`) 75/75.
 
 ### R15 — stvarne integracije: VERIFY
 

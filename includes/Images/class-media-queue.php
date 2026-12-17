@@ -15,7 +15,10 @@
 
 namespace ConnectByCode\Images;
 
+use ConnectByCode\Hub\Calls;
 use ConnectByCode\Import\Import;
+use ConnectByCode\Logs\Alerts;
+use ConnectByCode\Logs\Log;
 use ConnectByCode\Migration\Sync_Hold;
 use ConnectByCode\Import\Schema;
 use ConnectByCode\Hub\Turn;
@@ -39,10 +42,29 @@ class Media_Queue {
 	/** Seconds before the second and third try of a photo that failed. */
 	private const RETRY = array( 600, 1800 );
 
+	/**
+	 * After TRIES a photo that failed for a passing reason (timeout, 5xx, a broken file) is asked again
+	 * alone, one try per round: after 6 hours, a day, three days, then once a week until it arrives.
+	 */
+	private const RECOVER = array( 6 * HOUR_IN_SECONDS, DAY_IN_SECONDS, 3 * DAY_IN_SECONDS, WEEK_IN_SECONDS );
+
+	/** A photo the host said does not exist (404/410) is asked again only after this long. */
+	private const GONE = 30 * DAY_IN_SECONDS;
+
 	/** Action Scheduler priority: after prices (5), catalogs (10) and with specifications (15). */
 	private const PRIORITY = 15;
 
 	private const LOCK = 'cbc_media_lock';
+
+	/** After a run that broke off (a PHP error, not a photo that failed), the queue waits this long. */
+	private const CRASHED = 300;
+
+	/**
+	 * Product meta of a photo given up after TRIES: why (gone = the host answered 404/410, the photo does not
+	 * exist there; failed = no valid image arrived, e.g. timeouts or 5xx) and when. Absent once all photos
+	 * of the product arrived. A product without a mapped photo has neither this nor a queue row.
+	 */
+	public const LOST = '_cbc_photo_lost';
 
 	public static function boot(): void {
 		Product_Media::boot();
@@ -73,6 +95,9 @@ class Media_Queue {
 		$deadline = microtime( true ) + self::BUDGET;
 
 		Import::hush();
+		Product_Media::tools();
+
+		$broke = null;
 
 		try {
 			do {
@@ -85,12 +110,76 @@ class Media_Queue {
 				self::work( $rows );
 				Import::breathe();
 			} while ( microtime( true ) < $deadline && ! Turn::pause( self::PRIORITY ) );
+		} catch ( \Throwable $error ) {
+			$broke = $error;
 		} finally {
 			Import::listen();
 			self::unlock();
 		}
 
+		if ( null !== $broke ) {
+			self::broke( $broke );
+
+			throw $broke; // Action Scheduler keeps it as a failed run.
+		}
+
+		if ( null !== self::problem() ) {
+			Log::add( 'images.ok' );
+		}
+
 		self::next();
+	}
+
+	/**
+	 * A run broke off: the rows keep their due time (nothing was settled for the round), the next run comes
+	 * after CRASHED, not on every request, and the problem shows once on the overview and in the log until a
+	 * run goes through.
+	 */
+	private static function broke( \Throwable $error ): void {
+		if ( function_exists( 'as_schedule_single_action' ) && ! self::pending() ) {
+			as_schedule_single_action( time() + self::CRASHED, self::HOOK, array(), Import::GROUP, false, self::PRIORITY );
+		}
+
+		if ( null === self::problem() ) {
+			Log::add(
+				'images.error',
+				'',
+				sprintf(
+					/* translators: %s: technical details */
+					__( 'Preuzimanje fotografija je prekinuto, novi pokušaj za 5 min. Tehnički podaci: %s', 'connect-by-code' ),
+					Calls::clean( get_class( $error ) . ': ' . $error->getMessage() . ' (' . basename( $error->getFile() ) . ':' . $error->getLine() . ')' )
+				)
+			);
+		}
+	}
+
+	/**
+	 * A run waits in the queue. The run that calls this is itself in progress and does not count (it would
+	 * with as_has_scheduled_action()), so a run that ends always leaves the next one behind.
+	 */
+	private static function pending(): bool {
+		return array() !== as_get_scheduled_actions(
+			array(
+				'hook'     => self::HOOK,
+				'group'    => Import::GROUP,
+				'status'   => \ActionScheduler_Store::STATUS_PENDING,
+				'per_page' => 1,
+			),
+			'ids'
+		);
+	}
+
+	/**
+	 * @return array<string, mixed>|null The open photo problem.
+	 */
+	private static function problem(): ?array {
+		foreach ( Alerts::problems() as $problem ) {
+			if ( 'images' === $problem['part'] ) {
+				return $problem;
+			}
+		}
+
+		return null;
 	}
 
 	/**
@@ -107,11 +196,38 @@ class Media_Queue {
 
 		if ( (int) $at <= time() ) {
 			as_enqueue_async_action( self::HOOK, array(), Import::GROUP, false, Turn::priority( self::PRIORITY ) );
-		} elseif ( ! as_has_scheduled_action( self::HOOK, array(), Import::GROUP ) ) {
+		} elseif ( ! self::pending() ) {
 			as_schedule_single_action( (int) $at, self::HOOK, array(), Import::GROUP, false, self::PRIORITY );
 		}
 
 		Turn::forget();
+	}
+
+	/**
+	 * Products whose photo 2.1.0 gave up on (the row no longer waits, the product carries LOST): their link
+	 * forgets its hash and the next sync writes them again, which queues the missing photos once more. The
+	 * photos they show stay until the new ones are placed.
+	 */
+	public static function revive(): void {
+		global $wpdb;
+
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT p.supplier, p.sku FROM ' . Schema::products() . " p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.product_id AND m.meta_key = %s WHERE p.product_id > 0 AND p.images IS NULL", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from Schema and wpdb.
+				self::LOST
+			)
+		);
+		$skus = array();
+
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			$skus[ (string) $row->supplier ][] = (string) $row->sku;
+		}
+
+		foreach ( $skus as $supplier => $list ) {
+			foreach ( array_chunk( $list, 500 ) as $chunk ) {
+				Import::request_rewrite( (string) $supplier, $chunk );
+			}
+		}
 	}
 
 	/**
@@ -176,7 +292,7 @@ class Media_Queue {
 			}
 
 			$key   = (string) $row->supplier . "\n" . (string) $row->sku;
-			$take  = 'featured' === $state['stage'] ? array_slice( $state['entries'], 0, 1, true ) : $state['entries'];
+			$take  = self::taken( $state );
 			$plan  = array();
 
 			foreach ( $take as $index => $entry ) {
@@ -230,6 +346,14 @@ class Media_Queue {
 			return;
 		}
 
+		if ( 'retry' === $state['stage'] ) {
+			self::recover( $state, $plan, $got );
+
+			return;
+		}
+
+		$retry = array();
+
 		$first   = 'featured' === $state['stage'];
 		$product = $state['product'];
 		$ids     = $state['ids'];
@@ -237,7 +361,7 @@ class Media_Queue {
 		$lost    = $state['lost'];
 		$wait    = 0;
 
-		foreach ( $first ? array_slice( $state['entries'], 0, 1, true ) : $state['entries'] as $index => $entry ) {
+		foreach ( self::taken( $state ) as $index => $entry ) {
 			if ( ! isset( $plan[ $index ] ) ) {
 				$left[] = $entry; // No room this round: still due now.
 				continue;
@@ -289,9 +413,14 @@ class Media_Queue {
 				$left[]         = $entry;
 				$wait           = max( $wait, self::RETRY[ $tries - 1 ] );
 			} else {
-				$lost = true; // Given up: the product keeps the photos it has.
+				// Given up for now: the product keeps the photos it has, and this one is asked again later.
+				$gone    = 'gone' === $answer['result'];
+				$lost    = 'failed' === $lost || ! $gone ? 'failed' : 'gone';
+				$retry[] = self::later( $entry + array( 'main' => $first ), $gone, 0 );
 			}
 		}
+
+		$state['retry'] = array_merge( $state['retry'], $retry );
 
 		if ( $first ) {
 			self::featured( $state, $ids, $left, $lost, $wait );
@@ -300,13 +429,168 @@ class Media_Queue {
 		}
 
 		if ( array() !== $left ) {
-			self::store( $state['row'], self::encode( 'gallery', $ids, $left, (int) $state['queued'], $lost ), time() + $wait );
+			self::store( $state['row'], self::encode( 'gallery', $ids, $left, (int) $state['queued'], $lost, $state['retry'] ), time() + $wait );
 
 			return;
 		}
 
 		self::finish( $product, $ids, $lost, array() === $state['all'] );
-		self::store( $state['row'], null, null );
+		self::rest( array( 'lost' => $lost ) + $state );
+	}
+
+	/**
+	 * The entries a round works on: the main photo alone first, then the gallery; in a recovery round
+	 * only the photos whose time has come.
+	 *
+	 * @param array<string, mixed> $state
+	 * @return array<int, array<string, mixed>>
+	 */
+	private static function taken( array $state ): array {
+		if ( 'featured' === $state['stage'] ) {
+			return array_slice( $state['entries'], 0, 1, true );
+		}
+
+		if ( 'retry' === $state['stage'] ) {
+			return array_filter( $state['entries'], static fn( array $entry ): bool => (int) ( $entry['after'] ?? 0 ) <= time() );
+		}
+
+		return $state['entries'];
+	}
+
+	/**
+	 * A photo given up for now, with the time of its next single try: a passing failure by RECOVER and
+	 * its round, a photo the host does not have (404/410) after GONE.
+	 *
+	 * @param array<string, mixed> $entry
+	 * @return array<string, mixed>
+	 */
+	private static function later( array $entry, bool $gone, int $round ): array {
+		$wait = $gone ? self::GONE : self::RECOVER[ min( $round, count( self::RECOVER ) - 1 ) ];
+
+		return array(
+			'url'   => (string) $entry['url'],
+			'hub'   => ! empty( $entry['hub'] ),
+			'tries' => self::TRIES - 1,
+			'main'  => ! empty( $entry['main'] ),
+			'gone'  => $gone,
+			'round' => $round,
+			'after' => time() + $wait,
+		);
+	}
+
+	/**
+	 * The row after its photos were placed: done, or waiting for the photos given up for now.
+	 *
+	 * @param array<string, mixed> $state
+	 */
+	private static function rest( array $state ): void {
+		if ( array() === $state['retry'] ) {
+			self::store( $state['row'], null, null );
+
+			return;
+		}
+
+		self::store( $state['row'], self::encode( 'retry', array(), $state['retry'], (int) $state['queued'], $state['lost'] ?: 'failed' ), self::due_of( $state['retry'] ) );
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $entries
+	 */
+	private static function due_of( array $entries ): int {
+		return (int) min( array_map( static fn( array $entry ): int => (int) ( $entry['after'] ?? time() ), $entries ) );
+	}
+
+	/**
+	 * A recovery round: a photo that arrives takes its place (the main photo replaces the one shown, a
+	 * gallery photo is added), nothing the product shows goes before then. A photo that fails again
+	 * waits longer; one the host now says it does not have waits GONE.
+	 *
+	 * @param array<string, mixed>                        $state
+	 * @param array<int, array{have: int, job?: string}>  $plan
+	 * @param array<string, array<string, mixed>>         $got
+	 */
+	private static function recover( array $state, array $plan, array $got ): void {
+		// The shop set photos of its own while this one waited: they stay, the wait ends.
+		if ( Product_Media::merchant_owned( $state['product'] ) ) {
+			self::store( $state['row'], null, null );
+
+			return;
+		}
+
+		if ( array() === $plan ) {
+			self::rest( array( 'retry' => $state['entries'] ) + $state ); // Nothing due yet: only the row's time.
+
+			return;
+		}
+
+		$product = $state['product'];
+		$left    = array();
+		$changed = false;
+
+		foreach ( $state['entries'] as $index => $entry ) {
+			if ( ! isset( $plan[ $index ] ) ) {
+				$left[] = $entry; // Not yet its time, or no room this round.
+				continue;
+			}
+
+			$have   = $plan[ $index ]['have'];
+			$answer = isset( $plan[ $index ]['job'] ) ? ( $got[ $plan[ $index ]['job'] ] ?? array( 'result' => 'failed' ) ) : array( 'result' => 'known' );
+			$id     = 0;
+
+			switch ( $answer['result'] ) {
+				case 'known':
+					$id = $have;
+					break;
+				case 'same':
+					Product_Media::confirm( $have, $answer );
+					$id = $have;
+					break;
+				case 'alias':
+					$id = (int) $answer['id'];
+					Product_Media::claim( $id, $entry['url'] );
+					break;
+				case 'file':
+					$id = Product_Media::place( $product, (string) $state['row']->sku, $entry['url'], $have, $answer );
+
+					if ( $id > 0 && isset( $answer['final'] ) ) {
+						Product_Media::claim( $id, (string) $answer['final'] );
+					}
+					break;
+				case 'held':
+					$entry['after'] = time() + max( 60, (int) $answer['wait'] );
+					$left[]         = $entry;
+					continue 2;
+			}
+
+			$id = $id > 0 ? $id : $have;
+
+			if ( $id < 1 ) {
+				$gone   = 'gone' === $answer['result'];
+				$left[] = self::later( $entry, $gone, $gone ? 0 : (int) ( $entry['round'] ?? 0 ) + 1 );
+				continue;
+			}
+
+			$changed = true;
+
+			if ( ! empty( $entry['main'] ) ) {
+				$old = (int) $product->get_image_id();
+				$product->set_image_id( $id );
+				Product_Media::retire( $product, $old );
+			} else {
+				$product->set_gallery_image_ids( array_values( array_unique( array_merge( array_map( 'intval', $product->get_gallery_image_ids() ), array( $id ) ) ) ) );
+			}
+		}
+
+		if ( array() === $left ) {
+			$product->delete_meta_data( self::LOST );
+			$changed = true;
+		} else {
+			$product->update_meta_data( self::LOST, ( array() === array_filter( $left, static fn( array $entry ): bool => empty( $entry['gone'] ) ) ? 'gone' : 'failed' ) . ':' . time() );
+		}
+
+		$product->save();
+
+		self::rest( array( 'retry' => $left ) + $state );
 	}
 
 	/**
@@ -315,13 +599,14 @@ class Media_Queue {
 	 * @param array<string, mixed>                              $state
 	 * @param list<int>                                         $ids
 	 * @param list<array{url: string, hub: bool, tries: int}>   $left
+	 * @param string                                            $lost '' or why a photo was given up.
 	 */
-	private static function featured( array $state, array $ids, array $left, bool $lost, int $wait ): void {
+	private static function featured( array $state, array $ids, array $left, string $lost, int $wait ): void {
 		$product = $state['product'];
 		$rest    = array_slice( $state['entries'], 1 );
 
 		if ( array() !== $left ) {
-			self::store( $state['row'], self::encode( 'featured', array(), array_merge( $left, $rest ), (int) $state['queued'], $lost ), time() + $wait );
+			self::store( $state['row'], self::encode( 'featured', array(), array_merge( $left, $rest ), (int) $state['queued'], $lost, $state['retry'] ), time() + $wait );
 
 			return;
 		}
@@ -334,24 +619,30 @@ class Media_Queue {
 
 		if ( array() === $rest ) {
 			self::finish( $product, array(), $lost, array() === $state['all'] );
-			self::store( $state['row'], null, null );
+			self::rest( array( 'lost' => $lost ) + $state );
 
 			return;
 		}
 
 		$product->save();
-		self::store( $state['row'], self::encode( 'gallery', array(), $rest, (int) $state['queued'], $lost ), time() );
+		self::store( $state['row'], self::encode( 'gallery', array(), $rest, (int) $state['queued'], $lost, $state['retry'] ), time() );
 	}
 
 	/**
 	 * @param list<int> $gallery_ids
-	 * @param bool      $lost  A photo could not be fetched: no photo the product has goes.
+	 * @param string    $lost  '' or why a photo was given up: no photo the product has goes.
 	 * @param bool      $empty The feed maps no photo at all.
 	 */
-	private static function finish( \WC_Product $product, array $gallery_ids, bool $lost, bool $empty ): void {
+	private static function finish( \WC_Product $product, array $gallery_ids, string $lost, bool $empty ): void {
+		if ( '' === $lost ) {
+			$product->delete_meta_data( self::LOST );
+		} else {
+			$product->update_meta_data( self::LOST, $lost . ':' . time() );
+		}
+
 		if ( $empty ) {
 			Product_Media::release_all( $product );
-		} elseif ( $lost ) {
+		} elseif ( '' !== $lost ) {
 			$product->set_gallery_image_ids( array_values( array_unique( array_merge( $gallery_ids, array_map( 'intval', $product->get_gallery_image_ids() ) ) ) ) );
 		} else {
 			Product_Media::seal( $product, $gallery_ids );
@@ -361,7 +652,7 @@ class Media_Queue {
 	}
 
 	/**
-	 * @return array{row: object, product: \WC_Product, stage: string, queued: int, lost: bool, ids: list<int>, entries: list<array{url: string, hub: bool, tries: int}>, all: list<array<string, mixed>>}|null
+	 * @return array{row: object, product: \WC_Product, stage: string, queued: int, lost: string, ids: list<int>, entries: list<array{url: string, hub: bool, tries: int}>, all: list<array<string, mixed>>}|null
 	 */
 	private static function open( object $row ): ?array {
 		$product = wc_get_product( (int) $row->product_id );
@@ -381,7 +672,7 @@ class Media_Queue {
 					'url'   => $entry['url'],
 					'hub'   => ! empty( $entry['hub'] ),
 					'tries' => (int) ( $entry['tries'] ?? 0 ),
-				);
+				) + array_intersect_key( $entry, array_flip( array( 'main', 'gone', 'round', 'after' ) ) );
 			}
 		}
 
@@ -390,9 +681,10 @@ class Media_Queue {
 		return array(
 			'row'     => $row,
 			'product' => $product,
-			'stage'   => 'featured' === ( $decoded['stage'] ?? '' ) ? 'featured' : 'gallery',
+			'stage'   => in_array( $decoded['stage'] ?? '', array( 'featured', 'retry' ), true ) ? (string) $decoded['stage'] : 'gallery',
+			'retry'   => array_values( array_filter( is_array( $decoded['retry'] ?? null ) ? $decoded['retry'] : array(), static fn( $entry ): bool => is_array( $entry ) && is_string( $entry['url'] ?? null ) ) ),
 			'queued'  => (int) ( $decoded['queued'] ?? 0 ),
-			'lost'    => ! empty( $decoded['lost'] ),
+			'lost'    => empty( $decoded['lost'] ) ? '' : ( 'gone' === $decoded['lost'] ? 'gone' : 'failed' ),
 			'ids'     => $ids,
 			'entries' => $entries,
 			'all'     => array_merge( $ids, $entries ),
@@ -403,14 +695,14 @@ class Media_Queue {
 	 * @param list<int>                                       $ids
 	 * @param list<array{url: string, hub: bool, tries: int}> $entries
 	 */
-	private static function encode( string $stage, array $ids, array $entries, int $queued, bool $lost ): string {
+	private static function encode( string $stage, array $ids, array $entries, int $queued, string $lost, array $retry = array() ): string {
 		return (string) wp_json_encode(
 			array(
 				'stage'   => $stage,
 				'queued'  => $queued,
 				'ids'     => array_values( array_map( 'intval', $ids ) ),
 				'entries' => array_values( $entries ),
-			) + ( $lost ? array( 'lost' => true ) : array() )
+			) + ( '' !== $lost ? array( 'lost' => $lost ) : array() ) + ( array() !== $retry ? array( 'retry' => array_values( $retry ) ) : array() )
 		);
 	}
 

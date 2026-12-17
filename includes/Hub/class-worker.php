@@ -208,6 +208,8 @@ class Worker {
 		self::$checked    = 0.0;
 		Catalog\Source_Fields::reset();
 
+		Calls::fresh();
+
 		try {
 			( new $class() )->run( $payload, max( 1, $attempt ) );
 		} catch ( Retry_Later $wait ) {

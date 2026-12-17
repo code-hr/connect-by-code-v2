@@ -11,6 +11,7 @@
 namespace ConnectByCode\Hub\Suppliers;
 
 use ConnectByCode\Hub\Catalog\Run;
+use ConnectByCode\Hub\Catalog\Details;
 use ConnectByCode\Hub\Catalog\Field_Registry;
 use ConnectByCode\Hub\Catalog\Source_Fields;
 use ConnectByCode\Hub\Catalog\Files;
@@ -19,6 +20,7 @@ use ConnectByCode\Hub\Catalog\Lookup;
 use ConnectByCode\Hub\Calls;
 use ConnectByCode\Hub\Catalog\Offer_Writer;
 use ConnectByCode\Hub\Catalog\Product_Writer;
+use ConnectByCode\Import\Product_Writer as Shop_Writer;
 use ConnectByCode\Hub\Catalog\Spec_Writer;
 use ConnectByCode\Hub\Catalog\Store;
 use ConnectByCode\Hub\Db;
@@ -47,11 +49,7 @@ class Microline_Catalog implements Catalog_Source, Specs_By_Choice, Per_Item_Sou
 	/** Microline's sales lines after the maker's name, as in "Canon OPP" or "Philips monitori". */
 	private const BRAND_LINES = '/\s+(?:B2B|IT|OPP|mobile|audio|TV|monitori|foto-video|Commercial|Consumer|Open System|dodatna oprema|Water Solutions)$/iu';
 
-	/** Item details are fetched again after this many seconds. */
-	private const DETAILS_FRESH = 7 * 86400;
 
-	/** An item that did not answer is tried again after this many seconds. */
-	private const DETAILS_RETRY = 86400;
 
 	/** A specifications run hands the worker back after this many seconds and continues as the next run. */
 	private const DETAILS_BUDGET = 120;
@@ -672,14 +670,19 @@ class Microline_Catalog implements Catalog_Source, Specs_By_Choice, Per_Item_Sou
 		} else {
 			[ $where, $params ] = Store::selection( $connection, $categories );
 
-			$skus = Db::column( "SELECT sku FROM {catalog_products} WHERE {$where} ORDER BY available DESC, sku", $params );
+			// Of the choice, only what the shop really shows with this supplier's content: products the
+			// import skipped (stock, photo, an existing product left alone), offers on another supplier's
+			// product, locked and prices only ones would never show the details. New products come first
+			// (never fetched, see due()) as soon as the import created them.
+			$shop = Shop_Writer::content_skus( 'microline' );
+			$skus = array_values( array_filter( Db::column( "SELECT sku FROM {catalog_products} WHERE {$where} ORDER BY available DESC, sku", $params ), static fn ( $sku ): bool => isset( $shop[ (string) $sku ] ) ) );
 		}
 
 		return array_map( 'strval', $skus );
 	}
 
 	/**
-	 * The wanted products without details from the last week: never fetched first, then the oldest. When
+	 * The wanted products whose details are due (Details::due(): never fetched first, the oldest between). When
 	 * the mapping takes fields of the answer besides the table, an item kept from before those were
 	 * stored (table, no fields) is due too; an item Microline has no data for is not.
 	 *
@@ -700,12 +703,7 @@ class Microline_Catalog implements Catalog_Source, Specs_By_Choice, Per_Item_Sou
 			}
 		}
 
-		$stale = time() - self::DETAILS_FRESH;
-		$due   = array_filter( $wanted, static fn ( string $sku ): bool => ( $fetched[ $sku ] ?? 0 ) < $stale );
-
-		usort( $due, static fn ( string $a, string $b ): int => ( $fetched[ $a ] ?? 0 ) <=> ( $fetched[ $b ] ?? 0 ) );
-
-		return $due;
+		return Details::due( 'microline', $wanted, $fetched );
 	}
 
 	/**
@@ -720,7 +718,8 @@ class Microline_Catalog implements Catalog_Source, Specs_By_Choice, Per_Item_Sou
 
 		Db::run(
 			'INSERT INTO {supplier_items} (supplier, sku, specs, content, fetched_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP())
-			ON DUPLICATE KEY UPDATE specs = VALUES(specs), content = VALUES(content), fetched_at = VALUES(fetched_at)',
+			ON DUPLICATE KEY UPDATE specs = IF(VALUES(specs) IS NULL AND VALUES(content) IS NULL, specs, VALUES(specs)),
+				content = IF(VALUES(specs) IS NULL AND VALUES(content) IS NULL, content, VALUES(content)), fetched_at = VALUES(fetched_at)',
 			array( 'microline', $sku, $json( $specs ), $json( $fields ) )
 		);
 	}
@@ -732,7 +731,7 @@ class Microline_Catalog implements Catalog_Source, Specs_By_Choice, Per_Item_Sou
 		Db::run(
 			'INSERT INTO {supplier_items} (supplier, sku, specs, fetched_at) VALUES (?, ?, NULL, UTC_TIMESTAMP() - INTERVAL ? SECOND)
 			ON DUPLICATE KEY UPDATE fetched_at = VALUES(fetched_at)',
-			array( 'microline', $sku, self::DETAILS_FRESH - self::DETAILS_RETRY )
+			array( 'microline', $sku, Details::postpone( 'microline', $sku ) )
 		);
 	}
 

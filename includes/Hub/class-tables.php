@@ -141,7 +141,8 @@ class Tables {
 ) {$options};"
 		);
 
-		// Supplier calls by supplier, account and method (Calls): attempts, holds, leases, refused logins.
+		// Supplier calls by supplier, account and method (Calls): attempts, holds, leases, refused logins, and
+		// what the network said last time (schema 24): cURL code and cleaned message, HTTP status, phase, ms.
 		dbDelta(
 			'CREATE TABLE ' . Db::table( 'calls' ) . " (
   call_key char(64) NOT NULL,
@@ -159,6 +160,12 @@ class Tables {
   auth char(64) NULL,
   auth_reason varchar(32) NULL,
   auth_message varchar(500) NULL,
+  last_errno smallint(5) unsigned NOT NULL DEFAULT 0,
+  last_http smallint(5) unsigned NOT NULL DEFAULT 0,
+  last_phase varchar(16) NOT NULL DEFAULT '',
+  last_error varchar(255) NOT NULL DEFAULT '',
+  last_ms int(10) unsigned NOT NULL DEFAULT 0,
+  last_at int(10) unsigned NOT NULL DEFAULT 0,
   PRIMARY KEY  (call_key),
   KEY supplier (supplier),
   KEY connection (connection_id)

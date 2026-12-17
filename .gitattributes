@@ -13,3 +13,4 @@ CONNECT-V2-IMPLEMENTATION-STATUS.md export-ignore
 profiles export-ignore
 .claude export-ignore
 .vscode export-ignore
+CHANGELOG.md export-ignore

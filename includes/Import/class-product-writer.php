@@ -1110,6 +1110,32 @@ class Product_Writer {
 	}
 
 	/**
+	 * SKUs of the supplier whose content it writes in the shop now: linked to a product that is not in the
+	 * trash, the content owner (not an offer on another supplier's product), neither locked nor prices
+	 * only. Item by item details are fetched only for these: anything else would never reach the shop.
+	 *
+	 * @return array<string, true>
+	 */
+	public static function content_skus( string $supplier ): array {
+		global $wpdb;
+
+		$table = Schema::products();
+		$skus  = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT c.sku FROM {$table} c
+				JOIN {$wpdb->posts} p ON p.ID = c.product_id AND p.post_status <> 'trash'
+				LEFT JOIN {$wpdb->postmeta} m ON m.post_id = c.product_id AND m.meta_key IN (%s, %s) AND m.meta_value = 'yes'
+				WHERE c.supplier = %s AND c.product_id > 0 AND c.owner = 1 AND m.meta_id IS NULL", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				self::LOCKED,
+				self::PRICES_ONLY,
+				$supplier
+			)
+		);
+
+		return array_fill_keys( array_map( 'strval', is_array( $skus ) ? $skus : array() ), true );
+	}
+
+	/**
 	 * A product the plugin imported, so the edit screen can offer the two choices.
 	 */
 	public static function linked( int $product_id ): bool {

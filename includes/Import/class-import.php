@@ -25,6 +25,7 @@ use ConnectByCode\Hub\Catalog\Catalogs;
 use ConnectByCode\Hub\Catalog\Feed;
 use ConnectByCode\Hub\Connections;
 use ConnectByCode\Hub\Hub_Client;
+use ConnectByCode\Hub\Jobs\Catalog_Specs;
 use ConnectByCode\Hub\Turn;
 use ConnectByCode\License\License;
 use ConnectByCode\Migration\Sync_Hold;
@@ -560,7 +561,7 @@ class Import {
 	 * the mapping's revision, so a rewrite under way sees a newer mapping and starts over instead of
 	 * finishing with the old one (rewrite(), after_rewrite()).
 	 */
-	public static function request_rewrite( string $supplier ): void {
+	public static function request_rewrite( string $supplier, ?array $skus = null ): void {
 		global $wpdb;
 
 		// From the table, not this process's cache: update_option skips a write equal to a stale cached value.
@@ -574,7 +575,7 @@ class Import {
 				'UPDATE ' . Schema::products() . ' SET hash = %s WHERE supplier = %s AND product_id > 0', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
 				'',
 				$supplier
-			)
+			) . ( null === $skus ? '' : ' AND sku IN (' . implode( ',', array_map( static fn( $sku ): string => $wpdb->prepare( '%s', (string) $sku ), array_merge( array( '' ), $skus ) ) ) . ')' )
 		);
 	}
 
@@ -2107,6 +2108,11 @@ class Import {
 		$removed = (int) $state['removed'];
 		$failed  = (int) $state['failed'];
 		$full   = self::FULL === $state['kind'];
+
+		if ( $created > 0 ) {
+			Catalog_Specs::soon( $supplier ); // Details of the new products, item by item, in the background.
+		}
+
 		$offers = self::OFFERS === $state['kind'];
 
 		if ( ( ! $full && 0 === $created + $updated + $removed + $failed ) || ( $offers && 0 === $updated + $failed ) ) {
