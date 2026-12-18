@@ -1,5 +1,25 @@
 # Connect by CODE. — promjene
 
+## 2.1.6 (pripremljeno 18. 12. 2026., nije objavljeno)
+
+MSAN dostupnost (Megabajt, 18. 12. 2026.): MSAN „Dostupnost” bila je spremljena kao „Ne preuzimaj” (zadano starog Huba) i zaključana u čarobnjaku, pa statusi zalihe MSAN proizvoda nikad nisu pratili MSAN. Cijene su se ažurirale. Bez nove sheme.
+
+### MSAN
+- Dostupnost dolazi iz cjenika (`GetProductsPriceList`, polje `ProductAvailability`) u redovnom rasporedu cijena i zaliha, bez dodatnog poziva `GetProductsAvailability`.
+- 0 = nema na zalihi, 1–4 = na zalihi. Razina nikad nije broj komada.
+- Nepoznata, prazna, neispravna ili izostavljena vrijednost (i vrijednost izvan 0–4, prije zaokružena na 4) ne mijenja stanje proizvoda: ostaje zadnje poznato. Novi proizvod s nepoznatom razinom nije „na zalihi”.
+- Proizvod koji vodi količinu (trgovina, drugi dobavljač ili zastarjela količina prethodnog dobavljača) zadržava količinu, lokalne prodaje, status koji WooCommerce iz nje računa i objavu. MSAN ga ne skriva i ne vraća.
+- Proizvod bez poznate razine (nikad u cjeniku, npr. nema partnersku cijenu) zadržava i zalihu i objavu: ne skriva se pravilom „Nema zalihe” i ne objavljuje ponovno. Nedostatak u cjeniku nije razina 0.
+- Kod više ponuda MSAN ponuda bez poznate razine nije potvrđena zaliha: ne pobjeđuje ponudu drugog dobavljača sa zalihom (prije se računala kao „na zalihi”).
+- Novi MSAN proizvod bez valjane cijene (nije u cjeniku) se ne stvara.
+
+### Mapiranje (svi dobavljači)
+- Polje zalihe više nije zaključano kod gotovih dobavljača. Preporuka za nova povezivanja ostaje (MSAN: Dostupnost → Zaliha). Spremljena mapiranja se ne mijenjaju sama i mogu se mijenjati i dok je dobavljač pauziran.
+- Promjena samo odredišta zalihe ponovno upisuje samo cijenu i zalihu povezanih proizvoda (pri sljedećem uvozu, nakon nastavka rada). Opisi, nazivi, fotografije, kategorije i SKU-ovi se ne prepisuju. Usporedba ide nad spremljenim postavkama prije i poslije spremanja, pa vrijedi i za veze prenesene sa starog Huba.
+
+### Više ponuda
+- Kod proizvoda s ponudama više dobavljača o količini odlučuje postavka dobavljača pobjedničke ponude, a ne dobavljača čiji uvoz upravo radi. Prije je npr. uvoz MSAN-a mogao isključiti upravljanje količinom na proizvodu na kojem pobjeđuje dobavljač s količinama.
+
 ## 2.1.5 (pripremljeno 18. 12. 2026., nije objavljeno)
 
 Ispravak MSAN veze (Megabajt, 18. 12. 2026.): na hostingu s OpenSSL 1.1.1 svaki MSAN poziv završavao je s cURL 56, a Connect je to prikazivao kao odbijen certifikat. Bez nove sheme.

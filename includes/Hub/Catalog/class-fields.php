@@ -17,8 +17,9 @@ class Fields {
 	 * key => label, suggested WooCommerce target ('' = not imported). A picture list is suggested as the
 	 * main photo and the gallery (its first address, then the rest), never as the legacy "Slike".
 	 * Availability goes to Zaliha only where no piece count exists (MSAN levels 0–4: above 0 in stock, 0 out
-	 * of stock, as V1); the wizard locks that field, so without the suggestion the level never reached the
-	 * shop (R15). Where pieces exist describe() leaves availability out.
+	 * of stock, as V1). It is a recommendation the shop may change (2.1.6, no longer locked); a level that is
+	 * missing or out of range keeps the shop's stock (Feed::LEVELS). Where pieces exist describe() leaves
+	 * availability out.
 	 *
 	 * @var array<string, array{0: string, 1: string|list<string>}>
 	 */

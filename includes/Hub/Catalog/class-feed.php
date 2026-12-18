@@ -33,10 +33,19 @@ class Feed {
 	/** Fields that come from price and stock, the part a price list refresh changes. */
 	private const OFFER_KEYS = array( 'price', 'retail_price', 'availability', 'stock' );
 
-	private const SELECT = 'SELECT sku, name, brand, category_id, ean, price, retail_price, stock, available, on_request, offer_at, active, content, specs, details FROM {catalog_products}';
+	private const SELECT = 'SELECT sku, name, brand, category_id, ean, price, retail_price, stock, availability, available, on_request, offer_at, active, content, specs, details FROM {catalog_products}';
+
+	/**
+	 * Suppliers that state availability as a level without pieces (MSAN 0–4 in GetProductsPriceList). A
+	 * level that is missing, empty or out of range is unknown: the shop keeps the stock it shows (2.1.6).
+	 */
+	public const LEVELS = array( 'msan' );
 
 	/** Custom connections use EAN only from the key mapped to it. Named suppliers keep the column. */
 	private static bool $mapped_ean = false;
+
+	/** This read's supplier states levels (LEVELS). */
+	private static bool $levels = false;
 
 	/** This read's connection, its unread sources and the adapter's field places (2.1.4). */
 	private static int $connection = 0;
@@ -211,7 +220,7 @@ class Feed {
 		[ $where, $params ] = self::choice_rows( $connection, $categories );
 
 		$rows = Db::rows(
-			'SELECT sku, name, brand, category_id, ean, price, retail_price, stock, available, on_request, offer_at, active, content, specs, details,
+			'SELECT sku, name, brand, category_id, ean, price, retail_price, stock, availability, available, on_request, offer_at, active, content, specs, details,
 				content_changed_at >= ? AS content_changed, specs_changed_at >= ? AS specs_changed
 			FROM {catalog_products}
 			WHERE ' . $where . ' AND sku > ? AND (' . self::changed( $specs ) . ')
@@ -382,6 +391,7 @@ class Feed {
 		$supplier = (string) Db::value( 'SELECT supplier FROM {connections} WHERE id = ?', array( $connection ) );
 
 		self::$mapped_ean = Custom::is( $supplier );
+		self::$levels     = in_array( $supplier, self::LEVELS, true );
 		self::$connection = $connection;
 		self::$unread     = Gaps::unread_of( $connection );
 		self::$unknown    = array();
@@ -694,6 +704,18 @@ class Feed {
 				continue;
 			}
 
+			// A level supplier without a level for this product says nothing about its stock: never "none".
+			if ( 'stock' === $target && self::$levels && null === $row['stock'] && null === ( $row['availability'] ?? null ) ) {
+				$stock = array(
+					'quantity'   => null,
+					'in_stock'   => false,
+					'on_request' => false,
+					'unknown'    => true,
+				);
+
+				continue;
+			}
+
 			if ( 'stock' === $target ) {
 				$stock = array(
 					'quantity'   => null === $row['stock'] ? null : (int) $row['stock'],
@@ -959,7 +981,7 @@ class Feed {
 		// Walked from the shop's own SKUs (connection_held), not from the whole catalog: a shop that keeps
 		// 5 of 50 000 products reads 5 rows (R08b). The same rows as the hub's EXISTS over the catalog.
 		return Db::rows(
-			'SELECT p.sku, p.name, p.brand, p.category_id, p.ean, p.price, p.retail_price, p.stock, p.available, p.on_request, p.offer_at, p.active, p.content, p.specs, p.details,
+			'SELECT p.sku, p.name, p.brand, p.category_id, p.ean, p.price, p.retail_price, p.stock, p.availability, p.available, p.on_request, p.offer_at, p.active, p.content, p.specs, p.details,
 				p.content_changed_at >= ? AS content_changed, p.specs_changed_at >= ? AS specs_changed
 			FROM {connection_held} AS shop_held
 			JOIN {catalog_products} AS p ON p.connection_id = shop_held.connection_id AND p.sku = shop_held.sku

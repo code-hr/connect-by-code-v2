@@ -122,6 +122,12 @@ Ovaj file čita Claude Code na početku svake sesije. Drži ga kratkim i ažurni
 - **Kartica napretka (trajno):** `Admin\Activity::of()` daje samo uvoz u trgovinu (uvoz ili cijene i zalihe; obrađeno/ukupno, postotak, procjena). Katalog, detalji, fotografije i čekanja nisu kartice ni oznake; `Activity::working()` samo sprječava „Dovršeno” dok rade.
 - Provjera: `korak-r10-cron.sh` 19/19 (čisti PHP kao WP-Cron), `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `korak-r14.sh` 16/16.
 
+**Stanje 2.1.6 (18. 12. 2026., lokalno, necommitano; verzija 2.1.6; bez nove sheme; MSAN dostupnost na Megabajtu; detalji u STATUS-u i `CHANGELOG.md`):**
+- **Dobavljač razina (trajno, `Feed::LEVELS`, MSAN):** dostupnost iz `GetProductsPriceList` u rasporedu cijena; 0 nema, 1–4 ima, nikad komadi. Razina koja nedostaje (nije u cjeniku ≠ 0), prazna ili izvan 0–4 je nepoznata: proizvod zadržava zadnje poznato (`Product_Writer::known()`) i objavu (`unstated()`, `shown()`, `standing()`); novi nije na zalihi, a bez valjane cijene se ne stvara. Proizvod s `manage_stock` (trgovina, drugi dobavljač, zastarjela količina) dobavljač razina ne dira ni količinom ni objavom (`keeps_pieces()`). Ponuda bez poznatog stanja nije potvrđena zaliha za pobjednika (`Offers::in_stock()`).
+- **Zaliha nije zaključana (trajno):** Quick Connect preporučuje, ne zaključava. Promjena samo odredišta zalihe → `Import::request_offers_rewrite()` (samo cijena i zaliha), nikad sadržaj; usporedba samo nad spremljenim postavkama Huba prije i poslije (`stock_mapping_only( $before, $after )`), nikad nad otiskom čarobnjaka.
+- **Više ponuda (trajno):** postavka količine po dobavljaču ponude (`wants_quantity( $supplier )`).
+- Provjera: `korak-r216-msan.sh` 39/39, R15 MSAN 24, MICROLINE 44, R09 39, R08b 26, Techmall 91.
+
 **Stanje 2.1.5 (18. 12. 2026., lokalno, necommitano; bez nove sheme; verzija 2.1.5; MSAN cURL 56 na Megabajtu; detalji u STATUS-u i `CHANGELOG.md`):**
 - **MSAN transport (trajno):** svi MSAN pozivi idu kroz `Msan::curl()`: HTTP/1.1, TLS 1.2 (najviše), zaglavlje `Connection:` bez vrijednosti (WordPress Requests inače dodaje `Connection: close`, a MSAN tada zatvara vezu bez `close_notify` i cURL na OpenSSL 1.1.1 javlja 56). Ostali dobavljači nepromijenjeni.
 - **cURL 56 (trajno, MSAN):** bez TLS upozorenja o certifikatu je privremena greška prijenosa (`supplier_offline`, regulator s čekanjem), nikad odbijen certifikat. `Connections::heal()` skida oznaku odbijenih podataka koju je 2.1.4 postavio zbog 56 i ponovno provjerava vezu; pauza ostaje.

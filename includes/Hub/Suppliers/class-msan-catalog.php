@@ -361,13 +361,14 @@ class Msan_Catalog implements Catalog_Source {
 	private static function offer( array $price ): array {
 		$partner = self::number( $price['ProductPartnerPrice'] ?? '' );
 		$retail  = self::number( $price['RecommendedRetailPrice'] ?? '' );
-		$level   = $price['ProductAvailability'] ?? '';
+		$level   = trim( (string) ( $price['ProductAvailability'] ?? '' ) );
 
 		return array(
 			'price'        => null !== $partner && $partner > 0 ? $partner : null,
 			'retail_price' => null !== $retail && $retail > 0 ? $retail : null,
 			'stock'        => null,
-			'availability' => ctype_digit( $level ) ? min( 4, (int) $level ) : null,
+			// MSAN states 0–4 (specification v1.90). Anything else is unknown, never a level (Feed::LEVELS).
+			'availability' => ctype_digit( $level ) && (int) $level <= 4 ? (int) $level : null,
 			'on_sale'      => in_array( strtolower( $price['OnPromotion'] ?? '' ), array( '1', 'true' ), true ),
 			'on_request'   => false,
 		);

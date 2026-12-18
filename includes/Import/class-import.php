@@ -78,6 +78,9 @@ class Import {
 	/** Shop asked to re-apply field/woo mapping on linked products only. */
 	private const REWRITE_FLAG = 'cbc_rewrite_';
 
+	/** The pending rewrite writes price and stock only: the mapping changed only where stock goes (2.1.6). */
+	private const REWRITE_OFFERS = 'cbc_rewrite_offers_';
+
 	/** Fingerprint of fields + woo + variations last saved for the supplier. */
 	private const CONTENT_FP = 'cbc_content_fp_';
 
@@ -566,6 +569,7 @@ class Import {
 		delete_option( self::STORY . $supplier );
 		delete_option( self::CHOICE . $supplier );
 		delete_option( self::REWRITE_FLAG . $supplier );
+		delete_option( self::REWRITE_OFFERS . $supplier );
 		delete_option( self::CONTENT_FP . $supplier );
 		delete_option( self::DUE . $supplier );
 		delete_option( self::OFFERS_SINCE . $supplier );
@@ -580,6 +584,9 @@ class Import {
 	public static function request_rewrite( string $supplier, ?array $skus = null ): void {
 		global $wpdb;
 
+		// A whole rewrite writes the offers too.
+		delete_option( self::REWRITE_OFFERS . $supplier );
+
 		// From the table, not this process's cache: update_option skips a write equal to a stale cached value.
 		$revision = self::rewrite_revision( $supplier ) + 1;
 		wp_cache_delete( self::REWRITE_FLAG . $supplier, 'options' );
@@ -593,6 +600,90 @@ class Import {
 				$supplier
 			) . ( null === $skus ? '' : ' AND sku IN (' . implode( ',', array_map( static fn( $sku ): string => $wpdb->prepare( '%s', (string) $sku ), array_merge( array( '' ), $skus ) ) ) . ')' )
 		);
+	}
+
+	/**
+	 * After a change of where stock goes, and nothing else: the next sync writes price and stock of every
+	 * linked product (Product_Writer::offer()), never their content, photos or categories. A whole rewrite
+	 * already due stays whole.
+	 */
+	public static function request_offers_rewrite( string $supplier ): void {
+		if ( self::needs_rewrite( $supplier ) && ! self::offers_rewrite( $supplier ) ) {
+			return;
+		}
+
+		wp_cache_delete( self::REWRITE_OFFERS . $supplier, 'options' );
+		wp_cache_delete( self::REWRITE_FLAG . $supplier, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		update_option( self::REWRITE_OFFERS . $supplier, 1, false );
+		update_option( self::REWRITE_FLAG . $supplier, self::rewrite_revision( $supplier ) + 1, false );
+	}
+
+	/**
+	 * Whether the pending rewrite is of price and stock only, straight from the table (another process saves it).
+	 */
+	private static function offers_rewrite( string $supplier ): bool {
+		global $wpdb;
+
+		return (bool) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::REWRITE_OFFERS . $supplier ) );
+	}
+
+	/**
+	 * Whether the saved mapping differs from the one before only in where stock goes: then price and stock
+	 * of the linked products are written again, not their content (request_offers_rewrite()). Both sides are
+	 * the hub's saved settings (Hub\Api\Catalog::save()), so a mapping the old Hub or a migration stored
+	 * compares as it is read for the import, never as the wizard sent it. A content rewrite still due wins
+	 * (request_offers_rewrite()).
+	 *
+	 * @param array<string, mixed> $before Saved settings before this save: fields, woo, variations.
+	 * @param array<string, mixed> $after  Saved settings after it.
+	 */
+	public static function stock_mapping_only( array $before, array $after ): bool {
+		$fields = static function ( array $settings ): array {
+			$out = array();
+
+			foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $target ) {
+				$list = array_values( array_diff( array_map( 'strval', is_array( $target ) ? $target : array( $target ) ), array( 'stock', '' ) ) );
+
+				if ( array() !== $list ) {
+					$out[ (string) $key ] = $list;
+				}
+			}
+
+			ksort( $out, SORT_STRING );
+
+			return $out;
+		};
+		$woo    = static function ( array $settings ): array {
+			$out = array();
+
+			foreach ( is_array( $settings['woo'] ?? null ) ? $settings['woo'] : array() as $category => $term ) {
+				$out[ (string) $category ] = (int) $term;
+			}
+
+			ksort( $out, SORT_STRING );
+
+			return $out;
+		};
+		$moved  = static function ( array $settings ): array {
+			$out = array();
+
+			foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $target ) {
+				if ( in_array( 'stock', array_map( 'strval', is_array( $target ) ? $target : array( $target ) ), true ) ) {
+					$out[] = (string) $key;
+				}
+			}
+
+			sort( $out, SORT_STRING );
+
+			return $out;
+		};
+		$var    = static fn( array $settings ): string => (string) wp_json_encode( is_array( $settings['variations'] ?? null ) ? $settings['variations'] : array() );
+
+		return $moved( $before ) !== $moved( $after )
+			&& $fields( $before ) === $fields( $after )
+			&& $woo( $before ) === $woo( $after )
+			&& $var( $before ) === $var( $after );
 	}
 
 	public static function needs_rewrite( string $supplier ): bool {
@@ -618,6 +709,7 @@ class Import {
 		}
 
 		delete_option( self::REWRITE_FLAG . $supplier );
+		delete_option( self::REWRITE_OFFERS . $supplier );
 		wp_cache_delete( self::REWRITE_FLAG . $supplier, 'options' );
 
 		return true;
@@ -1850,6 +1942,7 @@ class Import {
 		$state['errors']  = 0;
 		$state['message'] = '';
 		$tick             = 0;
+		$offers           = self::offers_rewrite( $supplier );
 
 		foreach ( $skus as $sku ) {
 			// The mapping changed after this page was read: nothing more is written with the old one, and
@@ -1865,7 +1958,7 @@ class Import {
 				++$state[ Product_Writer::SKIPPED ];
 			} else {
 				try {
-					$result = self::apply( $writer, $item );
+					$result = $offers ? $writer->offer( self::offer_part( $item ) ) : self::apply( $writer, $item );
 				} catch ( Config_Changed ) {
 					$state['reread'] = true;
 					break;

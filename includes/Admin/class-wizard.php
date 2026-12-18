@@ -444,6 +444,11 @@ class Wizard {
 			}
 		}
 
+		// The mapping before this save: a change of where stock goes alone writes price and stock again, not content.
+		$hub    = \ConnectByCode\Hub\Connections::find( $supplier['id'] );
+		$before = null === $hub ? array() : json_decode( (string) ( $hub['settings'] ?? '' ), true );
+		$before = is_array( $before ) ? $before : array();
+
 		$saved = Catalog::save( $supplier['id'], $settings );
 
 		if ( is_wp_error( $saved ) ) {
@@ -501,7 +506,12 @@ class Wizard {
 		$variations = is_array( $settings['variations'] ?? null ) ? $settings['variations'] : array();
 		$remap      = ! $added && Import::content_mapping_changed( $supplier['id'], $settings['fields'], $settings['woo'], $variations );
 
-		if ( $remap ) {
+		$hub   = \ConnectByCode\Hub\Connections::find( $supplier['id'] );
+		$after = null === $hub ? array() : json_decode( (string) ( $hub['settings'] ?? '' ), true );
+
+		if ( $remap && array() !== $before && is_array( $after ) && Import::stock_mapping_only( $before, $after ) ) {
+			Import::request_offers_rewrite( $supplier['id'] );
+		} elseif ( $remap ) {
 			Import::request_rewrite( $supplier['id'] );
 		}
 

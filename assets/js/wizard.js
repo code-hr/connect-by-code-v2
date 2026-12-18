@@ -4045,18 +4045,14 @@
     const keys = catalog.fields.map(function (field) {
       return field.key;
     });
-    const stockKey =
-      -1 !== keys.indexOf("stock")
-        ? "stock"
-        : -1 !== keys.indexOf("availability")
-          ? "availability"
-          : "";
 
     catalog.targets = {};
     catalog.extraRows = [];
+    // Stock is a recommendation, never locked (2.1.6): a saved "Ne preuzimaj" on MSAN availability could
+    // not be changed, so the shop's stock statuses never followed the supplier.
     catalog.locked = catalog.needs
       ? new Set()
-      : new Set((settings.required || []).concat(stockKey ? [stockKey] : []));
+      : new Set(settings.required || []);
 
     if (!catalog.needs && -1 !== keys.indexOf("sku")) {
       catalog.locked.add("sku");

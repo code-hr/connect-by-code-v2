@@ -15,6 +15,7 @@
 
 namespace ConnectByCode\Import;
 
+use ConnectByCode\Hub\Catalog\Feed;
 use ConnectByCode\Images\Media_Queue;
 use ConnectByCode\Migration\First_Sync;
 use ConnectByCode\Migration\Sync_Hold;
@@ -211,6 +212,7 @@ class Product_Writer {
 		$path     = self::path( $item );
 		$brand    = Margins::brand( $item['brand'] ?? '' );
 		$link     = $this->link( $sku ) ?? $this->adopt( $sku );
+		$stock    = self::known( $stock, $link );
 		$at       = self::offer_at( $item );
 		$stale    = self::older( $link, $at );
 		$content  = $item;
@@ -224,6 +226,7 @@ class Product_Writer {
 
 		$offer    = $stale ? (string) $link->offer_hash : self::hash( array( $cost, $stock ) );
 		$in_stock = self::in_stock( $stock );
+		$standing = self::standing( $link, $stock, $in_stock, $this->supplier );
 
 		// The same supplier offer is not put on the product again: local sales and manual prices stay.
 		$same_offer = null !== $link && (string) $link->offer_hash === $offer;
@@ -247,7 +250,7 @@ class Product_Writer {
 			&& $link->offer_hash === $offer
 			&& '' !== (string) $link->category_path
 			&& (int) $link->offers <= 1
-			&& $this->settled( $link, $in_stock )
+			&& $this->settled( $link, $standing )
 		) {
 			if ( (string) $link->ean !== $ean || ( null === $link->in_stock && null !== $stock ) ) {
 				$this->save_link( $sku, true, $terms );
@@ -303,7 +306,7 @@ class Product_Writer {
 		if ( null !== $product && null !== $link ) {
 			$content_same = $prices_only || $link->hash === $hash;
 
-			if ( $content_same && $link->offer_hash === $offer && '' !== (string) $link->category_path && ( $group || $this->settled( $link, $in_stock ) ) ) {
+			if ( $content_same && $link->offer_hash === $offer && '' !== (string) $link->category_path && ( $group || $this->settled( $link, $standing ) ) ) {
 				if ( (string) $link->ean !== $ean || ( null === $link->in_stock && null !== $stock ) ) {
 					$this->save_link( $sku, true, $terms );
 				}
@@ -321,7 +324,7 @@ class Product_Writer {
 				$product     = $claimed['product'];
 				$own         = $claimed['id'];
 				$prices_only = $claimed['prices_only'];
-			} elseif ( ! $this->may_create( $sku, $item, $in_stock ) ) {
+			} elseif ( ! $this->may_create( $sku, $item, self::in_stock( $stock ) ) ) {
 				$existing_id = (int) wc_get_product_id_by_sku( $sku );
 				$existing    = $existing_id > 0 ? wc_get_product( $existing_id ) : null;
 
@@ -382,7 +385,7 @@ class Product_Writer {
 				}
 			}
 
-			$shown = $this->visibility( $product, $created ? null : $link, null === $winner ? $in_stock : Offers::in_stock( $winner ), null === $winner ? self::on_request( $stock ) : Offers::on_request( $winner ), true );
+			$shown = $this->visibility( $product, $created ? null : $link, null === $winner ? self::shown( $product, $stock, $in_stock, $this->supplier, $created ? null : $link ) : self::shown( $product, self::link_stock( $winner ), Offers::in_stock( $winner ), (string) $winner->supplier, $link ), null === $winner ? self::on_request( $stock ) : Offers::on_request( $winner ), true );
 			$this->saw_hide( $shown, null !== $link ? (string) $link->hidden : '' );
 			$id    = (int) $product->save();
 
@@ -502,7 +505,7 @@ class Product_Writer {
 		try {
 			$this->offer_on( $product, $winner );
 
-			$shown   = $this->visibility( $product, $offers[0], Offers::in_stock( $winner ), Offers::on_request( $winner ), true );
+			$shown   = $this->visibility( $product, $offers[0], self::shown( $product, self::link_stock( $winner ), Offers::in_stock( $winner ), (string) $winner->supplier, $offers[0] ), Offers::on_request( $winner ), true );
 			$changed = array() !== $product->get_changes();
 
 			if ( $changed ) {
@@ -534,7 +537,7 @@ class Product_Writer {
 		try {
 			$this->offer_on( $product, $offer );
 
-			$shown   = $this->visibility( $product, $offer, Offers::in_stock( $offer ), Offers::on_request( $offer ), false );
+			$shown   = $this->visibility( $product, $offer, self::shown( $product, self::link_stock( $offer ), Offers::in_stock( $offer ), (string) $offer->supplier, $offer ), Offers::on_request( $offer ), false );
 			$changed = array() !== $product->get_changes();
 
 			if ( $changed ) {
@@ -585,7 +588,8 @@ class Product_Writer {
 					'quantity'   => null === $offer->stock ? null : (int) $offer->stock,
 					'in_stock'   => (bool) (int) $offer->in_stock,
 					'on_request' => Offers::on_request( $offer ),
-				)
+				),
+				(string) $offer->supplier
 			);
 		}
 	}
@@ -650,9 +654,10 @@ class Product_Writer {
 		}
 
 		$fields   = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
-		$stock    = is_array( $item['stock'] ?? null ) ? $item['stock'] : null;
+		$stock    = self::known( is_array( $item['stock'] ?? null ) ? $item['stock'] : null, $link );
 		$cost     = array_key_exists( 'regular_price', $fields ) ? self::cost( $fields ) : ( null === $link->cost ? null : (float) $link->cost );
 		$in_stock = self::in_stock( $stock );
+		$standing = self::standing( $link, $stock, $in_stock, $this->supplier );
 		$terms    = array(
 			'offer_hash' => self::hash( array( $cost, $stock ) ),
 			'cost'       => $cost,
@@ -665,7 +670,7 @@ class Product_Writer {
 
 		// The same offer again (an overlapping page, a repeated step): the product is not loaded or saved,
 		// so a sale made since the last write is never undone. Other mapped fields still go on below.
-		if ( $same && array() === array_diff( array_keys( $fields ), array( 'regular_price' ) ) && ( (int) $link->offers > 1 || $this->settled( $link, $in_stock ) ) ) {
+		if ( $same && array() === array_diff( array_keys( $fields ), array( 'regular_price' ) ) && ( (int) $link->offers > 1 || $this->settled( $link, $standing ) ) ) {
 			if ( $at > (int) $link->offer_at ) {
 				$this->save_link( $sku, true, array( 'offer_at' => $at ) );
 			}
@@ -706,7 +711,7 @@ class Product_Writer {
 				$this->stock( $product, $stock );
 			}
 
-			$shown   = $this->visibility( $product, $link, $in_stock, self::on_request( $stock ), false );
+			$shown   = $this->visibility( $product, $link, self::shown( $product, $stock, $in_stock, $this->supplier, $link ), self::on_request( $stock ), false );
 			$this->saw_hide( $shown, (string) $link->hidden );
 			$changed = array() !== $product->get_changes();
 
@@ -985,7 +990,7 @@ class Product_Writer {
 		try {
 			$this->stock( $product, $stock );
 
-			$shown   = $this->visibility( $product, $row, (bool) (int) $row->in_stock, ! empty( $row->on_request ), false );
+			$shown   = $this->visibility( $product, $row, self::shown( $product, $stock, (bool) (int) $row->in_stock, $this->supplier, $row ), ! empty( $row->on_request ), false );
 			$changed = array() !== $product->get_changes();
 
 			if ( $changed ) {
@@ -1069,6 +1074,89 @@ class Product_Writer {
 			'in_stock'   => (bool) (int) $link->in_stock,
 			'on_request' => ! empty( $link->on_request ),
 		);
+	}
+
+	/**
+	 * A stock entry the supplier could not state (an MSAN level missing, empty or out of range): the row's
+	 * last known stock stays, and with it the product's status. A product made now starts out of stock: an
+	 * unknown level is never taken for available (2.1.6).
+	 *
+	 * @param array<string, mixed>|null $stock
+	 * @return array<string, mixed>|null
+	 */
+	private static function known( ?array $stock, ?object $link ): ?array {
+		if ( null === $stock || empty( $stock['unknown'] ) ) {
+			return $stock;
+		}
+
+		if ( null === $link ) {
+			return array(
+				'quantity'   => null,
+				'in_stock'   => false,
+				'on_request' => false,
+			);
+		}
+
+		return self::link_stock( $link );
+	}
+
+	/**
+	 * A level supplier (Feed::LEVELS) states no pieces: on a product that manages its stock (the shop's own
+	 * quantity, another supplier's pieces) its status never replaces the quantity, its local sales or the
+	 * status WooCommerce derives from it (2.1.6).
+	 *
+	 * @param array<string, mixed>|null $stock
+	 */
+	private static function keeps_pieces( \WC_Product $product, ?array $stock, string $supplier ): bool {
+		return null !== $stock
+			&& in_array( $supplier, Feed::LEVELS, true )
+			&& ! is_numeric( $stock['quantity'] ?? null )
+			&& $product->get_id() > 0
+			&& $product->get_manage_stock();
+	}
+
+	/**
+	 * Whether the product counts as in stock for the hide rules. A level supplier that states nothing for
+	 * the product (unstated()) or leaves its quantity alone (keeps_pieces()) never hides it, publishes it
+	 * again or moves it to the trash: the row keeps the visibility it has (2.1.6).
+	 *
+	 * @param array<string, mixed>|null $stock
+	 * @param object|null               $row The row whose hidden state the hide rules read.
+	 */
+	private static function shown( \WC_Product $product, ?array $stock, bool $in_stock, string $supplier, ?object $row = null ): bool {
+		if ( null !== $row && ( self::unstated( $stock, $supplier ) || self::keeps_pieces( $product, $stock, $supplier ) ) ) {
+			return self::SOLD_OUT !== (string) $row->hidden;
+		}
+
+		return $in_stock;
+	}
+
+	/**
+	 * In stock as the hide rules read it before the product is loaded (settled()): the same as shown(), with
+	 * the product's own quantity read from its meta, so a product that stands as it should is not saved again.
+	 *
+	 * @param array<string, mixed>|null $stock
+	 */
+	private static function standing( ?object $link, ?array $stock, bool $in_stock, string $supplier ): bool {
+		if (
+			null !== $link
+			&& in_array( $supplier, Feed::LEVELS, true )
+			&& ( null === $stock || ( ! is_numeric( $stock['quantity'] ?? null ) && 'yes' === get_post_meta( (int) $link->product_id, '_manage_stock', true ) ) )
+		) {
+			return self::SOLD_OUT !== (string) $link->hidden;
+		}
+
+		return $in_stock;
+	}
+
+	/**
+	 * A level supplier (Feed::LEVELS) without a known state for the product: never a level in its price
+	 * list, or availability not mapped. Unknown is not "in stock" (in_stock( null ) is for other suppliers).
+	 *
+	 * @param array<string, mixed>|null $stock
+	 */
+	private static function unstated( ?array $stock, string $supplier ): bool {
+		return null === $stock && in_array( $supplier, Feed::LEVELS, true );
 	}
 
 	/**
@@ -1306,6 +1394,11 @@ class Product_Writer {
 		}
 
 		if ( ! empty( $this->settings['skip_no_image'] ) && empty( $item['images'] ) ) {
+			return false;
+		}
+
+		// A level supplier's product without its price (not in the price list) is never made (2.1.6).
+		if ( in_array( $this->supplier, Feed::LEVELS, true ) && ! ( self::cost( is_array( $item['fields'] ?? null ) ? $item['fields'] : array() ) > 0 ) ) {
 			return false;
 		}
 
@@ -1596,6 +1689,7 @@ class Product_Writer {
 		$path     = self::path( $item );
 		$brand    = Margins::brand( $item['brand'] ?? '' );
 		$link     = $this->link( $sku ) ?? $this->adopt( $sku );
+		$stock    = self::known( $stock, $link );
 		$at       = self::offer_at( $item );
 		$content  = $item;
 
@@ -2082,8 +2176,13 @@ class Product_Writer {
 		return $axes;
 	}
 
-	private function stock( \WC_Product $product, ?array $stock ): void {
-		if ( null === $stock ) {
+	/**
+	 * @param string $supplier Whose stock this is; the writer's own supplier when empty (an offer on a shared product names its own).
+	 */
+	private function stock( \WC_Product $product, ?array $stock, string $supplier = '' ): void {
+		$supplier = '' === $supplier ? $this->supplier : $supplier;
+
+		if ( null === $stock || self::keeps_pieces( $product, $stock, $supplier ) ) {
 			return;
 		}
 
@@ -2095,7 +2194,7 @@ class Product_Writer {
 			return;
 		}
 
-		if ( $this->wants_quantity() && is_numeric( $stock['quantity'] ?? null ) ) {
+		if ( $this->wants_quantity( $supplier ) && is_numeric( $stock['quantity'] ?? null ) ) {
 			$quantity = max( 0, (int) $stock['quantity'] );
 			$id       = $product->get_id();
 			$applied  = $id > 0 ? (string) get_post_meta( $id, self::STOCK_APPLIED, true ) : '';
@@ -2123,10 +2222,11 @@ class Product_Writer {
 	}
 
 	/**
-	 * Per-supplier checkbox wins when it has been saved; otherwise the shop-wide stock_mode.
+	 * Per-supplier checkbox wins when it has been saved; otherwise the shop-wide stock_mode. On a shared
+	 * product the offer's own supplier decides, never the supplier whose import writes it (2.1.6).
 	 */
-	private function wants_quantity(): bool {
-		$source = Sources::get( $this->supplier );
+	private function wants_quantity( string $supplier ): bool {
+		$source = Sources::get( $supplier );
 
 		if ( is_array( $source ) && array_key_exists( 'import_quantity', $source ) ) {
 			return (bool) $source['import_quantity'];
