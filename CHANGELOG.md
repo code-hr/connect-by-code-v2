@@ -1,5 +1,15 @@
 # Connect by CODE. — promjene
 
+## 2.1.5 (pripremljeno 18. 12. 2026., nije objavljeno)
+
+Ispravak MSAN veze (Megabajt, 18. 12. 2026.): na hostingu s OpenSSL 1.1.1 svaki MSAN poziv završavao je s cURL 56, a Connect je to prikazivao kao odbijen certifikat. Bez nove sheme.
+
+### MSAN
+- Zahtjevi idu bez zaglavlja `Connection: close` koje WordPress dodaje svakom zahtjevu. S njim MSAN šalje odgovor bez duljine i zatvara vezu bez TLS završetka, pa cURL na OpenSSL 1.1.1 ne može potvrditi da je odgovor cijeli. Bez njega MSAN šalje odgovor u dijelovima s poznatim krajem.
+- Svi MSAN pozivi (popisi, provjera veze, fotografije) idu kroz HTTP/1.1 i TLS 1.2, jer MSAN certifikat traži renegocijacijom, koja postoji samo u TLS 1.2. CA lanac, certifikat, ključ, kompresija i puna provjera poslužitelja ostaju.
+- cURL 56 bez TLS upozorenja o certifikatu je prekinut prijenos: privremena greška s novim pokušajem kroz regulator. Primljeno se ne koristi. Odbijen certifikat (TLS upozorenje, HTTP 401/403) i dalje zaključava iste pristupne podatke.
+- Nakon nadogradnje prva provjera rasporeda uklanja oznaku „odbijeni podaci” koju je 2.1.4 postavio zbog cURL 56 i ponovno provjerava tako neuspjelu vezu. Vremena regulatora i ručna pauza ostaju.
+
 ## 2.1.4 (pripremljeno 17. 12. 2026., nije objavljeno)
 
 Sigurnosni popravak nakon incidenta na Techmallu (17. 12. 2026.): ALSO-ove CNET datoteke nisu bile na sFTP-u, a 2.1.3 je to pročitao kao „proizvod nema fotografija” i uklonio postojeće fotografije. Shema 26.

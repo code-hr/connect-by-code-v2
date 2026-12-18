@@ -594,6 +594,14 @@ Provjera: `tests/manual/korak-r14.sh` 20/20 (izolirani WordPress, bez mreže; uk
 
 Provjera: `korak-r10-cron.sh` 19/19, `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `also` 24/24, `msan` 24/24, `korak-r04.sh` (`R04_ONLY_ITEMS=1`) 75/75, `korak-r14.sh` 16/16. `korak-r15-also-sftp.sh` pada OOM-om u samom testu (`r15_catalog_rows()` 68 MB sadržaja), isto na HEAD-u.
 
+### 2.1.5 (18. 12. 2026.): MSAN cURL 56 na Megabajtu, lokalno (necommitano, nije objavljeno), bez nove sheme
+
+- Uzrok (A/B na Megabajtu, libcurl 8.17.0 + OpenSSL 1.1.1w): WordPress Requests dodaje `Connection: close`. S njim MSAN šalje odgovor bez duljine i zatvara vezu bez `close_notify`, pa cURL javlja 56 nakon cijelog tijela (B: 301 124 B, 1946 kategorija, cURL 56). Bez njega (C) odgovor je chunked, cURL 0.
+- `Msan::curl()`: HTTP/1.1, TLS 1.2 (najviše 1.2; renegocijacija postoji samo u 1.2), zaglavlje `Connection:` bez vrijednosti (libcurl ga ne šalje, Requests ne dodaje `close`; isti mehanizam kao Requestsov `Expect:`), i za fotografije. CA lanac, certifikat, ključ, kompresija i provjera nepromijenjeni. Ostali dobavljači nepromijenjeni.
+- `Msan::transport()`: cURL 56 bez TLS upozorenja o certifikatu (`CERT_ALERT`) = `supplier_offline` s ponovnim pokušajem (regulator: neuspjeh s čekanjem, bez zaključavanja). cURL 35 i 401/403 i dalje `rejected`.
+- `Connections::heal()`: MSAN poziv u stanju `auth` s cURL 56 gubi oznaku odbijenih podataka (vremena regulatora ostaju), veza `failed`/`rejected` se ponovno provjerava; ručna pauza ostaje; prestaje kad novi odgovor promijeni stanje poziva.
+- Provjera: `tests/manual/korak-r215-msan.sh` 33/33 (lokalni TLS poslužitelj umjesto MSAN-a s obaveznim klijentskim certifikatom: stvarno poslana zaglavlja, TLS 1.2, cURL 56 iz pokvarenog TLS zapisa, prekinut i skraćen popis se ne prihvaća, fotografija, oporavak uz pauzu); `korak-r15.sh msan` 24/24, `korak-r15-ca.sh` 5/5, `korak-r15-diag.sh` 25/25, `korak-r15-redirect.sh` 29/29, R03a (regulator, u izoliranom WordPressu) 38/38. Lokalni libcurl (LibreSSL) na prekid bez `close_notify` ne daje 56, pa izvorni kvar OpenSSL 1.1.1 lokalno nije ponovljen; potvrda na Megabajtu snippetom `cbc-release/migrations/megabajt-2026-12-18/cbc-msan-215-check.php`.
+
 ### 2.1.4 (17. 12. 2026.): incident fotografija ALSO na Techmallu, lokalno (commit vlasnika `e1d40e5`, nije pushano ni objavljeno), shema 26
 
 | Status | Što | Datoteke |

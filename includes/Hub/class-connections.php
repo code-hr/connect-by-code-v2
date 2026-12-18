@@ -146,6 +146,13 @@ class Connections {
 		// connection. The lock goes (the regulator's times stay) and the connection is checked again.
 		Db::run( "UPDATE {calls} SET auth = NULL, auth_reason = NULL, auth_message = NULL WHERE auth_reason = 'sci_rejected'" );
 
+		// 2.1.4 took MSAN's cURL 56 (the connection closed after a whole answer, see Msan::curl()) for a
+		// refused certificate: it locked the certificate and failed the connection. The lock goes (the
+		// regulator's times stay) and a connection failed so is checked again, until a new answer settles the
+		// call. A real refusal comes as a TLS alert or HTTP 401/403 and is locked again; a pause stays.
+		Db::run( "UPDATE {calls} SET auth = NULL, auth_reason = NULL, auth_message = NULL WHERE supplier = 'msan' AND status = 'auth' AND last_errno = ?", array( CURLE_RECV_ERROR ) );
+		$msan = null !== Db::value( "SELECT 1 FROM {calls} WHERE supplier = 'msan' AND status = 'auth' AND last_errno = ? LIMIT 1", array( CURLE_RECV_ERROR ) );
+
 		$rows = Db::rows( "SELECT *, " . sprintf( Db::UNIX, 'checked_at' ) . " AS checked FROM {connections} WHERE status IN ('checking', 'failed')" );
 
 		foreach ( $rows as $row ) {
@@ -156,7 +163,7 @@ class Connections {
 			}
 
 			if ( self::FAILED === (string) $row['status'] ) {
-				if ( 'sci_rejected' === (string) $row['error'] || ( null !== $row['configured_at'] && self::temporary( $row ) && (int) $row['checked'] < time() - HOUR_IN_SECONDS ) ) {
+				if ( 'sci_rejected' === (string) $row['error'] || ( $msan && 'msan' === (string) $row['supplier'] && 'rejected' === (string) $row['error'] ) || ( null !== $row['configured_at'] && self::temporary( $row ) && (int) $row['checked'] < time() - HOUR_IN_SECONDS ) ) {
 					self::recheck( $id );
 				}
 

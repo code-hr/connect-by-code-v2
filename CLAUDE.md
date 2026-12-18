@@ -122,6 +122,11 @@ Ovaj file čita Claude Code na početku svake sesije. Drži ga kratkim i ažurni
 - **Kartica napretka (trajno):** `Admin\Activity::of()` daje samo uvoz u trgovinu (uvoz ili cijene i zalihe; obrađeno/ukupno, postotak, procjena). Katalog, detalji, fotografije i čekanja nisu kartice ni oznake; `Activity::working()` samo sprječava „Dovršeno” dok rade.
 - Provjera: `korak-r10-cron.sh` 19/19 (čisti PHP kao WP-Cron), `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `korak-r14.sh` 16/16.
 
+**Stanje 2.1.5 (18. 12. 2026., lokalno, necommitano; bez nove sheme; verzija 2.1.5; MSAN cURL 56 na Megabajtu; detalji u STATUS-u i `CHANGELOG.md`):**
+- **MSAN transport (trajno):** svi MSAN pozivi idu kroz `Msan::curl()`: HTTP/1.1, TLS 1.2 (najviše), zaglavlje `Connection:` bez vrijednosti (WordPress Requests inače dodaje `Connection: close`, a MSAN tada zatvara vezu bez `close_notify` i cURL na OpenSSL 1.1.1 javlja 56). Ostali dobavljači nepromijenjeni.
+- **cURL 56 (trajno, MSAN):** bez TLS upozorenja o certifikatu je privremena greška prijenosa (`supplier_offline`, regulator s čekanjem), nikad odbijen certifikat. `Connections::heal()` skida oznaku odbijenih podataka koju je 2.1.4 postavio zbog 56 i ponovno provjerava vezu; pauza ostaje.
+- Provjera: `korak-r215-msan.sh` 33/33, `korak-r15.sh msan` 24, CA 5, diag 25, redirect 29, R03a 38 (izolirano).
+
 **Stanje 2.1.4 (17. 12. 2026., lokalno, necommitano; shema 26; verzija 2.1.4; incident fotografija ALSO na Techmallu; detalji u STATUS-u, `CHANGELOG.md` i `cbc-release/incidents/techmall-2026-12-17/`):**
 - **Nepoznato nije prazno (trajno, svi dobavljači):** dostupnost je po izvoru, nikad po nazivu ključa.
   - Osvježavanje kataloga bilježi izvore koji nisu pročitani u cijelosti (`Gaps::unread()`, opcija `cbc_source_unread`): ALSO `cnet` (bilo koja CNET datoteka) i `zaliha`; vlastiti dobavljač `cjenik` bez zajedničke šifre. Dodaje se odmah, skida tek nakon cijelog upisa kataloga. Novi izvor dobavljača koji može izostati ide kroz isto.

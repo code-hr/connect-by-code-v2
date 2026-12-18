@@ -43,6 +43,15 @@ class Msan implements Supplier {
 	/** The error code of "too many requests" in an Appendix A answer. */
 	private const RATE_CODE = '/(?<![0-9])0010(?![0-9])/';
 
+	/**
+	 * A header without a value: libcurl sends no Connection header at all, and WordPress Requests, which adds
+	 * "Connection: close" only when the request has none, adds nothing (Requests sends "Expect:" the same way).
+	 */
+	private const KEEP_ALIVE = 'Connection:';
+
+	/** OpenSSL's TLS alerts by which a server refuses a client certificate. */
+	private const CERT_ALERT = '/alert (bad certificate|certificate (unknown|required|revoked|expired)|unsupported certificate|unknown ca|access denied|handshake failure)/i';
+
 	public function id(): string {
 		return 'msan';
 	}
@@ -328,7 +337,7 @@ class Msan implements Supplier {
 				$path,
 				array(
 					CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
-					CURLOPT_HTTPHEADER   => array( 'Accept: image/*' ),
+					CURLOPT_HTTPHEADER   => array( 'Accept: image/*', self::KEEP_ALIVE ),
 					CURLOPT_MAXFILESIZE  => $max_bytes,
 				) + ( array() === $files ? array() : self::curl( $files ) ),
 				$timeout
@@ -341,7 +350,7 @@ class Msan implements Supplier {
 			throw new Supplier_Error( 'too_large', 'MSAN slika je prevelika za preuzimanje.' );
 		}
 
-		self::transport( $response['errno'] );
+		self::transport( $response['errno'], (string) $response['error'] );
 
 		if ( 404 === $response['status'] ) {
 			throw new Supplier_Error( 'no_image', 'MSAN nema sliku na toj adresi.' );
@@ -393,19 +402,27 @@ class Msan implements Supplier {
 	}
 
 	/**
+	 * Every MSAN call. MSAN asks for the client certificate through a TLS renegotiation after the request,
+	 * which exists only in TLS 1.2 and HTTP/1.1 (HTTP/2 forbids it), so both are fixed. KEEP_ALIVE drops the
+	 * "Connection: close" that WordPress Requests adds to every request: with it MSAN sends the answer without
+	 * a length and ends it by closing the connection without a TLS close_notify, which libcurl on OpenSSL
+	 * 1.1.1 must report as cURL 56 (the end of such an answer cannot be told from a cut one). Without it MSAN
+	 * sends the answer chunked and its end is known (Megabajt, 18. 12. 2026.).
+	 *
 	 * @param array<string, string> $files
 	 * @return array<int, mixed>
 	 */
 	private static function curl( array $files ): array {
 		return array(
-			CURLOPT_SSLVERSION     => CURL_SSLVERSION_TLSv1_2,
+			CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
+			CURLOPT_SSLVERSION     => CURL_SSLVERSION_TLSv1_2 | CURL_SSLVERSION_MAX_TLSv1_2,
 			CURLOPT_SSL_VERIFYPEER => true,
 			CURLOPT_SSL_VERIFYHOST => 2,
 			CURLOPT_CAINFO         => $files['ca'],
 			CURLOPT_SSLCERTTYPE    => 'PEM',
 			CURLOPT_SSLCERT        => $files['cert'],
 			CURLOPT_SSLKEY         => $files['key'],
-			CURLOPT_HTTPHEADER     => array( 'Accept: application/xml, text/xml' ),
+			CURLOPT_HTTPHEADER     => array( 'Accept: application/xml, text/xml', self::KEEP_ALIVE ),
 		);
 	}
 
@@ -414,7 +431,7 @@ class Msan implements Supplier {
 	 * @throws Supplier_Error
 	 */
 	private static function raise( array $response ): void {
-		self::transport( $response['errno'] );
+		self::transport( $response['errno'], (string) ( $response['error'] ?? '' ) );
 
 		if ( ! str_contains( $response['body'], '<Table' ) ) {
 			$head = strtolower( substr( $response['body'], 0, 4096 ) );
@@ -435,9 +452,10 @@ class Msan implements Supplier {
 	}
 
 	/**
+	 * @param string $error cURL's message: a TLS alert in it says what the server refused.
 	 * @throws Supplier_Error When the call got no HTTP answer.
 	 */
-	private static function transport( int $errno ): void {
+	private static function transport( int $errno, string $error = '' ): void {
 		switch ( $errno ) {
 			case 0:
 				return;
@@ -450,8 +468,16 @@ class Msan implements Supplier {
 				throw new Supplier_Error( 'cert_local', 'Certifikat se ne može upotrijebiti. Učitaj ga ponovo.' );
 
 			case CURLE_SSL_CONNECT_ERROR:
-			case CURLE_RECV_ERROR:
 				throw new Supplier_Error( 'rejected', 'MSAN je odbio certifikat. Provjeri da je to važeći MSAN B2B certifikat.' );
+
+			case CURLE_RECV_ERROR:
+				// A refused certificate during the renegotiation comes as a TLS alert. Without one the connection
+				// broke during the transfer: nothing that arrived is used, and the regulator tries again later.
+				if ( preg_match( self::CERT_ALERT, $error ) ) {
+					throw new Supplier_Error( 'rejected', 'MSAN je odbio certifikat. Provjeri da je to važeći MSAN B2B certifikat.' );
+				}
+
+				throw new Supplier_Error( 'supplier_offline', 'Veza s MSAN-om prekinuta je tijekom prijenosa. Novi pokušaj slijedi automatski.', true );
 
 			default:
 				throw new Supplier_Error( 'supplier_offline', 'MSAN se ne javlja.', true );
