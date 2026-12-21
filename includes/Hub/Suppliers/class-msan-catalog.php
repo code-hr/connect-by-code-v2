@@ -201,8 +201,10 @@ class Msan_Catalog implements Catalog_Source {
 				$fields = Xml::fields( $row );
 
 				if ( '' !== ( $fields['ProductCode'] ?? '' ) ) {
-					$writer->set( $fields['ProductCode'], self::offer( $fields ) );
-					$registry->see( Source_Fields::xml( $row, 'cjenik' ) );
+					$raw = Source_Fields::xml( $row, 'cjenik' );
+
+					$writer->set( $fields['ProductCode'], self::offer( $fields ), $raw );
+					$registry->see( $raw );
 				}
 			}
 		);
@@ -367,7 +369,7 @@ class Msan_Catalog implements Catalog_Source {
 			'price'        => null !== $partner && $partner > 0 ? $partner : null,
 			'retail_price' => null !== $retail && $retail > 0 ? $retail : null,
 			'stock'        => null,
-			// MSAN states 0–4 (specification v1.90). Anything else is unknown, never a level (Feed::LEVELS).
+			// MSAN states 0–4 (specification v1.90). Anything else is unknown, never a level (the status rules read it as unknown).
 			'availability' => ctype_digit( $level ) && (int) $level <= 4 ? (int) $level : null,
 			'on_sale'      => in_array( strtolower( $price['OnPromotion'] ?? '' ), array( '1', 'true' ), true ),
 			'on_request'   => false,

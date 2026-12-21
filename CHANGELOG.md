@@ -1,5 +1,70 @@
 # Connect by CODE. — promjene
 
+## 2.1.7 (21. 12. 2026., razvoj zaključen; objavu radi vlasnik)
+
+### Mapiranje
+- Nijedno mapiranje više nije zaključano (i SKU, naziv i cijena kod MICROLINE, ASBIS, MSAN i ALSO). „Vrati preporučeno mapiranje” vraća preporuku; sprema se tek na „Spremi”.
+- Spremanje ne traži nijedno polje. Novi proizvod nastaje samo uz SKU, naziv i valjanu cijenu (vrijedi za sve dobavljače). Bez toga se ažuriraju samo proizvodi koji su već u trgovini; čarobnjak navodi što nedostaje.
+- Nabavna cijena se zasad preuzima samo iz polja cijene dobavljača, jer ga osvježava i cjenik (šire u 2.1.8).
+- WooCommerce SKU je zasebno mapiranje. Identitet proizvoda ostaje šifra dobavljača (vlastiti dobavljač: polje prvog spremanja, `identity`), pa promjena SKU-a više ne preimenuje redove kataloga.
+- Novi SKU vrijedi za nove proizvode. Proizvodi u trgovini ga dobivaju tek nakon pregleda (promjene, sudari, prazne vrijednosti) i potvrde administratora. Potvrda mijenja samo SKU, u pozadini: fotografije, opisi, nazivi, kategorije i ostali sadržaj se ne prepisuju. Sudar se ponovno provjerava pri svakom upisu. SKU koji već ima drugi proizvod se ne mijenja i zapisuje se u log.
+
+### Zaliha (svi dobavljači)
+- Odredišta „Količina zalihe” i „Status zalihe”, zasebno ili zajedno. Zaliha smije ostati i nemapirana (tada se ne upisuje). Obavijest na kartici Polja kaže koje ponašanje vrijedi i jesu li pravila preporučena ili prilagođena.
+- **Uklonjeno odredište „Zaliha (dosadašnje ponašanje)”** (iz izbornika, registra odredišta, preporuka, provjere spremanja i pozadinske obrade), zajedno s postavkom „Zaliha” u Postavkama i prekidačem „Uvozi zalihe” u čarobnjaku, koji su služili samo njemu. API ga odbija.
+- **Ponovno mapiranje nakon nadogradnje:** spremljeno mapiranje koje još šalje polje na uklonjeno odredište ne pretvara se samo. Kartica Polja prikazuje obavijest i polje kao nemapirano. Dok trgovac ne spremi novo mapiranje (Količina, Status ili bez zalihe), Connect ne mijenja nijedan proizvod tog dobavljača: proizvode, količine, cijene, fotografije, statuse ni veze. Katalog se i dalje osvježava, a ništa se ne skriva (nije pauza paketa). Spremanje radi i dok je dobavljač ručno pauziran; tada se upisi rade nakon „Nastavi rad”, inače odmah (samo cijena i zaliha).
+- Preporuke Quick Connecta: MSAN Dostupnost → Status zalihe (0 nema, 1–4 na zalihi, ostalo bez promjene; nikad komadi); MICROLINE Zaliha → Količina i Status zalihe (−1 = po narudžbi); ASBIS Zaliha → Količina zalihe; ALSO Status → Status zalihe („Raspoloživo”, „Na upit”). Količinu iz stock.txt ALSO trgovina mapira sama.
+- Količina zalihe: veća od 0 je na zalihi, 0 ili manje nije (negativno se upisuje kao 0). Prazna ili neispravna vrijednost nikad nije 0 i ne mijenja proizvod.
+- Bez poznate zalihe (nemapirana zaliha ili nepoznata vrijednost) pravila skrivanja ne mijenjaju objavu proizvoda: skriven zbog zalihe ostaje skriven, objavljen ostaje objavljen. Vrijedi za sve dobavljače (prije samo MSAN).
+- Kod više ponuda samo potvrđena zaliha vrijedi kao zaliha, za sve dobavljače: ponuda bez mapirane ili s nepoznatom zalihom nikad ne pobjeđuje ponudu sa zalihom (najjeftinija, najskuplja i najveća zaliha). Bez ijedne potvrđene zalihe odlučuje cijena. Nemapirana zaliha znači samo da se zaliha ne upisuje.
+- Usklađivanje odabira (prolaz kroz popis šifri) ne stvara nove proizvode koje postavke uvoza isključuju („preskoči bez zalihe”, „na upit”), ni kad zaliha nije mapirana.
+- Pravila zalihe vrijede za sve dobavljače i čitaju stvarna izvorna polja, i iz više izvora:
+  - brojčane usporedbe, raspone, tekstualne usporedbe i popise vrijednosti;
+  - uvjete unutar pravila spojene s I, a pravila međusobno s ILI;
+  - prvo ispunjeno pravilo odlučuje, inače vrijedi zadani rezultat (Na zalihi, Nema na zalihi, Po narudžbi ili Bez promjene).
+- Nepoznata, prazna ili neispravna vrijednost nikad ne zadovoljava uvjet i ne mijenja zalihu ni objavu proizvoda. Stvarna nula i poznata vrijednost bez odgovarajućeg pravila su poznate vrijednosti.
+- Količina zalihe: WooCommerce vodi stvarne komade dobavljača. Lokalne prodaje ostaju dok dobavljač javlja istu količinu.
+- Oba odredišta zajedno:
+  - komadi odlučuju je li proizvod na zalihi;
+  - pravilo samo dopušta narudžbu proizvoda bez komada, i to samo uz uključen „uvoz artikala na upit”;
+  - upravljanje količinom ostaje uključeno.
+  - Connect vraća samo dopuštenje narudžbe koje je sam dao.
+- Samo status: proizvod kojem trgovina ili drugi dobavljač vodi količinu zadržava količinu i lokalne prodaje (kao MSAN u 2.1.6).
+- Promjena pravila preračunava lokalni katalog bez poziva dobavljaču. Preračun se nastavlja nakon prekida, a uvoz za to vrijeme čeka, pa nikad ne miješa stara i nova pravila. Zatim se ponovno upisuju samo cijena i zaliha. Spremanje radi i dok je dobavljač pauziran.
+- Shema 27: dva prazna stupca kataloga i oznaka preračuna. Nadogradnja ne mijenja proizvode, mapiranja ni hasheve.
+- Jedan rezultat zalihe za sve odluke: odabir proizvoda i kategorija, brojači dostupnih artikala (kategorije, marke, katalog), početni uvoz, redovno ažuriranje cijena i zaliha, „Preskoči bez zalihe”, uvoz artikala na upit, odabir pobjedničke ponude te skrivanje i ponovna objava.
+- Količina s pravilom „Bez promjene”: poznata pozitivna količina znači „na zalihi”, pa se novi proizvod uvozi prema postavkama trgovine. Nepoznata količina nikad nije zaliha.
+- Cjenik koji promijeni samo polje koje pravilo čita prepoznaje se u redovnom osvježavanju cijena i zaliha. Stariji katalog ne prepisuje vrijednosti novijeg cjenika.
+- Brojači se osvježavaju nakon preračuna pravila i nakon cjenika koji promijeni zalihu.
+- Kod više ponuda dobavljač s količinom zadržava vođenu količinu i lokalne prodaje i kad njegova ponuda pobijedi ili se zaliha vraća.
+- Bez mapirane zalihe odabir i brojači čitaju stupce dobavljača kao u 2.1.6; zaliha proizvoda se ne mijenja.
+- Uređivač pravila (zupčanik uz „Status zalihe”): svaki uvjet je jedan redak (izvorno polje, operator, vrijednost, rezultat). „I” dodaje uvjet u isto pravilo, „Dodaj grupu pravila” dodaje novo pravilo (ILI). Redoslijed pravila se mijenja strelicama; odlučuje prvo ispunjeno. Operator i unos prate vrstu podatka (broj, tekst, raspon, više vrijednosti). Na kraju se bira rezultat za poznate vrijednosti bez pravila; nepoznato ostaje „Bez promjene”.
+- Pregled iz lokalnog kataloga, istim pravilima kao sinkronizacija: stvarne vrijednosti s brojem artikala i dobivenim statusom, zbroj (na zalihi, nema, po narudžbi, bez promjene), očekivane promjene proizvoda u trgovini, proturječja količine i statusa te neispravne količine. Djelomičan pregled (vremensko ograničenje) i više od 300 vrijednosti jasno su označeni. Pregled i odustajanje ništa ne spremaju; pravila se spremaju tek sa „Spremi”.
+- MICROLINE, ASBIS, MSAN i ALSO imaju preporučena pravila (MICROLINE −1 = po narudžbi, MSAN 1–4 na zalihi i 0 nema, ALSO „Raspoloživo” / „Na upit”), koja se mogu urediti ili vratiti. Pravila čitaju izvornu vrijednost cjenika, pa MICROLINE −1 ostaje −1.
+- Nakon spremanja kartica Polja prikazuje lokalni preračun i kad će se promjene upisati u WooCommerce (odmah nakon preračuna ili nakon nastavka rada pauziranog dobavljača).
+
+### Fotografije: stvarni i interni 404 (svi dobavljači)
+- Samo stvarni HTTP 404 dobavljača znači da fotografija ne postoji (sljedeći pokušaj za 30 dana).
+- Kad adresa više nije u aktualnom katalogu (promijenjena adresa, proizvod izvan kataloga ili odabira, promijenjeno mapiranje), zahtjev za tu fotografiju se odmah odbacuje, bez čekanja i bez oznake izgubljene fotografije. Fotografije koje proizvod prikazuje ostaju, galerija se samo dopunjuje. Aktualnu adresu donosi sljedeći upis sadržaja.
+- Nepovezan dobavljač i ostale interne greške su privremene greške s uobičajenim ponovnim pokušajima.
+
+### Objava novih proizvoda nakon glavne fotografije (svi dobavljači)
+- Uz „Preskoči nove proizvode bez fotografije” novi proizvod s mapiranom fotografijom nastaje kao skica koja čeka glavnu fotografiju i objavljuje se čim se fotografija spremi u medijateku. Prije objave ponovno se provjeravaju zaliha, cijena, licenca, odabir kategorija, pauza dobavljača i postojeće zaštite. Galerija ne odgađa objavu.
+- Uvoz i preuzimanje fotografija se izmjenjuju: korak uvoza novih proizvoda nakon 20 s ustupa red fotografijama, pa se prvi proizvodi objavljuju dok uvoz još traje. Prolaz cijena i zaliha ima prednost kao i prije. Nema paralelnih zahtjeva istom hostu.
+- Red fotografija ima tri razine (glavne fotografije proizvoda koji čekaju objavu, ostale glavne fotografije, galerije i ponovni pokušaji) i čita se kroz indeks umjesto sortiranja cijele tablice (150 000 redaka: 77 ms → 0,1 ms).
+- Kartica napretka prikazuje „Pripremljeno”, „Čeka fotografiju” i „Objavljeno”.
+- Objavljeni proizvodi, ručne skice, zaključani proizvodi i proizvodi „samo cijene i zalihe” se ne mijenjaju. Nadogradnja ne pokreće preuzimanje fotografija.
+- Ako je pravilo isključeno, novi proizvodi se objavljuju odmah, kao i prije.
+- Glavna fotografija novog proizvoda koji čeka objavu, a dobavljač je nema (stvarni HTTP 404), traži se ponovno 1, 3 i 7 dana nakon prvog 404, zatim svakih 30 dana. Ostale fotografije koje ne postoje i dalje svakih 30 dana.
+- Objava i upis istog proizvoda (uvoz, prolaz cijena, povrat zalihe, promjena pobjedničke ponude kod više dobavljača) ne mogu se preklopiti: odluka o objavi uvijek čita stanje nakon zadnjeg upisa.
+- Proizvod koji je dobio fotografiju, ali se tada nije smio objaviti (licenca istekla ili uklonjena, pauza, proizvod zauzet drugim upisom), objavljuje se sam pri sljedećoj provjeri nakon što prepreka nestane, i kad se podaci dobavljača ne promijene.
+
+### Fotografije: 404 više ne zaustavlja host (svi dobavljači, MSAN)
+- Fotografija koje nema kod dobavljača (404 ili nedopušteno preusmjeravanje) odgađa samo svoj zahtjev. Prije je kod MSAN-a (fotografije s certifikatom) svaki takav 404 produljivao čekanje za sve fotografije istog poslužitelja (nakon šest uzastopnih oko 16 min). 429, Retry-After, privremeni 5xx i greške prijenosa i dalje zadržavaju poslužitelj.
+
+### Nepročitani izvori (svi dobavljači)
+- Proizvod stvoren dok izvor nije bio pročitan u cijelosti (npr. samo s glavnom fotografijom jer je galerija bila nepoznata) dobiva galeriju i ostale podatke tog izvora čim se izvor ponovno pročita, i kad se sadržaj kataloga nije promijenio. Spremaju se samo proizvodi kojima se nešto stvarno promijenilo.
+
 ## 2.1.6 (pripremljeno 18. 12. 2026., nije objavljeno)
 
 MSAN dostupnost (Megabajt, 18. 12. 2026.): MSAN „Dostupnost” bila je spremljena kao „Ne preuzimaj” (zadano starog Huba) i zaključana u čarobnjaku, pa statusi zalihe MSAN proizvoda nikad nisu pratili MSAN. Cijene su se ažurirale. Bez nove sheme.

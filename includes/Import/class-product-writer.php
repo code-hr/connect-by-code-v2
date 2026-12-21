@@ -17,6 +17,8 @@ namespace ConnectByCode\Import;
 
 use ConnectByCode\Hub\Catalog\Feed;
 use ConnectByCode\Images\Media_Queue;
+use ConnectByCode\License\License;
+use ConnectByCode\Logs\Log;
 use ConnectByCode\Migration\First_Sync;
 use ConnectByCode\Migration\Sync_Hold;
 use ConnectByCode\Images\Product_Media;
@@ -47,6 +49,15 @@ class Product_Writer {
 	public const EXCLUDED = 'excluded';
 	public const PAUSED   = 'paused';
 
+	/**
+	 * A product made under "Preskoči nove proizvode bez fotografije" that waits for its main photo (2.1.7):
+	 * a draft until the photo queue places a valid main photo (reveal()), then published if all else holds.
+	 */
+	public const PHOTO = 'photo';
+
+
+	/** SKU whose photo lock this writer holds during its write (hold_photo()), '' when none. */
+	private string $photo_held = '';
 
 	/** Product meta with the keys of the attributes the specification table added. */
 	public const SPEC_KEYS = '_cbc_spec_keys';
@@ -63,6 +74,9 @@ class Product_Writer {
 	 * supplier's new snapshot and replaces it, as in V1.
 	 */
 	public const STOCK_APPLIED = '_cbc_stock_applied';
+
+	/** Backorders this plugin allowed for a product without pieces (stock rules, 2.1.7); only these go back. */
+	public const BACKORDERS = '_cbc_backorders';
 
 	/**
 	 * Supplier and SKU of a product this plugin created, saved with the product itself. A write that died
@@ -112,7 +126,14 @@ class Product_Writer {
 	 * @return string One of the result constants.
 	 */
 	public function write( array $item ): string {
-		return $this->settled_write( self::sku( $item ), fn (): string => $this->write_now( $item ) );
+		try {
+			return $this->settled_write( self::sku( $item ), fn (): string => $this->write_now( $item ) );
+		} finally {
+			if ( '' !== $this->photo_held ) {
+				self::photo_unlock( $this->supplier, $this->photo_held );
+				$this->photo_held = '';
+			}
+		}
 	}
 
 	/**
@@ -211,7 +232,20 @@ class Product_Writer {
 		$cost     = self::cost( $fields );
 		$path     = self::path( $item );
 		$brand    = Margins::brand( $item['brand'] ?? '' );
-		$link     = $this->link( $sku ) ?? $this->adopt( $sku );
+		$woo      = self::woo_sku( $item, $sku );
+		$link     = $this->link( $sku ) ?? $this->adopt( $sku, $woo );
+
+		// Waiting for its main photo: the photo queue may be publishing it now (reveal()). Its lock first,
+		// then the link as that left it.
+		if ( null !== $link && self::PHOTO === (string) $link->hidden ) {
+			if ( ! $this->hold_photo( $sku ) ) {
+				Import::request_rewrite( $this->supplier, array( $sku ) ); // Written again by the next run.
+
+				return self::SKIPPED;
+			}
+
+			$link = $this->link( $sku );
+		}
 		$stock    = self::known( $stock, $link );
 		$at       = self::offer_at( $item );
 		$stale    = self::older( $link, $at );
@@ -231,7 +265,7 @@ class Product_Writer {
 		// The same supplier offer is not put on the product again: local sales and manual prices stay.
 		$same_offer = null !== $link && (string) $link->offer_hash === $offer;
 
-		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'], $content['offer_at'] );
+		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'], $content['offer_at'], $content['intake'] );
 
 		$hash  = self::hash( $content );
 		$terms = array(
@@ -314,7 +348,7 @@ class Product_Writer {
 				return $group && $this->settle( $own ) ? self::UPDATED : self::UNCHANGED;
 			}
 		} elseif ( null === $product ) {
-			$claimed = $this->claim_prior( $sku, $ean, $terms, $hash, $offer );
+			$claimed = $this->claim_prior( $sku, $woo, $ean, $terms, $hash, $offer );
 
 			if ( is_string( $claimed ) ) {
 				return $claimed;
@@ -324,8 +358,8 @@ class Product_Writer {
 				$product     = $claimed['product'];
 				$own         = $claimed['id'];
 				$prices_only = $claimed['prices_only'];
-			} elseif ( ! $this->may_create( $sku, $item, self::in_stock( $stock ) ) ) {
-				$existing_id = (int) wc_get_product_id_by_sku( $sku );
+			} elseif ( ! $this->may_create( $woo, $item, self::in_stock( $stock ) ) ) {
+				$existing_id = '' === $woo ? 0 : (int) wc_get_product_id_by_sku( $woo );
 				$existing    = $existing_id > 0 ? wc_get_product( $existing_id ) : null;
 
 				if ( ! $existing instanceof \WC_Product ) {
@@ -348,7 +382,7 @@ class Product_Writer {
 		try {
 			if ( $created ) {
 				$product = is_array( $item['variable'] ?? null ) ? new \WC_Product_Variable() : new \WC_Product_Simple();
-				$product->set_sku( $sku );
+				$product->set_sku( $woo );
 				$product->update_meta_data( self::ORIGIN, $this->supplier . '|' . $sku );
 				$product->set_status( (string) $this->settings['product_status'] );
 			} elseif ( is_array( $item['variable'] ?? null ) ) {
@@ -357,6 +391,10 @@ class Product_Writer {
 
 			if ( ! $prices_only ) {
 				Targets::props( $product, $fields );
+
+				if ( ! $created ) {
+					$this->confirmed_sku( $product, $item, $woo );
+				}
 			}
 
 			if ( null === $winner ) {
@@ -386,6 +424,14 @@ class Product_Writer {
 			}
 
 			$shown = $this->visibility( $product, $created ? null : $link, null === $winner ? self::shown( $product, $stock, $in_stock, $this->supplier, $created ? null : $link ) : self::shown( $product, self::link_stock( $winner ), Offers::in_stock( $winner ), (string) $winner->supplier, $link ), null === $winner ? self::on_request( $stock ) : Offers::on_request( $winner ), true );
+
+			// "Preskoči bez fotografije": a product made now is published only once its main photo is in the
+			// media library (2.1.7). Until then a draft that waits for it; the photo queue publishes it.
+			if ( $created && '' === $shown[0] && 'publish' === $product->get_status() && $this->photo_less( $product ) && ! empty( $item['images'] ) ) {
+				$product->set_status( 'draft' );
+				$shown = array( self::PHOTO, 'publish', false );
+			}
+
 			$this->saw_hide( $shown, null !== $link ? (string) $link->hidden : '' );
 			$id    = (int) $product->save();
 
@@ -472,6 +518,49 @@ class Product_Writer {
 	 * @return bool Whether the product changed.
 	 */
 	public function settle( int $product_id ): bool {
+		// Offers of a product that waits for its main photo: the product's lock of each first (reveal() may be
+		// deciding about it), then everything is read again as it stands.
+		$waits = array();
+
+		foreach ( Offers::of( $product_id ) as $offer ) {
+			if ( self::PHOTO === (string) $offer->hidden ) {
+				$waits[ self::photo_lock_name( (string) $offer->supplier, (string) $offer->sku ) ] = array( (string) $offer->supplier, (string) $offer->sku );
+			}
+		}
+
+		ksort( $waits );
+		$held = array();
+
+		foreach ( $waits as $wait ) {
+			if ( ! self::photo_lock( $wait[0], $wait[1] ) ) {
+				foreach ( $held as $done ) {
+					self::photo_unlock( $done[0], $done[1] );
+				}
+
+				foreach ( $waits as $again ) {
+					Import::request_rewrite( $again[0], array( $again[1] ) ); // Settled again by the next run.
+				}
+
+				return false;
+			}
+
+			$held[] = $wait;
+		}
+
+		try {
+			if ( array() !== $held ) {
+				clean_post_cache( $product_id );
+			}
+
+			return $this->settle_now( $product_id );
+		} finally {
+			foreach ( $held as $done ) {
+				self::photo_unlock( $done[0], $done[1] );
+			}
+		}
+	}
+
+	private function settle_now( int $product_id ): bool {
 		$offers = Offers::of( $product_id );
 
 		if ( count( $offers ) < 2 ) {
@@ -481,7 +570,8 @@ class Product_Writer {
 
 			$alone = $offers[0];
 
-			if ( Slots::MANUAL === Slots::state( (string) $alone->supplier ) ) {
+			// Paused by the shop, or its stock waits to be mapped again: the offer stays exactly as it is.
+			if ( Slots::MANUAL === Slots::state( (string) $alone->supplier ) || Feed::remap( (string) $alone->supplier ) ) {
 				return false;
 			}
 
@@ -623,7 +713,14 @@ class Product_Writer {
 	 * @param array<string, mixed> $item {sku, part: offer, fields, stock}; fields hold only what price and stock map to.
 	 */
 	public function offer( array $item ): string {
-		return $this->settled_write( self::sku( $item ), fn (): string => $this->offer_now( $item ) );
+		try {
+			return $this->settled_write( self::sku( $item ), fn (): string => $this->offer_now( $item ) );
+		} finally {
+			if ( '' !== $this->photo_held ) {
+				self::photo_unlock( $this->supplier, $this->photo_held );
+				$this->photo_held = '';
+			}
+		}
 	}
 
 	/**
@@ -640,6 +737,17 @@ class Product_Writer {
 		$this->current();
 
 		$link = $this->link( $sku );
+
+		// Waiting for its main photo: the product's lock first (reveal()), then the link as it stands.
+		if ( null !== $link && self::PHOTO === (string) $link->hidden ) {
+			if ( ! $this->hold_photo( $sku ) ) {
+				Import::request_rewrite( $this->supplier, array( $sku ) ); // Written again by the next run.
+
+				return self::SKIPPED;
+			}
+
+			$link = $this->link( $sku );
+		}
 
 		// The product row is gone (trashed for good, deleted): the import fetches the whole item.
 		if ( null === $link || ! is_string( get_post_type( (int) $link->product_id ) ) ) {
@@ -962,9 +1070,36 @@ class Product_Writer {
 	}
 
 	/**
-	 * Writes stock again from the numbers already on the link, after stock_mode or on_request_status changed.
+	 * Writes stock again from the numbers already on the link, after on_request_status changed.
 	 */
 	public function restock( object $row ): bool {
+		// Waiting for its main photo: under the product's lock, with the link as reveal() may have left it.
+		if ( self::PHOTO === (string) $row->hidden ) {
+			if ( ! $this->hold_photo( (string) $row->sku ) ) {
+				return false;
+			}
+
+			try {
+				$link = $this->link( (string) $row->sku );
+
+				if ( null === $link ) {
+					return false;
+				}
+
+				$row->hidden        = $link->hidden;
+				$row->hidden_status = $link->hidden_status;
+
+				return $this->restock_now( $row );
+			} finally {
+				self::photo_unlock( $this->supplier, $this->photo_held );
+				$this->photo_held = '';
+			}
+		}
+
+		return $this->restock_now( $row );
+	}
+
+	private function restock_now( object $row ): bool {
 		if ( (int) $row->offers > 1 ) {
 			return $this->settle( (int) $row->product_id );
 		}
@@ -1044,6 +1179,34 @@ class Product_Writer {
 	}
 
 	/**
+	 * The shop's SKU: the product's key unless the mapping takes SKU from another field (2.1.7, Feed); ''
+	 * when SKU is not taken, and then nothing new is made.
+	 *
+	 * @param array<string, mixed> $item
+	 */
+	private static function woo_sku( array $item, string $sku ): string {
+		return array_key_exists( 'woo_sku', $item ) ? mb_substr( trim( (string) $item['woo_sku'] ), 0, 64 ) : $sku;
+	}
+
+	/**
+	 * The SKU of a product the shop has moves to the newly mapped field only after the shop confirmed it
+	 * (the review lists collisions). A SKU another product holds stays where it is: WooCommerce refuses it.
+	 *
+	 * @param array<string, mixed> $item
+	 */
+	private function confirmed_sku( \WC_Product $product, array $item, string $woo ): void {
+		if ( empty( $item['sku_apply'] ) || '' === $woo || $product->get_sku( 'edit' ) === $woo ) {
+			return;
+		}
+
+		try {
+			$product->set_sku( $woo );
+		} catch ( \WC_Data_Exception $e ) {
+			Log::add( 'import.sku', $this->supplier, sprintf( 'SKU „%1$s” nije promijenjen u „%2$s”: drugi proizvod ga već ima.', $product->get_sku( 'edit' ), $woo ) );
+		}
+	}
+
+	/**
 	 * The version of the item's price and stock (µs of the supplier's data); 0 from a hub without it.
 	 *
 	 * @param array<string, mixed> $item
@@ -1089,34 +1252,58 @@ class Product_Writer {
 			return $stock;
 		}
 
+		// The stock destinations' kind (Feed::stock_entry()) stays, so unknown pieces never turn management off.
+		$kind = array_intersect_key( $stock, array( 'status' => true, 'pieces' => true ) );
+
 		if ( null === $link ) {
 			return array(
 				'quantity'   => null,
 				'in_stock'   => false,
 				'on_request' => false,
-			);
+			) + $kind;
 		}
 
-		return self::link_stock( $link );
+		$linked = self::link_stock( $link );
+
+		return null === $linked ? null : $linked + $kind;
 	}
 
 	/**
-	 * A level supplier (Feed::LEVELS) states no pieces: on a product that manages its stock (the shop's own
-	 * quantity, another supplier's pieces) its status never replaces the quantity, its local sales or the
-	 * status WooCommerce derives from it (2.1.6).
+	 * A supplier entry with a status and no pieces: the stock status destination without the quantity
+	 * (MSAN's levels, ALSO's catalog status).
+	 *
+	 * @param array<string, mixed>|null $stock
+	 */
+	private static function status_only( ?array $stock, string $supplier ): bool {
+		if ( null === $stock ) {
+			return Feed::unknown_keeps( $supplier );
+		}
+
+		if ( ! empty( $stock['status'] ) ) {
+			return true;
+		}
+
+		// An entry rebuilt from a link row (a winner, a restock) carries no flags: the supplier's kind decides.
+		return empty( $stock['pieces'] ) && 'status' === Feed::stock_kind( $supplier );
+	}
+
+	/**
+	 * A status without pieces: on a product that manages its stock (the shop's own quantity, another
+	 * supplier's pieces) it never replaces the quantity, its local sales or the status WooCommerce derives
+	 * from it (2.1.6).
 	 *
 	 * @param array<string, mixed>|null $stock
 	 */
 	private static function keeps_pieces( \WC_Product $product, ?array $stock, string $supplier ): bool {
 		return null !== $stock
-			&& in_array( $supplier, Feed::LEVELS, true )
+			&& self::status_only( $stock, $supplier )
 			&& ! is_numeric( $stock['quantity'] ?? null )
 			&& $product->get_id() > 0
 			&& $product->get_manage_stock();
 	}
 
 	/**
-	 * Whether the product counts as in stock for the hide rules. A level supplier that states nothing for
+	 * Whether the product counts as in stock for the hide rules. A supplier that states nothing known for
 	 * the product (unstated()) or leaves its quantity alone (keeps_pieces()) never hides it, publishes it
 	 * again or moves it to the trash: the row keeps the visibility it has (2.1.6).
 	 *
@@ -1126,6 +1313,11 @@ class Product_Writer {
 	private static function shown( \WC_Product $product, ?array $stock, bool $in_stock, string $supplier, ?object $row = null ): bool {
 		if ( null !== $row && ( self::unstated( $stock, $supplier ) || self::keeps_pieces( $product, $stock, $supplier ) ) ) {
 			return self::SOLD_OUT !== (string) $row->hidden;
+		}
+
+		// A new product whose winning offer states no stock: made as with stock not mapped, never hidden for it.
+		if ( null === $row && null === $stock ) {
+			return true;
 		}
 
 		return $in_stock;
@@ -1140,8 +1332,10 @@ class Product_Writer {
 	private static function standing( ?object $link, ?array $stock, bool $in_stock, string $supplier ): bool {
 		if (
 			null !== $link
-			&& in_array( $supplier, Feed::LEVELS, true )
-			&& ( null === $stock || ( ! is_numeric( $stock['quantity'] ?? null ) && 'yes' === get_post_meta( (int) $link->product_id, '_manage_stock', true ) ) )
+			&& (
+				self::unstated( $stock, $supplier )
+				|| ( self::status_only( $stock, $supplier ) && ! is_numeric( $stock['quantity'] ?? null ) && 'yes' === get_post_meta( (int) $link->product_id, '_manage_stock', true ) )
+			)
 		) {
 			return self::SOLD_OUT !== (string) $link->hidden;
 		}
@@ -1150,13 +1344,16 @@ class Product_Writer {
 	}
 
 	/**
-	 * A level supplier (Feed::LEVELS) without a known state for the product: never a level in its price
-	 * list, or availability not mapped. Unknown is not "in stock" (in_stock( null ) is for other suppliers).
+	 * No known stock for the product: the stock destinations without a known state, or stock not mapped at
+	 * all (2.1.7, every supplier). The hide rules then leave the product's visibility as it is: a product
+	 * hidden for no stock is not published again, a published one is not hidden.
 	 *
 	 * @param array<string, mixed>|null $stock
 	 */
 	private static function unstated( ?array $stock, string $supplier ): bool {
-		return null === $stock && in_array( $supplier, Feed::LEVELS, true );
+		unset( $supplier );
+
+		return null === $stock;
 	}
 
 	/**
@@ -1279,6 +1476,10 @@ class Product_Writer {
 				return ! $hide;
 			case self::SOLD_OUT:
 				return $hide;
+			case self::PHOTO:
+				// A draft until its main photo (the photo queue publishes it, reveal()). One that has the photo
+				// and still waits (it was out of the choice then) is written again, so visibility() decides.
+				return ! ( (int) get_post_meta( (int) $link->product_id, '_thumbnail_id', true ) > 0 );
 		}
 
 		return false;
@@ -1292,8 +1493,8 @@ class Product_Writer {
 	 * @param array<string, mixed> $terms
 	 * @return string|array{product: \WC_Product, id: int, prices_only: bool}|null String is a finished result. Null means no match.
 	 */
-	private function claim_prior( string $sku, string $ean, array $terms, string $hash, string $offer ) {
-		$found = $this->find_shop( $sku, $ean );
+	private function claim_prior( string $sku, string $woo, string $ean, array $terms, string $hash, string $offer ) {
+		$found = $this->find_shop( $woo, $ean );
 
 		if ( null === $found ) {
 			return null;
@@ -1347,7 +1548,7 @@ class Product_Writer {
 	 * @return array{blocked: bool, product: \WC_Product|null}|null Null when the shop has no such product.
 	 */
 	private function find_shop( string $sku, string $ean ): ?array {
-		$id = (int) wc_get_product_id_by_sku( $sku );
+		$id = '' === $sku ? 0 : (int) wc_get_product_id_by_sku( $sku );
 
 		if ( $id < 1 && '' !== $ean ) {
 			$id = $this->id_by_gtin( $ean );
@@ -1382,8 +1583,17 @@ class Product_Writer {
 	/**
 	 * @param array<string, mixed> $item
 	 */
-	private function may_create( string $sku, array $item, bool $in_stock ): bool {
-		if ( empty( $this->settings['create_new'] ) ) {
+	private function may_create( string $sku, array $item, bool $in_stock, bool $variation = false ): bool {
+		// The hub's intake left it out (Feed::items(): stock, on request, new products off).
+		if ( empty( $this->settings['create_new'] ) || false === ( $item['intake'] ?? true ) ) {
+			return false;
+		}
+
+		$fields = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
+
+		// A new product needs its SKU, name and a price (2.1.7): a mapping without them only updates the
+		// products the shop has. A variation takes its name from its parent.
+		if ( '' === $sku || ! ( self::cost( $fields ) > 0 ) || ( ! $variation && '' === trim( is_scalar( $fields['name'] ?? null ) ? (string) $fields['name'] : '' ) ) ) {
 			return false;
 		}
 
@@ -1394,11 +1604,6 @@ class Product_Writer {
 		}
 
 		if ( ! empty( $this->settings['skip_no_image'] ) && empty( $item['images'] ) ) {
-			return false;
-		}
-
-		// A level supplier's product without its price (not in the price list) is never made (2.1.6).
-		if ( in_array( $this->supplier, Feed::LEVELS, true ) && ! ( self::cost( is_array( $item['fields'] ?? null ) ? $item['fields'] : array() ) > 0 ) ) {
 			return false;
 		}
 
@@ -1418,13 +1623,24 @@ class Product_Writer {
 		$action = (string) $this->settings['out_of_stock'];
 		$hide   = $this->hides_stock( $in_stock, $on_request );
 
+		// Waiting for its main photo (2.1.7): no other reason publishes it. Once it shows a photo (or photos
+		// are no longer required) it goes on as a product set aside for stock: back now, or when stock returns.
+		if ( self::PHOTO === $hidden ) {
+			if ( $this->photo_less( $product ) ) {
+				return array( $hidden, $back, false );
+			}
+
+			$hidden = self::SOLD_OUT;
+		}
+
 		if ( ( $listed && in_array( $hidden, array( self::MISSING, self::EXCLUDED, self::PAUSED ), true ) ) || ( self::SOLD_OUT === $hidden && ! $hide ) ) {
 			$to = in_array( $back, array( '', 'trash' ), true ) ? (string) $this->settings['product_status'] : $back;
 
-			// "Preskoči bez slike": a product the plugin set aside comes back published only with a photo; until
-			// one shows, it stays as it is and keeps its reason (2.1.4). Published products are never touched.
+			// "Preskoči bez slike": a product the plugin set aside comes back published only with a photo (2.1.4).
+			// Its reason is gone, so it now waits for the photo (2.1.7): the photo queue publishes it. One in the
+			// trash stays there with its reason. Published products are never touched.
 			if ( 'publish' === $to && 'publish' !== $product->get_status() && $this->photo_less( $product ) ) {
-				return array( $hidden, $back, false );
+				return 'trash' === $product->get_status() ? array( $hidden, $back, false ) : array( self::PHOTO, $to, false );
 			}
 
 			if ( 'trash' === $product->get_status() ) {
@@ -1479,6 +1695,164 @@ class Product_Writer {
 			&& (int) $product->get_image_id() < 1
 			&& array() === $product->get_gallery_image_ids()
 			&& '' === (string) $product->get_meta( Product_Media::META_IMAGE );
+	}
+
+	/**
+	 * The photo queue placed the main photo of a product that waits for it (PHOTO): the conditions are read
+	 * again now, and only then the product gets the status it was made for. The caller saves the product.
+	 * Paused supplier, no license, a product no longer in the chosen catalog, no price: it keeps waiting
+	 * (the next write or photo decides again). Out of stock under a hiding rule: it waits for stock like any
+	 * product set aside for it. Status changed by hand meanwhile: only the wait ends. The link row moves
+	 * first and only from PHOTO, so a write that changed the reason meanwhile always wins.
+	 */
+	public static function reveal( string $supplier, string $sku, \WC_Product $product ): void {
+		global $wpdb;
+
+		$table = Schema::products();
+		$read  = static fn() => $wpdb->get_row( $wpdb->prepare( "SELECT product_id, hidden, hidden_status FROM {$table} WHERE supplier = %s AND sku = %s", $supplier, $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+		$link  = $read();
+
+		if ( null === $link || self::PHOTO !== (string) $link->hidden || (int) $link->product_id !== $product->get_id() ) {
+			return;
+		}
+
+		// The main photo is saved first: a run that breaks off later never leaves the product published
+		// without it, and a product that still has to wait has its photo (the next write decides then).
+		if ( array_key_exists( 'image_id', $product->get_changes() ) ) {
+			$product->save();
+		}
+
+		// A write of this product (import, restock) holds the same lock (hold_photo()): the decision below
+		// reads what that write left, never a state from before it.
+		if ( ! self::photo_lock( $supplier, $sku ) ) {
+			Import::request_rewrite( $supplier, array( $sku ) ); // Busy: its next write decides (settled()).
+
+			return;
+		}
+
+		try {
+			$link = $read();
+
+			if ( null === $link || self::PHOTO !== (string) $link->hidden || (int) $link->product_id !== $product->get_id() ) {
+				return;
+			}
+
+			clean_post_cache( $product->get_id() );
+			$fresh = wc_get_product( $product->get_id() );
+
+			if ( ! $fresh instanceof \WC_Product ) {
+				return;
+			}
+
+			$move = static function ( string $hidden, string $back ) use ( $wpdb, $table, $supplier, $sku ): bool {
+				return 1 === (int) $wpdb->query( $wpdb->prepare( "UPDATE {$table} SET hidden = %s, hidden_status = %s WHERE supplier = %s AND sku = %s AND hidden = %s", $hidden, $back, $supplier, $sku, self::PHOTO ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+			};
+
+			// Published or put away by hand meanwhile: only the wait ends.
+			if ( 'draft' !== $fresh->get_status() ) {
+				$move( '', '' );
+
+				return;
+			}
+
+			$variable = $fresh instanceof \WC_Product_Variable;
+
+			if ( (int) $fresh->get_image_id() < 1 ) {
+				return;
+			}
+
+			// It has its photo, but may not be published now (no license, paused, held, no price, not chosen):
+			// the next run writes it again by the rules that hold then (settled()), with no change at the supplier.
+			if (
+				! License::is_active()
+				|| ! Slots::active( $supplier )
+				|| Sync_Hold::active()
+				|| ( ! $variable && ! ( (float) $fresh->get_price() > 0 ) )
+				|| ! self::chosen( $supplier, $sku, $variable )
+			) {
+				Import::request_rewrite( $supplier, array( $sku ) );
+
+				return;
+			}
+
+			$settings = Settings::get();
+			$back     = (string) $link->hidden_status;
+			$to       = in_array( $back, array( '', 'trash' ), true ) ? (string) $settings['product_status'] : $back;
+			$status   = $fresh->get_stock_status();
+			$hide     = ! $variable && 'instock' !== $status && ! ( 'onbackorder' === $status && ! empty( $settings['import_on_request'] ) ) && Settings::LEAVE !== (string) $settings['out_of_stock'];
+
+			if ( $hide ) {
+				$move( self::SOLD_OUT, $to );
+
+				return;
+			}
+
+			if ( $move( '', '' ) ) {
+				$fresh->set_status( $to );
+				$fresh->save();
+			}
+		} finally {
+			self::photo_unlock( $supplier, $sku );
+		}
+	}
+
+	/**
+	 * The lock of one waiting product (PHOTO) shared by its writes and the photo queue's reveal(). A
+	 * session lock of the database: it goes with the connection when a process dies.
+	 */
+	private static function photo_lock( string $supplier, string $sku ): bool {
+		global $wpdb;
+
+		return 1 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', self::photo_lock_name( $supplier, $sku ) ) );
+	}
+
+	private static function photo_unlock( string $supplier, string $sku ): void {
+		global $wpdb;
+
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::photo_lock_name( $supplier, $sku ) ) );
+	}
+
+	private static function photo_lock_name( string $supplier, string $sku ): string {
+		global $wpdb;
+
+		return substr( $wpdb->prefix, 0, 20 ) . 'cbc_ph_' . md5( DB_NAME . '|' . $supplier . '|' . $sku );
+	}
+
+	/**
+	 * A write of a product that waits for its photo takes the product's lock first (reveal() may be
+	 * deciding about it), then reads its link again. False when the lock does not come in time.
+	 */
+	private function hold_photo( string $sku ): bool {
+		if ( ! self::photo_lock( $this->supplier, $sku ) ) {
+			return false;
+		}
+
+		$this->photo_held = $sku;
+
+		return true;
+	}
+
+	/**
+	 * The product is still in the supplier's current catalog and in the shop's chosen categories. A family
+	 * parent made from variations has no catalog row of its own.
+	 */
+	private static function chosen( string $supplier, string $sku, bool $variable ): bool {
+		$connection = \ConnectByCode\Hub\Connections::find( $supplier );
+
+		if ( null === $connection ) {
+			return false;
+		}
+
+		$row = \ConnectByCode\Hub\Db::row( 'SELECT active, category_id FROM {catalog_products} WHERE connection_id = ? AND sku = ?', array( (int) $connection['id'], $sku ) );
+
+		if ( null === $row ) {
+			return $variable;
+		}
+
+		$settings   = json_decode( (string) $connection['settings'], true );
+		$categories = is_array( $settings['categories'] ?? null ) ? array_map( 'strval', $settings['categories'] ) : array();
+
+		return 1 === (int) $row['active'] && in_array( (string) $row['category_id'], $categories, true );
 	}
 
 	private function hides_stock( bool $in_stock, bool $on_request ): bool {
@@ -1538,10 +1912,10 @@ class Product_Writer {
 	 * The product this supplier's SKU created when the write stopped before its link row: linked again as
 	 * the plugin's own (then written in full). Null for any other product with this SKU.
 	 */
-	private function adopt( string $sku ): ?object {
+	private function adopt( string $sku, string $woo ): ?object {
 		global $wpdb;
 
-		$id = (int) wc_get_product_id_by_sku( $sku );
+		$id = '' === $woo ? 0 : (int) wc_get_product_id_by_sku( $woo );
 
 		if ( $id < 1 || $this->supplier . '|' . $sku !== (string) get_post_meta( $id, self::ORIGIN, true ) || 'trash' === get_post_status( $id ) ) {
 			return null;
@@ -1604,7 +1978,7 @@ class Product_Writer {
 	 * @param array{0: string, 1: string, 2: bool} $shown
 	 */
 	private function saw_hide( array $shown, string $was ): void {
-		if ( $shown[2] || ( '' !== $shown[0] && $shown[0] !== $was ) ) {
+		if ( $shown[2] || ( '' !== $shown[0] && self::PHOTO !== $shown[0] && $shown[0] !== $was ) ) {
 			$this->hid = true;
 		}
 	}
@@ -1617,6 +1991,14 @@ class Product_Writer {
 			$columns['images_at'] = null === $columns['images'] ? null : time();
 		}
 
+		// The photo queue's order (Media_Queue::rank()): known here when both columns are written, else read again.
+		$rank = array_key_exists( 'images', $columns ) || array_key_exists( 'hidden', $columns );
+
+		if ( $rank && array_key_exists( 'images', $columns ) && array_key_exists( 'hidden', $columns ) ) {
+			$columns['images_rank'] = Media_Queue::rank( $columns['images'], (string) $columns['hidden'] );
+			$rank                   = false;
+		}
+
 		if ( $exists ) {
 			$wpdb->update(
 				Schema::products(),
@@ -1626,6 +2008,11 @@ class Product_Writer {
 					'sku'      => $sku,
 				)
 			);
+
+			if ( $rank ) {
+				Media_Queue::rerank( $this->supplier, $sku );
+			}
+
 			return;
 		}
 
@@ -1639,6 +2026,10 @@ class Product_Writer {
 
 		if ( false !== $inserted ) {
 			Held::keep( $this->supplier, $sku );
+
+			if ( $rank ) {
+				Media_Queue::rerank( $this->supplier, $sku );
+			}
 		}
 	}
 
@@ -1688,7 +2079,7 @@ class Product_Writer {
 		$cost     = self::cost( $fields );
 		$path     = self::path( $item );
 		$brand    = Margins::brand( $item['brand'] ?? '' );
-		$link     = $this->link( $sku ) ?? $this->adopt( $sku );
+		$link     = $this->link( $sku ) ?? $this->adopt( $sku, $sku );
 		$stock    = self::known( $stock, $link );
 		$at       = self::offer_at( $item );
 		$content  = $item;
@@ -1705,7 +2096,7 @@ class Product_Writer {
 		$offer = $stale ? (string) $link->offer_hash : self::hash( array( $cost, $stock ) );
 
 		// The data's time (offer_at) is no content: every catalog refresh moves it.
-		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'], $content['offer_at'] );
+		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'], $content['offer_at'], $content['intake'] );
 
 		$hash = self::hash( $content );
 
@@ -1742,7 +2133,7 @@ class Product_Writer {
 
 		$created = null === $product;
 
-		if ( $created && ! $this->may_create( $sku, $item, self::in_stock( $stock ) ) ) {
+		if ( $created && ! $this->may_create( $sku, $item, self::in_stock( $stock ), true ) ) {
 			return self::SKIPPED;
 		}
 
@@ -1908,7 +2299,8 @@ class Product_Writer {
 	}
 
 	private function ensure_parent( string $sku, array $attrs, array $taxonomy = array() ): int {
-		$id = (int) wc_get_product_id_by_sku( $sku );
+		$id    = (int) wc_get_product_id_by_sku( $sku );
+		$waits = false;
 
 		if ( $id < 1 ) {
 			try {
@@ -1918,6 +2310,12 @@ class Product_Writer {
 				$parent->set_name( $sku );
 				$parent->set_status( (string) $this->settings['product_status'] );
 				$parent->set_manage_stock( false );
+
+				// The family's photo comes from its variations (parent_image()); until then it waits (2.1.7).
+				if ( ! empty( $this->settings['skip_no_image'] ) && 'publish' === $parent->get_status() ) {
+					$parent->set_status( 'draft' );
+					$waits = true;
+				}
 				$this->set_variable_attributes( $parent, $this->axes_from_values( $attrs, $taxonomy ) );
 				$id = (int) $parent->save();
 			} catch ( \Throwable $e ) {
@@ -1939,7 +2337,10 @@ class Product_Writer {
 					'offer_hash' => '',
 					'owner'      => 1,
 					'winner'     => 1,
-				)
+				) + ( ! $waits ? array() : array(
+					'hidden'        => self::PHOTO,
+					'hidden_status' => 'publish',
+				) )
 			);
 		}
 
@@ -2182,7 +2583,20 @@ class Product_Writer {
 	private function stock( \WC_Product $product, ?array $stock, string $supplier = '' ): void {
 		$supplier = '' === $supplier ? $this->supplier : $supplier;
 
-		if ( null === $stock || self::keeps_pieces( $product, $stock, $supplier ) ) {
+		$kind = Feed::stock_kind( $supplier );
+
+		// Stock not mapped (or waiting to be mapped again): a link row's old numbers are never written.
+		if ( null === $stock || self::keeps_pieces( $product, $stock, $supplier ) || ( empty( $stock['pieces'] ) && empty( $stock['status'] ) && ! in_array( $kind, array( 'pieces', 'status' ), true ) ) ) {
+			return;
+		}
+
+		// The quantity destination (2.1.7): real pieces, managed by WooCommerce; unknown pieces change nothing.
+		if ( ! empty( $stock['pieces'] ) || ( empty( $stock['status'] ) && 'pieces' === $kind ) ) {
+			if ( is_numeric( $stock['quantity'] ?? null ) ) {
+				$this->pieces( $product, max( 0, (int) $stock['quantity'] ) );
+				$this->backorders( $product, $this->imports_on_request( self::on_request( $stock ) ) );
+			}
+
 			return;
 		}
 
@@ -2194,45 +2608,62 @@ class Product_Writer {
 			return;
 		}
 
-		if ( $this->wants_quantity( $supplier ) && is_numeric( $stock['quantity'] ?? null ) ) {
-			$quantity = max( 0, (int) $stock['quantity'] );
-			$id       = $product->get_id();
-			$applied  = $id > 0 ? (string) get_post_meta( $id, self::STOCK_APPLIED, true ) : '';
-
-			// The supplier still states what was put on the product last time: orders, refunds and the
-			// shop's own corrections since then stay. A new number is a new snapshot and replaces it.
-			if ( $id > 0 && $product->get_manage_stock() && '' !== $applied && (int) $applied === $quantity ) {
-				return;
-			}
-
-			$product->set_manage_stock( true );
-			$product->set_stock_quantity( $quantity );
-
-			if ( $id > 0 ) {
-				update_post_meta( $id, self::STOCK_APPLIED, (string) $quantity );
-			} else {
-				$product->update_meta_data( self::STOCK_APPLIED, (string) $quantity );
-			}
-
-			return;
-		}
-
+		// The status destination: a status, never pieces made up from it.
 		$product->set_manage_stock( false );
 		$product->set_stock_status( empty( $stock['in_stock'] ) ? 'outofstock' : 'instock' );
 	}
 
 	/**
-	 * Per-supplier checkbox wins when it has been saved; otherwise the shop-wide stock_mode. On a shared
-	 * product the offer's own supplier decides, never the supplier whose import writes it (2.1.6).
+	 * The supplier's pieces on a product that manages its stock.
 	 */
-	private function wants_quantity( string $supplier ): bool {
-		$source = Sources::get( $supplier );
+	private function pieces( \WC_Product $product, int $quantity ): void {
+		$id      = $product->get_id();
+		$applied = $id > 0 ? (string) get_post_meta( $id, self::STOCK_APPLIED, true ) : '';
 
-		if ( is_array( $source ) && array_key_exists( 'import_quantity', $source ) ) {
-			return (bool) $source['import_quantity'];
+		// The supplier still states what was put on the product last time: orders, refunds and the
+		// shop's own corrections since then stay. A new number is a new snapshot and replaces it.
+		if ( $id > 0 && $product->get_manage_stock() && '' !== $applied && (int) $applied === $quantity ) {
+			return;
 		}
 
-		return 'quantity' === ( $this->settings['stock_mode'] ?? 'status' );
+		$product->set_manage_stock( true );
+		$product->set_stock_quantity( $quantity );
+
+		if ( $id > 0 ) {
+			update_post_meta( $id, self::STOCK_APPLIED, (string) $quantity );
+		} else {
+			$product->update_meta_data( self::STOCK_APPLIED, (string) $quantity );
+		}
+	}
+
+	/**
+	 * With both stock destinations a product without pieces that the rules give as orderable (and the shop
+	 * imports on request) takes orders while WooCommerce keeps managing its quantity. Connect takes back
+	 * only the backorders it allowed (BACKORDERS); the shop's own setting stays.
+	 */
+	private function backorders( \WC_Product $product, bool $allow ): void {
+		$id   = $product->get_id();
+		$ours = $id > 0 ? '' !== (string) get_post_meta( $id, self::BACKORDERS, true ) : false;
+
+		if ( $allow && 'no' === $product->get_backorders() ) {
+			$product->set_backorders( 'notify' );
+
+			if ( $id > 0 ) {
+				update_post_meta( $id, self::BACKORDERS, '1' );
+			} else {
+				$product->update_meta_data( self::BACKORDERS, '1' );
+			}
+
+			return;
+		}
+
+		if ( ! $allow && $ours ) {
+			if ( 'notify' === $product->get_backorders() ) {
+				$product->set_backorders( 'no' );
+			}
+
+			delete_post_meta( $id, self::BACKORDERS );
+		}
 	}
 
 	/**

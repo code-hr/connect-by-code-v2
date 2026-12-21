@@ -63,6 +63,8 @@ $t0 = microtime( true );
 // --- The shop's MICROLINE as it is: source, margins, stored item details (copies, no credentials). ---
 $source = (array) json_decode( (string) file_get_contents( R10_FEEDS . '/source.json' ), true );
 $real   = (array) json_decode( (string) file_get_contents( R10_FEEDS . '/settings.json' ), true );
+// The shop's mapping as it is mapped again after 2.1.7: MICROLINE's recommendation, pieces and the -1 rule.
+$real['fields'] = r15_restock_fields( (array) $real['fields'], array( 'stock_quantity', 'stock_status' ) );
 update_option( 'cbc_margins', array( 'microline' => (array) json_decode( (string) file_get_contents( R10_FEEDS . '/margins.json' ), true ) ) );
 
 foreach ( (array) json_decode( (string) file_get_contents( R10_FEEDS . '/items.json' ), true ) as $item ) {
@@ -122,7 +124,7 @@ $expect   = array_filter( $choice, static function ( $r ) use ( $settings ) {
 	return (int) $r['available'] > 0 && ( ! $settings['skip_no_image'] || array() !== (array) ( $content['image'] ?? array() ) );
 } );
 $no_photo = count( array_filter( $choice, static fn( $r ) => array() === (array) ( json_decode( (string) $r['content'], true )['image'] ?? array() ) ) );
-r15_info( sprintf( 'odabir: %d proizvoda u %d kategorija; dostupno %d; bez fotografije u feedu %d; pravila: bez zalihe %s, bez fotografije %s, zaliha %s', count( $choice ), count( R15_CHOICE ), count( array_filter( $choice, fn( $r ) => (int) $r['available'] > 0 ) ), $no_photo, $settings['skip_no_stock'] ? 'preskoči' : 'uvezi', $settings['skip_no_image'] ? 'preskoči' : 'uvezi', $settings['stock_mode'] ) );
+r15_info( sprintf( 'odabir: %d proizvoda u %d kategorija; dostupno %d; bez fotografije u feedu %d; pravila: bez zalihe %s, bez fotografije %s', count( $choice ), count( R15_CHOICE ), count( array_filter( $choice, fn( $r ) => (int) $r['available'] > 0 ) ), $no_photo, $settings['skip_no_stock'] ? 'preskoči' : 'uvezi', $settings['skip_no_image'] ? 'preskoči' : 'uvezi' ) );
 
 $mark  = r15_mark();
 $start = microtime( true );

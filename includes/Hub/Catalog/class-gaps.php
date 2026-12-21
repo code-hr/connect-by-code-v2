@@ -121,6 +121,18 @@ final class Gaps {
 
 		update_option( self::UNREAD, $all, false );
 
+		// A source read whole again: what a product made meanwhile took as unknown (a gallery, a description)
+		// is known now, also where the stored content is the same. The shop's own products go out once more
+		// (others are offered as new on every run anyway); the shop saves only those whose mapped values
+		// changed, and a pause, a lock or "prices only" keep applying there (2.1.7).
+		if ( array() !== array_diff( $before, $sources ) ) {
+			Db::run(
+				'UPDATE {catalog_products} AS p JOIN {connection_held} AS h ON h.connection_id = p.connection_id AND h.sku = p.sku
+				SET p.content_changed_at = UTC_TIMESTAMP() WHERE p.connection_id = ? AND p.active = 1',
+				array( $connection )
+			);
+		}
+
 		if ( array() !== $sources && '' !== $why ) {
 			Events::add( $connection, 'connection.partial', $why, 'source_unread' );
 		}

@@ -166,8 +166,10 @@ class Asbis_Catalog implements Catalog_Source {
 				$fields = Xml::fields( $row );
 
 				if ( '' !== ( $fields['WIC'] ?? '' ) ) {
-					$writer->set( $fields['WIC'], self::offer( $fields ) );
-					$registry->see( Source_Fields::xml( $row, 'cjenik' ) );
+					$raw = Source_Fields::xml( $row, 'cjenik' );
+
+					$writer->set( $fields['WIC'], self::offer( $fields ), $raw );
+					$registry->see( $raw );
 				}
 			}
 		);

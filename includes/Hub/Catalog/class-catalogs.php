@@ -87,6 +87,10 @@ class Catalogs {
 			return $wait( 60, 'Pripremam šifre proizvoda. Uvoz se nastavlja automatski.' );
 		}
 
+		if ( null !== ( $connection['stock_at'] ?? null ) ) {
+			return $wait( 60, 'Primjenjujem pravila zalihe na katalog. Uvoz se nastavlja automatski.' );
+		}
+
 		// A refused login or a wrong file needs the shop; the supplier's or the network's failure is checked
 		// again within the hour (Connections::heal()).
 		if ( Connections::FAILED === (string) $connection['status'] ) {

@@ -219,41 +219,52 @@ r10_check( max( $ratios ) / min( $ratios ) < 1.08 && max( $ratios ) < $mid, 'cje
 
 // ------------------------------------------------- restock: stock rules saved during a row
 
-$managed = static function (): int {
+$backordered = static function (): int {
 	global $wpdb;
 
-	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_products c JOIN {$wpdb->postmeta} m ON m.post_id = c.product_id AND m.meta_key = '_manage_stock' AND m.meta_value = 'yes' WHERE c.supplier = %s", R08B_X ) );
+	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_products c JOIN {$wpdb->postmeta} m ON m.post_id = c.product_id AND m.meta_key = '_backorders' AND m.meta_value = 'notify' WHERE c.supplier = %s", R08B_X ) );
 };
-// The supplier's own stock rule (Količina zalihe) is turned off, then on again during a row.
-r08b_save(
-	'cbc_sources',
-	static function ( $all ) {
-		$all[ R08B_X ]['import_quantity'] = false;
-		return $all;
-	}
-);
-Config::refresh();
-Restock::start();
-$seen = 0;
-$cut  = static function () use ( &$seen ): void {
-	if ( 10 === ++$seen ) {
+// The supplier lists every product with 0 pieces, on request; the shop's "import products on request" (which
+// lets them be ordered without pieces) is turned on during a row.
+$r08b_rows = $wpdb->get_results( $wpdb->prepare( "SELECT sku, stock, in_stock, on_request FROM {$wpdb->prefix}cbc_products WHERE supplier = %s", R08B_X ), ARRAY_A ); // phpcs:ignore WordPress.DB
+$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}cbc_products SET stock = 0, in_stock = 0, on_request = 1 WHERE supplier = %s", R08B_X ) ); // phpcs:ignore WordPress.DB
+$r08b_on = static function ( bool $on ): callable {
+	return static function () use ( $on ): void {
 		r08b_save(
-			'cbc_sources',
-			static function ( $all ) {
-				$all[ R08B_X ]['import_quantity'] = true;
+			'cbc_settings',
+			static function ( $all ) use ( $on ) {
+				$all['import_on_request'] = $on;
 				return $all;
 			}
 		);
+	};
+};
+$r08b_on( false )();
+Config::refresh();
+Restock::start();
+$seen = 0;
+$cut  = static function () use ( &$seen, $r08b_on ): void {
+	if ( 10 === ++$seen ) {
+		$r08b_on( true )();
 	}
 };
 add_action( 'woocommerce_update_product', $cut );
 r08b_hook( Restock::HOOK );
 remove_action( 'woocommerce_update_product', $cut );
-$first = $managed();
+$first = $backordered();
 Config::refresh();
 Restock::start();
 r08b_hook( Restock::HOOK );
-r10_check( 51 === $first && 60 === $managed(), 'zalihe: redak u upisu ponovljen s novim pravilom, ponovno pokretanje dovršava ranije', "količinom vođeno {$first} → " . $managed() . ' od 60' );
+r10_check( 51 === $first && 60 === $backordered(), 'zalihe: redak u upisu ponovljen s novim pravilom (uvoz artikala na upit), ponovno pokretanje dovršava ranije', "narudžba bez zalihe dopuštena {$first} → " . $backordered() . ' od 60' );
+
+// Back as it was: the supplier's pieces, no products on request.
+foreach ( $r08b_rows as $r08b_row ) {
+	$wpdb->update( "{$wpdb->prefix}cbc_products", array( 'stock' => $r08b_row['stock'], 'in_stock' => $r08b_row['in_stock'], 'on_request' => $r08b_row['on_request'] ), array( 'supplier' => R08B_X, 'sku' => $r08b_row['sku'] ) ); // phpcs:ignore WordPress.DB
+}
+$r08b_on( false )();
+Config::refresh();
+Restock::start();
+r08b_hook( Restock::HOOK );
 
 // ------------------------------------------------- the row guard every job uses (restock, merge, withdrawal, repricer)
 

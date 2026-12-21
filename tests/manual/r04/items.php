@@ -29,7 +29,7 @@ r04_feeds();
 $mode   = (string) ( $args[0] ?? 'main' );
 $answer = R04_FEEDS . '/microline-ItemData.xml';
 $ml     = r04_id( 'microline' );
-$base   = array( 'sku' => 'sku', 'name' => 'name', 'price' => 'regular_price', 'stock' => 'stock' );
+$base   = array( 'sku' => 'sku', 'name' => 'name', 'price' => 'regular_price', 'stock' => 'stock_quantity' );
 
 /** ItemData item keys asked for so far (the login check's probe is not an item). */
 function r04g_items(): array {

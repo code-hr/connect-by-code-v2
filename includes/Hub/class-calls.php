@@ -541,6 +541,14 @@ class Calls {
 			return $error;
 		}
 
+		// One photo the host does not have (404, or a redirect to an address that is not allowed): that
+		// photo's problem, never a wait for every photo of the host (2.1.7). Its own request waits (the queue).
+		if ( self::MEDIA === $call['kind'] && 'no_image' === $error->reason ) {
+			self::settle( $call, 'absent' );
+
+			return $error;
+		}
+
 		self::settle( $call, 'not_found' === $error->reason ? 'missing' : ( $call['sent'] ? 'failed' : 'unsent' ) );
 
 		return $error;

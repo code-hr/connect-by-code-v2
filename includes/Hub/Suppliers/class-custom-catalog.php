@@ -373,7 +373,9 @@ class Custom_Catalog implements Catalog_Source {
 			Custom_File::scan(
 				$path,
 				static function ( array $row ) use ( $writer, $map, $pair, $registry ): void {
-					$registry->see( self::offer_fields( $row ) );
+					$raw = self::offer_fields( $row );
+
+					$registry->see( $raw );
 
 					$code = '' === $pair['offers'] ? '' : trim( (string) ( $row[ $pair['offers'] ] ?? '' ) );
 
@@ -403,7 +405,8 @@ class Custom_Catalog implements Catalog_Source {
 							'availability' => $product['availability'],
 							'on_sale'      => false,
 							'on_request'   => $product['on_request'],
-						)
+						),
+						$row + $raw
 					);
 				}
 			);
@@ -657,15 +660,15 @@ class Custom_Catalog implements Catalog_Source {
 	 * @param array<string, mixed> $fields Saved mapping.
 	 * @return array{0: string, 1: string}|null Phase and last key of the next slice; null when done.
 	 */
-	public static function apply_identity( int $connection, array $fields, string $phase = 'mark', string $after = '', float $until = INF ): ?array {
+	public static function apply_identity( int $connection, array $fields, string $phase = 'mark', string $after = '', float $until = INF, string $identity = '' ): ?array {
 		$keys = array(
-			'sku'           => '',
+			'sku'           => $identity,
 			'name'          => '',
 			'regular_price' => '',
 		);
 
 		foreach ( $fields as $key => $target ) {
-			if ( isset( $keys[ $target ] ) && '' === $keys[ $target ] ) {
+			if ( is_string( $target ) && isset( $keys[ $target ] ) && '' === $keys[ $target ] ) {
 				$keys[ $target ] = (string) $key;
 			}
 		}
@@ -732,7 +735,7 @@ class Custom_Catalog implements Catalog_Source {
 			}
 		} while ( 500 === count( $rows ) );
 
-		return $aside ? null : self::apply_identity( $connection, $fields, 'place', '', $until );
+		return $aside ? null : self::apply_identity( $connection, $fields, 'place', '', $until, $identity );
 	}
 
 	/**
@@ -758,6 +761,27 @@ class Custom_Catalog implements Catalog_Source {
 		$settings = is_array( $stored ) && is_string( $stored['settings'] ?? null ) ? json_decode( $stored['settings'], true ) : null;
 
 		return is_array( $settings ) ? $settings : array();
+	}
+
+	/**
+	 * The supplier field that identifies a product (its row in the catalog and its link). Fixed with the first
+	 * saved mapping (2.1.7: settings "identity"); a mapping saved before has it on the field mapped to SKU.
+	 * The shop's SKU is a mapping of its own and may come from another field.
+	 *
+	 * @param array<string, mixed> $settings
+	 */
+	public static function identity( array $settings ): string {
+		if ( is_string( $settings['identity'] ?? null ) && '' !== $settings['identity'] ) {
+			return $settings['identity'];
+		}
+
+		foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $target ) {
+			if ( in_array( 'sku', (array) $target, true ) ) {
+				return (string) $key;
+			}
+		}
+
+		return '';
 	}
 
 	/**
@@ -1204,7 +1228,8 @@ class Custom_Catalog implements Catalog_Source {
 			return $map;
 		}
 
-		$sku   = '';
+		// The product's identity is the key it was first saved with (2.1.7), never the shop's SKU mapping.
+		$sku   = Custom_File::key( self::identity( self::stored_settings( $connection ) ) );
 		$name  = '';
 		$price = '';
 
@@ -1213,10 +1238,6 @@ class Custom_Catalog implements Catalog_Source {
 
 			if ( '' === $key ) {
 				continue;
-			}
-
-			if ( 'sku' === $target && '' === $sku ) {
-				$sku = $key;
 			}
 
 			if ( 'name' === $target && '' === $name ) {

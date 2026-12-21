@@ -46,7 +46,8 @@ class Custom_Identity {
 				is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array(),
 				(string) ( $payload['phase'] ?? 'mark' ),
 				(string) ( $payload['after'] ?? '' ),
-				microtime( true ) + self::SECONDS
+				microtime( true ) + self::SECONDS,
+				Custom_Catalog::identity( is_array( $settings ) ? $settings : array() )
 			);
 		} finally {
 			Catalogs::unclaim( $id );

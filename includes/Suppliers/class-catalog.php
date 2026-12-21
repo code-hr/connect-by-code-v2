@@ -42,6 +42,9 @@ class Catalog {
 				'settings'   => self::settings( $body['settings'] ?? null ),
 				'source'     => mb_substr( wp_check_invalid_utf8( (string) ( $body['source'] ?? '' ) ), 0, 42000 ),
 				'itemFields' => in_array( $body['item_fields'] ?? '', array( 'loading', 'missing' ), true ) ? (string) $body['item_fields'] : '',
+				'identity'   => sanitize_key( (string) ( $body['identity'] ?? '' ) ),
+				'price_keys' => is_array( $body['price_keys'] ?? null ) ? array_values( array_map( static fn ( $key ): string => sanitize_key( (string) $key ), $body['price_keys'] ) ) : null,
+				'stock'      => self::stock( is_array( $body['stock'] ?? null ) ? $body['stock'] : array() ),
 			);
 
 			if ( $custom && is_array( $body['needs'] ?? null ) ) {
@@ -275,6 +278,10 @@ class Catalog {
 				'sample'  => wp_check_invalid_utf8( wp_strip_all_tags( (string) ( $field['sample'] ?? '' ) ) ),
 				'inside'  => $inside,
 			);
+
+			if ( isset( $field['recommended'] ) ) {
+				$out[ count( $out ) - 1 ]['recommended'] = sanitize_key( (string) $field['recommended'] );
+			}
 		}
 
 		if ( ! $ensure_sku ) {
@@ -354,7 +361,8 @@ class Catalog {
 			foreach ( is_array( $target ) ? $target : array( $target ) as $item ) {
 				$item = sanitize_key( is_scalar( $item ) ? (string) $item : '' );
 
-				if ( '' !== $item && ! in_array( $item, $list, true ) ) {
+				// The removed "Zaliha" (2.1.7) is never offered back: the field shows as not mapped (stock.remap says why).
+				if ( '' !== $item && 'stock' !== $item && ! in_array( $item, $list, true ) ) {
 					$list[] = $item;
 				}
 			}
@@ -368,6 +376,74 @@ class Catalog {
 			'brands_excluded' => array_values( array_map( static fn ( $brand ): string => sanitize_text_field( (string) $brand ), array_filter( is_array( $raw['brands_excluded'] ?? null ) ? $raw['brands_excluded'] : array(), 'is_scalar' ) ) ),
 			'fields'          => $fields,
 			'variations'      => self::variations( $raw['variations'] ?? null ),
+			'sku_apply'       => sanitize_key( (string) ( $raw['sku_apply'] ?? '' ) ),
+			'stock_rules'     => is_array( $raw['stock_rules'] ?? null ) ? self::rules( $raw['stock_rules'] ) : null,
+		);
+	}
+
+	/**
+	 * The stock rule editor's data (2.1.7): fields a rule may read, the recommendation, a recompute running.
+	 *
+	 * @param array<string, mixed> $raw
+	 * @return array{fields: list<array{key: string, label: string, source: string, sample: string}>, recommended: array<string, mixed>|null, recompute: array{paused: bool}|null}
+	 */
+	private static function stock( array $raw ): array {
+		$fields = array();
+
+		foreach ( is_array( $raw['fields'] ?? null ) ? $raw['fields'] : array() as $field ) {
+			$key = is_array( $field ) ? sanitize_key( (string) ( $field['key'] ?? '' ) ) : '';
+
+			if ( '' !== $key ) {
+				$fields[] = array(
+					'key'    => $key,
+					'label'  => sanitize_text_field( (string) ( $field['label'] ?? $key ) ),
+					'source' => sanitize_key( (string) ( $field['source'] ?? '' ) ),
+					'sample' => wp_check_invalid_utf8( wp_strip_all_tags( (string) ( $field['sample'] ?? '' ) ) ),
+				);
+			}
+		}
+
+		return array(
+			'fields'      => $fields,
+			'recommended' => is_array( $raw['recommended'] ?? null ) ? self::rules( $raw['recommended'] ) : null,
+			'remap'       => sanitize_key( (string) ( $raw['remap'] ?? '' ) ),
+			'paused'      => ! empty( $raw['paused'] ),
+			'recompute'   => is_array( $raw['recompute'] ?? null ) ? array( 'paused' => ! empty( $raw['recompute']['paused'] ) ) : null,
+		);
+	}
+
+	/**
+	 * Stock rules for the editor: groups of [field, operator, value] with a result, and the default.
+	 *
+	 * @param array<string, mixed> $raw
+	 * @return array{groups: list<array{result: string, when: list<array{field: string, op: string, value: string|list<string>}>}>, default: string}
+	 */
+	private static function rules( array $raw ): array {
+		// Operators are a fixed list ("<" would not survive text sanitizing); values are data, escaped where shown.
+		$ops    = array_merge( \ConnectByCode\Hub\Catalog\Stock_Rules::NUMBER_OPS, \ConnectByCode\Hub\Catalog\Stock_Rules::TEXT_OPS );
+		$text   = static fn ( $value ): string => mb_substr( trim( wp_check_invalid_utf8( is_scalar( $value ) ? (string) $value : '' ) ), 0, 200 );
+		$groups = array();
+
+		foreach ( is_array( $raw['groups'] ?? null ) ? $raw['groups'] : array() as $group ) {
+			$when = array();
+
+			foreach ( is_array( $group['when'] ?? null ) ? $group['when'] : array() as $condition ) {
+				$when[] = array(
+					'field' => sanitize_key( (string) ( $condition['field'] ?? '' ) ),
+					'op'    => in_array( $condition['op'] ?? '', $ops, true ) ? (string) $condition['op'] : '',
+					'value' => is_array( $condition['value'] ?? null ) ? array_values( array_map( $text, $condition['value'] ) ) : $text( $condition['value'] ?? '' ),
+				);
+			}
+
+			$groups[] = array(
+				'result' => sanitize_key( (string) ( $group['result'] ?? '' ) ),
+				'when'   => $when,
+			);
+		}
+
+		return array(
+			'groups'  => $groups,
+			'default' => sanitize_key( (string) ( $raw['default'] ?? 'keep' ) ),
 		);
 	}
 

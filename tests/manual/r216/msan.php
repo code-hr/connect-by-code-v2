@@ -155,7 +155,7 @@ update_option( 'r216_pricelist', (string) file_get_contents( R10_FEEDS . '/GetPr
 // The third product of the choice was never in a price list (every product of the copy has a level): its
 // catalog row has no level. A product that leaves a later list keeps its last level (the newer offer stays).
 $choice = Db::column( 'SELECT sku FROM {catalog_products} WHERE connection_id = ? AND category_id IN (?, ?, ?, ?) ORDER BY sku', array_merge( array( r10_id( 'msan' ) ), R216_CHOICE ) );
-Db::run( 'UPDATE {catalog_products} SET availability = NULL, available = 0 WHERE connection_id = ? AND sku = ?', array( r10_id( 'msan' ), (string) $choice[2] ) );
+Db::run( 'UPDATE {catalog_products} SET availability = NULL, available = 0, offer_fields = NULL, stock_state = NULL WHERE connection_id = ? AND sku = ?', array( r10_id( 'msan' ), (string) $choice[2] ) );
 $suggest = array();
 
 foreach ( (array) ( $view['fields'] ?? array() ) as $field ) {
@@ -164,7 +164,7 @@ foreach ( (array) ( $view['fields'] ?? array() ) as $field ) {
 	}
 }
 
-r10_check( 'ready' === r10_catalog( 'msan' )['status'] && 'stock' === ( $suggest['availability'] ?? '' ), 'novo povezivanje: preporučeno Dostupnost → Zaliha', wp_json_encode( array_intersect_key( $suggest, array( 'availability' => 1, 'price' => 1 ) ) ) );
+r10_check( 'ready' === r10_catalog( 'msan' )['status'] && 'stock_status' === ( $suggest['availability'] ?? '' ), 'novo povezivanje: preporučeno Dostupnost → Status zalihe', wp_json_encode( array_intersect_key( $suggest, array( 'availability' => 1, 'price' => 1 ) ) ) );
 
 $megabajt                 = $suggest;
 $megabajt['availability'] = '';
@@ -244,10 +244,11 @@ update_option( 'cbc_content_fp_msan', md5( 'v1-wizard-form' ), false );
 
 $paused = Slots::pause( 'msan', true );
 $fixed  = $megabajt;
-$fixed['availability'] = 'stock';
+$fixed['availability'] = 'stock_status';
 $answer = r216_wizard( $fixed );
+r10_jobs(); // The status rules are recomputed locally (Stock_Recompute) while MSAN is paused.
 $after  = (array) json_decode( (string) ConnectByCode\Hub\Connections::find( 'msan' )['settings'], true );
-r10_check( true === $paused && 'manual' === Slots::state( 'msan' ) && ! empty( $answer['success'] ) && 'stock' === ( $after['fields']['availability'] ?? '' ), 'pauza: Wizard::save() sprema mapiranje dostupnosti dok je MSAN pauziran (migrirana veza)', wp_json_encode( array( $answer['data']['message'] ?? '', $after['fields']['availability'] ?? null ) ) );
+r10_check( true === $paused && 'manual' === Slots::state( 'msan' ) && ! empty( $answer['success'] ) && 'stock_status' === ( $after['fields']['availability'] ?? '' ), 'pauza: Wizard::save() sprema mapiranje dostupnosti dok je MSAN pauziran (migrirana veza)', wp_json_encode( array( $answer['data']['message'] ?? '', $after['fields']['availability'] ?? null ) ) );
 r10_check( 1 === (int) get_option( 'cbc_rewrite_offers_msan' ), 'promjena samo dostupnosti: posao cijena i zaliha, ne puni prepis sadržaja', (string) get_option( 'cbc_rewrite_offers_msan', '-' ) );
 
 $other          = $after;
@@ -287,15 +288,15 @@ r10_check( $after[ $P8 ]['manage'] && 7 === $after[ $P8 ]['qty'] && 'instock' ==
 r10_check( $after[ $P9 ]['manage'] && 3 === $after[ $P9 ]['qty'], 'više ponuda: MSAN (3) pobjeđuje, količina drugog dobavljača (3) ostaje', $show( $P9 ) . ', pobjednik ' . (int) r216_link( $P9 )['winner'] );
 r10_check( 'draft' === $after[ $P10 ]['status'] && 'instock' === $after[ $P10 ]['stock'], 'skica trgovine ostaje skica', $show( $P10 ) );
 
-// P9: before the mapping MSAN had no known level, so the other supplier's offer with stock won (an unknown level
-// is never confirmed stock); with level 3 MSAN wins on price. Its price follows the winner, nothing else.
-r10_check( (string) $before[ $P9 ]['price'] !== (string) $after[ $P9 ]['price'] && 1 === (int) r216_link( $P9 )['winner'], 'više ponuda: bez razine MSAN nije pobjeđivao ponudu sa zalihom; s razinom 3 pobjeđuje i cijena slijedi njega', $before[ $P9 ]['price'] . ' → ' . $after[ $P9 ]['price'] );
+// P9: before the mapping MSAN's stock was not known (not mapped), and no stock knowledge never wins over an
+// offer with stock (2.1.7, every supplier), so the other supplier won; with level 3 MSAN wins on price.
+r10_check( (string) $before[ $P9 ]['price'] !== (string) $after[ $P9 ]['price'] && 1 === (int) r216_link( $P9 )['winner'], 'više ponuda: bez mapirane zalihe MSAN nije pobjeđivao ponudu sa zalihom; s razinom 3 pobjeđuje i cijena slijedi njega', $before[ $P9 ]['price'] . ' → ' . $after[ $P9 ]['price'] );
 $content = static fn( array $snap ): array => array_map( static fn( $r ) => array_diff_key( $r, array_flip( array( 'status', 'stock', 'manage', 'qty' ) ) ), array_diff_key( $snap, array( $P8 => 1, $P9 => 1 ) ) );
 r10_check( $content( $before ) === $content( $after ) && 0 === $n1 - $n0 && 0 === $a1 - $a0, 'opisi (i ručno uređen), nazivi, SKU, EAN, cijene, fotografije, kategorije i težine nepromijenjeni; bez novih proizvoda i privitaka', wp_json_encode( array_keys( array_filter( $content( $after ), static fn( $r, $s ) => $content( $before )[ $s ] !== $r, ARRAY_FILTER_USE_BOTH ) ) ) );
 r10_check( 'TRGOVINA UREĐENO' === wc_get_product( $id( $P1 ) )->get_description(), 'prepisivanje cijena i zaliha ne vraća opis dobavljača preko opisa trgovine' );
 
 // --- 4. The regular price and stock pass, without a catalog refresh. ---
-r216_prices( array( $P0 => 'x', $P1 => '0', $P3 => '4', $P4 => '1', $P5 => '2', $P6 => '0', $P7 => '0', $P8 => '0', $P9 => '3', $P10 => '1', $P11 => '' ) );
+r216_prices( array( $P0 => 'x', $P1 => '0', $P3 => '4', $P4 => '1', $P5 => '2', $P6 => '0', $P7 => '0', $P8 => '0', $P9 => '3', $P10 => '1', $P11 => '' ), array( $P2 ) );
 $refreshed = (string) Db::value( 'SELECT refreshed_at FROM {catalogs} WHERE connection_id = ?', array( r10_id( 'msan' ) ) );
 r216_offers();
 $now  = r216_snap( $links );
@@ -342,8 +343,8 @@ $q    = array( 'supplier' => 'test-q', 'cost' => 99999.0, 'in_stock' => 1, 'stoc
 r10_check(
 	'test-q' === $pick( array( $msan, $q ), ConnectByCode\Import\Offers::CHEAPEST ) && 'test-q' === $pick( array( $msan, $q ), ConnectByCode\Import\Offers::MOST_STOCK )
 	&& 'msan' === $pick( array( array( 'in_stock' => 1 ) + $msan, $q ), ConnectByCode\Import\Offers::CHEAPEST )
-	&& 'test-z' === $pick( array( array( 'supplier' => 'test-z' ) + $msan, $q ), ConnectByCode\Import\Offers::CHEAPEST ),
-	'pobjednik: MSAN bez poznate razine nije potvrđena zaliha (pobjeđuje ponuda sa zalihom); s razinom 1–4 MSAN pobjeđuje cijenom; ostali dobavljači bez zalihe u feedu kao prije'
+	&& 'test-q' === $pick( array( array( 'supplier' => 'test-z' ) + $msan, $q ), ConnectByCode\Import\Offers::CHEAPEST ),
+	'pobjednik: MSAN bez poznate razine nije potvrđena zaliha (pobjeđuje ponuda sa zalihom); s razinom 1–4 MSAN pobjeđuje cijenom; isto za svakog dobavljača bez poznate zalihe (2.1.7)'
 );
 
 $may    = new ReflectionMethod( Product_Writer::class, 'may_create' );
@@ -351,11 +352,12 @@ $may->setAccessible( true );
 $writer = new Product_Writer( 'msan' );
 $stock  = array( 'quantity' => null, 'in_stock' => true, 'on_request' => false );
 r10_check(
-	! $may->invoke( $writer, 'R216-NEW', array( 'fields' => array(), 'stock' => $stock ), true )
-	&& ! $may->invoke( $writer, 'R216-NEW', array( 'fields' => array( 'regular_price' => '0' ), 'stock' => $stock ), true )
-	&& $may->invoke( $writer, 'R216-NEW', array( 'fields' => array( 'regular_price' => '12.5' ), 'stock' => $stock ), true )
-	&& $may->invoke( new Product_Writer( 'test-q' ), 'R216-NEW', array( 'fields' => array(), 'stock' => $stock ), true ),
-	'novi MSAN proizvod bez valjane cijene (nema u cjeniku, 0) se ne stvara; s cijenom da; ostali dobavljači kao prije'
+	! $may->invoke( $writer, 'R216-NEW', array( 'fields' => array( 'name' => 'N' ), 'stock' => $stock ), true )
+	&& ! $may->invoke( $writer, 'R216-NEW', array( 'fields' => array( 'name' => 'N', 'regular_price' => '0' ), 'stock' => $stock ), true )
+	&& $may->invoke( $writer, 'R216-NEW', array( 'fields' => array( 'name' => 'N', 'regular_price' => '12.5' ), 'stock' => $stock ), true )
+	&& ! $may->invoke( new Product_Writer( 'test-q' ), 'R216-NEW', array( 'fields' => array( 'name' => 'N' ), 'stock' => $stock ), true )
+	&& ! $may->invoke( $writer, 'R216-NEW', array( 'fields' => array( 'regular_price' => '12.5' ), 'stock' => $stock ), true ),
+	'novi proizvod bez valjane cijene (nema u cjeniku, 0) ili bez naziva se ne stvara, za svakog dobavljača (2.1.7); s cijenom i nazivom da'
 );
 
 r10_summary();

@@ -18,6 +18,7 @@ namespace ConnectByCode\Images;
 use ConnectByCode\Hub\Calls;
 use ConnectByCode\Import\Config;
 use ConnectByCode\Import\Import;
+use ConnectByCode\Import\Product_Writer;
 use ConnectByCode\Logs\Alerts;
 use ConnectByCode\Logs\Log;
 use ConnectByCode\Migration\Sync_Hold;
@@ -53,10 +54,25 @@ class Media_Queue {
 	/** A photo the host said does not exist (404/410) is asked again only after this long. */
 	private const GONE = 30 * DAY_IN_SECONDS;
 
+	/**
+	 * The main photo of a new product waiting to be published (Product_Writer::PHOTO) that the host does
+	 * not have: asked again 1, 3 and 7 days after the first 404, then every GONE (2.1.7, owner's decision).
+	 */
+	private const GONE_WAITING = array( DAY_IN_SECONDS, 3 * DAY_IN_SECONDS, 7 * DAY_IN_SECONDS );
+
 	/** Action Scheduler priority: after prices (5), catalogs (10) and with specifications (15). */
 	private const PRIORITY = 15;
 
 	private const LOCK = 'cbc_media_lock';
+
+	/**
+	 * Order of the rows (cbc_products.images_rank, indexed with images_at): 0 the main photo of a new product
+	 * that waits for it to be published (Product_Writer::PHOTO), 1 other main photos, 2 galleries and retries.
+	 */
+	private const RANKS = array( 0, 1, 2 );
+
+	/** While main photos of products waiting to be published are due: as import steps, they take turns. */
+	private const PUBLISH_PRIORITY = 10;
 
 	/** After a run that broke off (a PHP error, not a photo that failed), the queue waits this long. */
 	private const CRASHED = 300;
@@ -82,7 +98,12 @@ class Media_Queue {
 			return;
 		}
 
-		if ( as_has_scheduled_action( self::HOOK, array(), Import::GROUP ) ) {
+		// A run lined up now (or running) takes the new rows; one scheduled for a later retry does not, so a row
+		// due now gets its run (next() leaves the later one: it finds nothing and goes). A run that broke off
+		// keeps its wait (CRASHED), so the queue is never retried on every request.
+		$at = as_next_scheduled_action( self::HOOK, array(), Import::GROUP );
+
+		if ( true === $at || ( is_int( $at ) && ( $at <= time() || null !== self::problem() ) ) ) {
 			return;
 		}
 
@@ -95,6 +116,10 @@ class Media_Queue {
 		}
 
 		$deadline = microtime( true ) + self::BUDGET;
+
+		// A run for products that wait for their main photo ends once they are done: galleries and retries
+		// go after the import that waits (next() queues them at PRIORITY).
+		$publishing = self::publishing();
 
 		Import::hush();
 		Product_Media::tools();
@@ -111,7 +136,7 @@ class Media_Queue {
 
 				self::work( $rows );
 				Import::breathe();
-			} while ( microtime( true ) < $deadline && ! Turn::pause( self::PRIORITY ) );
+			} while ( microtime( true ) < $deadline && ! Turn::pause( self::PRIORITY ) && ! ( $publishing && ! self::publishing() ) );
 		} catch ( \Throwable $error ) {
 			$broke = $error;
 		} finally {
@@ -156,6 +181,15 @@ class Media_Queue {
 	}
 
 	/**
+	 * A run waits in the queue for now (not for a later retry).
+	 */
+	private static function queued_now(): bool {
+		$at = as_next_scheduled_action( self::HOOK, array(), Import::GROUP );
+
+		return is_int( $at ) && $at <= time();
+	}
+
+	/**
 	 * A run waits in the queue. The run that calls this is itself in progress and does not count (it would
 	 * with as_has_scheduled_action()), so a run that ends always leaves the next one behind.
 	 */
@@ -197,7 +231,11 @@ class Media_Queue {
 		}
 
 		if ( (int) $at <= time() ) {
-			as_enqueue_async_action( self::HOOK, array(), Import::GROUP, false, Turn::priority( self::PRIORITY ) );
+			if ( self::queued_now() ) {
+				return;
+			}
+
+			as_enqueue_async_action( self::HOOK, array(), Import::GROUP, false, Turn::priority( self::publishing() ? self::PUBLISH_PRIORITY : self::PRIORITY ) );
 		} elseif ( ! self::pending() ) {
 			as_schedule_single_action( (int) $at, self::HOOK, array(), Import::GROUP, false, self::PRIORITY );
 		}
@@ -233,13 +271,13 @@ class Media_Queue {
 	}
 
 	/**
-	 * SQL that leaves out paused suppliers: a pause writes nothing into the shop, photos included. Their rows
-	 * keep their due time and go on once the supplier works again.
+	 * SQL that leaves out paused suppliers (and those whose stock waits to be mapped again): they write nothing
+	 * into the shop, photos included. Their rows keep their due time and go on once the supplier works again.
 	 */
 	private static function working(): string {
 		global $wpdb;
 
-		$paused = Slots::paused();
+		$paused = Slots::halted();
 
 		if ( array() === $paused ) {
 			return '';
@@ -249,7 +287,62 @@ class Media_Queue {
 	}
 
 	/**
-	 * Due rows for one round: main photos first, then newest; suppliers take turns.
+	 * The shop gave a new product that waited for its main photo a photo of its own: the queue leaves the
+	 * product, so it is published now if all else holds (Product_Writer::reveal()).
+	 */
+	private static function merchant_photo( object $row, \WC_Product $product ): void {
+		if ( ! self::live( (string) $row->supplier ) ) {
+			return;
+		}
+
+		Product_Writer::reveal( (string) $row->supplier, (string) $row->sku, $product );
+	}
+
+	/**
+	 * A main photo of a product waiting to be published is due (index read).
+	 */
+	public static function publishing(): bool {
+		global $wpdb;
+
+		return null !== $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM ' . Schema::products() . ' WHERE images_rank = 0 AND images_at <= %d AND product_id > 0' . self::working() . ' LIMIT 1', time() ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema, suppliers prepared in working().
+	}
+
+	/**
+	 * The row's place in the queue (RANKS) from its photo request and its hidden reason.
+	 */
+	public static function rank( ?string $images, string $hidden ): int {
+		if ( null === $images ) {
+			return 2;
+		}
+
+		$main = str_contains( $images, '"stage":"featured"' );
+
+		if ( Product_Writer::PHOTO === $hidden && ( $main || str_contains( $images, '"main":true' ) ) ) {
+			return 0;
+		}
+
+		return $main ? 1 : 2;
+	}
+
+	/**
+	 * rank() in SQL, for an UPDATE that sets it from the row's own columns (wpdb::prepare() format: %% is %).
+	 */
+	public static function rank_sql(): string {
+		return "images_rank = CASE WHEN images IS NULL THEN 2 WHEN hidden = '" . Product_Writer::PHOTO . "' AND (images LIKE '%%\"stage\":\"featured\"%%' OR images LIKE '%%\"main\":true%%') THEN 0 WHEN images LIKE '%%\"stage\":\"featured\"%%' THEN 1 ELSE 2 END";
+	}
+
+	/**
+	 * Sets one row's rank again after a write that changed only its photos or only its hidden reason.
+	 */
+	public static function rerank( string $supplier, string $sku ): void {
+		global $wpdb;
+
+		$wpdb->query( $wpdb->prepare( 'UPDATE ' . Schema::products() . ' SET ' . self::rank_sql() . ' WHERE supplier = %s AND sku = %s', $supplier, $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema, rank SQL constant.
+	}
+
+	/**
+	 * Due rows for one round: main photos of products waiting to be published, other main photos, then the rest;
+	 * suppliers take turns.
 	 *
 	 * @return list<object>
 	 */
@@ -257,13 +350,27 @@ class Media_Queue {
 		global $wpdb;
 
 		$table = Schema::products();
-		$rows  = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT supplier, sku, product_id, images FROM {$table} WHERE images_at IS NOT NULL AND images_at <= %d AND product_id > 0" . self::working() . " ORDER BY images LIKE '%%\"stage\":\"featured\"%%' DESC, images_at DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
-				time(),
-				self::CANDIDATES
-			)
-		);
+		$rows  = array();
+
+		// By rank, the longest due first; each read is a range of the (images_rank, images_at) index.
+		foreach ( self::RANKS as $rank ) {
+			$need = self::CANDIDATES - count( $rows );
+
+			if ( $need < 1 ) {
+				break;
+			}
+
+			$found = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT supplier, sku, product_id, images, hidden FROM {$table} WHERE images_rank = %d AND images_at <= %d AND product_id > 0" . self::working() . ' ORDER BY images_at LIMIT %d', // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+					$rank,
+					time(),
+					$need
+				)
+			);
+
+			$rows = array_merge( $rows, is_array( $found ) ? $found : array() );
+		}
 
 		$buckets = array();
 
@@ -420,6 +527,15 @@ class Media_Queue {
 					$left[] = $entry;
 					$wait   = max( $wait, (int) $answer['wait'] );
 					continue 2;
+				case 'stale':
+					// No longer a photo of the product in the current catalog: the request for it goes, without a
+					// wait or a lost mark; the photos the product shows stay (the gallery is not sealed).
+					$state['stale'] = true;
+					if ( $have < 1 ) {
+						continue 2;
+					}
+					$id = $have;
+					break;
 			}
 
 			// Failed or gone: a known photo keeps showing (asked again at a later write), a new one is tried again.
@@ -440,7 +556,7 @@ class Media_Queue {
 				// Given up for now: the product keeps the photos it has, and this one is asked again later.
 				$gone    = 'gone' === $answer['result'];
 				$lost    = 'failed' === $lost || ! $gone ? 'failed' : 'gone';
-				$retry[] = self::later( $entry + array( 'main' => $first ), $gone, 0 );
+				$retry[] = self::later( $entry + array( 'main' => $first ), $gone, 0, self::waits( $state['row'] ) );
 			}
 		}
 
@@ -458,7 +574,7 @@ class Media_Queue {
 			return;
 		}
 
-		self::finish( $product, $ids, $lost, array() === $state['all'] );
+		self::finish( $product, $ids, $lost, array() === $state['all'], ! empty( $state['stale'] ) );
 		self::rest( array( 'lost' => $lost ) + $state );
 	}
 
@@ -488,8 +604,24 @@ class Media_Queue {
 	 * @param array<string, mixed> $entry
 	 * @return array<string, mixed>
 	 */
-	private static function later( array $entry, bool $gone, int $round ): array {
-		$wait = $gone ? self::GONE : self::RECOVER[ min( $round, count( self::RECOVER ) - 1 ) ];
+	private static function later( array $entry, bool $gone, int $round, bool $waits = false ): array {
+		$after = time() + ( $gone ? self::GONE : self::RECOVER[ min( $round, count( self::RECOVER ) - 1 ) ] );
+		$extra = array();
+
+		// A new product waits for this main photo: 1, 3 and 7 days after the first 404, then every GONE.
+		if ( $gone && $waits && ! empty( $entry['main'] ) ) {
+			$since = ! empty( $entry['gone'] ) && isset( $entry['since'] ) ? (int) $entry['since'] : time();
+			$wave  = ! empty( $entry['gone'] ) ? (int) ( $entry['wave'] ?? 0 ) : 0;
+
+			if ( $wave < count( self::GONE_WAITING ) ) {
+				$after = max( time() + MINUTE_IN_SECONDS, $since + self::GONE_WAITING[ $wave ] );
+			}
+
+			$extra = array(
+				'since' => $since,
+				'wave'  => $wave + 1,
+			);
+		}
 
 		return array(
 			'url'   => (string) $entry['url'],
@@ -498,8 +630,15 @@ class Media_Queue {
 			'main'  => ! empty( $entry['main'] ),
 			'gone'  => $gone,
 			'round' => $round,
-			'after' => time() + $wait,
-		);
+			'after' => $after,
+		) + $extra;
+	}
+
+	/**
+	 * The row's product is new and waits for its main photo to be published.
+	 */
+	private static function waits( object $row ): bool {
+		return Product_Writer::PHOTO === (string) ( $row->hidden ?? '' );
 	}
 
 	/**
@@ -537,6 +676,7 @@ class Media_Queue {
 		// The shop set photos of its own while this one waited: they stay, the wait ends.
 		if ( Product_Media::merchant_owned( $state['product'] ) ) {
 			self::store( $state['row'], null, null );
+			self::merchant_photo( $state['row'], $state['product'] );
 
 			return;
 		}
@@ -584,13 +724,16 @@ class Media_Queue {
 					$entry['after'] = time() + max( 60, (int) $answer['wait'] );
 					$left[]         = $entry;
 					continue 2;
+				case 'stale':
+					// Not in the current catalog any more: the wait for it ends, the photos shown stay.
+					continue 2;
 			}
 
 			$id = $id > 0 ? $id : $have;
 
 			if ( $id < 1 ) {
 				$gone   = 'gone' === $answer['result'];
-				$left[] = self::later( $entry, $gone, $gone ? 0 : (int) ( $entry['round'] ?? 0 ) + 1 );
+				$left[] = self::later( $entry, $gone, $gone ? 0 : (int) ( $entry['round'] ?? 0 ) + 1, self::waits( $state['row'] ) );
 				continue;
 			}
 
@@ -600,6 +743,7 @@ class Media_Queue {
 				$old = (int) $product->get_image_id();
 				$product->set_image_id( $id );
 				Product_Media::retire( $product, $old );
+				Product_Writer::reveal( (string) $state['row']->supplier, (string) $state['row']->sku, $product );
 			} else {
 				$product->set_gallery_image_ids( array_values( array_unique( array_merge( array_map( 'intval', $product->get_gallery_image_ids() ), array( $id ) ) ) ) );
 			}
@@ -639,10 +783,13 @@ class Media_Queue {
 			$old = (int) $product->get_image_id();
 			$product->set_image_id( $ids[0] );
 			Product_Media::retire( $product, $old );
+
+			// A new product that waited for its main photo goes out now, if all else still holds (2.1.7).
+			Product_Writer::reveal( (string) $state['row']->supplier, (string) $state['row']->sku, $product );
 		}
 
 		if ( array() === $rest ) {
-			self::finish( $product, array(), $lost, array() === $state['all'] );
+			self::finish( $product, array(), $lost, array() === $state['all'], ! empty( $state['stale'] ) );
 			self::rest( array( 'lost' => $lost ) + $state );
 
 			return;
@@ -656,8 +803,9 @@ class Media_Queue {
 	 * @param list<int> $gallery_ids
 	 * @param string    $lost  '' or why a photo was given up: no photo the product has goes.
 	 * @param bool      $empty The feed maps no photo at all.
+	 * @param bool      $keep  A photo of the request was no longer in the catalog: the gallery is only added to.
 	 */
-	private static function finish( \WC_Product $product, array $gallery_ids, string $lost, bool $empty ): void {
+	private static function finish( \WC_Product $product, array $gallery_ids, string $lost, bool $empty, bool $keep = false ): void {
 		if ( '' === $lost ) {
 			$product->delete_meta_data( self::LOST );
 		} else {
@@ -666,7 +814,7 @@ class Media_Queue {
 
 		if ( $empty ) {
 			Product_Media::release_all( $product );
-		} elseif ( '' !== $lost ) {
+		} elseif ( '' !== $lost || $keep ) {
 			$product->set_gallery_image_ids( array_values( array_unique( array_merge( $gallery_ids, array_map( 'intval', $product->get_gallery_image_ids() ) ) ) ) );
 		} else {
 			Product_Media::seal( $product, $gallery_ids );
@@ -685,6 +833,10 @@ class Media_Queue {
 		if ( ! $product instanceof \WC_Product || Product_Media::merchant_owned( $product ) || ! is_array( $decoded ) ) {
 			self::store( $row, null, null );
 
+			if ( $product instanceof \WC_Product ) {
+				self::merchant_photo( $row, $product );
+			}
+
 			return null;
 		}
 
@@ -696,7 +848,7 @@ class Media_Queue {
 					'url'   => $entry['url'],
 					'hub'   => ! empty( $entry['hub'] ),
 					'tries' => (int) ( $entry['tries'] ?? 0 ),
-				) + array_intersect_key( $entry, array_flip( array( 'main', 'gone', 'round', 'after' ) ) );
+				) + array_intersect_key( $entry, array_flip( array( 'main', 'gone', 'round', 'after', 'since', 'wave' ) ) );
 			}
 		}
 
@@ -747,7 +899,7 @@ class Media_Queue {
 		global $wpdb;
 
 		// prepare() turns null into '', so NULL is written and compared as SQL.
-		$set = null === $images ? 'images = NULL, images_at = NULL' : $wpdb->prepare( 'images = %s, images_at = %d', $images, (int) $at );
+		$set = null === $images ? 'images = NULL, images_at = NULL, images_rank = 2' : $wpdb->prepare( 'images = %s, images_at = %d', $images, (int) $at ) . ', ' . str_replace( '%%', '%', self::rank_sql() );
 		$was = null === $row->images ? 'images IS NULL' : $wpdb->prepare( 'images = %s', (string) $row->images );
 
 		$wpdb->query(

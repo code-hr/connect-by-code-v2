@@ -63,6 +63,10 @@ class Catalog_Refresh {
 			throw new Retry_Later( 30, 'Pripremam šifre proizvoda.' );
 		}
 
+		if ( null !== ( $connection['stock_at'] ?? null ) && null === ( Catalogs::find( $id )['writing_at'] ?? null ) ) {
+			throw new Retry_Later( 30, 'Primjenjujem pravila zalihe.' );
+		}
+
 		$stage = static function ( string $stage, int $progress, string $message ) use ( $id ): void {
 			Worker::guard( $id );
 			Catalogs::mark( $id, Catalogs::LOADING, $stage, $progress, $message );

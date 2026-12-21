@@ -10,6 +10,7 @@ namespace ConnectByCode\Admin;
 use ConnectByCode\Import\Targets;
 use ConnectByCode\Import\Categories;
 use ConnectByCode\Import\Import;
+use ConnectByCode\Import\Sku_Apply;
 use ConnectByCode\License\License;
 use ConnectByCode\Logs\Log;
 use ConnectByCode\Pricing\Articles;
@@ -36,7 +37,6 @@ class Wizard {
 	private const MAX_FILE = 65536;
 
 	/** Fields that every import needs. */
-	private const REQUIRED_FIELDS = array( 'name', 'price' );
 
 	public function register(): void {
 		add_action( 'wp_ajax_cbc_connect_supplier', array( $this, 'connect' ) );
@@ -46,6 +46,8 @@ class Wizard {
 		add_action( 'wp_ajax_cbc_article_search', array( $this, 'articles' ) );
 		add_action( 'wp_ajax_cbc_save_supplier', array( $this, 'save' ) );
 		add_action( 'wp_ajax_cbc_custom_keys', array( $this, 'custom_keys' ) );
+		add_action( 'wp_ajax_cbc_wizard_sku_review', array( $this, 'sku_review' ) );
+		add_action( 'wp_ajax_cbc_wizard_stock_preview', array( $this, 'stock_preview' ) );
 	}
 
 	/**
@@ -69,13 +71,10 @@ class Wizard {
 			'resume'        => self::resume(),
 			'wooCategories' => self::woo_categories(),
 			'wooTargets'    => Targets::menu(),
-			'required'      => self::REQUIRED_FIELDS,
 			'margin'        => Settings::pricing()['margin'],
 			'brandMargin'   => License::allows_brand_margin(),
 			'articleMargin' => License::allows_article_margin(),
 			'articleTerm'    => Articles::MIN_TERM,
-			'stockMode'      => Settings::get()['stock_mode'],
-			'importQuantity' => (bool) ( ( Sources::get( self::resume() ) ?? array() )['import_quantity'] ?? false ),
 			'customKeys'     => self::saved_custom_keys(),
 			'texts'          => array(
 				'sending'        => __( 'Šaljem podatke na server…', 'connect-by-code' ),
@@ -106,8 +105,11 @@ class Wizard {
 				'noBrandMatches' => __( 'Nijedan brend ne odgovara pretrazi.', 'connect-by-code' ),
 				'loadingBrands'  => __( 'Učitavam brendove iz odabranih kategorija…', 'connect-by-code' ),
 				'skip'           => __( '— Ne preuzimaj —', 'connect-by-code' ),
-				'fieldsRequired' => __( 'Mapiraj SKU, naziv i cijenu.', 'connect-by-code' ),
-				'stockRequired'  => __( 'Zaliha iz koraka povezivanja mora ići na Zalihu.', 'connect-by-code' ),
+				/* translators: %s: list of destinations */
+				'createNeeds'    => __( 'Novi proizvodi se neće stvarati dok nisu mapirani: %s. Proizvodi koji su već u trgovini i dalje se ažuriraju.', 'connect-by-code' ),
+				'identityNeeded' => __( 'Mapiraj polje na SKU: po njemu se proizvodi ovog dobavljača razlikuju. Kasnije SKU možeš preuzimati i iz drugog polja.', 'connect-by-code' ),
+				'priceKeys'      => __( 'Nabavna cijena se zasad preuzima samo iz polja cijene dobavljača, jer ga osvježava i cjenik.', 'connect-by-code' ),
+				'skuChecking'    => __( 'Provjeravam SKU proizvoda u trgovini…', 'connect-by-code' ),
 				'productFields'  => __( 'Polja proizvoda', 'connect-by-code' ),
 				'attributes'     => __( 'Atributi', 'connect-by-code' ),
 				'taxonomies'     => __( 'Taksonomije', 'connect-by-code' ),
@@ -366,6 +368,44 @@ class Wizard {
 	}
 
 	/**
+	 * POST cbc_supplier, key: what SKU from that field would change on the products in the shop. Reads only.
+	 */
+	public function sku_review(): void {
+		$supplier = $this->supplier();
+		$key      = isset( $_POST['key'] ) ? sanitize_key( wp_unslash( $_POST['key'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+
+		try {
+			$review = \ConnectByCode\Hub\Api\Catalog::sku_review( $supplier['id'], $key );
+		} catch ( \ConnectByCode\Hub\Http_Error $e ) {
+			wp_send_json_error( array( 'message' => $e->getMessage() ) );
+		}
+
+		wp_send_json_success( $review + array( 'admin' => current_user_can( Admin::ADMIN ) ) );
+	}
+
+	/**
+	 * POST cbc_supplier, fields, rules and categories as JSON: what stock rules not saved yet would give.
+	 * Reads only; the saved settings stay as they are.
+	 */
+	public function stock_preview(): void {
+		$supplier = $this->supplier();
+		$fields   = $this->json( 'fields' );
+
+		try {
+			$preview = \ConnectByCode\Hub\Api\Catalog::stock_preview(
+				$supplier['id'],
+				is_array( $fields ) ? $fields : array(),
+				$this->json( 'rules' ),
+				self::category_ids( $this->json( 'categories' ) )
+			);
+		} catch ( \ConnectByCode\Hub\Http_Error $e ) {
+			wp_send_json_error( array( 'message' => $e->getMessage() ) );
+		}
+
+		wp_send_json_success( $preview );
+	}
+
+	/**
 	 * POST cbc_supplier, categories as a JSON list. JSON keeps large choices under max_input_vars.
 	 */
 	public function brands(): void {
@@ -380,7 +420,7 @@ class Wizard {
 	}
 
 	/**
-	 * POST cbc_supplier, settings as JSON: categories, woo, fields, import_quantity, and margins, which stay in the shop.
+	 * POST cbc_supplier, settings as JSON: categories, woo, fields, and margins, which stay in the shop.
 	 */
 	public function save(): void {
 		$supplier = $this->supplier();
@@ -424,6 +464,16 @@ class Wizard {
 			'woo'        => $woo,
 			'fields'     => $fields,
 		);
+
+		// Stock rules (2.1.7): checked and normalized by the catalog (Stock_Rules::clean()), kept when not sent.
+		if ( is_array( $raw['stock_rules'] ?? null ) ) {
+			$settings['stock_rules'] = $raw['stock_rules'];
+		}
+
+		// New SKUs on the products already in the shop: only an administrator confirms it (after the review).
+		if ( ! empty( $raw['sku_apply'] ) && current_user_can( Admin::ADMIN ) ) {
+			$settings['sku_apply'] = true;
+		}
 
 		if ( Custom::is( $supplier['id'] ) ) {
 			$settings['variations'] = Catalog::variations( $raw['variations'] ?? null );
@@ -482,16 +532,6 @@ class Wizard {
 			'saved_at'           => time(),
 		);
 
-		if ( array_key_exists( 'import_quantity', $raw ) ) {
-			$source['import_quantity'] = ! empty( $raw['import_quantity'] );
-		} elseif ( ! $added ) {
-			$kept = Sources::get( $supplier['id'] );
-
-			if ( is_array( $kept ) && array_key_exists( 'import_quantity', $kept ) ) {
-				$source['import_quantity'] = (bool) $kept['import_quantity'];
-			}
-		}
-
 		Sources::save( $supplier['id'], $source );
 
 		if ( ! $added && is_array( $saved['added'] ) && is_array( $saved['removed'] ) ) {
@@ -509,6 +549,13 @@ class Wizard {
 		$hub   = \ConnectByCode\Hub\Connections::find( $supplier['id'] );
 		$after = null === $hub ? array() : json_decode( (string) ( $hub['settings'] ?? '' ), true );
 
+		// A confirmed new SKU for the products in the shop: only their SKU changes, in the background (Sku_Apply).
+		$applied = ! $added && is_array( $after ) && '' !== (string) ( $after['sku_apply'] ?? '' ) && (string) ( $before['sku_apply'] ?? '' ) !== (string) $after['sku_apply'];
+
+		if ( $applied ) {
+			Sku_Apply::start( $supplier['id'] );
+		}
+
 		if ( $remap && array() !== $before && is_array( $after ) && Import::stock_mapping_only( $before, $after ) ) {
 			Import::request_offers_rewrite( $supplier['id'] );
 		} elseif ( $remap ) {
@@ -516,6 +563,12 @@ class Wizard {
 		}
 
 		Import::remember_content_fingerprint( $supplier['id'], $settings['fields'], $settings['woo'], $variations );
+
+		// Stock mapped again after the removed "Zaliha" (2.1.7): prices owed meanwhile are worked out now. A
+		// supplier the shop paused waits for "Nastavi rad".
+		if ( ! $added && \ConnectByCode\Suppliers\Slots::active( $supplier['id'] ) ) {
+			\ConnectByCode\Pricing\Repricer::resume( $supplier['id'] );
+		}
 
 		$skip = isset( $_POST['skip_import'] ) && '1' === (string) wp_unslash( $_POST['skip_import'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
 

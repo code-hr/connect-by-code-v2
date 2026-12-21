@@ -1,6 +1,6 @@
 <?php
 /**
- * Writes stock again on every linked product after stock_mode or on_request_status changed,
+ * Writes stock again on every linked product after on_request_status changed,
  * from the hub numbers already on the cbc_products row. Runs in background steps per supplier.
  * A product with several offers takes the winner again, with that offer's stock.
  *

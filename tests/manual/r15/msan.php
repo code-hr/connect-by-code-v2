@@ -90,7 +90,7 @@ foreach ( (array) ( $view['fields'] ?? array() ) as $field ) {
 }
 
 r15_info( 'preporučeno mapiranje: ' . wp_json_encode( $suggest ) );
-r10_check( 'sku' === ( $suggest['sku'] ?? '' ) && 'name' === ( $suggest['name'] ?? '' ) && 'regular_price' === ( $suggest['price'] ?? '' ) && 'global_unique_id' === ( $suggest['ean'] ?? '' ) && 'stock' === ( $suggest['availability'] ?? '' ) && isset( $suggest['image'] ), 'preporučeno mapiranje: šifra, naziv, cijena, EAN iz Barkodova, Dostupnost → Zaliha (status), fotografija', wp_json_encode( array_intersect_key( $suggest, array_flip( array( 'sku', 'name', 'price', 'ean', 'availability', 'image' ) ) ) ) );
+r10_check( 'sku' === ( $suggest['sku'] ?? '' ) && 'name' === ( $suggest['name'] ?? '' ) && 'regular_price' === ( $suggest['price'] ?? '' ) && 'global_unique_id' === ( $suggest['ean'] ?? '' ) && 'stock_status' === ( $suggest['availability'] ?? '' ) && isset( $suggest['image'] ), 'preporučeno mapiranje: šifra, naziv, cijena, EAN iz Barkodova, Dostupnost → Status zalihe, fotografija', wp_json_encode( array_intersect_key( $suggest, array_flip( array( 'sku', 'name', 'price', 'ean', 'availability', 'image' ) ) ) ) );
 
 $answer = r10_call( 'POST', '/v1/connections/msan/settings', array( 'categories' => R15_CHOICE, 'woo' => array(), 'fields' => $suggest, 'intake' => ConnectByCode\Settings\Settings::intake() ) );
 r10_jobs();
@@ -228,6 +228,89 @@ wp_cache_flush();
 $req = r15_requests( $mark );
 r10_check( str_starts_with( wc_get_product( $links[ $renamed ] )->get_name(), 'R15 ' ) && $s1 - $s0 >= 1 && $s1 - $s0 <= 2, 'katalog: promijenjen naziv upisan, ostali nespremljeni', 'spremanja ' . ( $s1 - $s0 ) );
 r10_check( ! isset( $req['photo-cache'] ) && ! isset( $req['photo-missing'] ) && 0 === $a1 - $a0, 'promjena sadržaja bez promjene fotografije ne preuzima fotografiju ponovno', wp_json_encode( $req ) );
+
+// --- 9. 2.1.7: only the supplier's own 404 waits GONE; Connect's "not in the current catalog" drops the request. ---
+global $wpdb;
+$photo_of = static fn( string $s ): string => (string) ( ConnectByCode\Hub\Catalog\Images::of( r10_id( 'msan' ), $s )[0] ?? '' );
+$put      = static function ( string $s, string $url, int $tries ) use ( $wpdb ): void {
+	$wpdb->update( ConnectByCode\Import\Schema::products(), array( 'images' => wp_json_encode( array( 'stage' => 'featured', 'queued' => time(), 'ids' => array(), 'entries' => array( array( 'url' => $url, 'hub' => true, 'tries' => $tries ) ) ) ), 'images_at' => time() - 1 ), array( 'supplier' => 'msan', 'sku' => $s ) );
+};
+$state    = static function ( string $s ) use ( $wpdb, $links ): array {
+	wp_cache_flush();
+	$row = $wpdb->get_row( $wpdb->prepare( 'SELECT images, images_at FROM ' . ConnectByCode\Import\Schema::products() . " WHERE supplier = 'msan' AND sku = %s", $s ), ARRAY_A );
+	return array( 'images' => $row['images'], 'at' => $row['images_at'], 'lost' => (string) get_post_meta( $links[ $s ], ConnectByCode\Images\Media_Queue::LOST, true ), 'thumb' => (int) get_post_thumbnail_id( $links[ $s ] ) );
+};
+[ $sa, $sb, $sc ] = array_slice( array_keys( $links ), 0, 3 );
+$thumbs = array( $sa => $state( $sa )['thumb'], $sb => $state( $sb )['thumb'] );
+foreach ( array( $sa, $sb, $sc ) as $s ) {
+	delete_post_meta( $links[ $s ], ConnectByCode\Images\Media_Queue::LOST );
+	// The ordinary path first (a product that waits for its main photo is checked in 10).
+	$wpdb->update( ConnectByCode\Import\Schema::products(), array( 'hidden' => '', 'hidden_status' => '' ), array( 'supplier' => 'msan', 'sku' => $s, 'hidden' => ConnectByCode\Import\Product_Writer::PHOTO ) );
+}
+// a) an address the catalog does not list for the product; b) the product left the catalog's selection;
+// c) the supplier answers 404 for a listed address.
+$put( $sa, 'https://b2b.msan.hr/slike/R15-nije-u-katalogu_big.jpg', 0 );
+$put( $sb, $photo_of( $sb ), 0 );
+Db::run( 'UPDATE {catalog_products} SET active = 0 WHERE connection_id = ? AND sku = ?', array( r10_id( 'msan' ), $sb ) );
+$put( $sc, $photo_of( $sc ), 2 );
+$missing_path = (string) wp_parse_url( $photo_of( $sc ), PHP_URL_PATH );
+add_filter(
+	'pre_http_request',
+	static fn( $pre, $args, $url ) => (string) wp_parse_url( $url, PHP_URL_PATH ) === $missing_path ? array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => 404, 'message' => 'Not Found' ), 'cookies' => array(), 'filename' => $args['filename'] ?? null ) : $pre,
+	5,
+	3
+);
+$mark = r15_mark();
+r15_media();
+$req  = r15_requests( $mark );
+Db::run( 'UPDATE {catalog_products} SET active = 1 WHERE connection_id = ? AND sku = ?', array( r10_id( 'msan' ), $sb ) );
+[ $a, $b, $c ] = array( $state( $sa ), $state( $sb ), $state( $sc ) );
+$retry = (array) json_decode( (string) $c['images'], true );
+$entry = (array) ( $retry['entries'][0] ?? array() );
+r10_check( null === $a['images'] && null === $a['at'] && '' === $a['lost'] && $thumbs[ $sa ] === $a['thumb'], '2.1.7: adresa koja nije u aktualnom katalogu: zahtjev se odbacuje odmah, bez 30 dana i oznake, fotografija ostaje', wp_json_encode( $a ) );
+r10_check( null === $b['images'] && null === $b['at'] && '' === $b['lost'] && $thumbs[ $sb ] === $b['thumb'], '2.1.7: proizvod izvan aktualnog kataloga: zahtjev se odbacuje, bez 30 dana i oznake', wp_json_encode( $b ) );
+r10_check( 'retry' === ( $retry['stage'] ?? '' ) && ! empty( $entry['gone'] ) && (int) $entry['after'] >= time() + 29 * DAY_IN_SECONDS && str_starts_with( $c['lost'], 'gone:' ) && 0 === array_sum( $req ), '2.1.7: stvarni 404 dobavljača: ponovno tek za 30 dana (gone); Connect ne šalje zahtjev dobavljaču za odbačene adrese', wp_json_encode( array( $c, $req ) ) );
+
+// --- 10. 2.1.7: a missing photo is that photo's problem, never a wait for the host; a waiting product's main
+// photo is asked again 1, 3 and 7 days after the first 404, then every 30 days. 503 still holds the host. ---
+$media_call = ConnectByCode\Hub\Calls::media( 'msan', $photo_of( $sc ) );
+$host_row   = static fn(): array => (array) Db::row( 'SELECT failures, allowed_at, status FROM {calls} WHERE method = ?', array( $media_call['method'] ) );
+$wpdb->update( ConnectByCode\Import\Schema::products(), array( 'hidden' => ConnectByCode\Import\Product_Writer::PHOTO, 'hidden_status' => 'publish' ), array( 'supplier' => 'msan', 'sku' => $sc ) );
+$waves = array();
+$t404  = time();
+
+for ( $round = 0; $round < 6; $round++ ) {
+	if ( 0 === $round ) {
+		$put( $sc, $photo_of( $sc ), 2 ); // The first 404: the fresh request's last short try.
+	} else {
+		// Its retry falls due (the test does not wait days): the same entry, due now.
+		$images = (array) json_decode( (string) $state( $sc )['images'], true );
+		$images['entries'][0]['after'] = 0;
+		$wpdb->update( ConnectByCode\Import\Schema::products(), array( 'images' => wp_json_encode( $images ), 'images_at' => time() - 1 ), array( 'supplier' => 'msan', 'sku' => $sc ) );
+	}
+
+	ConnectByCode\Images\Media_Queue::run();
+	$now_entry = (array) ( ( (array) json_decode( (string) $state( $sc )['images'], true ) )['entries'][0] ?? array() );
+	$waves[]   = (int) round( ( (int) ( $now_entry['after'] ?? 0 ) - ( $round < 3 ? (int) ( $now_entry['since'] ?? $t404 ) : time() ) ) / DAY_IN_SECONDS );
+}
+
+$hold = $host_row();
+r10_check( 0 === (int) ( $hold['failures'] ?? -1 ) && (int) ( $hold['allowed_at'] ?? 1 ) <= time() && 0 === ConnectByCode\Hub\Calls::wait( $media_call ), '2.1.7: šest stvarnih 404 iste fotografije ne zadržava host (bez neuspjeha i čekanja za ostale fotografije)', wp_json_encode( $hold ) );
+r10_check( array_slice( $waves, 0, 3 ) === array( 1, 3, 7 ) && 30 === $waves[3] && 30 === $waves[4] && 30 === $waves[5], '2.1.7: glavna fotografija proizvoda koji čeka objavu: 1, 3 i 7 dana od prvog 404, zatim svakih 30 dana', wp_json_encode( $waves ) );
+$wpdb->update( ConnectByCode\Import\Schema::products(), array( 'hidden' => '', 'hidden_status' => '' ), array( 'supplier' => 'msan', 'sku' => $sc ) );
+
+// 503 from the same host: a host problem, the usual backoff holds every photo of the host.
+add_filter(
+	'pre_http_request',
+	static fn( $pre, $args, $url ) => (string) wp_parse_url( $url, PHP_URL_PATH ) === $missing_path ? array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => 503, 'message' => 'Busy' ), 'cookies' => array(), 'filename' => $args['filename'] ?? null ) : $pre,
+	6, // After the 404 answer of 9 (priority 5), so this one is what the host says now.
+	3
+);
+$put( $sc, $photo_of( $sc ), 2 );
+$mark = r15_mark();
+ConnectByCode\Images\Media_Queue::run();
+$hold = $host_row();
+r10_check( (int) ( $hold['failures'] ?? 0 ) >= 1 && ConnectByCode\Hub\Calls::wait( $media_call ) > 0, '2.1.7: privremeni 503 i dalje zadržava host (regulator nepromijenjen)', wp_json_encode( $hold ) );
 
 r15_info( sprintf( 'ukupno %.0f s; vrh memorije %.0f MB; zahtjevi: %s', microtime( true ) - $t0, memory_get_peak_usage() / 1048576, wp_json_encode( r15_requests() ) ) );
 // No shop kept GetProductsSpecification: the test refuses it, so the specifications job fails (3 tries)

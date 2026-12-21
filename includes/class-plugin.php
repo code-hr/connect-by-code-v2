@@ -19,6 +19,7 @@ use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Offers;
 use ConnectByCode\Import\Prior;
 use ConnectByCode\Import\Restock;
+use ConnectByCode\Import\Sku_Apply;
 use ConnectByCode\Import\Schema;
 use ConnectByCode\Import\Sync;
 use ConnectByCode\Import\Withdrawal;
@@ -53,6 +54,7 @@ class Plugin {
 		Offers::boot();
 		Repricer::boot();
 		Restock::boot();
+		Sku_Apply::boot();
 		Withdrawal::boot();
 		Prior::boot();
 		License::register();

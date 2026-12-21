@@ -202,19 +202,6 @@ $cbc_help   = static fn ( string $text ): string => '<button type="button" class
 									</label>
 								</div>
 								<?php endforeach; ?>
-								<div class="cdc-wizard-card__body-item">
-									<label class="cdc-wizard-card__body-item-label" for="cbc_stock_mode">
-										<?php echo esc_html__( 'Zaliha', 'connect-by-code' ); ?>
-										<?php echo $cbc_help( __( 'Samo status: Na zalihi ili nije, bez praćenja komada. Količinu zalihe: Woo prati komade. Na dobavljaču s poljem stock checkbox na Poljima može uključiti količinu.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
-									</label>
-									<?php
-									$cbc_dd_name    = 'cbc_stock_mode';
-									$cbc_dd_id      = 'cbc_stock_mode';
-									$cbc_dd_value   = $cbc_settings['stock_mode'];
-									$cbc_dd_choices = Settings::stock_modes();
-									include CBC_PATH . 'templates/partial-dropdown.php';
-									?>
-								</div>
 								<?php
 								$cbc_toggles_after = array(
 									'import_on_request' => array( __( 'Uvezi artikle na upit', 'connect-by-code' ), __( 'Dobavljač nudi artikl bez komada (ALSO Na upit, Microline samo narudžba).', 'connect-by-code' ) ),

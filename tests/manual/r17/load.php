@@ -16,7 +16,9 @@ require __DIR__ . '/../p2/local-env.php';
 
 cbc_p2_license( 'business' );
 r10_feeds();
-Settings::save( array( 'stock_mode' => 'quantity', 'skip_no_image' => false, 'skip_no_stock' => false ) );
+// R17_PUBLISH_AFTER_PHOTO=1 (2.1.7): "Preskoči bez fotografije" on, so every new product waits for its main
+// photo and the photo queue publishes it (product lock, fresh read, one more save).
+Settings::save( array( 'stock_mode' => 'quantity', 'skip_no_image' => '1' === getenv( 'R17_PUBLISH_AFTER_PHOTO' ), 'skip_no_stock' => false ) );
 wp_mkdir_p( R10_FEEDS );
 r08_attribute();
 r08_photos();
@@ -30,5 +32,7 @@ file_put_contents( R10_DIR . '/phase', 'photos' );
 $start = microtime( true );
 r08_media();
 file_put_contents( R10_DIR . '/phase', 'done' );
-r10_check( R08_N === r08_linked( R08_S ), 'opterećenje: uvoz ' . R08_N . ' proizvoda i fotografije', sprintf( 'uvoz %.0f s, fotografije %.0f s', $import, microtime( true ) - $start ) );
+global $wpdb;
+$published = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}cbc_products l JOIN {$wpdb->posts} p ON p.ID = l.product_id WHERE l.supplier = %s AND p.post_status = 'publish'", R08_S ) );
+r10_check( R08_N === r08_linked( R08_S ), 'opterećenje: uvoz ' . R08_N . ' proizvoda i fotografije (objavljeno ' . $published . ')', sprintf( 'uvoz %.0f s, fotografije %.0f s', $import, microtime( true ) - $start ) );
 echo "SUMMARY\n";

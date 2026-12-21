@@ -1099,8 +1099,12 @@
   const fieldRows = document.getElementById("cbc-field-rows");
   const fieldCount = document.getElementById("cbc-field-count");
   const fieldStatus = document.getElementById("cbc-field-status");
-  const quantityBox = document.getElementById("cbc-import-quantity");
-  const quantityToggle = document.getElementById("cbc-import-quantity-toggle");
+  const fieldCreate = document.getElementById("cbc-field-create");
+  const skuReview = document.getElementById("cbc-sku-review");
+  const skuApply = document.getElementById("cbc-sku-apply");
+  const stockModeBox = document.getElementById("cbc-stock-mode");
+  const stockRecomputeBox = document.getElementById("cbc-stock-recompute");
+  const stockDialog = document.getElementById("cbc-stock-rules");
   const pricingCard = document.getElementById("cbc-supplier-pricing");
   const brandCols = settings.brandMargin ? 4 : 3;
 
@@ -1141,10 +1145,11 @@
     fieldMapped: false,
     needs: null,
     targets: {},
-    importQuantity: !!settings.importQuantity,
+    stock: { fields: [], recommended: null, recompute: null },
+    stockRules: null,
+    stockPaused: false,
     source: "",
     variations: emptyVariations(),
-    locked: new Set(),
     timer: 0,
     itemFields: "",
     fieldTimer: 0,
@@ -1404,7 +1409,7 @@
       {
         id: "stock",
         label: "Zaliha",
-        help: "Nema vrijednosti znači da katalog nema zalihu. Artikl se tada vodi kao dostupan.",
+        help: "Polje s brojem komada ili statusom zalihe. Kako se zaliha upisuje odlučuje mapiranje: Količina zalihe ili Status zalihe.",
       },
     ];
 
@@ -1766,8 +1771,6 @@
       catalog.loaded = false;
       catalog.brandsReady = false;
       catalog.brandsKey = "";
-      catalog.importQuantity =
-        supplier === settings.resume && !!settings.importQuantity;
       catalog.variations = emptyVariations();
       catalog.source = "";
     }
@@ -2036,6 +2039,9 @@
     catalog.sources = data.sources || [];
     catalog.source = data.source || "";
     catalog.needs = data.needs || null;
+    catalog.priceKeys = data.price_keys || null;
+    catalog.identity = data.identity || "";
+    catalog.configured = !!saved;
     catalog.expanded = new Set();
     catalog.opened = new Set();
     catalog.collapsed = new Set();
@@ -2057,7 +2063,13 @@
     });
 
     catalog.variations = copyVariations(saved && saved.variations);
+    catalog.stock = data.stock || { fields: [], recommended: null, recompute: null };
+    catalog.stockRules = copyRules(saved && saved.stock_rules);
+    catalog.stockSaved = copyRules(catalog.stockRules);
     applyFieldTargets(saved ? saved.fields : null);
+    catalog.skuApplied = (saved && saved.sku_apply) || "";
+    catalog.skuSeen = null;
+    hideSkuReview();
     openFieldGroups();
     applyMargins(data.margins || {});
     applyArticles(data.articles || []);
@@ -2066,8 +2078,8 @@
 
     renderCategories();
     renderFields();
-    syncQuantityToggle();
     syncCatalogPreview();
+    syncStockRecompute(catalog.stock.recompute);
 
     if ("brands" === currentTab) {
       loadBrands();
@@ -4048,15 +4060,8 @@
 
     catalog.targets = {};
     catalog.extraRows = [];
-    // Stock is a recommendation, never locked (2.1.6): a saved "Ne preuzimaj" on MSAN availability could
-    // not be changed, so the shop's stock statuses never followed the supplier.
-    catalog.locked = catalog.needs
-      ? new Set()
-      : new Set(settings.required || []);
-
-    if (!catalog.needs && -1 !== keys.indexOf("sku")) {
-      catalog.locked.add("sku");
-    }
+    // Every mapping is a recommendation (2.1.7): nothing is locked, also not SKU, name and price. New
+    // products need them (syncCreateNotice()); products in the shop are updated with what is mapped.
 
     catalog.fields.forEach(function (field) {
       let target = field.target;
@@ -4217,13 +4222,175 @@
       });
   }
 
+  // What a new product needs (Product_Writer::may_create()); a save without them only updates.
+  const CREATE_TARGETS = ["sku", "name", "regular_price"];
+
   function requiredTarget(value) {
-    return !!(
-      value &&
-      catalog.needs &&
-      catalog.needs.targets &&
-      catalog.needs.targets.indexOf(value) >= 0
-    );
+    return !!value && CREATE_TARGETS.indexOf(value) >= 0;
+  }
+
+  function mappedTargets() {
+    const set = new Set();
+
+    Object.keys(catalog.targets).forEach(function (key) {
+      if (catalog.targets[key]) {
+        set.add(catalog.targets[key]);
+      }
+    });
+
+    (catalog.extraRows || []).forEach(function (row) {
+      if (row.source && row.target) {
+        set.add(row.target);
+      }
+    });
+
+    return set;
+  }
+
+  // The supplier field the shop's SKU comes from ("" when none).
+  function skuKey() {
+    const keys = Object.keys(catalog.targets).filter(function (key) {
+      return "sku" === catalog.targets[key];
+    });
+
+    if (keys.length) {
+      return keys[0];
+    }
+
+    const extra = (catalog.extraRows || []).filter(function (row) {
+      return row.source && "sku" === row.target;
+    });
+
+    return extra.length ? extra[0].source : "";
+  }
+
+  // A price only from a field the price list pass reads too (Api\Catalog::PRICE_KEYS; 2.1.8 widens it).
+  function priceAllowed(key) {
+    return !catalog.priceKeys || catalog.priceKeys.indexOf(key) >= 0;
+  }
+
+  function syncCreateNotice() {
+    if (!fieldCreate) {
+      return;
+    }
+
+    const mapped = mappedTargets();
+    const missing = CREATE_TARGETS.filter(function (target) {
+      return !mapped.has(target);
+    }).map(function (target) {
+      const found = wooTarget(target);
+
+      return found ? found[1] : target;
+    });
+
+    fieldCreate.querySelector("[data-cbc-field-create-text]").textContent =
+      String(texts.createNeeds || "%s").replace("%s", missing.join(", "));
+    fieldCreate.style.display = missing.length ? "flex" : "none";
+  }
+
+  function hideSkuReview() {
+    if (skuReview) {
+      skuReview.style.display = "none";
+    }
+
+    if (skuApply) {
+      skuApply.checked = false;
+    }
+  }
+
+  // A new SKU field on a saved supplier: what it would do to the products in the shop (read only). Those
+  // keep their SKU unless an administrator confirms it here.
+  function syncSkuReview() {
+    const key = skuKey();
+
+    if (!skuReview || !catalog.configured || key === catalog.skuSeen) {
+      return;
+    }
+
+    catalog.skuSeen = key;
+    hideSkuReview();
+    window.clearTimeout(catalog.skuTimer);
+
+    // Nothing to review: SKU from the product's own key, or this field was confirmed already.
+    if (!key || key === (catalog.identity || "sku") || key === catalog.skuApplied) {
+      return;
+    }
+
+    catalog.skuTimer = window.setTimeout(function () {
+      const body = new FormData();
+      const text = skuReview.querySelector("[data-cbc-sku-review-text]");
+      const apply = skuReview.querySelector(".cdc-sku-review__apply");
+
+      body.set("action", "cbc_wizard_sku_review");
+      body.set("cbc_supplier", catalog.supplier);
+      body.set("key", key);
+      text.textContent = texts.skuChecking;
+      apply.hidden = true;
+      skuReview.style.display = "flex";
+
+      post(body)
+        .then(function (result) {
+          if (key !== skuKey()) {
+            return;
+          }
+
+          if (!result || !result.success) {
+            text.textContent = (result && result.data && result.data.message) || texts.network;
+            return;
+          }
+
+          const r = result.data;
+
+          if (!r.linked) {
+            hideSkuReview();
+            return;
+          }
+
+          const parts = [
+            "Proizvodi koji su već u trgovini zadržavaju svoj SKU dok to ne potvrdiš. Od " +
+              count(r.linked) +
+              " proizvoda novi SKU dobiva " +
+              count(r.change) +
+              (r.examples && r.examples.length
+                ? " (npr. " +
+                  r.examples
+                    .map(function (pair) {
+                      return (pair[0] || "—") + " → " + pair[1];
+                    })
+                    .join(", ") +
+                  ")"
+                : "") +
+              ", isti SKU ima " +
+              count(r.same) +
+              ".",
+          ];
+
+          if (r.collide) {
+            parts.push(
+              count(r.collide) +
+                " zadržava SKU jer bi novi već imao drugi proizvod.",
+            );
+          }
+
+          if (r.empty) {
+            parts.push(count(r.empty) + " zadržava SKU jer polje nema vrijednost.");
+          }
+
+          if (r.missing) {
+            parts.push(count(r.missing) + " nije u katalogu dobavljača.");
+          }
+
+          if (!r.complete) {
+            parts.push("Pregled je djelomičan: katalog je prevelik za jednu provjeru.");
+          }
+
+          text.textContent = parts.join(" ");
+          apply.hidden = !(r.admin && r.change > 0);
+        })
+        .catch(function () {
+          text.textContent = texts.network;
+        });
+    }, 400);
   }
 
   function targetLabel(value) {
@@ -4294,8 +4461,11 @@
     // A legacy destination ("Slike") is offered only to the field that already has it.
     const shown = wooTargets.filter(function (target) {
       return (
-        (catalog.needs || "sku" !== target[0]) &&
-        !(target[4] && target[4].legacy && target[0] !== chosen)
+        !(
+          "regular_price" === target[0] &&
+          !priceAllowed(key) &&
+          "regular_price" !== chosen
+        ) && !(target[4] && target[4].legacy && target[0] !== chosen)
       );
     });
 
@@ -4444,6 +4614,14 @@
 
     text.textContent = targetLabel(value);
     trigger.classList.toggle("is-empty", !value);
+
+    const gear = row.querySelector("[data-stock-rules-open]");
+
+    if ("stock_status" === value && !gear) {
+      dropdown.insertAdjacentHTML("afterend", stockGear());
+    } else if ("stock_status" !== value && gear) {
+      gear.remove();
+    }
     dropdown
       .querySelectorAll(".cdc-dropdown__option[data-value]")
       .forEach(function (option) {
@@ -4466,20 +4644,6 @@
     return key;
   }
 
-  function lockedDefault(target) {
-    let i;
-
-    for (i = 0; i < catalog.fields.length; i++) {
-      const field = catalog.fields[i];
-
-      if (catalog.locked.has(field.key) && field.target === target) {
-        return field.key;
-      }
-    }
-
-    return "";
-  }
-
   function refreshTaken() {
     if (!fieldRows) {
       return;
@@ -4494,7 +4658,7 @@
     });
   }
 
-  function setFieldTarget(key, target, force) {
+  function setFieldTarget(key, target) {
     if (
       "variations" === target ||
       "variation_parent" === target ||
@@ -4505,15 +4669,13 @@
     }
 
     clearVariationRole(key);
-    const was = catalog.targets[key] || "";
     const single = target && !multiTarget(target);
 
     if (single) {
       Object.keys(catalog.targets).forEach(function (other) {
         if (
           other !== key &&
-          catalog.targets[other] === target &&
-          (force || !catalog.locked.has(other))
+          catalog.targets[other] === target
         ) {
           catalog.targets[other] = "";
 
@@ -4530,28 +4692,16 @@
 
     catalog.targets[key] = target;
 
+    if ("stock_status" === target && !catalog.stockRules) {
+      catalog.stockRules = startingRules();
+    }
+
     if (single) {
       catalog.extraRows.forEach(function (row) {
         if (row.target === target) {
           row.target = "";
         }
       });
-    }
-
-    if (!target && was) {
-      const owner = lockedDefault(was);
-
-      if (owner && owner !== key && !catalog.targets[owner]) {
-        catalog.targets[owner] = was;
-
-        const ownerRow = fieldRows.querySelector(
-          'tr[data-field-key="' + owner + '"]',
-        );
-
-        if (ownerRow) {
-          syncFieldTrigger(ownerRow, was);
-        }
-      }
     }
 
     const row = fieldRows.querySelector('tr[data-field-key="' + key + '"]');
@@ -4565,43 +4715,53 @@
     updateFieldCount();
   }
 
-  function hasStockField() {
-    if (catalog.needs && catalog.needs.stock) {
-      return true;
-    }
-
-    return catalog.fields.some(function (field) {
-      return "stock" === field.key;
-    });
-  }
-
   function fieldsReady() {
-    if (!catalog.needs) {
-      return true;
-    }
-
-    const values = Object.keys(catalog.targets).map(function (key) {
-      return catalog.targets[key];
-    });
-
-    if (
-      values.indexOf("sku") < 0 ||
-      values.indexOf("name") < 0 ||
-      values.indexOf("regular_price") < 0
-    ) {
-      showError(saveError, texts.fieldsRequired, false);
+    // An own supplier's products are told apart by the field first saved as SKU (Custom_Catalog::identity()).
+    if (catalog.needs && !catalog.identity && !skuKey()) {
+      showError(saveError, texts.identityNeeded, false);
       return false;
     }
 
+    const price = Object.keys(catalog.targets)
+      .filter(function (key) {
+        return "regular_price" === catalog.targets[key];
+      })
+      .concat(
+        (catalog.extraRows || [])
+          .filter(function (row) {
+            return row.source && "regular_price" === row.target;
+          })
+          .map(function (row) {
+            return row.source;
+          }),
+      );
+
     if (
-      catalog.needs.stock &&
-      catalog.targets[catalog.needs.stock] !== "stock"
+      price.some(function (key) {
+        return !priceAllowed(key);
+      })
     ) {
-      showError(saveError, texts.stockRequired, false);
+      showError(saveError, texts.priceKeys, false);
       return false;
     }
 
     if (!variationReady()) {
+      return false;
+    }
+
+    if (!stockReady()) {
+      return false;
+    }
+
+    return true;
+  }
+
+  // Stock goes to the quantity and/or the status (with its rules), or is left out.
+  function stockReady() {
+    const status = !!stockTargetKey("stock_status");
+
+    if (status && (!catalog.stockRules || !catalog.stockRules.groups || !catalog.stockRules.groups.length)) {
+      showError(saveError, "Status zalihe treba barem jedno pravilo. Otvori zupčanik uz Status zalihe i dodaj pravilo.", false);
       return false;
     }
 
@@ -4963,15 +5123,6 @@
     renderFields();
   }
 
-  function syncQuantityToggle() {
-    if (!quantityBox || !quantityToggle) {
-      return;
-    }
-
-    quantityBox.hidden = !hasStockField();
-    quantityToggle.checked = !!catalog.importQuantity;
-  }
-
   // Fields in groups by the source they come from. A field is named as in the source file; the
   // WooCommerce field it fills is taken once across all groups. A field without a known source (a saved
   // mapping of a source that is not connected) stays in the first group.
@@ -5071,9 +5222,1033 @@
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Stock rules (2.1.7): the Status zalihe destination's rules, edited in a dialog. Opening, previewing
+  // and cancelling change nothing; "Primijeni" puts them in the form and "Spremi" saves them.
+  // ---------------------------------------------------------------------------
+
+  const STOCK_RESULTS = [
+    ["instock", "Na zalihi"],
+    ["outofstock", "Nema na zalihi"],
+    ["onbackorder", "Po narudžbi"],
+  ];
+  const STOCK_DEFAULTS = STOCK_RESULTS.concat([["keep", "Bez promjene"]]);
+  const STOCK_NAMES = {
+    instock: "Na zalihi",
+    outofstock: "Nema na zalihi",
+    onbackorder: "Po narudžbi",
+    keep: "Bez promjene",
+    mixed: "Različito (ovisi o drugim poljima)",
+  };
+  const NUMBER_OPS = [
+    ["=", "jednako (=)"],
+    ["!=", "različito (≠)"],
+    [">", "veće od (>)"],
+    [">=", "najmanje (≥)"],
+    ["<", "manje od (<)"],
+    ["<=", "najviše (≤)"],
+    ["between", "između"],
+    ["outside", "izvan raspona"],
+  ];
+  const TEXT_OPS = [
+    ["eq", "jednako"],
+    ["ne", "nije jednako"],
+    ["contains", "sadrži"],
+    ["not_contains", "ne sadrži"],
+    ["starts", "počinje s"],
+    ["ends", "završava s"],
+    ["in", "jedno od"],
+    ["not_in", "nije jedno od"],
+  ];
+  const RANGE_OPS = ["between", "outside"];
+  const LIST_OPS = ["in", "not_in"];
+  const NUMBER_RE = /^-?\d+(?:[.,]\d+)*$/;
+
+  let stockDraft = null;
+  let stockPreview = null;
+  let stockPreviewTicket = 0;
+  let stockPollTimer = 0;
+
+  function copyRules(rules) {
+    if (!rules || !Array.isArray(rules.groups)) {
+      return null;
+    }
+
+    return {
+      groups: rules.groups.map(function (group) {
+        return {
+          result: String(group.result || ""),
+          when: (group.when || []).map(function (condition) {
+            return {
+              field: String(condition.field || ""),
+              op: String(condition.op || ""),
+              value: Array.isArray(condition.value)
+                ? condition.value.map(String)
+                : String(null === condition.value || undefined === condition.value ? "" : condition.value),
+            };
+          }),
+        };
+      }),
+      default: String(rules.default || "keep"),
+    };
+  }
+
+  function sameRules(a, b) {
+    return !!a && !!b && JSON.stringify(copyRules(a)) === JSON.stringify(copyRules(b));
+  }
+
+  function stockTargetKey(target) {
+    let found = "";
+
+    Object.keys(catalog.targets).forEach(function (key) {
+      if (!found && target === catalog.targets[key]) {
+        found = key;
+      }
+    });
+
+    (catalog.extraRows || []).forEach(function (row) {
+      if (!found && row.source && target === row.target) {
+        found = row.source;
+      }
+    });
+
+    return found;
+  }
+
+  function stockFields() {
+    return (catalog.stock && catalog.stock.fields) || [];
+  }
+
+  function stockFieldName(key) {
+    const names = sourceNames();
+    let label = "";
+
+    stockFields().forEach(function (field) {
+      if (!label && field.key === key) {
+        label = field.label + (names[field.source] ? " · " + names[field.source] : "");
+      }
+    });
+
+    return label || (key ? sourceLabel(key) : "");
+  }
+
+  // New rules start from the supplier's recommendation, an own supplier's from one empty rule.
+  function startingRules() {
+    const recommended = catalog.stock && catalog.stock.recommended;
+
+    if (recommended) {
+      return copyRules(recommended);
+    }
+
+    return {
+      groups: [{ result: "instock", when: [{ field: stockTargetKey("stock_status") || "", op: "", value: "" }] }],
+      default: "keep",
+    };
+  }
+
+  // Numbers or text: from the values the preview saw, else from the field's sample value.
+  function stockFieldKind(key) {
+    const seen = stockPreview && stockPreview.values && stockPreview.values[key];
+    const values = seen
+      ? seen.list
+          .map(function (row) {
+            return row[0];
+          })
+          .filter(Boolean)
+      : [];
+    let sample = "";
+
+    stockFields().forEach(function (field) {
+      if (field.key === key) {
+        sample = String(field.sample || "").trim();
+      }
+    });
+
+    const list = values.length ? values : sample ? [sample] : [];
+
+    return list.length &&
+      list.every(function (value) {
+        return NUMBER_RE.test(String(value).trim());
+      })
+      ? "number"
+      : "text";
+  }
+
+  // Our dropdown in the stock rules dialog. Items are [value, label]; [null, label] is a group heading.
+  function stockPicker(attr, label, items, value) {
+    let shown = "";
+
+    const menu = items
+      .map(function (item) {
+        if (null === item[0]) {
+          return '<li class="cdc-dropdown__option is-header" role="presentation">' + esc(item[1]) + "</li>";
+        }
+
+        const on = item[0] === (value || "");
+
+        if (on) {
+          shown = item[1];
+        }
+
+        return (
+          '<li class="cdc-dropdown__option' +
+          (on ? " is-selected" : "") +
+          '" role="option" aria-selected="' +
+          (on ? "true" : "false") +
+          '" data-value="' +
+          esc(item[0]) +
+          '">' +
+          esc(item[1]) +
+          "</li>"
+        );
+      })
+      .join("");
+    const empty = !value;
+
+    return (
+      '<div class="cdc-dropdown' +
+      (empty ? " is-empty" : "") +
+      '" ' +
+      attr +
+      ' data-value="' +
+      esc(value || "") +
+      '">' +
+      '<button type="button" class="cdc-dropdown__trigger' +
+      (empty ? " is-empty" : "") +
+      '" aria-haspopup="listbox" aria-expanded="false" aria-label="' +
+      esc(label) +
+      '">' +
+      '<span class="cdc-dropdown__trigger-text">' +
+      esc(shown) +
+      "</span>" +
+      CHEVRON +
+      "</button>" +
+      '<ul class="cdc-dropdown__menu" role="listbox">' +
+      menu +
+      "</ul></div>"
+    );
+  }
+
+  function opMenu(kind) {
+    const first = "number" === kind ? NUMBER_OPS : TEXT_OPS;
+    const second = "number" === kind ? TEXT_OPS : NUMBER_OPS;
+
+    return [["", "Odaberi"], [null, "number" === kind ? "Broj" : "Tekst"]]
+      .concat(first)
+      .concat([[null, "number" === kind ? "Tekst" : "Broj"]])
+      .concat(second);
+  }
+
+  function fieldMenu(value) {
+    const names = sourceNames();
+    const items = [["", "Odaberi polje"]];
+    let known = false;
+
+    stockFields().forEach(function (field) {
+      known = known || field.key === value;
+      items.push([field.key, field.label + (names[field.source] ? " · " + names[field.source] : "")]);
+    });
+
+    // A saved field the catalog does not list now stays chosen, so nothing changes by opening.
+    if (value && !known) {
+      items.push([value, value]);
+    }
+
+    return items;
+  }
+
+  function valueInput(condition, g, c) {
+    const op = condition.op;
+    const list = "stock-values-" + g + "-" + c;
+    const seen = stockPreview && stockPreview.values && stockPreview.values[condition.field];
+    const options = seen
+      ? '<datalist id="' +
+        list +
+        '">' +
+        seen.list
+          .slice(0, 100)
+          .filter(function (row) {
+            return "" !== row[0];
+          })
+          .map(function (row) {
+            return '<option value="' + esc(row[0]) + '"></option>';
+          })
+          .join("") +
+        "</datalist>"
+      : "";
+
+    if (RANGE_OPS.indexOf(op) >= 0) {
+      const pair = Array.isArray(condition.value) ? condition.value : ["", ""];
+
+      return (
+        '<div class="cdc-stock-rules__range">' +
+        '<input type="text" inputmode="decimal" data-stock-value="0" placeholder="od" value="' +
+        esc(pair[0] || "") +
+        '">' +
+        '<input type="text" inputmode="decimal" data-stock-value="1" placeholder="do" value="' +
+        esc(pair[1] || "") +
+        '"></div>'
+      );
+    }
+
+    const text = Array.isArray(condition.value) ? condition.value.join(", ") : condition.value;
+    const many = LIST_OPS.indexOf(op) >= 0;
+    const number = NUMBER_OPS.some(function (pair) {
+      return pair[0] === op;
+    });
+
+    return (
+      '<input type="text"' +
+      (number ? ' inputmode="decimal"' : "") +
+      ' data-stock-value="" placeholder="' +
+      (many ? "vrijednost, vrijednost" : "vrijednost") +
+      '" value="' +
+      esc(text) +
+      '"' +
+      (options && !number ? ' list="' + list + '"' : "") +
+      ">" +
+      (number ? "" : options)
+    );
+  }
+
+  function renderStockGroups() {
+    const holder = stockDialog.querySelector("[data-stock-groups]");
+    const last = stockDraft.groups.length - 1;
+
+    holder.innerHTML = stockDraft.groups
+      .map(function (group, g) {
+        const rows = group.when
+          .map(function (condition, c) {
+            return (
+              '<div class="cdc-stock-rules__row" data-stock-condition="' +
+              c +
+              '">' +
+              '<span class="cdc-stock-rules__join">' +
+              (0 === c ? "Ako" : "i") +
+              "</span>" +
+              stockPicker("data-stock-field", "Izvorno polje", fieldMenu(condition.field), condition.field) +
+              stockPicker("data-stock-op", "Operator", opMenu(stockFieldKind(condition.field)), condition.op) +
+              '<div class="cdc-stock-rules__value">' +
+              valueInput(condition, g, c) +
+              "</div>" +
+              (0 === c
+                ? stockPicker("data-stock-result", "Rezultat", [["", "Odaberi"]].concat(STOCK_RESULTS), group.result)
+                : '<span class="cdc-stock-rules__same" aria-hidden="true"></span>') +
+              '<div class="cdc-stock-rules__actions">' +
+              '<button type="button" class="cdc-btn cdc-btn--ghost cdc-stock-rules__and" data-stock-and title="Dodaj uvjet u ovo pravilo">I</button>' +
+              '<button type="button" class="cdc-stock-rules__icon" data-stock-remove aria-label="Ukloni uvjet" title="Ukloni uvjet">' +
+              '<span class="dashicons dashicons-no-alt" aria-hidden="true"></span></button>' +
+              "</div></div>"
+            );
+          })
+          .join("");
+
+        return (
+          (g > 0 ? '<div class="cdc-stock-rules__or"><span>ili</span></div>' : "") +
+          '<div class="cdc-stock-rules__group" data-stock-group="' +
+          g +
+          '">' +
+          '<div class="cdc-stock-rules__bar">' +
+          '<span class="cdc-stock-rules__badge">' +
+          (g + 1) +
+          "</span>" +
+          '<span class="cdc-stock-rules__title">' +
+          (0 === g ? "Prvo se provjerava" : "Ako prethodna ne vrijede") +
+          "</span>" +
+          '<button type="button" class="cdc-stock-rules__icon" data-stock-move="-1"' +
+          (0 === g ? " disabled" : "") +
+          ' aria-label="Pomakni gore" title="Pomakni gore"><span class="dashicons dashicons-arrow-up-alt2" aria-hidden="true"></span></button>' +
+          '<button type="button" class="cdc-stock-rules__icon" data-stock-move="1"' +
+          (g === last ? " disabled" : "") +
+          ' aria-label="Pomakni dolje" title="Pomakni dolje"><span class="dashicons dashicons-arrow-down-alt2" aria-hidden="true"></span></button>' +
+          '<button type="button" class="cdc-stock-rules__icon" data-stock-group-remove aria-label="Ukloni pravilo" title="Ukloni pravilo"><span class="dashicons dashicons-trash" aria-hidden="true"></span></button>' +
+          "</div>" +
+          rows +
+          "</div>"
+        );
+      })
+      .join("");
+
+    stockDialog.querySelector("[data-stock-default-box]").innerHTML = stockPicker(
+      "data-stock-default",
+      "Ako nijedno pravilo ne vrijedi",
+      STOCK_DEFAULTS,
+      stockDraft.default
+    );
+  }
+
+  function stockCondition(target) {
+    const group = target.closest("[data-stock-group]");
+    const row = target.closest("[data-stock-condition]");
+
+    return {
+      g: group ? Number(group.dataset.stockGroup) : -1,
+      c: row ? Number(row.dataset.stockCondition) : -1,
+    };
+  }
+
+  function readStockValue(row, condition) {
+    if (RANGE_OPS.indexOf(condition.op) >= 0) {
+      condition.value = [0, 1].map(function (i) {
+        const input = row.querySelector('[data-stock-value="' + i + '"]');
+
+        return input ? input.value.trim() : "";
+      });
+      return;
+    }
+
+    const input = row.querySelector('[data-stock-value=""]');
+    const text = input ? input.value.trim() : "";
+
+    condition.value =
+      LIST_OPS.indexOf(condition.op) >= 0
+        ? text
+            .split(",")
+            .map(function (part) {
+              return part.trim();
+            })
+            .filter(Boolean)
+        : text;
+  }
+
+  // The same checks as saving (Stock_Rules::clean()), so "Primijeni" never puts in what "Spremi" refuses.
+  function stockProblem() {
+    if (!stockDraft.groups.length) {
+      return "Dodaj barem jedno pravilo.";
+    }
+
+    for (let g = 0; g < stockDraft.groups.length; g++) {
+      const group = stockDraft.groups[g];
+      const place = "Pravilo " + (g + 1) + ": ";
+
+      if (!group.result) {
+        return place + "odaberi rezultat.";
+      }
+
+      for (let c = 0; c < group.when.length; c++) {
+        const condition = group.when[c];
+        const value = condition.value;
+
+        if (!condition.field) {
+          return place + "odaberi izvorno polje.";
+        }
+
+        if (!condition.op) {
+          return place + "odaberi operator.";
+        }
+
+        if (RANGE_OPS.indexOf(condition.op) >= 0) {
+          if (!Array.isArray(value) || !NUMBER_RE.test(value[0] || "") || !NUMBER_RE.test(value[1] || "")) {
+            return place + "raspon traži dva broja.";
+          }
+        } else if (LIST_OPS.indexOf(condition.op) >= 0) {
+          if (!Array.isArray(value) || !value.length) {
+            return place + "upiši barem jednu vrijednost.";
+          }
+        } else if (
+          NUMBER_OPS.some(function (pair) {
+            return pair[0] === condition.op;
+          })
+        ) {
+          if (!NUMBER_RE.test(String(value))) {
+            return place + "usporedba traži broj.";
+          }
+        } else if ("" === String(value)) {
+          return place + "upiši vrijednost.";
+        }
+      }
+    }
+
+    return "";
+  }
+
+  function showStockError(message) {
+    const line = stockDialog.querySelector("[data-stock-error]");
+
+    line.textContent = message || "";
+    line.hidden = !message;
+  }
+
+  function staleStockPreview() {
+    if (!stockPreview) {
+      return;
+    }
+
+    stockPreview = null;
+    stockPreviewTicket++;
+    stockDialog.querySelector("[data-stock-preview-out]").innerHTML =
+      '<p class="cdc-stock-rules__muted">Pravila su promijenjena. Pregledaj rezultat ponovno.</p>';
+  }
+
+  function openStockRules() {
+    if (!stockDialog) {
+      return;
+    }
+
+    stockDraft = copyRules(catalog.stockRules) || startingRules();
+    stockPreview = null;
+    stockPreviewTicket++;
+    showStockError("");
+    stockDialog.querySelector("[data-stock-preview-out]").innerHTML =
+      '<p class="cdc-stock-rules__muted">Pregled čita spremljeni katalog ove trgovine istim pravilima kao sinkronizacija. Ništa se ne sprema i ne šalje dobavljaču.</p>';
+    stockDialog.querySelector("[data-stock-rules-restore]").hidden = !(catalog.stock && catalog.stock.recommended);
+    renderStockGroups();
+
+    if ("function" === typeof stockDialog.showModal) {
+      stockDialog.showModal();
+    }
+  }
+
+  function closeStockRules() {
+    stockDraft = null;
+    stockPreview = null;
+    stockPreviewTicket++;
+
+    if (stockDialog && stockDialog.open) {
+      stockDialog.close();
+    }
+  }
+
+  function previewStockRules() {
+    const problem = stockProblem();
+    const out = stockDialog.querySelector("[data-stock-preview-out]");
+
+    showStockError(problem);
+
+    if (problem) {
+      return;
+    }
+
+    const body = new FormData();
+    const ticket = ++stockPreviewTicket;
+
+    body.set("action", "cbc_wizard_stock_preview");
+    body.set("cbc_supplier", catalog.supplier);
+    body.set("fields", JSON.stringify(fieldsPayload()));
+    body.set("rules", JSON.stringify(stockDraft));
+    body.set("categories", JSON.stringify(Array.from(catalog.selected)));
+    out.innerHTML = '<p class="cdc-stock-rules__muted">Čitam lokalni katalog…</p>';
+
+    post(body)
+      .then(function (result) {
+        if (ticket !== stockPreviewTicket || !stockDraft) {
+          return;
+        }
+
+        if (!result || !result.success) {
+          out.innerHTML =
+            '<p class="cdc-stock-rules__muted">' + esc((result && result.data && result.data.message) || texts.network) + "</p>";
+          return;
+        }
+
+        stockPreview = result.data;
+        out.innerHTML = stockPreviewHtml(result.data);
+        renderStockGroups();
+      })
+      .catch(function () {
+        if (ticket === stockPreviewTicket) {
+          out.innerHTML = '<p class="cdc-stock-rules__muted">' + esc(texts.network) + "</p>";
+        }
+      });
+  }
+
+  function stockPreviewHtml(r) {
+    const totals = r.totals || {};
+    const changes = r.changes || {};
+    const against = r.contradictions || {};
+    let html = "";
+
+    if (!r.complete) {
+      html +=
+        '<p class="cdc-stock-rules__limit"><span class="dashicons dashicons-warning" aria-hidden="true"></span>Djelomičan pregled: pročitano ' +
+        count(r.scanned) +
+        " od " +
+        count(r.total) +
+        " artikala (vremensko ograničenje). Brojevi ispod nisu potpuni.</p>";
+    }
+
+    html +=
+      '<div class="cdc-stock-rules__totals">' +
+      ["instock", "outofstock", "onbackorder", "keep"]
+        .map(function (name) {
+          return (
+            '<span class="cdc-stock-rules__total is-' +
+            name +
+            '"><strong>' +
+            count(totals[name]) +
+            "</strong>" +
+            esc(STOCK_NAMES[name]) +
+            "</span>"
+          );
+        })
+        .join("") +
+      "</div>";
+
+    const notes = [];
+
+    notes.push(
+      count(r.scanned) +
+        " " +
+        plural(r.scanned, "artikl", "artikla", "artikala") +
+        (Array.from(catalog.selected).length ? " u odabranim kategorijama" : " u katalogu") +
+        (r.complete ? "." : " pročitano."),
+    );
+
+    if (totals.keep) {
+      notes.push(
+        "Bez promjene: " +
+          count(totals.keep) +
+          " (nepoznata vrijednost ili rezultat „Bez promjene”); takvi proizvodi zadržavaju zalihu i objavu, a novi se ne uvoze kao dostupni.",
+      );
+    }
+
+    if (r.invalid) {
+      notes.push("Neispravna količina (nije broj): " + count(r.invalid) + ".");
+    }
+
+    if (changes.linked) {
+      notes.push(
+        "Proizvodi u trgovini: " +
+          count(changes.linked) +
+          ", promijenit će se status kod " +
+          count(changes.change) +
+          (changes.transitions && changes.transitions.length
+            ? " (" +
+              changes.transitions
+                .map(function (move) {
+                  return (STOCK_NAMES[move[0]] || move[0]) + " → " + (STOCK_NAMES[move[1]] || move[1]) + ": " + count(move[2]);
+                })
+                .join(", ") +
+              ")"
+            : "") +
+          ".",
+      );
+    }
+
+    if (changes.quantity) {
+      notes.push(
+        "Vode količinu (" +
+          count(changes.quantity) +
+          "): samo status ih ne mijenja, zadržavaju količinu i lokalne prodaje.",
+      );
+    }
+
+    if (against.count) {
+      notes.push(
+        "Količina i status se razlikuju kod " +
+          count(against.count) +
+          " " +
+          plural(against.count, "artikla", "artikla", "artikala") +
+          "; odlučuje količina" +
+          (against.examples && against.examples.length
+            ? " (npr. " +
+              against.examples
+                .map(function (row) {
+                  return row[0] + ": " + count(row[1]) + " kom, pravilo " + (STOCK_NAMES[row[2]] || row[2]);
+                })
+                .join("; ") +
+              ")"
+            : "") +
+          ".",
+      );
+    }
+
+    html +=
+      '<ul class="cdc-stock-rules__notes">' +
+      notes
+        .map(function (note) {
+          return "<li>" + esc(note) + "</li>";
+        })
+        .join("") +
+      "</ul>";
+
+    Object.keys(r.values || {}).forEach(function (key) {
+      const block = r.values[key];
+
+      html +=
+        '<div class="cdc-stock-rules__values"><div class="cdc-stock-rules__values-head"><strong>' +
+        esc(stockFieldName(key)) +
+        "</strong><span>" +
+        (block.limited ? "Prikazano prvih " + count(block.list.length) + " različitih vrijednosti, ne sve." : count(block.list.length) + " " + plural(block.list.length, "vrijednost", "vrijednosti", "vrijednosti")) +
+        "</span></div>" +
+        '<div class="cdc-catalog-preview__scroll"><table><thead><tr><th scope="col">Vrijednost</th><th scope="col">Artikala</th><th scope="col">Status</th></tr></thead><tbody>' +
+        block.list
+          .map(function (row) {
+            return (
+              "<tr><td>" +
+              ("" === row[0] ? '<em class="cdc-stock-rules__muted">(prazno ili nema polja)</em>' : esc(row[0])) +
+              "</td><td>" +
+              count(row[1]) +
+              '</td><td><span class="cdc-stock-rules__state is-' +
+              esc(row[2]) +
+              '">' +
+              esc(STOCK_NAMES[row[2]] || row[2]) +
+              "</span></td></tr>"
+            );
+          })
+          .join("") +
+        "</tbody></table></div></div>";
+    });
+
+    return html;
+  }
+
+  function applyStockRules() {
+    const problem = stockProblem();
+
+    showStockError(problem);
+
+    if (problem) {
+      return;
+    }
+
+    catalog.stockRules = copyRules(stockDraft);
+    closeStockRules();
+    syncStockMode();
+  }
+
+  if (stockDialog) {
+    // The rules scroll inside the dialog, so an open menu floats over it (fixed) instead of being cut off.
+    const floatStockMenu = function (picker) {
+      const trigger = picker.querySelector(".cdc-dropdown__trigger");
+      const menu = picker.querySelector(".cdc-dropdown__menu");
+      const rect = trigger.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom - 16;
+      const above = rect.top - 16;
+      const up = below < 200 && above > below;
+
+      menu.style.position = "fixed";
+      menu.style.left = rect.left + "px";
+      menu.style.width = rect.width + "px";
+      menu.style.minWidth = rect.width + "px";
+      menu.style.right = "auto";
+      menu.style.top = up ? "auto" : rect.bottom + 4 + "px";
+      menu.style.bottom = up ? window.innerHeight - rect.top + 4 + "px" : "auto";
+      menu.style.maxHeight = Math.max(120, Math.min(280, up ? above : below)) + "px";
+    };
+
+    const closeStockMenu = function (picker) {
+      const trigger = picker.querySelector(".cdc-dropdown__trigger");
+      const menu = picker.querySelector(".cdc-dropdown__menu");
+
+      picker.classList.remove("is-open", "is-drop-up");
+      trigger.setAttribute("aria-expanded", "false");
+      menu.removeAttribute("style");
+    };
+
+    const closeStockMenus = function (except) {
+      stockDialog.querySelectorAll(".cdc-dropdown.is-open").forEach(function (open) {
+        if (open !== except) {
+          closeStockMenu(open);
+        }
+      });
+    };
+
+    stockDialog.addEventListener(
+      "scroll",
+      function (e) {
+        if (!e.target.closest || !e.target.closest(".cdc-dropdown__menu")) {
+          closeStockMenus();
+        }
+      },
+      true
+    );
+    window.addEventListener("resize", function () {
+      closeStockMenus();
+    });
+
+    // A choice in one of our dropdowns: the same as a select's change was.
+    const stockPick = function (picker, value) {
+      const at = stockCondition(picker);
+      const group = stockDraft && stockDraft.groups[at.g];
+
+      if (picker.matches("[data-stock-default]")) {
+        stockDraft.default = value;
+        renderStockGroups();
+        staleStockPreview();
+        return;
+      }
+
+      if (!group) {
+        return;
+      }
+
+      if (picker.matches("[data-stock-result]")) {
+        group.result = value;
+        renderStockGroups();
+      } else if (picker.matches("[data-stock-field]")) {
+        group.when[at.c].field = value;
+        renderStockGroups();
+      } else if (picker.matches("[data-stock-op]")) {
+        const condition = group.when[at.c];
+        const before = RANGE_OPS.indexOf(condition.op) >= 0 || LIST_OPS.indexOf(condition.op) >= 0;
+
+        condition.op = value;
+
+        if (before !== (RANGE_OPS.indexOf(condition.op) >= 0 || LIST_OPS.indexOf(condition.op) >= 0)) {
+          condition.value = RANGE_OPS.indexOf(condition.op) >= 0 ? ["", ""] : LIST_OPS.indexOf(condition.op) >= 0 ? [] : "";
+        }
+
+        renderStockGroups();
+      }
+
+      staleStockPreview();
+    };
+
+    stockDialog.addEventListener("input", function (e) {
+      if (!e.target.matches("[data-stock-value]") || !stockDraft) {
+        return;
+      }
+
+      const at = stockCondition(e.target);
+      const group = stockDraft.groups[at.g];
+
+      if (group && group.when[at.c]) {
+        readStockValue(e.target.closest("[data-stock-condition]"), group.when[at.c]);
+        staleStockPreview();
+      }
+    });
+
+    stockDialog.addEventListener("click", function (e) {
+      if (e.target === stockDialog || e.target.closest("[data-stock-rules-cancel]")) {
+        closeStockRules();
+        return;
+      }
+
+      const picker = e.target.closest(".cdc-dropdown");
+      const trigger = e.target.closest(".cdc-dropdown__trigger");
+      const option = e.target.closest(".cdc-dropdown__option");
+
+      closeStockMenus(picker);
+
+      if (picker && trigger) {
+        e.preventDefault();
+
+        if (picker.classList.contains("is-open")) {
+          closeStockMenu(picker);
+        } else {
+          picker.classList.add("is-open");
+          trigger.setAttribute("aria-expanded", "true");
+          floatStockMenu(picker);
+        }
+
+        return;
+      }
+
+      if (picker && option) {
+        e.preventDefault();
+
+        if (!option.classList.contains("is-header") && stockDraft) {
+          closeStockMenu(picker);
+          stockPick(picker, option.dataset.value || "");
+        }
+
+        return;
+      }
+
+      if (!stockDraft) {
+        return;
+      }
+
+      const at = stockCondition(e.target);
+      const group = stockDraft.groups[at.g];
+      let changed = true;
+
+      if (e.target.closest("[data-stock-rules-apply]")) {
+        applyStockRules();
+        return;
+      }
+
+      if (e.target.closest("[data-stock-preview]")) {
+        previewStockRules();
+        return;
+      }
+
+      if (e.target.closest("[data-stock-rules-restore]")) {
+        stockDraft = copyRules(catalog.stock.recommended);
+      } else if (e.target.closest("[data-stock-group-add]")) {
+        stockDraft.groups.push({ result: "", when: [{ field: "", op: "", value: "" }] });
+      } else if (group && e.target.closest("[data-stock-and]")) {
+        group.when.splice(at.c + 1, 0, { field: group.when[at.c].field, op: "", value: "" });
+      } else if (group && e.target.closest("[data-stock-remove]")) {
+        group.when.splice(at.c, 1);
+
+        if (!group.when.length) {
+          stockDraft.groups.splice(at.g, 1);
+        }
+      } else if (group && e.target.closest("[data-stock-group-remove]")) {
+        stockDraft.groups.splice(at.g, 1);
+      } else if (group && e.target.closest("[data-stock-move]")) {
+        const to = at.g + Number(e.target.closest("[data-stock-move]").dataset.stockMove);
+
+        if (to >= 0 && to < stockDraft.groups.length) {
+          stockDraft.groups.splice(to, 0, stockDraft.groups.splice(at.g, 1)[0]);
+        }
+      } else {
+        changed = false;
+      }
+
+      if (changed) {
+        showStockError("");
+        renderStockGroups();
+        staleStockPreview();
+      }
+    });
+
+    stockDialog.addEventListener("cancel", function () {
+      stockDraft = null;
+      stockPreview = null;
+    });
+  }
+
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("[data-stock-rules-open]")) {
+      e.preventDefault();
+      openStockRules();
+    }
+  });
+
+  // How the form maps stock: the quantity, the status with its rules, both, or nothing.
+  function stockGear() {
+    return (
+      '<button type="button" class="cdc-field-table__gear" data-stock-rules-open title="Pravila statusa zalihe" aria-label="Pravila statusa zalihe">' +
+      '<span class="dashicons dashicons-admin-generic" aria-hidden="true"></span></button>'
+    );
+  }
+
+  function stockParts(quantity, status) {
+    const parts = [];
+
+    if (quantity) {
+      parts.push("količina iz polja " + sourceLabel(quantity));
+    }
+
+    if (status) {
+      if (!catalog.stockRules) {
+        parts.push("status iz polja " + sourceLabel(status) + ": dodaj pravila");
+      } else {
+        const groups = catalog.stockRules.groups.length;
+
+        parts.push(
+          "status prema " +
+            (sameRules(catalog.stockRules, catalog.stock && catalog.stock.recommended) ? "preporučenim" : "prilagođenim") +
+            " pravilima (" +
+            count(groups) +
+            " " +
+            plural(groups, "pravilo", "pravila", "pravila") +
+            ")",
+        );
+      }
+    }
+
+    return parts;
+  }
+
+  function syncStockMode() {
+    if (!stockModeBox) {
+      return;
+    }
+
+    const text = stockModeBox.querySelector("[data-cbc-stock-mode-text]");
+    const edit = stockModeBox.querySelector("[data-stock-rules-open]");
+    const remap = (catalog.stock && catalog.stock.remap) || "";
+    const quantity = stockTargetKey("stock_quantity");
+    const status = stockTargetKey("stock_status");
+
+    stockModeBox.classList.remove("cdc-notice--warning");
+    edit.hidden = !status;
+
+    // A mapping saved with the removed "Zaliha (dosadašnje ponašanje)" (2.1.7): nothing of this supplier is
+    // written into the shop until stock is mapped again (or left out) and saved.
+    if (remap) {
+      stockModeBox.style.display = "flex";
+      stockModeBox.classList.add("cdc-notice--warning");
+      text.textContent =
+        "Zalihu treba ponovno mapirati. Polje " +
+        sourceLabel(remap) +
+        " bilo je mapirano na uklonjeno odredište „Zaliha (dosadašnje ponašanje)”. Odaberi „Količina zalihe” i/ili „Status zalihe” ili ostavi zalihu nemapiranu, pa spremi. Do spremanja se proizvodi ovog dobavljača ne mijenjaju." +
+        (quantity || status ? " Odabrano: " + stockParts(quantity, status).join(", ") + "." : "");
+      return;
+    }
+
+    if (!quantity && !status) {
+      stockModeBox.style.display = "none";
+      return;
+    }
+
+    stockModeBox.style.display = "flex";
+
+    const parts = stockParts(quantity, status);
+
+    if (status && !catalog.stockRules) {
+      stockModeBox.classList.add("cdc-notice--warning");
+    }
+
+    text.textContent =
+      "Zaliha: " +
+      parts.join(", ") +
+      "." +
+      (quantity && status ? " Količina odlučuje je li proizvod na zalihi; pravila još određuju narudžbu bez komada." : "");
+  }
+
+  // A recompute of the stored catalog after other rules: shown until it is done, then when WooCommerce follows.
+  function syncStockRecompute(state) {
+    if (!stockRecomputeBox) {
+      return;
+    }
+
+    const text = stockRecomputeBox.querySelector("[data-cbc-stock-recompute-text]");
+
+    window.clearTimeout(stockPollTimer);
+
+    if (!state) {
+      stockRecomputeBox.style.display = "none";
+      return;
+    }
+
+    catalog.stockPaused = !!state.paused;
+    stockRecomputeBox.style.display = "flex";
+    text.textContent =
+      "Pravila zalihe primjenjuju se na lokalni katalog (bez poziva dobavljaču). Uvoz za to vrijeme čeka. " +
+      (state.paused
+        ? "Dobavljač je pauziran: cijene i zalihe u WooCommerceu ažuriraju se nakon nastavka rada."
+        : "Cijene i zalihe u WooCommerceu ažuriraju se odmah nakon toga, bez opisa i fotografija.");
+    stockPollTimer = window.setTimeout(pollStockRecompute, 5000);
+  }
+
+  function pollStockRecompute() {
+    const body = new FormData();
+
+    body.set("action", "cbc_catalog");
+    body.set("cbc_supplier", catalog.supplier);
+
+    post(body)
+      .then(function (result) {
+        const stock = result && result.success ? result.data.stock : null;
+        const state = stock ? stock.recompute : null;
+
+        if (stock) {
+          catalog.stockPaused = !!stock.paused;
+        }
+
+        if (state) {
+          syncStockRecompute(state);
+          return;
+        }
+
+        syncStockRecompute(null);
+        stockRecomputeBox.style.display = "flex";
+        stockRecomputeBox.querySelector("[data-cbc-stock-recompute-text]").textContent =
+          "Pravila zalihe primijenjena su na lokalni katalog. Cijene i zalihe u WooCommerceu ažuriraju se kroz uvoz cijena i zaliha" +
+          (catalog.stockPaused ? " nakon nastavka rada dobavljača." : ".");
+      })
+      .catch(function () {
+        stockPollTimer = window.setTimeout(pollStockRecompute, 15000);
+      });
+  }
+
   function renderFields() {
     closeFieldMenus();
-    syncQuantityToggle();
 
     if (!catalog.fields.length) {
       fieldRows.innerHTML = emptyRow(3, "");
@@ -5141,16 +6316,13 @@
   function fieldRowHtml(ctx, field) {
     const link = ctx.link;
     const rule = field.rule && field.rule.length ? ruleTitle(ctx.names, field) : "";
-    const locked = catalog.locked.has(field.key);
     const chosen = variationRole(field.key) || catalog.targets[field.key] || "";
     const lines = (field.sample || "").indexOf("\n") !== -1;
 
     return (
       '<tr data-field-key="' +
       esc(field.key) +
-      '"' +
-      (locked ? ' class="is-locked"' : "") +
-      ">" +
+      '">' +
       '<td class="cdc-field-table__source"><span class="cdc-field-table__source-name">' +
       esc(field.label) +
       (field.link
@@ -5167,9 +6339,6 @@
           esc(rule) +
           '"></span>'
         : "") +
-      (locked
-        ? '<span class="dashicons dashicons-lock" aria-hidden="true"></span>'
-        : "") +
       "</span></td>" +
       '<td class="cdc-field-table__values"><span class="cdc-field-table__sample' +
       (lines ? " is-lines" : "") +
@@ -5178,16 +6347,12 @@
       '">' +
       esc(field.sample || "—") +
       "</span></td>" +
-      '<td class="cdc-field-table__woo"><div class="cdc-dropdown' +
-      (locked ? " is-disabled" : "") +
-      '" data-field-picker>' +
+      '<td class="cdc-field-table__woo"><div class="cdc-field-table__pick"><div class="cdc-dropdown" data-field-picker>' +
       '<button type="button" class="cdc-dropdown__trigger' +
       (chosen ? "" : " is-empty") +
       '" aria-haspopup="listbox" aria-expanded="false" aria-label="' +
       esc(field.label) +
-      '"' +
-      (locked ? " disabled" : "") +
-      ">" +
+      '">' +
       '<span class="cdc-dropdown__trigger-text">' +
       esc(targetLabel(chosen)) +
       "</span>" +
@@ -5195,6 +6360,8 @@
       "</button>" +
       // Built when opened (fieldMenuHtml()): hundreds of rows do not each carry every destination.
       '<ul class="cdc-dropdown__menu" role="listbox"></ul>' +
+      "</div>" +
+      ("stock_status" === chosen ? stockGear() : "") +
       "</div></td>" +
       "</tr>"
     );
@@ -5417,6 +6584,10 @@
       return !!catalog.targets[field.key] || !!variationRole(field.key);
     }).length;
 
+    syncCreateNotice();
+    syncSkuReview();
+    syncStockMode();
+
     fieldCount.textContent =
       "Preuzima se " +
       count(used) +
@@ -5444,6 +6615,34 @@
     });
   }
 
+  const restoreButton = document.getElementById("cbc-field-restore");
+
+  // The recommended mapping again (Quick Connect's own, an own supplier's suggestions); saved on "Spremi".
+  if (restoreButton) {
+    restoreButton.addEventListener("click", function () {
+      if (!catalog.loaded) {
+        return;
+      }
+
+      const valid = new Set(
+        wooTargets.map(function (target) {
+          return target[0];
+        }),
+      );
+
+      catalog.extraRows = [];
+      catalog.fields.forEach(function (field) {
+        const target = String(field.recommended || "");
+
+        if (!variationRole(field.key)) {
+          catalog.targets[field.key] = valid.has(target) ? target : "";
+        }
+      });
+
+      renderFields();
+    });
+  }
+
   const extraButton = document.getElementById("cbc-field-extra");
 
   if (extraButton) {
@@ -5461,7 +6660,6 @@
     Object.keys(catalog.targets).forEach(function (key) {
       if (
         catalog.targets[key] === target &&
-        !catalog.locked.has(key) &&
         (!keep || keep.source !== key)
       ) {
         catalog.targets[key] = "";
@@ -5664,12 +6862,6 @@
     setFieldTarget(key, target);
     closeFieldMenus();
   });
-
-  if (quantityToggle) {
-    quantityToggle.addEventListener("change", function () {
-      catalog.importQuantity = !!quantityToggle.checked;
-    });
-  }
 
   const variationDialog = document.getElementById("cbc-variation-map");
 
@@ -5908,8 +7100,12 @@
       margins: marginsForSave(),
     };
 
-    if (hasStockField()) {
-      payload.import_quantity = !!catalog.importQuantity;
+    if (stockTargetKey("stock_status") && catalog.stockRules) {
+      payload.stock_rules = catalog.stockRules;
+    }
+
+    if (skuApply && skuApply.checked && skuReview.style.display !== "none") {
+      payload.sku_apply = true;
     }
 
     if (isCustom(catalog.supplier)) {
@@ -5938,7 +7134,21 @@
         }
 
         setSaving(false);
+        catalog.configured = true;
+        catalog.identity = catalog.identity || skuKey();
+        if (payload.sku_apply) {
+          catalog.skuApplied = skuKey();
+        }
+
+        catalog.skuSeen = null;
+        hideSkuReview();
+        syncSkuReview();
         showNotice(saveSuccess, texts.savedSettings);
+
+        if (payload.stock_rules && !sameRules(payload.stock_rules, catalog.stockSaved)) {
+          catalog.stockSaved = copyRules(payload.stock_rules);
+          pollStockRecompute();
+        }
       })
       .catch(function () {
         setSaving(false);

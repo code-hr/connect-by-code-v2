@@ -1,4 +1,4 @@
-# Connect by CODE. V2.1.1 — stanje implementacije
+# Connect by CODE. V2.1.7 — stanje implementacije
 
 Prati napredak koraka iz `CONNECT-V2-MASTER-PLAN.md` (trajna specifikacija). Ova datoteka sadrži samo trenutačno stanje i mijenja se nakon svakog koraka, uz dokaz (kod, ciljani test ili odluku vlasnika).
 
@@ -593,6 +593,138 @@ Provjera: `tests/manual/korak-r14.sh` 20/20 (izolirani WordPress, bez mreže; uk
 | VERIFY | MSAN GetCategoriesList ×3 na pilotu: uzrok čeka R03b dijagnostiku sa stvarnog poziva. R15 MSAN „promijenjen naziv upisan” povremeno pada (i na HEAD-u); sada 24/24. | — |
 
 Provjera: `korak-r10-cron.sh` 19/19, `korak-r10.sh` 39/39, `korak-r15.sh microline` 38/38, `also` 24/24, `msan` 24/24, `korak-r04.sh` (`R04_ONLY_ITEMS=1`) 75/75, `korak-r14.sh` 16/16. `korak-r15-also-sftp.sh` pada OOM-om u samom testu (`r15_catalog_rows()` 68 MB sadržaja), isto na HEAD-u.
+
+### 2.1.7 zaključeno (21. 12. 2026.): PASS, verzija 2.1.7 (`CBC_VERSION`, zaglavlje plugina), shema 28, lokalno (necommitano)
+- Vlasnik je vizualno provjerio i prihvatio sve funkcionalnosti 2.1.7. ZIP, commit, push i produkcijsku nadogradnju radi vlasnik.
+- Nakon nadogradnje (Megabajt, Techmall i svaka trgovina sa spremljenim starim odredištem zalihe): na kartici Polja mapirati zalihu na „Količina zalihe” i/ili „Status zalihe” ili je ostaviti nemapiranu, pa spremiti; do tada se proizvodi tog dobavljača ne mijenjaju. Preporuka: MSAN Dostupnost → Status zalihe; ALSO Status → Status zalihe (količina iz stock.txt samo ako je pouzdana).
+- Sljedeće: 2.1.8 naplata i licenciranje (sedmodnevni rok, upozorenja, suspenzija, reaktivacija, preuzimanje fotografija nakon isteka licence); 2.1.9 napredno mapiranje cijena. Nije započeto.
+
+### 2.1.7 finalizacija zalihe (21. 12. 2026.): uklonjeno staro odredište, lokalno (necommitano), bez nove sheme; PASS (vizualno potvrđeno)
+- **Uklonjeno:** odredište „Zaliha (dosadašnje ponašanje)” (`stock`) iz `Targets`, preporuka (`Fields`, `Field_Names`), čarobnjaka, provjere spremanja i pozadinske obrade (`Feed::LEVELS`, `wants_quantity()`), postavka `stock_mode` (Postavke → Zaliha) i prekidač „Uvozi zalihe” (`import_quantity`), mrtvi `cbcStockCard` (`admin.js`) i neiskorišteni SCSS. API odbija `stock` s 422.
+- **Ponovno mapiranje:** spremljeno staro mapiranje je `Feed::remap()`: `Slots::active()` false (nije PLAN pauza), nijedan pisač ne mijenja proizvode dobavljača, katalog se osvježava. Kartica Polja: obavijest + polje nemapirano (`catalog.stock.remap`). Spremanje (i u ručnoj pauzi) briše stanje; upisi odmah ili nakon „Nastavi rad”. Ručna sinkronizacija vraća poruku. `Import::changes()` ne javlja pokrenut posao za neaktivnog dobavljača.
+- **Preporuke:** MSAN Dostupnost → Status zalihe; MICROLINE Zaliha → Količina + Status (−1 po narudžbi); ASBIS Zaliha → Količina; ALSO Status → Status zalihe.
+- **Nalazi i ispravci:** (1) bez poznate zalihe (nemapirano ili nepoznato) pravila skrivanja ne mijenjaju objavu, za sve dobavljače (`unstated()`, `standing()`; prije samo MSAN, inače bi nemapirana zaliha ponovno objavila proizvode skrivene zbog zalihe); (2) SKU usklađivanje (`Feed::items()`) nosi `intake: false` za artikle izvan postavki uvoza, pa `may_create()` ne stvara nedostupne proizvode i kad zaliha nije mapirana (prije: 4 viška u testu); (3) kod više ponuda samo potvrđena zaliha je zaliha (`Offers::in_stock()`, odluka vlasnika 21. 12.): nemapirana ili nepoznata ponuda nikad ne pobjeđuje ponudu sa zalihom, za sve dobavljače bez iznimki; bez potvrđene zalihe odlučuje cijena; objava postojećih proizvoda se zbog toga ne mijenja. Test `r217/offers.php` 8/8, R216 39/39, R09 39/39, R217 photo 37/37.
+- Provjera: `korak-r217a.sh` 109/109 (novi `r217/remap.php` 10/10: odbijanje, blokada, pauza, nastavak, nemapirano, 12 / 0 / −3 / prazno / neispravno, lokalne prodaje), R216 MSAN 39/39, R15 MICROLINE 44, MSAN 30, ASBIS 18, ALSO 24, MUK 38, polja 11, ALSO sFTP 25, Techmall 91/91, R09 39/39, R08b 26/26, R10 39/39, R10-cron 34/34. Testovi usklađeni s novim odredištima (bez uklanjanja provjera; R08b scenarij usred retka sada mijenja „Uvoz artikala na upit”, R216 „nikad u cjeniku” briše i izvorni redak cjenika).
+
+### 2.1.7 objava nakon glavne fotografije (20. 12. 2026.): lokalno (necommitano), shema 28
+
+| Status | Nalaz / izmjena | Datoteke |
+|---|---|---|
+| PASS | Novi proizvod uz „Preskoči bez fotografije” i mapiranu fotografiju: skica s razlogom `photo`, objava tek nakon spremljene glavne fotografije (`reveal()`: fotografija spremljena prije statusa; licenca, pauza, `Sync_Hold`, cijena, odabir kategorija, zaliha ponovno provjereni). Galerija ne blokira. | `Import\Product_Writer`, `Images\Media_Queue` |
+| PASS | Izmjena uvoza i fotografija: korak uvoza ustupa red nakon 20 s kad čekaju glavne fotografije; red u načinu objave završava kad ih nema; `poke()` ne čeka budući ponovni pokušaj (prije su novi proizvodi čekali do 10 min). | `Import\Import`, `Images\Media_Queue` |
+| PASS | Rang reda i indeks `images_due`: 10k/50k/150k redaka stari upit 3,9/22,5/77,2 ms (filesort), novi 0,11/0,11/0,12 ms; nadogradnja ranga 16/80/236 ms. | `Import\Schema`, `Media_Queue` |
+| PASS | Kartica: Pripremljeno / Čeka fotografiju / Objavljeno (najviše jednom u 10 s). | `Admin\Activity`, `partial-import-progress.php`, `import.js`, `_sync-progress.scss` (kompajlira vlasnik) |
+| PASS | Kraći ponovni pokušaji stvarnog 404 (odluka vlasnika 21. 12.): samo glavna fotografija proizvoda koji čeka objavu, 1/3/7 dana od prvog 404, zatim svakih 30 dana. | `Media_Queue::GONE_WAITING`, `later()` |
+| PASS | 404 MSAN fotografije zadržavao je cijeli host: `no_image` unutar `Calls::run()` → `failed()` → `failures`+1 i backoff (6 × 404 ≈ 16–21 min, Megabajt 16 min 30 s). Sada `absent` bez brojača i čekanja; 503 i dalje zadržava host. | `Hub\Calls` |
+| PASS | Utrke objave: brava po proizvodu (`write`/`offer`/`restock` ↔ `reveal`), svježe čitanje pod bravom, premještanje veze samo iz `photo`. Testirano: zaliha nestala nakon učitavanja u redu, drugi razlog upisan netom prije objave, brava drugog procesa (10 s, zatim ponovni upis), pauza. | `Import\Product_Writer` |
+
+- Provjera: `korak-r217a.sh` `R217_ONLY_PHOTO=1` 24/24 (6000 proizvoda: prvih ~3000 objavljeno prije kraja uvoza, nijedan objavljen bez glavne fotografije; 404 samo svoj proizvod; zaliha, kategorija, pauza, mapiranje dok čeka; prekid i ponavljanje bez duplikata; ručna skica; pravilo isključeno), `R217_ONLY_MEASURE=1` 4/4. Regresija: r217a cijeli 87/87 (očekivanje sheme usklađeno s 28), R10 39/39, R10-cron 34/34 (nakon ispravka: `poke()` poštuje čekanje nakon pada reda), R15 MSAN 27/27, MICROLINE 44/44, ASBIS 18/18, ALSO 24/24, MUK 38/38, Techmall 91/91, R09 39/39, R08b 26/26, R216 MSAN 39/39, ALSO sFTP 25/25.
+- Dopuna 21. 12.: `R217_ONLY_PHOTO=1` 30/30 (utrke, nadogradnja 27 → 28 bez promjene proizvoda, fotografija, veza, hasheva, poslova i zahtjeva, rang ispravan), R15 MSAN 30/30 (6 × 404 bez zadržavanja hosta, 1/3/7/30 dana, 503 i dalje zadržava), R10 39/39, R10-cron 34/34, R09 39/39, r217 zaliha 42/42.
+- R17 B (10 000 proizvoda, p95 osnovno → uvoz → fotografije): bez pravila naslovnica 42/45/47, proizvod 39/39/40, kupovina 105/109/110, Postavke 43/52/56 ms; s pravilom (objava iz reda) 49/46/47, 38/40/41, 107/112/113, 44/54/58 ms. Faza fotografija 104 → 184 s (≈ 8 ms po objavi), bez utjecaja na odziv (`R17_PUBLISH_AFTER_PHOTO=1`).
+- Dopuna 21. 12. (2), tri slučaja vlasnika: `R217_ONLY_PHOTO=1` 37/37, R10 39/39.
+  - Licenca istekla ili uklonjena dok proizvod čeka: nije objavljen (red ga ne objavljuje; fotografija smije stići jer `Calls::claim()` traži samo licencu za domenu, kao od R13). `reveal()` uz spremljenu fotografiju a odbijenu objavu (licenca, pauza, `Sync_Hold`, cijena, odabir) sada traži `request_rewrite()`; nakon povratka licence objavljen sam pri sljedećem `cbc_sync`.
+  - Više ponuda: `settle()` nije držao bravu. Ciljani test (drugi proces objavljuje između čitanja i spremanja u `settle()`, pobjednik bez zalihe, promjena vlasnika) bez brave: proizvod objavljen bez zalihe (FAIL). Sada `settle()` drži bravu svih ponuda u `photo` (sortirano, isti `GET_LOCK`), zauzeta → `request_rewrite()`; test OK (skica bez zalihe; s pobjednikom na zalihi objavljen).
+  - Zauzeta brava bez promjene kod dobavljača: sljedeći `cbc_sync` (`Import::idle()` false zbog `needs_rewrite`) piše proizvod i objavljuje ga (najkasnije 15 min nakon zadnjeg uvoza).
+  - R17: 104 s = pravilo isključeno (ponašanje kao prije 2.1.7), 184 s = pravilo uključeno (objava iz reda).
+- Poznato: Proizvod koji ima fotografiju a čeka (bio izvan odabira) objavljuje sljedeći upis (`settled()`). Proizvod koji je 2.1.4 ostavio kao skicu bez fotografije (ne u smeću) sada dobiva razlog `photo` kad nestane njegov razlog. Unutar ranga red ide od najdulje dospjelog (prije od najnovijeg).
+
+### 2.1.7 faza D (19. 12. 2026.): uređivač pravila zalihe i pregled, lokalno (necommitano), bez nove sheme
+
+- Kartica Polja (`wizard.js`, `step-5.php`): odredišta „Količina zalihe” i „Status zalihe” u izborniku (`Targets::LATER` uklonjen), (povijest faze D; uklonjeno u finalizaciji) stara „Zaliha” kao „Zaliha (dosadašnje ponašanje)”. Obavijest `#cbc-stock-mode` (dosadašnje / preporučena / prilagođena pravila, sukob), provjera prije spremanja (stara + nova ne zajedno, status traži pravilo), zupčanik uz Status zalihe.
+- Modal `#cbc-stock-rules` (`.cdc-confirm--rules`, SCSS `_wizard.scss`, zupčanik `supplier/_tab-fields.scss`): redak uvjeta, „I”, grupe (ILI) s prioritetom, zadani rezultat, „Vrati preporučena pravila”. Nacrt je samo u pregledniku; „Primijeni” mijenja obrazac, „Spremi” sprema. Provjera nacrta = `Stock_Rules::clean()`.
+- `Stock_Rules::recommended()` (MICROLINE, ASBIS, MSAN, ALSO), `status()`, `raw()`. `Api\Catalog::save()` bez poslanih pravila uzima spremljena, inače preporučena.
+- Izvorne vrijednosti: `offer_fields` čuva cijeli izvorni redak cjenika (skalari ≤ 200 znakova) dok postoji konfiguracija; u `offer_hash` ide samo ono što pravila čitaju (`offer_used`). Ključevi pravila: izvorni id-evi prvo, zatim pripremljeni ključ (`rule_keys()`), pa MICROLINE −1 ostaje −1.
+- `Api\Catalog::show()` daje `stock` (polja, preporuka, `paused`, `recompute`); `Suppliers\Catalog::get()` ih propušta (i `identity`, `price_keys`, `recommended`, `sku_apply`, `stock_rules`: ispravak propusta faze A, „Vrati preporučeno mapiranje” prije nije dobivao preporuku). Operatori samo s popisa.
+- `Api\Catalog::stock_preview()` (AJAX `cbc_wizard_stock_preview`): samo čitanje, stranice po 500 šifri, 15 s; zbroj stanja, do 300 vrijednosti po polju (`limited`), neispravne količine, proturječja (5 primjera), očekivane promjene povezanih proizvoda (zaključani i vođena količina kod samog statusa se preskaču). `complete` false kad vrijeme istekne.
+- Provjera: `korak-r217a.sh` (samo zaliha `R217_ONLY_STOCK=1` 42/42); novi `r217/editor.php` 6: podaci uređivača i popis trgovine, izbornik, pregled = Stock_Rules nad svim retcima i ništa se ne mijenja, djelomičan i >300 označeni, proturječja i odbijeno polje, spremanje dok je pauziran = preporuka, −1 po narudžbi. Testovi B/C mijenjaju i izvornu vrijednost (`r217/lib-stock.php`), kao stvarni cjenik.
+- Ispravci nađeni u završnoj regresiji:
+  - `Gaps::unread()`: izvor koji je ponovno pročitan jednom označava kao promijenjene (`content_changed_at`) samo aktivne retke koje trgovina drži (`connection_held`); ostali ionako idu kao novi. Bez toga proizvod stvoren dok je izvor bio nepročitan (npr. samo glavna fotografija, galerija nepoznata) nikad nije dobio galeriju kad je sadržaj kataloga ostao isti. Trgovina sprema samo proizvode s promijenjenim vrijednostima (hash). Uzrok povremenog MUK pada „izvor ponovno pročitan”: test je prolazio samo kad stvaranje i promjena padnu u istu sekundu. MUK 38/38 (novo: pauziran dobavljač se ne mijenja; isti izvor ponovno pročitan: 34/34 retka trgovine jednom, 0 ostalih, 0 spremanja, 0 zahtjeva za fotografije, sljedeće osvježavanje 0); R15 ALSO 24, ALSO sFTP 25, Techmall 91.
+  - Fotografije, stvarni i interni 404 (20. 12.): `Api\Catalog::image()` za adresu izvan aktualnog kataloga (proizvod neaktivan, adresa ili mapiranje promijenjeni) daje `photo_stale` umjesto `no_image`; `Product_Media::fetch_hub()` vraća `stale`, `Media_Queue` taj unos odbacuje bez `GONE` i `_cbc_photo_lost`, galeriju samo dopunjuje (`finish( …, $keep )`). Samo `no_image` s 404 (stvarni odgovor dobavljača) je `gone`. Test: R15 MSAN 27/27 (tri nova slučaja).
+  - Otvoreno (Megabajt, MSAN 0001447869 / Woo 57425610 bez fotografije od 18. 12.): nije posebno ispravljano i nije povezano s MUK ispravkom (MSAN nema nepročitanih izvora). Lokalno je put fotografija ispravan (red s `hub`, `Api\Catalog::image()`, `Msan::image()` s transportom i CA iz 2.1.5, nativni privitak). Stvarni uzrok traži podatke trgovine: read-only snippet `cbc-release/migrations/megabajt-2026-12-18/cbc-msan-photos-check.php`. Mogući uzroci: pauza MSAN-a (red preskače pauziranog), 404 → `gone` (ponovno tek za 30 dana), privremena greška → `RECOVER`, polje slike nije mapirano.
+  - MUK „novi proizvod s poznatom glavnom fotografijom”: greška testa. Test je brisao redak veze mimo `Product_Writer::forget()`, pa lokalni Hub nije čuo `Held::drop()`. Puni uvoz uz `fit` šalje samo proizvode koje trgovina nema. Test sada briše kao plugin.
+  - `Api\Catalog::show()` (vlastiti dobavljač, faza A): prijedlog s više odredišta je popis; upozorenje „Array to string conversion”.
+  - R04 test: `stock_status` i `stock_quantity` su sada odredišta (odluka vlasnika 2.1.7).
+- Završna regresija 2.1.7: r217a 64/64, R216 MSAN 39/39, R15 MICROLINE 44/44, MSAN 24/24, ALSO 24/24, ASBIS 18/18, MUK 36/36 (4 uzastopna pokretanja), R09 39/39, R08b 26/26, Techmall 91/91, R10 39/39, R10-cron 34/34, R04 targets 43/43, ALSO sFTP 25/25.
+
+
+### 2.1.7 faza C (19. 12. 2026.): jedan rezultat zalihe svugdje, lokalno (necommitano), bez nove sheme
+
+- `Stock_Rules::from()` daje konfiguraciju čim je mapirano `stock_status` ili `stock_quantity`: `{groups, default, status, quantity}`. Ključevi količine dolaze iz `settings.stock_quantity`, a sprema ih `Api\Catalog::save()` uz izvorne id-eve, pa i promjena količine pokreće preračun.
+- `Stock_Rules::state()`:
+  - poznata količina > 0 daje 1, neovisno o pravilu, i uz „Bez promjene”;
+  - količina ≤ 0 daje 2 ako pravilo kaže „Po narudžbi”, inače 0;
+  - nepoznata količina daje NULL;
+  - samo status daje rezultat pravila.
+- `Stock_Rules::sql()` je jedini izraz „dostupno / na upit”: bez konfiguracije `available`, `on_request` (SQL 2.1.6 doslovno), s konfiguracijom `stock_state <=> 1/2`. Koriste ga:
+  - `Feed::gate()` (odabir, novi proizvodi, „Preskoči bez zalihe”, „na upit”);
+  - `Store::close()` / `recount()` / `brands()` / `brand_categories()` / `sample`;
+  - redoslijed detalja MICROLINE i ALSO (`Store::available()`).
+- `Store::recount()` se zove na kraju `Stock_Recompute` i nakon `Offer_Writer::finish()` uz konfiguraciju i promjene.
+- `Feed::stock_entry()` gradi unos iz `stock_state` i stvarnih komada, pa trgovina, gate i brojači čitaju isti rezultat.
+- `Feed::stock_kind( $supplier )` (`levels`/`pieces`/`status`/'') pokriva unos iz retka veze (pobjednik, povrat zalihe) bez oznaka:
+  - `pieces` ide kroz `pieces()` (`_cbc_stock_applied`);
+  - `wants_quantity()` je za takvog dobavljača uvijek true;
+  - `status_only()` za `status` vrijedi kao `LEVELS`.
+- Promjena izvornog polja koje pravilo čita mijenja `offer_hash` (`offer_fields` i stanje), pa je redovni `changes` isporučuje i kad su stupci adaptera isti. Dok traje preračun, `stock_at` drži sva čitanja (faza B).
+- Provjera:
+  - `korak-r217a.sh` 58/58; novi `r217/unified.php` 11:
+    - SQL 2.1.6 doslovno;
+    - količina uz „Bez promjene”: novi proizvod s pozitivnom količinom stvoren, nepoznat nije, nula po narudžbi;
+    - brojači kategorija, marki i kataloga = gate = stvoreni proizvodi;
+    - promjena pravila: samo cijena i zaliha;
+    - pobjednik/povrat zalihe čuva lokalnu prodaju; nepoznata ponuda ne pobjeđuje;
+    - stari katalog ne prepisuje noviji cjenik;
+    - cjenik mijenja samo polje pravila → status u trgovini;
+    - skrivanje i ponovna objava, nepoznato zadržava objavu.
+  - R216 MSAN 39/39, R15 MICROLINE 44/44, R09 39/39, R08b 26/26, Techmall 91/91
+- Otvoreno prije objave: MUK i uređivač pravila: riješeno u fazi D.
+
+### 2.1.7 faza B (19. 12. 2026.): odredišta i pravila zalihe, lokalno (necommitano), shema 27
+
+- `Hub\Catalog\Stock_Rules`: `clean()` (provjera, ključevi polja + izvorni id-evi iz `Fields::aliases`), `state()` (grupe redom, I/ILI, zadano, nepoznato → NULL), `check()` (brojčani `= != > >= < <=` `between` `outside`; tekst `eq ne contains not_contains starts ends in not_in`, bez razlike velikih slova), `value()` (stupci `stock`/`availability`, zatim `offer_fields`, zatim `content`), `number()` (iz V2 `Stock`). Pravila vrijede samo uz mapiran `stock_status`.
+- Shema 27: `catalog_products.stock_state` (0 nema, 1 ima, 2 po narudžbi, NULL nepoznato), `offer_fields` (izvorne vrijednosti cjenika koje pravila čitaju), `connections.stock_at`. Bez izračuna pri nadogradnji.
+- Pisanje:
+  - `Product_Writer` (Hub) računa stanje iz kataloga, a noviji cjenik ga zadržava (`OLDER`).
+  - `Offer_Writer::set( …, $raw )`: svi adapteri predaju izvorna polja retka cjenika.
+  - Stanje i `offer_fields` ulaze u `offer_hash` samo uz pravila, pa bez pravila hash ostaje kao u 2.1.6.
+- `Jobs\Stock_Recompute` (`stock_rules`, prioritet 5): dijelovi po šifri (20 s), `Catalogs::claim()`, nastavak od šifre. Druga pravila tijekom rada kreću ispočetka (`revision`). Radi i dok je veza pauzirana. Na kraju briše `stock_at` i zove `Import::request_offers_rewrite()`. Dok traje, `stock_at` drži: čitanja (`503 preparing`), `Catalogs::ensure()`, osvježavanje kataloga koje još nije počelo i `Import::idle()`.
+- `Feed::stock_entry()`:
+  - `stock_quantity` daje komade (`pieces`), uz nepoznato kad vrijednost nije broj;
+  - `stock_status` daje rezultat pravila (`status`);
+  - oba zajedno: komadi odlučuju, pravilo dopušta narudžbu bez komada.
+  - Gate uz pravila koristi `stock_state`.
+- `Import\Product_Writer`:
+  - `known()` čuva vrstu unosa;
+  - `status_only()` poopćuje zaštitu `Feed::LEVELS` (`keeps_pieces`, `standing`);
+  - `pieces()` je zajednički put količine sa `_cbc_stock_applied`;
+  - `backorders()`: `notify` samo uz `import_on_request`; vraća se samo vlastito dopuštenje (`_cbc_backorders`).
+- `Api\Catalog::save()`:
+  - odbija staru „Zalihu” zajedno s novim odredištima;
+  - `stock_rules` se provjerava pa sprema, a druga revizija pravila postavlja `stock_at` i stavlja posao u red.
+  - `Wizard::save()` prosljeđuje `stock_rules`. `Import::stock_mapping_only()` broji sva tri odredišta zalihe.
+- `Targets`: `stock_quantity`, `stock_status` (`LATER`: izbornik ih nudi tek u fazi D, kao `legacy`).
+- Dorada faze A:
+  - potvrda SKU-a ide kroz posao `Import\Sku_Apply` (`cbc_sku_apply`) koji mijenja samo SKU, poštuje pauzu i staje kad SKU dolazi iz drugog polja;
+  - sudar se provjerava pri upisu (`wc_get_product_id_by_sku` i iznimka WooCommercea), uz log `import.sku`;
+  - `Wizard::save()` više ne traži puno prepisivanje.
+- Za fazu C (riješeno u fazi C): gate i brojači su koristili `available`/`on_request` adaptera; uz oba odredišta i „Bez promjene” novi proizvod sa zalihom se nije stvarao.
+- **Otvoreno prije objave 2.1.7:** `korak-r15.sh muk` 34/36. Dva pada 2.1.4 („novi proizvod s poznatom glavnom fotografijom”) postoje i na HEAD-u bez izmjena 2.1.7 i ovise o vremenu. Treba ih razjasniti.
+- Nalazi regresija, ispravljeni:
+  - `known()`: `null + array` kad veza nema stanja (R216 MSAN);
+  - spremljeno Quick Connect mapiranje bez ključa `sku` (prije 2.1.7 dopušteno) opet daje šifru dobavljača kao SKU (`Feed::woo_sku()`); faza A tu nije stvarala proizvode (R09);
+  - `Feed::unknown_keeps()` poopćuje `LEVELS` na dobavljače s novim odredištima: bez poznatog stanja zadržavaju zalihu i objavu (`unstated()`), a ponuda nije potvrđena zaliha (`Offers::in_stock()`).
+  - Techmall test: očekivanje sheme ≥ 26.
+- Provjera: `korak-r217a.sh` 47/47 (faza A 22 uz posao SKU-a i kasni sudar, faza B 24: engine, shema 27, MICROLINE status/količina/oba/nepoznato/pobjednik/prekid/pauza/cjenik), `korak-r216-msan.sh` 39/39, `korak-r15.sh microline` 44/44, `korak-r09.sh` 39/39, `korak-r08b.sh` 26/26, `korak-r15-techmall.sh` 91/91.
+
+### 2.1.7 faza A (19. 12. 2026.): otključana mapiranja i WooCommerce SKU, lokalno (necommitano), bez nove sheme
+
+- `Api\Catalog::save()`: bez obaveznih polja; `PRICE_KEYS` (cijena samo iz `price`/`retail_price`); vlastiti dobavljač: `identity` (prvo spremanje traži SKU, kasnije ostaje); `sku_apply` samo uz potvrdu i dok je SKU iz potvrđenog polja. `show()`: `recommended` po polju, `identity`, `price_keys`.
+- `Custom_Catalog::identity()`: identitet za `with_saved_fields()` i `Custom_Identity`. Prije je promjena SKU mapiranja pri sljedećem katalogu preimenovala sve redove (svi proizvodi „nestali”).
+- `Feed::woo_sku()`: `woo_sku` u stavci samo kad se razlikuje od šifre (hash ostalih ostaje), `sku_apply` uz potvrdu.
+- `Product_Writer`: WooCommerce SKU za stvaranje, traženje proizvoda trgovine i `adopt()`; `may_create()` traži SKU, naziv (osim varijacije) i cijenu > 0 za sve dobavljače; `confirmed_sku()` (sudar: log `import.sku`). Varijacije i dalje koriste šifru.
+- `Api\Catalog::sku_review()` + AJAX `cbc_wizard_sku_review` (samo čitanje, 15 s, po stranicama). Potvrda samo `manage_options` (`Wizard::save()`), nova potvrda pokreće puno prepisivanje.
+- `wizard.js`: bez `catalog.locked`, zvjezdica = potrebno za nove proizvode, upozorenje što nedostaje, pregled SKU-a, „Vrati preporučeno mapiranje”, Nabavna cijena samo za polja cijene. SCSS `_tab-fields.scss` (vlasnik kompajlira).
+- Provjera: `korak-r217a.sh` 21/21 (MICROLINE kopije + vlastiti CSV); `korak-r15.sh microline` 44/44, `korak-r216-msan.sh` 39/39 (očekivanje cijene usklađeno), `korak-r08b.sh` 26/26, `korak-r15-techmall.sh` 91/91. `korak-r15.sh muk` 34/36: dva pada 2.1.4 (novi proizvod s glavnom fotografijom) postoje i na HEAD-u bez izmjena 2.1.7, zasebno.
 
 ### 2.1.6 (18. 12. 2026.): MSAN dostupnost na Megabajtu, lokalno (necommitano, nije objavljeno, verzija 2.1.6), bez nove sheme
 

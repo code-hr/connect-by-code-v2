@@ -103,6 +103,17 @@
 		set( card, '[data-cbc-import-elapsed]', job ? job.elapsed : '—' );
 		set( card, '[data-cbc-import-remaining]', job ? job.remaining : '—' );
 
+		// Prepared, waiting for their main photo, published (2.1.7).
+		const counts = card.querySelector( '[data-cbc-import-counts]' );
+
+		if ( counts ) {
+			counts.hidden = ! first.counts;
+
+			[ 'prepared', 'waiting', 'published' ].forEach( function ( name ) {
+				set( counts, '[data-cbc-count="' + name + '"]', first.counts ? first.counts[ name ] : '—' );
+			} );
+		}
+
 		if ( bar ) {
 			if ( counted ) {
 				bar.setAttribute( 'aria-valuenow', String( percent ) );

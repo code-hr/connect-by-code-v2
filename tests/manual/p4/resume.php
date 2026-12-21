@@ -79,7 +79,7 @@ $connect = static function ( string $key, string $url, array $extra = array(), a
 
 	$catalog    = cbc_p4_call( 'GET', "/v1/connections/{$supplier}/catalog" );
 	$categories = array_values( array_map( static fn ( array $node ): string => (string) $node[0], array_filter( (array) ( $catalog['categories'] ?? array() ), 'is_array' ) ) );
-	$fields     = array_intersect_key( array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock', 'opis' => 'description', 'proizvodjac' => 'brand' ), array_flip( $keys ) ) + $extra;
+	$fields     = array_intersect_key( array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock_quantity', 'opis' => 'description', 'proizvodjac' => 'brand' ), array_flip( $keys ) ) + $extra;
 
 	cbc_p4_call( 'POST', "/v1/connections/{$supplier}/settings", array( 'categories' => $categories, 'fields' => $fields ) + $settings );
 	cbc_p4_drain();

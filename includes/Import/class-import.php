@@ -27,6 +27,7 @@ use ConnectByCode\Hub\Connections;
 use ConnectByCode\Hub\Hub_Client;
 use ConnectByCode\Hub\Jobs\Catalog_Specs;
 use ConnectByCode\Hub\Turn;
+use ConnectByCode\Images\Media_Queue;
 use ConnectByCode\License\License;
 use ConnectByCode\Migration\First_Sync;
 use ConnectByCode\Migration\Sync_Hold;
@@ -119,6 +120,9 @@ class Import {
 
 	/** Priority of the other runs' steps (full, changes, rewrite). */
 	private const STEPS = 10;
+
+	/** Seconds a step writes before it lets the photo queue publish the products that wait (2.1.7). */
+	private const SHARE = 20;
 
 	/** When the hub last finished a catalog the shop has not read yet (µs): a change run follows at once. */
 	private const CHANGES_DUE = 'cbc_changes_due_';
@@ -348,7 +352,7 @@ class Import {
 
 		$connection = Connections::find( $supplier );
 
-		if ( null === $connection || null === $connection['configured_at'] || null !== ( $connection['identity_at'] ?? null ) || Catalogs::changed_since( (int) $connection['id'], $since ) ) {
+		if ( null === $connection || null === $connection['configured_at'] || null !== ( $connection['identity_at'] ?? null ) || null !== ( $connection['stock_at'] ?? null ) || Catalogs::changed_since( (int) $connection['id'], $since ) ) {
 			return false;
 		}
 
@@ -524,7 +528,7 @@ class Import {
 	 * @return bool Whether a run started.
 	 */
 	public static function changes( string $supplier ): bool {
-		if ( self::busy( $supplier ) || 0 === self::since( $supplier ) ) {
+		if ( self::busy( $supplier ) || 0 === self::since( $supplier ) || Sync_Hold::active() || ! Slots::active( $supplier ) ) {
 			return false;
 		}
 
@@ -643,7 +647,7 @@ class Import {
 			$out = array();
 
 			foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $target ) {
-				$list = array_values( array_diff( array_map( 'strval', is_array( $target ) ? $target : array( $target ) ), array( 'stock', '' ) ) );
+				$list = array_values( array_diff( array_map( 'strval', is_array( $target ) ? $target : array( $target ) ), array( 'stock', 'stock_quantity', 'stock_status', '' ) ) );
 
 				if ( array() !== $list ) {
 					$out[ (string) $key ] = $list;
@@ -669,8 +673,8 @@ class Import {
 			$out = array();
 
 			foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $target ) {
-				if ( in_array( 'stock', array_map( 'strval', is_array( $target ) ? $target : array( $target ) ), true ) ) {
-					$out[] = (string) $key;
+				foreach ( array_intersect( array( 'stock', 'stock_quantity', 'stock_status' ), array_map( 'strval', is_array( $target ) ? $target : array( $target ) ) ) as $stock ) {
+					$out[] = $stock . ':' . $key;
 				}
 			}
 
@@ -1212,10 +1216,17 @@ class Import {
 		$writer = new Product_Writer( $supplier );
 		$own    = self::OFFERS === $state['kind'] ? self::PRIORITY : self::STEPS;
 		$pieces = 0;
+		$share  = microtime( true ) + self::SHARE;
 
 		while ( self::RUNNING === $state['status'] && microtime( true ) < $deadline && ! Sync_Hold::active() ) {
 			// After a piece: a price job waits, or memory runs low. The cursor is saved, the next step goes on.
 			if ( $pieces > 0 && Turn::pause( $own ) ) {
+				break;
+			}
+
+			// New products wait for their main photo: the photo queue gets its turn between steps, so they are
+			// published while the import goes on (2.1.7). Price passes never wait.
+			if ( $pieces > 0 && self::OFFERS !== $state['kind'] && microtime( true ) >= $share && Media_Queue::publishing() ) {
 				break;
 			}
 

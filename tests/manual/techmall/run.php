@@ -870,7 +870,7 @@ switch ( $phase ) {
 		Schema::install();
 		ConnectByCode\Images\Media_Queue::run();
 		$held = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$links} WHERE supplier = 'also' AND images LIKE %s", '%"entries":[]%' ) ); // phpcs:ignore
-		r10_check( 26 === (int) get_option( 'cbc_db_version' ) && array() === tm_diff( $snap, tm_snapshot() ) && count( $stale_skus ) === $held, 'nadogradnja na 26 tijekom pauze (red fotografija prije i poslije): trgovina nepromijenjena, zahtjevi čekaju nastavak', $held . ' zahtjeva' );
+		r10_check( (int) get_option( 'cbc_db_version' ) >= 26 && array() === tm_diff( $snap, tm_snapshot() ) && count( $stale_skus ) === $held, 'nadogradnja na 26 tijekom pauze (red fotografija prije i poslije): trgovina nepromijenjena, zahtjevi čekaju nastavak', $held . ' zahtjeva' );
 		Slots::pause( 'also', false );
 		tm_keep_license();
 		r10_imports();

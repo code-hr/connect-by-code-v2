@@ -140,6 +140,28 @@ function r15_info( string $text ): void {
 	echo 'INFO  ' . $text . "\n";
 }
 
+/**
+ * A copy of a shop's saved mapping without the removed "Zaliha (dosadašnje ponašanje)" (2.1.7): the field it
+ * held goes to $to instead ('' leaves stock unmapped), as the shop maps it again.
+ *
+ * @param array<string, mixed>  $fields
+ * @param string|list<string>   $to
+ * @return array<string, mixed>
+ */
+function r15_restock_fields( array $fields, $to = '' ) {
+	foreach ( $fields as $key => $target ) {
+		$list = is_array( $target ) ? $target : array( $target );
+
+		if ( in_array( 'stock', $list, true ) ) {
+			$rest           = array_values( array_diff( $list, array( 'stock' ) ) );
+			$new            = array_values( array_filter( array_merge( is_array( $to ) ? $to : array( $to ), $rest ), 'strlen' ) );
+			$fields[ $key ] = count( $new ) > 1 ? $new : ( $new[0] ?? '' );
+		}
+	}
+
+	return $fields;
+}
+
 $GLOBALS['r15_saves'] = 0;
 $GLOBALS['r15_new']   = 0;
 $GLOBALS['r15_atts']  = 0;

@@ -310,7 +310,7 @@ function r06_connect( string $supplier, string $label, string $file, string $off
 				'sifra'    => 'sku',
 				'naziv'    => 'name',
 				'vpc'      => 'regular_price',
-				'kolicina' => 'stock',
+				'kolicina' => 'stock_quantity',
 			),
 			'intake'     => Settings::intake(),
 		)

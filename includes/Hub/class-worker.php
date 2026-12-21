@@ -25,6 +25,7 @@ class Worker {
 		'catalog_specs'    => Jobs\Catalog_Specs::class,
 		'catalog_fields'   => Jobs\Catalog_Fields::class,
 		'custom_identity'  => Jobs\Custom_Identity::class,
+		'stock_rules'      => Jobs\Stock_Recompute::class,
 	);
 
 	/** Option set by the schema update: learn every connection's source fields from its stored files. */
@@ -190,8 +191,8 @@ class Worker {
 		if ( $id > 0 ) {
 			$row = Connections::by_id( $id );
 
-			// Renaming rows asks nothing of the supplier and holds the shop's reads: it goes on regardless.
-			if ( self::stopped( $row ) && 'custom_identity' !== $type ) {
+			// Renaming rows and applying stock rules ask nothing of the supplier and hold the shop's reads: they go on regardless.
+			if ( self::stopped( $row ) && ! in_array( $type, array( 'custom_identity', 'stock_rules' ), true ) ) {
 				// A refresh between two slices does not go on: its mark must not hold the shop's reads.
 				if ( isset( self::HEAVY[ $type ] ) ) {
 					Catalog\Catalogs::halt( $id, self::HEAVY[ $type ] );

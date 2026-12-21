@@ -291,8 +291,10 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 				$sku    = $fields['BrojArtikla'] ?? '';
 
 				if ( '' !== $sku ) {
-					$writer->set( $sku, self::offer( $sku, $fields, $stock ) );
-					$registry->see( Source_Fields::xml( $element, 'katalog' ) );
+					$raw = Source_Fields::xml( $element, 'katalog' );
+
+					$writer->set( $sku, self::offer( $sku, $fields, $stock ), $raw );
+					$registry->see( $raw );
 				}
 			}
 		);
@@ -1012,6 +1014,7 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 	 * @return list<string>
 	 */
 	private static function wanted( int $connection ): array {
+		$in         = Store::available( $connection );
 		$settings   = json_decode( (string) Db::value( 'SELECT settings FROM {connections} WHERE id = ?', array( $connection ) ), true );
 		$categories = is_array( $settings['categories'] ?? null ) ? array_values( array_map( 'strval', $settings['categories'] ) ) : array();
 
@@ -1019,7 +1022,7 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 			$skus = Db::column(
 				"SELECT sku FROM {catalog_products}
 				WHERE connection_id = ? AND active = 1 AND price IS NOT NULL
-				ORDER BY available DESC, ean <> '' DESC, LENGTH(content) DESC
+				ORDER BY {$in} DESC, ean <> '' DESC, LENGTH(content) DESC
 				LIMIT " . self::SAMPLE_ITEMS,
 				array( $connection )
 			);
@@ -1031,7 +1034,7 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 			// product, locked and prices only ones would never show the details. New products come first
 			// (never fetched, see due()) as soon as the import created them.
 			$shop = Shop_Writer::content_skus( 'also' );
-			$skus = array_values( array_filter( Db::column( "SELECT sku FROM {catalog_products} WHERE {$where} ORDER BY available DESC, sku", $params ), static fn ( $sku ): bool => isset( $shop[ (string) $sku ] ) ) );
+			$skus = array_values( array_filter( Db::column( "SELECT sku FROM {catalog_products} WHERE {$where} ORDER BY {$in} DESC, sku", $params ), static fn ( $sku ): bool => isset( $shop[ (string) $sku ] ) ) );
 		}
 
 		return array_map( 'strval', $skus );

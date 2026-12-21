@@ -65,6 +65,7 @@ class Log {
 			'import.changes'   => __( 'Ažuriranje', 'connect-by-code' ),
 			'import.error'     => $parts['import'][0],
 			'import.wait'      => __( 'Uvoz čeka katalog', 'connect-by-code' ),
+			'import.sku'       => __( 'SKU nije promijenjen', 'connect-by-code' ),
 			'images.ok'        => $parts['images'][1],
 			'images.error'     => $parts['images'][0],
 			'license.ok'       => __( 'Licenca je aktivna', 'connect-by-code' ),

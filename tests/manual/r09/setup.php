@@ -54,7 +54,7 @@ foreach ( $catalogs as $supplier => $products ) {
 			'fields'     => array(
 				'name'  => 'name',
 				'price' => 'regular_price',
-				'stock' => 'stock',
+				'stock' => 'stock_quantity',
 			),
 			'intake'     => Settings::intake(),
 		),
@@ -76,6 +76,11 @@ foreach ( $catalogs as $supplier => $products ) {
 			'import_quantity'    => true,
 		)
 	);
+}
+
+// Mapping the quantity recomputes the local catalog's stock first (Stock_Recompute), as Action Scheduler runs it.
+foreach ( as_get_scheduled_actions( array( 'hook' => 'cbc_hub_stock_rules', 'status' => ActionScheduler_Store::STATUS_PENDING, 'per_page' => 50 ), 'ids' ) as $r09_job ) {
+	ActionScheduler::runner()->process_action( (int) $r09_job, 'r09' );
 }
 
 foreach ( array_keys( $catalogs ) as $supplier ) {

@@ -35,25 +35,41 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                     <span class="dashicons dashicons-tag cdc-tab-head__icon" aria-hidden="true"></span>
                     <div>
                         <h2>Polja proizvoda</h2>
-                        <p>Za svako polje dobavljača odaberi WooCommerce polje koje puni. SKU, naziv i cijena uvijek se
-                            preuzimaju.</p>
+                        <p>Za svako polje dobavljača odaberi WooCommerce polje koje puni. Preporuke možeš promijeniti.
+                            Novi proizvodi traže SKU, naziv i nabavnu cijenu.</p>
                     </div>
                 </div>
 
-                <div class="cdc-fields-quantity" id="cbc-import-quantity" hidden>
-                    <span class="cdc-wizard-card__body-item-label">
-                        <?php echo esc_html__( 'Uvozi zalihe', 'connect-by-code' ); ?>
-                        <?php echo $cbc_help( __( 'Dobavljač šalje broj komada. Uključeno: Woo prati količinu, mimo pravila u Postavkama.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?>
-                    </span>
-                    <label class="cdc-toggle">
-                        <input type="checkbox" id="cbc-import-quantity-toggle">
-                        <span></span>
-                    </label>
+                <div class="cdc-notice cdc-stock-mode" id="cbc-stock-mode" role="status" style="display:none;">
+                    <span class="cdc-notice__icon dashicons dashicons-archive"></span>
+                    <p data-cbc-stock-mode-text></p>
+                    <button type="button" class="cdc-btn cdc-btn--ghost cdc-stock-mode__edit" data-stock-rules-open hidden><?php echo esc_html__( 'Uredi pravila', 'connect-by-code' ); ?></button>
+                </div>
+
+                <div class="cdc-notice" id="cbc-stock-recompute" role="status" style="display:none;">
+                    <span class="cdc-notice__icon dashicons dashicons-update"></span>
+                    <p data-cbc-stock-recompute-text></p>
                 </div>
 
                 <div class="cdc-notice" id="cbc-field-status" role="status" style="display:none;">
                     <span class="cdc-notice__icon dashicons dashicons-update"></span>
                     <p data-cbc-field-status-text></p>
+                </div>
+
+                <div class="cdc-notice cdc-notice--warning" id="cbc-field-create" role="status" style="display:none;">
+                    <span class="cdc-notice__icon dashicons dashicons-warning"></span>
+                    <p data-cbc-field-create-text></p>
+                </div>
+
+                <div class="cdc-notice cdc-notice--warning cdc-sku-review" id="cbc-sku-review" role="status" style="display:none;">
+                    <span class="cdc-notice__icon dashicons dashicons-warning"></span>
+                    <div class="cdc-sku-review__body">
+                        <p data-cbc-sku-review-text></p>
+                        <label class="cdc-checkbox cdc-sku-review__apply" hidden>
+                            <input type="checkbox" id="cbc-sku-apply">
+                            <span><?php echo esc_html__( 'Primijeni novi SKU i na proizvode koji su već u trgovini', 'connect-by-code' ); ?></span>
+                        </label>
+                    </div>
                 </div>
 
                 <div class="cdc-categories__tools">
@@ -93,7 +109,10 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
 
                 <div class="cdc-categories__foot">
                     <span class="cdc-categories__count" id="cbc-field-count">Preuzima se 0 polja</span>
-                    <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-field-extra">Dodaj još jedno polje</button>
+                    <div class="cdc-field-foot-actions">
+                        <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-field-restore"><?php echo esc_html__( 'Vrati preporučeno mapiranje', 'connect-by-code' ); ?></button>
+                        <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-field-extra">Dodaj još jedno polje</button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -157,3 +176,50 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
         </div>
     </aside>
 </div>
+<dialog class="cdc-confirm cdc-confirm--rules" id="cbc-stock-rules" aria-labelledby="cbc-stock-rules-title">
+    <div class="cdc-confirm-box">
+        <button type="button" class="cdc-confirm-close" data-stock-rules-cancel aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+            <span class="dashicons dashicons-no-alt"></span>
+        </button>
+        <div class="cdc-confirm-head">
+            <span class="cdc-confirm-icon dashicons dashicons-archive" aria-hidden="true"></span>
+            <h1 id="cbc-stock-rules-title" class="cdc-confirm-title"><?php echo esc_html__( 'Pravila statusa zalihe', 'connect-by-code' ); ?></h1>
+        </div>
+        <p class="cdc-confirm-text"><?php echo esc_html__( 'Pravila se provjeravaju redom: odlučuje prvo pravilo čiji su svi uvjeti ispunjeni. Nepoznata ili neispravna vrijednost ne mijenja zalihu proizvoda.', 'connect-by-code' ); ?></p>
+        <div class="cdc-stock-rules__body">
+            <div class="cdc-stock-rules__head" aria-hidden="true">
+                <span></span>
+                <span><?php echo esc_html__( 'Izvorno polje', 'connect-by-code' ); ?></span>
+                <span><?php echo esc_html__( 'Operator', 'connect-by-code' ); ?></span>
+                <span><?php echo esc_html__( 'Vrijednost', 'connect-by-code' ); ?></span>
+                <span><?php echo esc_html__( 'Rezultat', 'connect-by-code' ); ?></span>
+                <span></span>
+            </div>
+            <div class="cdc-stock-rules__groups" data-stock-groups></div>
+            <button type="button" class="cdc-btn cdc-btn--ghost cdc-stock-rules__add" data-stock-group-add>
+                <span class="dashicons dashicons-plus-alt2" aria-hidden="true"></span>
+                <?php echo esc_html__( 'Dodaj grupu pravila', 'connect-by-code' ); ?>
+            </button>
+            <div class="cdc-stock-rules__default">
+                <span class="cdc-stock-rules__label"><?php echo esc_html__( 'Ako nijedno pravilo ne vrijedi (poznata vrijednost)', 'connect-by-code' ); ?></span>
+                <div data-stock-default-box></div>
+                <span class="cdc-stock-rules__unknown"><?php echo esc_html__( 'Nepoznata ili neispravna vrijednost: Bez promjene', 'connect-by-code' ); ?></span>
+            </div>
+            <p class="cdc-stock-rules__error" data-stock-error role="alert" hidden></p>
+            <div class="cdc-stock-rules__preview">
+                <div class="cdc-stock-rules__preview-head">
+                    <strong><?php echo esc_html__( 'Pregled iz lokalnog kataloga', 'connect-by-code' ); ?></strong>
+                    <button type="button" class="cdc-btn cdc-btn--ghost" data-stock-preview><?php echo esc_html__( 'Pregledaj rezultat', 'connect-by-code' ); ?></button>
+                </div>
+                <div data-stock-preview-out>
+                    <p class="cdc-stock-rules__muted"><?php echo esc_html__( 'Pregled čita spremljeni katalog ove trgovine istim pravilima kao sinkronizacija. Ništa se ne sprema i ne šalje dobavljaču.', 'connect-by-code' ); ?></p>
+                </div>
+            </div>
+        </div>
+        <div class="cdc-confirm-actions">
+            <button type="button" class="cdc-btn cdc-btn--ghost cdc-stock-rules__restore" data-stock-rules-restore hidden><?php echo esc_html__( 'Vrati preporučena pravila', 'connect-by-code' ); ?></button>
+            <button type="button" class="cdc-btn cdc-btn--ghost" data-stock-rules-cancel><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
+            <button type="button" class="cdc-btn cdc-btn--primary" data-stock-rules-apply><?php echo esc_html__( 'Primijeni', 'connect-by-code' ); ?></button>
+        </div>
+    </div>
+</dialog>

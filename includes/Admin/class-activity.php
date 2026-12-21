@@ -17,6 +17,7 @@ namespace ConnectByCode\Admin;
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Queue;
 use ConnectByCode\Import\Import;
+use ConnectByCode\Import\Product_Writer;
 use ConnectByCode\Import\Schema;
 
 defined( 'ABSPATH' ) || exit;
@@ -36,7 +37,21 @@ final class Activity {
 	 */
 	public static function of( string $supplier, ?array $import ): array {
 		if ( null === $import || ! $import['busy'] ) {
-			return array();
+			// New products still wait for their main photo after the import (2.1.7): the card stays with the counts.
+			if ( ! self::photos_due( $supplier ) ) {
+				return array();
+			}
+
+			return array(
+				array(
+					'key'     => 'photos',
+					'label'   => self::label( 'photos' ),
+					'detail'  => __( 'Novi proizvodi objavljuju se čim dobiju glavnu fotografiju.', 'connect-by-code' ),
+					'percent' => null,
+					'waiting' => false,
+					'counts'  => self::counts( $supplier ),
+				),
+			);
 		}
 
 		$key     = Import::OFFERS === $import['kind'] ? 'offers' : 'import';
@@ -49,8 +64,57 @@ final class Activity {
 				'detail'  => '' !== $waiting ? $waiting : (string) $import['phase'],
 				'percent' => '' === $waiting && $import['total'] > 0 ? max( 0, min( 100, (int) $import['percent'] ) ) : null,
 				'waiting' => '' !== $waiting,
+				'counts'  => Import::OFFERS === $import['kind'] ? null : self::counts( $supplier ),
 			),
 		);
+	}
+
+	/**
+	 * The supplier's products in the shop: prepared (linked), waiting for their main photo, published. Read
+	 * at most once in 10 s: the card polls every few seconds and a large shop has many links.
+	 *
+	 * @return array{prepared: string, waiting: string, published: string}
+	 */
+	public static function counts( string $supplier, bool $fresh = false ): array {
+		global $wpdb;
+
+		$key  = 'cbc_counts_' . $supplier;
+		$kept = $fresh ? false : get_transient( $key );
+
+		if ( is_array( $kept ) ) {
+			return $kept;
+		}
+
+		$table = Schema::products();
+		$row   = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT COUNT(*) AS prepared, COALESCE(SUM(l.hidden = %s), 0) AS waiting, COALESCE(SUM(p.post_status = 'publish'), 0) AS published
+				FROM {$table} l JOIN {$wpdb->posts} p ON p.ID = l.product_id AND p.post_type = 'product'
+				WHERE l.supplier = %s AND l.owner = 1", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				Product_Writer::PHOTO,
+				$supplier
+			),
+			ARRAY_A
+		);
+
+		$counts = array(
+			'prepared'  => number_format_i18n( (int) ( $row['prepared'] ?? 0 ) ),
+			'waiting'   => number_format_i18n( (int) ( $row['waiting'] ?? 0 ) ),
+			'published' => number_format_i18n( (int) ( $row['published'] ?? 0 ) ),
+		);
+		set_transient( $key, $counts, 10 );
+
+		return $counts;
+	}
+
+	/**
+	 * A main photo of a new product of the supplier is due in the photo queue within the hour (index read);
+	 * one that waits for a later retry (a failed or missing photo) does not keep the card.
+	 */
+	private static function photos_due( string $supplier ): bool {
+		global $wpdb;
+
+		return null !== $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM ' . Schema::products() . ' WHERE images_rank = 0 AND images_at <= %d AND supplier = %s AND product_id > 0 LIMIT 1', time() + HOUR_IN_SECONDS, $supplier ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
 	}
 
 	/**
@@ -93,6 +157,7 @@ final class Activity {
 		$labels = array(
 			'import' => __( 'Uvoz proizvoda', 'connect-by-code' ),
 			'offers' => __( 'Cijene i zalihe', 'connect-by-code' ),
+			'photos' => __( 'Objava novih proizvoda', 'connect-by-code' ),
 		);
 
 		return $labels[ $key ] ?? $key;

@@ -36,6 +36,8 @@ class Product_Writer {
 		'on_sale',
 		'available',
 		'on_request',
+		'stock_state',
+		'offer_fields',
 		'content',
 		'content_hash',
 		'offer_hash',
@@ -71,6 +73,9 @@ class Product_Writer {
 
 	private Field_Registry $fields;
 
+	/** @var array<string, mixed>|null The connection's stock rules (Stock_Rules), read with each writer. */
+	private ?array $rules;
+
 	/** @var array<string, true> Content keys that do not count as a change of the product (volatile()). */
 	private array $volatile = array();
 
@@ -85,6 +90,7 @@ class Product_Writer {
 		$this->count      = $start['count'];
 		$this->offer_at   = (int) round( Run::data_time( $connection ) * 1000000 );
 		$this->fields     = new Field_Registry( $connection );
+		$this->rules      = Stock_Rules::of( $connection, true );
 
 		Run::writer( $this );
 	}
@@ -129,6 +135,11 @@ class Product_Writer {
 
 		$this->fields->see( $product['content'] );
 
+		// The shop's stock rules read the catalog's own fields; a newer price list keeps its result (OLDER).
+		if ( null !== $this->rules ) {
+			$product['stock_state'] = Stock_Rules::state( $this->rules, $product, null, $product['content'] );
+		}
+
 		$content = (string) json_encode( $product['content'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE );
 		$hashed  = array() === $this->volatile ? $content : (string) json_encode( array_diff_key( $product['content'], $this->volatile ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE );
 
@@ -146,6 +157,8 @@ class Product_Writer {
 			$product['on_sale'] ? 1 : 0,
 			self::available( $product ) ? 1 : 0,
 			self::on_request( $product ) ? 1 : 0,
+			$product['stock_state'] ?? null,
+			null,
 			$content,
 			md5( $product['name'] . "\n" . $product['brand'] . "\n" . $product['category'] . "\n" . $product['ean'] . "\n" . $hashed ),
 			self::offer_hash( $product ),
@@ -176,7 +189,16 @@ class Product_Writer {
 	 * @param array{price: ?float, retail_price: ?float, stock: ?int, availability: ?int, on_sale: bool, on_request?: bool} $offer
 	 */
 	public static function offer_hash( array $offer ): string {
-		return md5( (string) json_encode( array( $offer['price'], $offer['retail_price'], $offer['stock'], $offer['availability'], $offer['on_sale'], self::on_request( $offer ) ) ) );
+		$parts = array( $offer['price'], $offer['retail_price'], $offer['stock'], $offer['availability'], $offer['on_sale'], self::on_request( $offer ) );
+
+		// With stock rules their result is part of the offer; without them the hash stays as 2.1.6 wrote it.
+		if ( array_key_exists( 'stock_state', $offer ) ) {
+			$parts[] = null === $offer['stock_state'] ? 'u' : (int) $offer['stock_state'];
+			// Only the values the rules read: a price list field they ignore is no change of the offer.
+			$parts[] = array_key_exists( 'offer_used', $offer ) ? $offer['offer_used'] : ( $offer['offer_fields'] ?? null );
+		}
+
+		return md5( (string) json_encode( $parts ) );
 	}
 
 	/**
@@ -214,7 +236,8 @@ class Product_Writer {
 				price = IF(' . self::OLDER . ', price, VALUES(price)), retail_price = IF(' . self::OLDER . ', retail_price, VALUES(retail_price)),
 				stock = IF(' . self::OLDER . ', stock, VALUES(stock)), availability = IF(' . self::OLDER . ', availability, VALUES(availability)),
 				on_sale = IF(' . self::OLDER . ', on_sale, VALUES(on_sale)), available = IF(' . self::OLDER . ', available, VALUES(available)),
-				on_request = IF(' . self::OLDER . ', on_request, VALUES(on_request)), content = VALUES(content),
+				on_request = IF(' . self::OLDER . ', on_request, VALUES(on_request)),
+				stock_state = IF(' . self::OLDER . ', stock_state, VALUES(stock_state)), offer_fields = IF(' . self::OLDER . ', offer_fields, VALUES(offer_fields)), content = VALUES(content),
 				content_hash = VALUES(content_hash), offer_hash = IF(' . self::OLDER . ', offer_hash, VALUES(offer_hash)), active = 1, seen_at = VALUES(seen_at),
 				offer_at = IF(' . self::OLDER . ', offer_at, VALUES(offer_at))';
 

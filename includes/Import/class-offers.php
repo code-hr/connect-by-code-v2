@@ -13,7 +13,6 @@
 
 namespace ConnectByCode\Import;
 
-use ConnectByCode\Hub\Catalog\Feed;
 use ConnectByCode\License\License;
 use ConnectByCode\Migration\Sync_Hold;
 use ConnectByCode\Settings\Settings;
@@ -130,16 +129,12 @@ class Offers {
 	}
 
 	/**
-	 * An offer without stock in the feed counts as available, as a product of its own does. A level
-	 * supplier's offer without a known state (Feed::LEVELS) is never confirmed stock: it does not win
-	 * over an offer that has stock (2.1.6).
+	 * Confirmed stock only (2.1.7, every supplier): an offer whose stock is not mapped or not known is never
+	 * taken for available, so it never wins over an offer with stock. It does not hide or publish a product
+	 * either: the hide rules read no known stock as "leave it" (Product_Writer::unstated()).
 	 */
 	public static function in_stock( object $offer ): bool {
-		if ( null === $offer->in_stock ) {
-			return ! in_array( (string) ( $offer->supplier ?? '' ), Feed::LEVELS, true );
-		}
-
-		return (bool) (int) $offer->in_stock;
+		return null !== $offer->in_stock && (bool) (int) $offer->in_stock;
 	}
 
 	public static function on_request( object $offer ): bool {

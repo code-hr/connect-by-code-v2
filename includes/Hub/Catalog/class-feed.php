@@ -10,6 +10,7 @@ namespace ConnectByCode\Hub\Catalog;
 
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Suppliers\Custom;
+use ConnectByCode\Hub\Suppliers\Custom_Catalog;
 use ConnectByCode\Hub\Suppliers\Custom_File;
 use ConnectByCode\Hub\Suppliers\Registry;
 
@@ -33,19 +34,13 @@ class Feed {
 	/** Fields that come from price and stock, the part a price list refresh changes. */
 	private const OFFER_KEYS = array( 'price', 'retail_price', 'availability', 'stock' );
 
-	private const SELECT = 'SELECT sku, name, brand, category_id, ean, price, retail_price, stock, availability, available, on_request, offer_at, active, content, specs, details FROM {catalog_products}';
+	private const SELECT = 'SELECT sku, name, brand, category_id, ean, price, retail_price, stock, availability, available, on_request, stock_state, offer_fields, offer_at, active, content, specs, details FROM {catalog_products}';
 
-	/**
-	 * Suppliers that state availability as a level without pieces (MSAN 0–4 in GetProductsPriceList). A
-	 * level that is missing, empty or out of range is unknown: the shop keeps the stock it shows (2.1.6).
-	 */
-	public const LEVELS = array( 'msan' );
+	/** @var array<string, string> Supplier => how it states stock (stock_kind()). */
+	private static array $keeps = array();
 
 	/** Custom connections use EAN only from the key mapped to it. Named suppliers keep the column. */
 	private static bool $mapped_ean = false;
-
-	/** This read's supplier states levels (LEVELS). */
-	private static bool $levels = false;
 
 	/** This read's connection, its unread sources and the adapter's field places (2.1.4). */
 	private static int $connection = 0;
@@ -220,7 +215,7 @@ class Feed {
 		[ $where, $params ] = self::choice_rows( $connection, $categories );
 
 		$rows = Db::rows(
-			'SELECT sku, name, brand, category_id, ean, price, retail_price, stock, availability, available, on_request, offer_at, active, content, specs, details,
+			'SELECT sku, name, brand, category_id, ean, price, retail_price, stock, availability, available, on_request, stock_state, offer_fields, offer_at, active, content, specs, details,
 				content_changed_at >= ? AS content_changed, specs_changed_at >= ? AS specs_changed
 			FROM {catalog_products}
 			WHERE ' . $where . ' AND sku > ? AND (' . self::changed( $specs ) . ')
@@ -354,6 +349,16 @@ class Feed {
 		$paths  = array();
 		$found  = array();
 		$items  = array();
+		$gate   = self::gate( $settings );
+		$intake = array();
+
+		// The shop's intake (one stock result, as in page() and changes()) for a product it does not have
+		// yet: the item says so, so a SKU walk never makes what intake leaves out, also with stock unmapped.
+		if ( null !== $gate ) {
+			foreach ( Db::column( 'SELECT sku FROM {catalog_products} WHERE connection_id = ? AND sku IN (' . implode( ', ', array_fill( 0, count( $skus ), '?' ) ) . ') AND ' . $gate, array_merge( array( $connection ), $skus ) ) as $sku ) {
+				$intake[ (string) $sku ] = true;
+			}
+		}
 
 		foreach ( $rows as $row ) {
 			$found[ (string) $row['sku'] ] = true;
@@ -363,8 +368,14 @@ class Feed {
 			} elseif ( ! self::chosen( $row, $choice ) ) {
 				$items[] = self::marker( $row, self::EXCLUDED );
 			} else {
-				$paths   = array() === $paths ? Store::paths( $connection ) : $paths;
-				$items[] = self::item( $row, $settings, $paths, $private_hosts );
+				$paths = array() === $paths ? Store::paths( $connection ) : $paths;
+				$item  = self::item( $row, $settings, $paths, $private_hosts );
+
+				if ( ! isset( $intake[ (string) $row['sku'] ] ) ) {
+					$item['intake'] = false;
+				}
+
+				$items[] = $item;
 			}
 		}
 
@@ -391,7 +402,6 @@ class Feed {
 		$supplier = (string) Db::value( 'SELECT supplier FROM {connections} WHERE id = ?', array( $connection ) );
 
 		self::$mapped_ean = Custom::is( $supplier );
-		self::$levels     = in_array( $supplier, self::LEVELS, true );
 		self::$connection = $connection;
 		self::$unread     = Gaps::unread_of( $connection );
 		self::$unknown    = array();
@@ -489,7 +499,7 @@ class Feed {
 			$images  = array_merge( $main, array_map( static fn ( array $entry ): array => $entry + array( 'gallery' => true ), $rest ) );
 		}
 
-		[ $fields, $stock ] = self::fields( $row, $content, $settings['fields'], false );
+		[ $fields, $stock ] = self::fields( $row, $content, $settings['fields'], false, Stock_Rules::from( $settings ) );
 
 		$woo  = (array) $settings['woo'];
 		$item = array(
@@ -509,6 +519,17 @@ class Feed {
 		// Only when unknown, so the items (and hashes) of every other product stay as they were.
 		if ( $unknown ) {
 			$item['photos_unknown'] = true;
+		}
+
+		// The shop's SKU from another field than the product's key (2.1.7); only then, so other items stay.
+		$woo_sku = self::woo_sku( $row, $content, $settings, self::$mapped_ean );
+
+		if ( $woo_sku !== (string) $row['sku'] ) {
+			$item['woo_sku'] = $woo_sku;
+
+			if ( '' !== $woo_sku && (string) ( $settings['sku_apply'] ?? '' ) === self::sku_key( $settings ) ) {
+				$item['sku_apply'] = true;
+			}
 		}
 
 		if ( self::takes_specs( $settings ) ) {
@@ -661,6 +682,55 @@ class Feed {
 	}
 
 	/**
+	 * The supplier field mapped to the shop's SKU ('' when none is).
+	 *
+	 * @param array<string, mixed> $settings
+	 */
+	public static function sku_key( array $settings ): string {
+		foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $target ) {
+			if ( in_array( 'sku', self::target_list( $target ), true ) ) {
+				return (string) $key;
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * The shop's SKU of a catalog row: the product's key when SKU is mapped from the identity field, else the
+	 * value of the field mapped to SKU; '' when SKU is not taken or the field is empty (then nothing is made).
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $content
+	 * @param array<string, mixed> $settings
+	 */
+	public static function woo_sku( array $row, array $content, array $settings, bool $custom ): string {
+		$key = self::sku_key( $settings );
+
+		// A mapping saved before 2.1.7 may leave the supplier's code out (the old hub took it as the SKU
+		// without a row): it stays the SKU. Only "Ne preuzimaj" saved on the field itself takes none.
+		if ( '' === $key ) {
+			$fields = is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array();
+
+			return ! $custom && ! array_key_exists( 'sku', $fields ) ? (string) $row['sku'] : '';
+		}
+
+		$identity = $custom ? Custom_Catalog::identity( $settings ) : 'sku';
+
+		if ( $key === $identity ) {
+			return (string) $row['sku'];
+		}
+
+		$value = in_array( $key, self::COLUMNS, true ) ? ( $row[ $key ] ?? null ) : ( $content[ $key ] ?? null );
+
+		if ( is_array( $value ) ) {
+			$value = reset( $value );
+		}
+
+		return is_scalar( $value ) ? mb_substr( trim( (string) $value ), 0, 64 ) : '';
+	}
+
+	/**
 	 * Price and stock alone, for a product whose content stayed the same.
 	 *
 	 * @param array<string, mixed> $row
@@ -671,7 +741,7 @@ class Feed {
 	 * @return array{sku: string, part: string, fields: object, stock: array{quantity: int|null, in_stock: bool}|null, offer_at: int}
 	 */
 	private static function offer( array $row, array $settings ): array {
-		[ $fields, $stock ] = self::fields( $row, array(), $settings['fields'], true );
+		[ $fields, $stock ] = self::fields( $row, array(), $settings['fields'], true, Stock_Rules::from( $settings ) );
 
 		return array(
 			'sku'      => (string) $row['sku'],
@@ -690,7 +760,7 @@ class Feed {
 	 * @param array<string, string|list<string>> $map Supplier field => Woo target, or several targets.
 	 * @return array{0: array<string, mixed>, 1: array{quantity: int|null, in_stock: bool, on_request: bool}|null}
 	 */
-	private static function fields( array $row, array $content, array $map, bool $offer_only ): array {
+	private static function fields( array $row, array $content, array $map, bool $offer_only, ?array $config = null ): array {
 		$fields = array();
 		$stock  = null;
 
@@ -700,29 +770,13 @@ class Feed {
 				continue;
 			}
 
-			if ( $offer_only && ! in_array( $key, self::OFFER_KEYS, true ) && 'regular_price' !== $target && 'stock' !== $target ) {
+			if ( $offer_only && ! in_array( $key, self::OFFER_KEYS, true ) && ! in_array( $target, array( 'regular_price', 'stock_quantity', 'stock_status' ), true ) ) {
 				continue;
 			}
 
-			// A level supplier without a level for this product says nothing about its stock: never "none".
-			if ( 'stock' === $target && self::$levels && null === $row['stock'] && null === ( $row['availability'] ?? null ) ) {
-				$stock = array(
-					'quantity'   => null,
-					'in_stock'   => false,
-					'on_request' => false,
-					'unknown'    => true,
-				);
-
-				continue;
-			}
-
-			if ( 'stock' === $target ) {
-				$stock = array(
-					'quantity'   => null === $row['stock'] ? null : (int) $row['stock'],
-					'in_stock'   => (bool) $row['available'],
-					'on_request' => (bool) $row['on_request'],
-				);
-
+			// The two stock destinations make one entry together, after the loop (stock_entry()). The old
+			// "Zaliha" (2.1.6) is gone: a mapping still saved with it waits for the shop (remap()).
+			if ( 'stock_quantity' === $target || 'stock_status' === $target || 'stock' === $target ) {
 				continue;
 			}
 
@@ -775,7 +829,96 @@ class Feed {
 			}
 		}
 
+		if ( null !== $config ) {
+			$stock = self::stock_entry( $row, $content, $config );
+		}
+
 		return array( $fields, $stock );
+	}
+
+	/**
+	 * Whether a supplier's missing stock is unknown, never "available": its stock goes to the quantity or
+	 * status destination. Without a known state such a product keeps its stock and visibility, and its offer
+	 * is never confirmed stock for the winner.
+	 */
+	public static function unknown_keeps( string $supplier ): bool {
+		return '' !== self::stock_kind( $supplier );
+	}
+
+	/**
+	 * How a supplier states stock: 'pieces' (the quantity destination), 'status' (the status destination
+	 * alone), 'remap' (a mapping still saved with the removed "Zaliha", remap()) or '' (stock not mapped:
+	 * never written). Entries rebuilt from a link row (a winner, a restock) carry no flags, so the writer
+	 * asks this.
+	 */
+	public static function stock_kind( string $supplier ): string {
+		if ( ! isset( self::$keeps[ $supplier ] ) ) {
+			$row      = Db::row( 'SELECT settings FROM {connections} WHERE supplier = ?', array( $supplier ) );
+			$settings = json_decode( (string) ( $row['settings'] ?? '' ), true );
+			$settings = is_array( $settings ) ? $settings : array();
+			$config   = Stock_Rules::from( $settings );
+
+			self::$keeps[ $supplier ] = Stock_Rules::stale( $settings ) ? 'remap' : ( null === $config ? '' : ( array() === $config['quantity'] ? 'status' : 'pieces' ) );
+		}
+
+		return self::$keeps[ $supplier ];
+	}
+
+	/**
+	 * The supplier's saved mapping still sends stock to the removed "Zaliha (dosadašnje ponašanje)" (2.1.7):
+	 * nothing of it is written into the shop (Slots::active()) until the shop maps stock again, or leaves it
+	 * out, and saves. Its products, stock, prices, photos and statuses stay as they are.
+	 */
+	public static function remap( string $supplier ): bool {
+		return 'remap' === self::stock_kind( $supplier );
+	}
+
+	public static function forget_keeps(): void {
+		self::$keeps = array();
+	}
+
+	/**
+	 * The stock entry of the two stock destinations (2.1.7), from the row's one stock result (stock_state,
+	 * Stock_Rules::state()), the same the selection, the counts and the gate read:
+	 * - with the quantity: the real pieces ('pieces'), in stock and on order as the result says;
+	 * - status alone: the result without pieces ('status').
+	 * An unknown result is 'unknown': the shop keeps its state.
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $content Empty in a price pass: read from the row only when the quantity needs it.
+	 * @param array<string, mixed> $config  Stock_Rules::from().
+	 * @return array<string, mixed>
+	 */
+	private static function stock_entry( array $row, array $content, array $config ): array {
+		$state = null === ( $row['stock_state'] ?? null ) ? null : (int) $row['stock_state'];
+		$kind  = array() === $config['quantity'] ? array( 'status' => true ) : array( 'pieces' => true );
+
+		if ( null === $state ) {
+			return array(
+				'quantity'   => null,
+				'in_stock'   => false,
+				'on_request' => false,
+				'unknown'    => true,
+			) + $kind;
+		}
+
+		$pieces = null;
+
+		if ( isset( $kind['pieces'] ) ) {
+			if ( array() === $content && array() !== array_diff( $config['quantity'], array( 'stock', 'availability' ) ) ) {
+				$content = json_decode( (string) ( $row['content'] ?? '' ), true );
+				$content = is_array( $content ) ? $content : array();
+			}
+
+			$offer  = json_decode( (string) ( $row['offer_fields'] ?? '' ), true );
+			$pieces = Stock_Rules::pieces( $config, $row, is_array( $offer ) ? $offer : null, $content );
+		}
+
+		return array(
+			'quantity'   => $pieces,
+			'in_stock'   => Stock_Rules::IN === $state,
+			'on_request' => Stock_Rules::BACKORDER === $state,
+		) + $kind;
 	}
 
 	/**
@@ -981,7 +1124,7 @@ class Feed {
 		// Walked from the shop's own SKUs (connection_held), not from the whole catalog: a shop that keeps
 		// 5 of 50 000 products reads 5 rows (R08b). The same rows as the hub's EXISTS over the catalog.
 		return Db::rows(
-			'SELECT p.sku, p.name, p.brand, p.category_id, p.ean, p.price, p.retail_price, p.stock, p.availability, p.available, p.on_request, p.offer_at, p.active, p.content, p.specs, p.details,
+			'SELECT p.sku, p.name, p.brand, p.category_id, p.ean, p.price, p.retail_price, p.stock, p.availability, p.available, p.on_request, p.stock_state, p.offer_fields, p.offer_at, p.active, p.content, p.specs, p.details,
 				p.content_changed_at >= ? AS content_changed, p.specs_changed_at >= ? AS specs_changed
 			FROM {connection_held} AS shop_held
 			JOIN {catalog_products} AS p ON p.connection_id = shop_held.connection_id AND p.sku = shop_held.sku
@@ -1044,16 +1187,20 @@ class Feed {
 
 		$parent = 'content LIKE \'%cbc_variable%\'';
 
+		// One stock result for every decision: the adapter's columns as in 2.1.6, or the stock configuration's
+		// result (Stock_Rules::sql()), where unknown is neither in stock nor on request.
+		[ $available, $requested ] = Stock_Rules::sql( Stock_Rules::from( $settings ) );
+
 		if ( $intake['skip_no_stock'] && $intake['import_on_request'] ) {
-			return '(available = 1 OR on_request = 1 OR ' . $parent . ')';
+			return '(' . $available . ' = 1 OR ' . $requested . ' = 1 OR ' . $parent . ')';
 		}
 
 		if ( $intake['skip_no_stock'] ) {
-			return '((available = 1 AND on_request = 0) OR ' . $parent . ')';
+			return '((' . $available . ' = 1 AND ' . $requested . ' = 0) OR ' . $parent . ')';
 		}
 
 		if ( ! $intake['import_on_request'] ) {
-			return 'on_request = 0';
+			return $requested . ' = 0';
 		}
 
 		return '1 = 1';

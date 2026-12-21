@@ -132,6 +132,10 @@ class Imports {
 			wp_send_json_error( array( 'message' => __( 'Ovaj dobavljač nije spremljen u trgovini.', 'connect-by-code' ) ) );
 		}
 
+		if ( \ConnectByCode\Hub\Catalog\Feed::remap( $id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Zalihu ovog dobavljača treba ponovno mapirati na kartici Polja. Do spremanja se njegovi proizvodi ne mijenjaju.', 'connect-by-code' ) ) );
+		}
+
 		if ( ! Slots::active( $id ) ) {
 			wp_send_json_error( array( 'message' => __( 'Dobavljač je pauziran. Nastavi ga u postavkama dobavljača.', 'connect-by-code' ) ) );
 		}

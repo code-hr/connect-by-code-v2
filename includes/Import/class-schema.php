@@ -23,7 +23,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	private const VERSION = 26;
+	private const VERSION = 28;
 
 	private const OPTION = 'cbc_db_version';
 
@@ -90,11 +90,13 @@ class Schema {
   synced_at datetime NOT NULL,
   images text NULL,
   images_at int(10) unsigned NULL,
+  images_rank tinyint(1) unsigned NOT NULL DEFAULT 2,
   PRIMARY KEY  (supplier,sku),
   KEY product_id (product_id),
   KEY supplier_run (supplier,run),
   KEY ean (ean),
-  KEY images_at (images_at)
+  KEY images_at (images_at),
+  KEY images_due (images_rank,images_at)
 ) {$charset};"
 		);
 
@@ -180,6 +182,14 @@ class Schema {
 		// CNET fields 2.1.3 stored empty while their file did not come (26): unknown again, never "no photos".
 		if ( $installed > 0 && $installed < 26 ) {
 			\ConnectByCode\Hub\Suppliers\Also_Catalog::forget_unknown();
+		}
+
+		// Stock rules (27): catalog_products.stock_state and offer_fields, connections.stock_at, all empty. Nothing
+		// is computed on the upgrade: products, mappings and hashes stay until the shop saves rules.
+
+		// Photo queue order (28): only rows that still wait get their rank; nothing is queued or fetched.
+		if ( $installed > 0 && $installed < 28 ) {
+			$wpdb->query( $wpdb->prepare( 'UPDATE ' . self::products() . ' SET ' . \ConnectByCode\Images\Media_Queue::rank_sql() . ' WHERE images IS NOT NULL AND %d = %d', 1, 1 ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema, rank SQL constant.
 		}
 
 		update_option( self::OPTION, self::VERSION );

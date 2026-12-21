@@ -19,11 +19,13 @@ use ConnectByCode\Hub\Catalog\Files;
 use ConnectByCode\Hub\Catalog\Held;
 use ConnectByCode\Hub\Catalog\Images;
 use ConnectByCode\Hub\Catalog\Source_Fields;
+use ConnectByCode\Hub\Catalog\Stock_Rules;
 use ConnectByCode\Hub\Catalog\Store;
 use ConnectByCode\Hub\Connections;
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Http_Error;
 use ConnectByCode\Hub\Jobs\Catalog_Fields;
+use ConnectByCode\Hub\Jobs\Stock_Recompute;
 use ConnectByCode\Hub\Queue;
 use ConnectByCode\Hub\Schedule;
 use ConnectByCode\Hub\Slots;
@@ -37,6 +39,9 @@ use ConnectByCode\License\License;
 defined( 'ABSPATH' ) || exit;
 
 class Catalog {
+
+	/** Supplier fields a price list refresh updates too (hub columns): the only sources of the price for now. */
+	private const PRICE_KEYS = array( 'price', 'retail_price' );
 
 	/** @var array<string, mixed> Query of the request path. */
 	private array $query;
@@ -109,10 +114,29 @@ class Catalog {
 				$fields         = self::with_nests( $fields, $outline['nests'] );
 				$data['source'] = $outline['source'];
 
-				// Suggestions only until the merchant saves a mapping; a saved one is never changed.
-				if ( array() === (array) ( $saved['fields'] ?? array() ) ) {
-					$fields = Field_Names::suggest( $fields, Custom_Catalog::role_map( $credentials ) );
+				// Suggestions only until the merchant saves a mapping; a saved one is never changed. They stay
+				// as the recommendation ("Vrati preporučeno mapiranje").
+				$suggested = array_column( Field_Names::suggest( $fields, Custom_Catalog::role_map( $credentials ) ), 'target', 'key' );
+				$fresh     = array() === (array) ( $saved['fields'] ?? array() );
+
+				foreach ( $fields as $i => $field ) {
+					$target                      = $suggested[ $field['key'] ] ?? '';
+					$fields[ $i ]['recommended'] = is_array( $target ) ? (string) ( $target[0] ?? '' ) : (string) $target;
+
+					if ( $fresh ) {
+						$fields[ $i ]['target'] = $target;
+					}
 				}
+
+				$data['identity'] = Custom_Catalog::identity( $saved );
+			} else {
+				foreach ( $fields as $i => $field ) {
+					$target                      = $field['target'] ?? '';
+					$fields[ $i ]['recommended'] = is_array( $target ) ? (string) ( $target[0] ?? '' ) : (string) $target;
+				}
+
+				$data['identity']   = 'sku';
+				$data['price_keys'] = self::PRICE_KEYS;
 			}
 
 			$data += array(
@@ -123,10 +147,65 @@ class Catalog {
 				'settings'    => array() === $saved ? null : $saved,
 				// Fields of item details still being learned (or not known yet): the wizard says so and asks again.
 				'item_fields' => Catalog_Fields::state( $id, $source ),
+				// The stock rule editor: the fields a rule reads, the supplier's recommendation, a recompute.
+				'stock'       => array(
+					'fields'      => self::rule_fields( $fields ),
+					'recommended' => $custom ? null : Stock_Rules::recommended( $supplier ),
+					// The field a mapping still sends to the removed "Zaliha" (2.1.7): the shop maps stock again.
+					'remap'       => Stock_Rules::field_of( $saved, 'stock' ),
+					'paused'      => '' !== Slots::paused( $connection ),
+					'recompute'   => null === ( $connection['stock_at'] ?? null ) ? null : array( 'paused' => '' !== Slots::paused( $connection ) ),
+				),
 			);
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Each field key a stock rule or the quantity may name, with the keys holding its value: its source
+	 * fields first (the value as the supplier gives it, Microline's -1 included), the prepared key last.
+	 *
+	 * @param array<string, string> $labels  Mappable keys (Fields::mappable()).
+	 * @param array<string, string> $aliases Source field id => prepared key (Fields::aliases()).
+	 * @return array<string, list<string>>
+	 */
+	private static function rule_keys( array $labels, array $aliases ): array {
+		$out = array();
+
+		foreach ( array_keys( $labels ) as $key ) {
+			$out[ (string) $key ] = array_merge( array_map( 'strval', array_keys( $aliases, (string) $key, true ) ), array( (string) $key ) );
+		}
+
+		foreach ( $aliases as $alias => $key ) {
+			if ( isset( $out[ $key ] ) ) {
+				$out[ (string) $alias ] = $out[ $key ];
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Fields of the Polja table for the stock rules: a prepared key read from several places (ALSO's stock:
+	 * catalog status, then pieces) is offered as its first source field, whose value a rule compares.
+	 *
+	 * @param list<array<string, mixed>> $fields Fields::describe() rows.
+	 * @return list<array{key: string, label: string, source: string, sample: string}>
+	 */
+	private static function rule_fields( array $fields ): array {
+		$out = array();
+
+		foreach ( $fields as $field ) {
+			$out[] = array(
+				'key'    => array() === ( $field['rule'] ?? array() ) ? (string) $field['key'] : Source_Fields::id( (string) $field['source'], (string) $field['label'] ),
+				'label'  => (string) $field['label'],
+				'source' => (string) $field['source'],
+				'sample' => (string) ( $field['sample'] ?? '' ),
+			);
+		}
+
+		return $out;
 	}
 
 	/**
@@ -231,29 +310,55 @@ class Catalog {
 			$fields[ (string) $key ] = count( $list ) > 1 ? $list : ( $list[0] ?? '' );
 		}
 
-		if ( $source instanceof Custom_Catalog ) {
-			$chosen = array();
+		$previous = self::settings( $connection );
 
-			foreach ( $fields as $target ) {
-				foreach ( self::target_list( $target ) as $item ) {
-					$chosen[] = $item;
-				}
-			}
-
-			$needs = Custom_Catalog::needs( Connections::credentials( $connection ) );
-
-			if ( ! in_array( 'sku', $chosen, true ) || ! in_array( 'name', $chosen, true ) || ! in_array( 'regular_price', $chosen, true ) ) {
-				throw new Http_Error( 422, 'fields', 'SKU, naziv i cijena moraju biti mapirani.' );
-			}
-
-			if ( '' !== $needs['stock'] && ! in_array( 'stock', self::target_list( $fields[ $needs['stock'] ] ?? '' ), true ) ) {
-				throw new Http_Error( 422, 'fields', 'Zaliha iz koraka povezivanja mora ići na Zalihu.' );
-			}
-		} elseif ( array() === self::target_list( $fields['name'] ?? '' ) || array() === self::target_list( $fields['price'] ?? '' ) ) {
-			throw new Http_Error( 422, 'fields', 'Naziv i cijena moraju se preuzimati.' );
+		// Stock (2.1.7): the quantity and/or the status destination, or none. The old "Zaliha (dosadašnje
+		// ponašanje)" is removed and never saved again. The status is the result of the shop's rules, so it is
+		// saved only with them.
+		if ( isset( $seen['stock'] ) ) {
+			throw new Http_Error( 422, 'fields', 'Odredište „Zaliha (dosadašnje ponašanje)” je uklonjeno. Zalihu mapiraj na „Količina zalihe” i/ili „Status zalihe” ili je ostavi nemapiranu.' );
 		}
 
-		$previous = self::settings( $connection );
+		$stock_rules = null;
+		$quantity    = Stock_Rules::field_of( array( 'fields' => $fields ), 'stock_quantity' );
+
+		$sources = self::rule_keys( $labels, $aliases );
+
+		if ( isset( $seen['stock_status'] ) ) {
+			try {
+				$stock_rules = Stock_Rules::clean( $input['stock_rules'] ?? $previous['stock_rules'] ?? Stock_Rules::recommended( $supplier ), $sources );
+			} catch ( \InvalidArgumentException $error ) {
+				throw new Http_Error( 422, 'stock_rules', $error->getMessage() );
+			}
+		}
+
+		// Nothing is required for the save itself (2.1.7): a supplier may give only prices, stock or content.
+		// New products need SKU, name and a price (Product_Writer::may_create()); the wizard says what is missing.
+		// The price goes only from a field the price list pass reads too (2.1.8 widens it), never stale.
+		if ( ! $source instanceof Custom_Catalog ) {
+			foreach ( $fields as $key => $target ) {
+				if ( in_array( 'regular_price', self::target_list( $target ), true ) && ! in_array( (string) $key, self::PRICE_KEYS, true ) ) {
+					throw new Http_Error( 422, 'fields', 'Nabavna cijena se preuzima samo iz polja cijene dobavljača.' );
+				}
+			}
+		}
+
+		$identity = '';
+
+		// An own supplier's products are its rows: their key is fixed with the first mapping and stays when the
+		// shop maps its SKU from another field later.
+		if ( $source instanceof Custom_Catalog ) {
+			$identity = null === $connection['configured_at'] ? '' : Custom_Catalog::identity( is_array( $previous ) ? $previous : array() );
+
+			if ( '' === $identity ) {
+				$identity = Custom_Catalog::identity( array( 'fields' => $fields ) );
+			}
+
+			if ( '' === $identity ) {
+				throw new Http_Error( 422, 'fields', 'Prvo spremanje traži polje SKU: po njemu se proizvodi dobavljača razlikuju.' );
+			}
+		}
+
 		$old      = is_array( $previous['categories'] ?? null ) ? array_map( 'strval', $previous['categories'] ) : array();
 		$added    = array_values( array_diff( $categories, $old ) );
 		$removed  = array_values( array_diff( $old, $categories ) );
@@ -273,6 +378,26 @@ class Catalog {
 
 		if ( null !== $intake ) {
 			$settings['intake'] = $intake;
+		}
+
+		if ( '' !== $identity ) {
+			$settings['identity'] = $identity;
+		}
+
+		if ( null !== $stock_rules ) {
+			$settings['stock_rules'] = $stock_rules;
+		}
+
+		if ( '' !== $quantity ) {
+			$settings['stock_quantity'] = $sources[ $quantity ] ?? array( $quantity );
+		}
+
+		// The SKU of products already in the shop changes only with the shop's confirmation (after the review),
+		// and only while SKU comes from the field it was confirmed for.
+		$sku_key = Feed::sku_key( array( 'fields' => $fields ) );
+
+		if ( '' !== $sku_key && ( ! empty( $input['sku_apply'] ) || ( is_array( $previous ) && $sku_key === (string) ( $previous['sku_apply'] ?? '' ) ) ) ) {
+			$settings['sku_apply'] = $sku_key;
 		}
 
 		$rebuild = false;
@@ -317,15 +442,26 @@ class Catalog {
 		$changed  = self::json( $settings ) !== (string) ( $connection['settings'] ?? '' );
 		$identity = $source instanceof Custom_Catalog && null === $connection['configured_at'];
 
+		// Other stock rules (or none any more) are applied to the stored catalog in the background, from local
+		// data only (Jobs\Stock_Recompute); the shop's reads wait for it. Saving works while paused.
+		$restock = Stock_Recompute::revision( Stock_Rules::from( $settings ) ) !== Stock_Recompute::revision( is_array( $previous ) ? Stock_Rules::from( $previous ) : null );
+
 		// The first mapping of an own supplier renames its rows in the background (Jobs\Custom_Identity);
 		// the shop's reads wait for it.
 		Db::run(
-			'UPDATE {connections} SET settings = ?, configured_at = UTC_TIMESTAMP()' . ( $identity ? ', identity_at = UTC_TIMESTAMP()' : '' ) . ' WHERE id = ?',
+			'UPDATE {connections} SET settings = ?, configured_at = UTC_TIMESTAMP()' . ( $identity ? ', identity_at = UTC_TIMESTAMP()' : '' ) . ( $restock ? ', stock_at = UTC_TIMESTAMP()' : '' ) . ' WHERE id = ?',
 			array( self::json( $settings ), $id )
 		);
 
 		if ( $identity ) {
 			Queue::push( 'custom_identity', array( 'connection' => $id ) );
+		}
+
+		Stock_Rules::forget();
+		Feed::forget_keeps();
+
+		if ( $restock ) {
+			Queue::push( 'stock_rules', array( 'connection' => $id ) );
 		}
 
 		if ( $changed ) {
@@ -599,12 +735,15 @@ class Catalog {
 		$sku        = is_string( $this->query['sku'] ?? null ) ? mb_substr( $this->query['sku'], 0, 64 ) : '';
 		$url        = is_string( $this->query['url'] ?? null ) ? $this->query['url'] : '';
 
+		// Connect's own answer, not the supplier's 404: the product left the catalog or its selection, or the
+		// address is no longer a mapped photo of it. The shop drops the request (a content write brings the
+		// current one); a real 404 of the supplier stays no_image below.
 		if (
 			null === $source
 			|| ! in_array( Images::host( $url ), $source->private_image_hosts(), true )
 			|| ! in_array( $url, Images::of( (int) $connection['id'], $sku ), true )
 		) {
-			throw new Http_Error( 404, 'no_image', 'Ove slike nema u katalogu dobavljača.' );
+			throw new Http_Error( 404, 'photo_stale', 'Ova adresa slike više nije u aktualnom katalogu dobavljača.' );
 		}
 
 		if ( Connections::CONNECTED !== $connection['status'] ) {
@@ -637,6 +776,384 @@ class Catalog {
 	 * @return array<string, mixed>
 	 * @throws Http_Error Without a license, an active license, the connection, or paused beyond the plan.
 	 */
+	/** Distinct values the stock preview lists per field. */
+	public const PREVIEW_VALUES = 300;
+
+	/**
+	 * What stock rules not saved yet would give (2.1.7), read only, with the same engine as the sync
+	 * (Stock_Rules::state() over the stored rows): the values of each field the rules read and what they
+	 * lead to, totals, the expected changes of products in the shop, quantity against status and unknown
+	 * values. Nothing is saved or asked. Stops after $seconds: the answer then says how far it got.
+	 *
+	 * @param array<string, mixed> $fields     The mapping as in the form.
+	 * @param mixed                $rules      The rules as in the form.
+	 * @param list<string>         $categories The choice in the form; empty: the whole catalog.
+	 * @return array<string, mixed>
+	 * @throws Http_Error Rules that would not be saved (the same check as saving).
+	 */
+	public static function stock_preview( string $supplier, array $fields, $rules, array $categories, float $seconds = 15.0 ): array {
+		global $wpdb;
+
+		$connection  = self::connection( $supplier, false );
+		$id          = (int) $connection['id'];
+		$source      = Registry::catalog( $supplier );
+		$credentials = Connections::credentials( $connection );
+		$prepared    = $source instanceof Custom_Catalog ? Custom_Catalog::fields_of( $credentials ) : ( null === $source ? array() : $source->fields() );
+		$aliases     = null === $source ? array() : Fields::aliases( $prepared, $source->origins(), $source->sources( $credentials ) );
+		$keys        = self::rule_keys( Fields::mappable( $id, $prepared ), $aliases );
+		$fields      = self::unalias( $fields, $aliases );
+		$settings    = array( 'fields' => $fields );
+		$quantity    = Stock_Rules::field_of( $settings, 'stock_quantity' );
+
+		if ( Stock_Rules::maps( $settings, 'stock_status' ) ) {
+			try {
+				$settings['stock_rules'] = Stock_Rules::clean( $rules, $keys );
+			} catch ( \InvalidArgumentException $error ) {
+				throw new Http_Error( 422, 'stock_rules', $error->getMessage() );
+			}
+		}
+
+		if ( '' !== $quantity ) {
+			$settings['stock_quantity'] = $keys[ $quantity ] ?? array( $quantity );
+		}
+
+		$config = Stock_Rules::from( $settings );
+		$out    = array(
+			'complete'       => true,
+			'scanned'        => 0,
+			'total'          => 0,
+			'totals'         => array_fill_keys( array( 'instock', 'outofstock', 'onbackorder', 'keep' ), 0 ),
+			'invalid'        => 0,
+			'values'         => array(),
+			'changes'        => array(
+				'linked'      => 0,
+				'change'      => 0,
+				'transitions' => array(),
+				'quantity'    => 0,
+			),
+			'contradictions' => array(
+				'count'    => 0,
+				'examples' => array(),
+			),
+		);
+
+		if ( null === $config ) {
+			return $out;
+		}
+
+		// The fields a rule or the quantity reads, each with the keys its value is in.
+		$watch = array();
+
+		foreach ( $config['groups'] as $group ) {
+			foreach ( $group['when'] as $condition ) {
+				$watch[ (string) $condition['field'] ] = $condition['keys'];
+			}
+		}
+
+		if ( '' !== $quantity ) {
+			$watch[ $quantity ] = $config['quantity'];
+		}
+
+		$values = array_fill_keys( array_keys( $watch ), array() );
+		$more   = array_fill_keys( array_keys( $watch ), false );
+		$names  = array( Stock_Rules::IN => 'instock', Stock_Rules::OUT => 'outofstock', Stock_Rules::BACKORDER => 'onbackorder' );
+		$shop   = \ConnectByCode\Settings\Settings::get();
+		$asked  = ! empty( $shop['import_on_request'] );
+		$chosen = array() === $categories ? array() : self::categories( $id, $categories );
+		$scope  = array() === $chosen ? '' : ' AND category_id IN (' . implode( ', ', array_fill( 0, count( $chosen ), '?' ) ) . ')';
+		$links  = \ConnectByCode\Import\Schema::products();
+		$until  = microtime( true ) + $seconds;
+		$after  = '';
+
+		$out['total'] = (int) Db::value( 'SELECT COUNT(*) FROM {catalog_products} WHERE connection_id = ? AND active = 1' . $scope, array_merge( array( $id ), $chosen ) );
+
+		do {
+			$rows = Db::rows(
+				'SELECT sku, stock, availability, offer_fields, content FROM {catalog_products} WHERE connection_id = ? AND active = 1' . $scope . ' AND sku > ? ORDER BY sku LIMIT 500',
+				array_merge( array( $id ), $chosen, array( $after ) )
+			);
+
+			if ( array() === $rows ) {
+				break;
+			}
+
+			$after  = (string) end( $rows )['sku'];
+			$states = array();
+
+			foreach ( $rows as $row ) {
+				++$out['scanned'];
+
+				$offer   = json_decode( (string) ( $row['offer_fields'] ?? '' ), true );
+				$offer   = is_array( $offer ) ? $offer : null;
+				$content = json_decode( (string) $row['content'], true );
+				$content = is_array( $content ) ? $content : array();
+				$state   = Stock_Rules::state( $config, $row, $offer, $content );
+				$name    = $names[ $state ] ?? 'keep';
+
+				++$out['totals'][ $name ];
+				$states[ (string) $row['sku'] ] = array( $state, '' === $quantity ? null : Stock_Rules::pieces( $config, $row, $offer, $content ) );
+
+				foreach ( $watch as $field => $held ) {
+					$value = Stock_Rules::value( array( 'keys' => $held ), $row, $offer, $content );
+					$value = is_array( $value ) ? ( 1 === count( $value ) ? reset( $value ) : wp_json_encode( $value ) ) : $value;
+					$text  = is_scalar( $value ) ? trim( (string) $value ) : '';
+
+					if ( ! isset( $values[ $field ][ $text ] ) ) {
+						if ( count( $values[ $field ] ) >= self::PREVIEW_VALUES ) {
+							$more[ $field ] = true;
+							continue;
+						}
+
+						$values[ $field ][ $text ] = array( 0, array() );
+					}
+
+					++$values[ $field ][ $text ][0];
+					$values[ $field ][ $text ][1][ $name ] = true;
+				}
+
+				if ( '' !== $quantity && null === $states[ (string) $row['sku'] ][1] ) {
+					$raw = Stock_Rules::value( array( 'keys' => $config['quantity'] ), $row, $offer, $content );
+
+					if ( is_scalar( $raw ) && '' !== trim( (string) $raw ) ) {
+						++$out['invalid'];
+					}
+				}
+
+				// Quantity and status that say different things: the pieces decide (Stock_Rules::state()).
+				if ( '' !== $quantity && $config['status'] && null !== $states[ (string) $row['sku'] ][1] ) {
+					$pieces = $states[ (string) $row['sku'] ][1];
+					$status = Stock_Rules::status( $config, $row, $offer, $content );
+
+					if ( ( $pieces > 0 && in_array( $status, array( Stock_Rules::OUT, Stock_Rules::BACKORDER ), true ) ) || ( $pieces <= 0 && Stock_Rules::IN === $status ) ) {
+						++$out['contradictions']['count'];
+
+						if ( count( $out['contradictions']['examples'] ) < 5 ) {
+							$out['contradictions']['examples'][] = array( (string) $row['sku'], $pieces, $names[ $status ] );
+						}
+					}
+				}
+			}
+
+			self::preview_changes( $out['changes'], $wpdb->get_results( $wpdb->prepare( "SELECT sku, product_id FROM {$links} WHERE supplier = %s AND product_id > 0 AND sku IN (" . implode( ', ', array_fill( 0, count( $states ), '%s' ) ) . ')', array_merge( array( $supplier ), array_map( 'strval', array_keys( $states ) ) ) ), ARRAY_A ), $states, '' !== $quantity, $asked ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table name from Schema, one placeholder per SKU.
+		} while ( microtime( true ) < $until );
+
+		$out['complete'] = $out['scanned'] >= $out['total'];
+
+		foreach ( $values as $field => $list ) {
+			uasort( $list, static fn ( array $a, array $b ): int => $b[0] <=> $a[0] );
+
+			$out['values'][ $field ] = array(
+				'list'    => array_map(
+					static fn ( string $value, array $seen ): array => array( $value, $seen[0], 1 === count( $seen[1] ) ? (string) array_key_first( $seen[1] ) : 'mixed' ),
+					array_map( 'strval', array_keys( $list ) ),
+					array_values( $list )
+				),
+				'limited' => $more[ $field ],
+			);
+		}
+
+		ksort( $out['changes']['transitions'] );
+		$out['changes']['transitions'] = array_map(
+			static fn ( string $move, int $count ): array => array_merge( explode( '>', $move ), array( $count ) ),
+			array_keys( $out['changes']['transitions'] ),
+			array_values( $out['changes']['transitions'] )
+		);
+
+		return $out;
+	}
+
+	/**
+	 * Expected stock status changes of linked products: as Product_Writer::stock() would write the result.
+	 * A status alone leaves a product that manages its pieces alone; a locked product stays as it is.
+	 *
+	 * @param array<string, mixed>                          $changes
+	 * @param list<array{sku: string, product_id: string}>  $links
+	 * @param array<string, array{0: ?int, 1: ?int}>        $states SKU => [result, pieces].
+	 */
+	private static function preview_changes( array &$changes, array $links, array $states, bool $pieces, bool $asked ): void {
+		if ( array() === $links ) {
+			return;
+		}
+
+		global $wpdb;
+
+		$ids  = array_map( static fn ( array $link ): int => (int) $link['product_id'], $links );
+		$meta = array();
+
+		foreach ( $wpdb->get_results( "SELECT post_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ('_stock_status', '_manage_stock', '_cbc_locked') AND post_id IN (" . implode( ',', $ids ) . ')', ARRAY_A ) as $row ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integers.
+			$meta[ (int) $row['post_id'] ][ (string) $row['meta_key'] ] = (string) $row['meta_value'];
+		}
+
+		foreach ( $links as $link ) {
+			[ $state, $count ] = $states[ (string) $link['sku'] ] ?? array( null, null );
+			$own                = $meta[ (int) $link['product_id'] ] ?? array();
+			$now                = $own['_stock_status'] ?? 'instock';
+
+			++$changes['linked'];
+
+			if ( null === $state || 'yes' === ( $own['_cbc_locked'] ?? '' ) ) {
+				continue;
+			}
+
+			if ( ! $pieces && 'yes' === ( $own['_manage_stock'] ?? '' ) ) {
+				++$changes['quantity'];
+				continue;
+			}
+
+			if ( Stock_Rules::IN === $state ) {
+				$next = 'instock';
+			} elseif ( Stock_Rules::BACKORDER === $state && $asked ) {
+				$next = 'onbackorder';
+			} else {
+				$next = 'outofstock';
+			}
+
+			if ( $next !== $now ) {
+				++$changes['change'];
+				$move = $now . '>' . $next;
+
+				$changes['transitions'][ $move ] = ( $changes['transitions'][ $move ] ?? 0 ) + 1;
+			}
+		}
+	}
+
+	/**
+	 * What taking the shop's SKU from $key would do to the products this supplier has in the shop (2.1.7):
+	 * read only, from the local catalog and the shop's SKU index; nothing is asked or written. Collisions are
+	 * SKUs another product holds or two products would get; such a product keeps its SKU.
+	 *
+	 * @return array{linked: int, change: int, same: int, empty: int, missing: int, collide: int, examples: list<array{0: string, 1: string}>, complete: bool}
+	 */
+	public static function sku_review( string $supplier, string $key, float $seconds = 15.0 ): array {
+		global $wpdb;
+
+		$connection = self::connection( $supplier, false );
+		$id         = (int) $connection['id'];
+		$source     = Registry::catalog( $supplier );
+		$custom     = $source instanceof Custom_Catalog;
+		$saved      = self::settings( $connection ) ?? array();
+		$out        = array(
+			'linked'   => 0,
+			'change'   => 0,
+			'same'     => 0,
+			'empty'    => 0,
+			'missing'  => 0,
+			'collide'  => 0,
+			'examples' => array(),
+			'complete' => true,
+		);
+
+		if ( null === $source || '' === $key ) {
+			return $out;
+		}
+
+		$credentials = Connections::credentials( $connection );
+		$prepared    = $custom ? Custom_Catalog::fields_of( $credentials ) : $source->fields();
+		$key         = (string) array_key_first( self::unalias( array( $key => 'sku' ), Fields::aliases( $prepared, $source->origins(), $source->sources( $credentials ) ) ) );
+		$settings    = array( 'fields' => array( $key => 'sku' ) );
+
+		if ( $custom ) {
+			$identity = Custom_Catalog::identity( $saved );
+
+			if ( '' === $identity ) {
+				return $out;
+			}
+
+			$settings['identity'] = $identity;
+		}
+
+		$links  = \ConnectByCode\Import\Schema::products();
+		$lookup = $wpdb->prefix . 'wc_product_meta_lookup';
+		$until  = microtime( true ) + $seconds;
+		$after  = '';
+		$seen   = array();
+
+		do {
+			$page = $wpdb->get_results( $wpdb->prepare( "SELECT sku, product_id FROM {$links} WHERE supplier = %s AND product_id > 0 AND sku > %s ORDER BY sku LIMIT 500", $supplier, $after ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+
+			if ( array() === $page ) {
+				break;
+			}
+
+			$after = (string) end( $page )['sku'];
+			$skus  = array_column( $page, 'sku' );
+			$rows  = array();
+
+			foreach ( Db::rows( 'SELECT sku, name, brand, ean, price, retail_price, content FROM {catalog_products} WHERE connection_id = ? AND sku IN (' . implode( ', ', array_fill( 0, count( $skus ), '?' ) ) . ')', array_merge( array( $id ), $skus ) ) as $row ) {
+				$rows[ (string) $row['sku'] ] = $row;
+			}
+
+			$ids     = array_map( 'intval', array_column( $page, 'product_id' ) );
+			$current = array();
+
+			foreach ( $wpdb->get_results( "SELECT product_id, sku FROM {$lookup} WHERE product_id IN (" . implode( ',', $ids ) . ')', ARRAY_A ) as $found ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integers.
+				$current[ (int) $found['product_id'] ] = (string) $found['sku'];
+			}
+
+			$moves = array();
+
+			foreach ( $page as $link ) {
+				++$out['linked'];
+				$row = $rows[ (string) $link['sku'] ] ?? null;
+
+				if ( null === $row ) {
+					++$out['missing'];
+					continue;
+				}
+
+				$content = json_decode( (string) $row['content'], true );
+				$new     = Feed::woo_sku( $row, is_array( $content ) ? $content : array(), $settings, $custom );
+				$product = (int) $link['product_id'];
+				$old     = $current[ $product ] ?? '';
+
+				if ( '' === $new ) {
+					++$out['empty'];
+				} elseif ( $new === $old ) {
+					++$out['same'];
+				} else {
+					$moves[ $new ][] = array( $product, $old );
+				}
+			}
+
+			$held = array();
+
+			if ( array() !== $moves ) {
+				$names = array_map( 'strval', array_keys( $moves ) );
+
+				foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT product_id, sku FROM {$lookup} WHERE sku IN (" . implode( ', ', array_fill( 0, count( $names ), '%s' ) ) . ')', $names ), ARRAY_A ) as $found ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- placeholders built above.
+					$held[ (string) $found['sku'] ][] = (int) $found['product_id'];
+				}
+			}
+
+			foreach ( $moves as $new => $products ) {
+				$new = (string) $new;
+
+				foreach ( $products as $index => [ $product, $old ] ) {
+					$other = array_diff( $held[ $new ] ?? array(), array( $product ) );
+
+					if ( array() !== $other || $index > 0 || isset( $seen[ $new ] ) ) {
+						++$out['collide'];
+					} else {
+						++$out['change'];
+
+						if ( count( $out['examples'] ) < 5 ) {
+							$out['examples'][] = array( $old, $new );
+						}
+					}
+
+					$seen[ $new ] = true;
+				}
+			}
+
+			if ( microtime( true ) > $until ) {
+				$out['complete'] = count( $page ) < 500;
+				break;
+			}
+		} while ( 500 === count( $page ) );
+
+		return $out;
+	}
+
 	public static function connection( string $supplier, bool $refresh, bool $working = false ): array {
 		if ( ! License::has_license() ) {
 			throw new Http_Error( 401, 'token' );
@@ -675,6 +1192,11 @@ class Catalog {
 		// The first mapping still renames the rows: the shop waits instead of reading half-named products.
 		if ( $read && null !== ( $connection['identity_at'] ?? null ) ) {
 			throw new Http_Error( 503, 'preparing', 'Pripremam šifre proizvoda. Uvoz se nastavlja automatski.' );
+		}
+
+		// New stock rules are applied to the whole catalog first (Jobs\Stock_Recompute): never half old, half new.
+		if ( $read && null !== ( $connection['stock_at'] ?? null ) ) {
+			throw new Http_Error( 503, 'preparing', 'Primjenjujem pravila zalihe na katalog. Uvoz se nastavlja automatski.' );
 		}
 
 		// A connection configured before its local catalog was ever read (moved from the old hub): an empty

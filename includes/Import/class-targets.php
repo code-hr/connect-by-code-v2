@@ -65,7 +65,8 @@ class Targets {
 		'virtual'           => array( 'general', 'bool', 'sn', 'virtual', false ),
 		'sku'               => array( 'inventory', 'identity', 'sv', 'sku', false ),
 		'global_unique_id'  => array( 'inventory', 'gtin', 'svn', 'global_unique_id', true ),
-		'stock'             => array( 'inventory', 'stock', 'svn', 'stock_quantity', false ),
+		'stock_quantity'    => array( 'inventory', 'stock', 'svn', 'stock_quantity', false ),
+		'stock_status'      => array( 'inventory', 'stock', 'svn', 'stock_status', true ),
 		'backorders'        => array( 'inventory', 'choice', 'svn', 'backorders', false ),
 		'low_stock_amount'  => array( 'inventory', 'count', 'svn', 'low_stock_amount', false ),
 		'sold_individually' => array( 'inventory', 'bool', 'sv', 'sold_individually', false ),
@@ -94,7 +95,6 @@ class Targets {
 		'tax_class'         => 'tax_class',
 		'sku'               => 'sku',
 		'global_unique_id'  => 'global_unique_id',
-		'stock'             => 'stock',
 		'backorders'        => 'backorders',
 		'low_stock_amount'  => 'low_stock_amount',
 		'sold_individually' => 'sold_individually',
@@ -440,6 +440,8 @@ class Targets {
 		);
 		$own     = array(
 			'regular_price'  => __( 'Nabavna cijena', 'connect-by-code' ),
+			'stock_quantity' => __( 'Količina zalihe', 'connect-by-code' ),
+			'stock_status'   => __( 'Status zalihe', 'connect-by-code' ),
 			'image'          => __( 'Product image', 'woocommerce' ),
 			'gallery'        => __( 'Product gallery', 'woocommerce' ),
 			'specifications' => __( 'Atributi iz specifikacija', 'connect-by-code' ),

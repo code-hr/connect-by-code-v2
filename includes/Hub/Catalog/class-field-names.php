@@ -26,7 +26,7 @@ class Field_Names {
 		'sku'               => array( array( 'sku', 'sifra', 'sifra artikla', 'sifra proizvoda', 'sifra izdelka', 'product code', 'item code', 'article number', 'koda', 'koda izdelka' ), array() ),
 		'name'              => array( array( 'name', 'naziv', 'title', 'product name', 'naziv artikla', 'naziv proizvoda', 'izdelek ime', 'ime izdelka', 'ime artikla' ), array( 'ime' ) ),
 		'regular_price'     => array( array( 'nabavna cijena', 'nabavna cena', 'nabavna', 'purchase price', 'cost price', 'cost', 'vpc', 'veleprodajna cijena', 'veleprodajna cena', 'dealer price', 'wholesale price' ), array( 'price', 'cijena', 'cena' ) ),
-		'stock'             => array( array( 'stock', 'zaliha', 'zaloga', 'quantity', 'qty', 'kolicina', 'kolicina na zalihi', 'stock quantity', 'available quantity', 'na zalihi', 'stanje zalihe' ), array() ),
+		'stock_quantity'    => array( array( 'stock', 'zaliha', 'zaloga', 'quantity', 'qty', 'kolicina', 'kolicina na zalihi', 'stock quantity', 'available quantity', 'na zalihi', 'stanje zalihe' ), array() ),
 		'global_unique_id'  => array( array( 'ean', 'gtin', 'barcode', 'bar code', 'bar', 'ean code', 'ean kod', 'barkod', 'crtni kod', 'crtna koda', 'upc' ), array() ),
 		'brand'             => array( array( 'brand', 'brend', 'manufacturer', 'proizvodjac', 'proizvodac', 'proizvajalec', 'vendor', 'marka', 'znamka', 'blagovna znamka' ), array() ),
 		'description'       => array( array( 'description', 'opis', 'long description', 'dugi opis', 'opis proizvoda', 'opis artikla', 'opis izdelka', 'dolgi opis' ), array() ),
@@ -116,7 +116,7 @@ class Field_Names {
 			case 'width':
 			case 'height':
 				return null !== Custom_File::money( $sample );
-			case 'stock':
+			case 'stock_quantity':
 				return 1 === preg_match( '/^[-+]?\d+(?:[.,]0+)?$/', $sample );
 			case 'global_unique_id':
 				return ctype_digit( $sample ) && Gtin::valid( $sample );
@@ -151,14 +151,14 @@ class Field_Names {
 			'name'  => 'name',
 			'price' => 'regular_price',
 			'brand' => 'brand',
-			'stock' => 'stock',
+			'stock' => 'stock_quantity',
 		);
 		$sample = array_column( $fields, 'sample', 'key' );
 
 		foreach ( $role as $name => $target ) {
 			$key = (string) ( $roles[ $name ] ?? '' );
 
-			if ( '' !== $key && isset( $sample[ $key ] ) && ! isset( $chosen[ $key ] ) && ( 'stock' !== $target || self::fits( $target, (string) $sample[ $key ] ) ) ) {
+			if ( '' !== $key && isset( $sample[ $key ] ) && ! isset( $chosen[ $key ] ) && ( 'stock_quantity' !== $target || self::fits( $target, (string) $sample[ $key ] ) ) ) {
 				$chosen[ $key ]   = $target;
 				$taken[ $target ] = true;
 			}
@@ -221,11 +221,11 @@ class Field_Names {
 	 */
 	public static function roles( array $keys, array $first ): array {
 		$roles = array(
-			'sku'           => 'sku',
-			'name'          => 'name',
-			'regular_price' => 'price',
-			'brand'         => 'brand',
-			'stock'         => 'stock',
+			'sku'            => 'sku',
+			'name'           => 'name',
+			'regular_price'  => 'price',
+			'brand'          => 'brand',
+			'stock_quantity' => 'stock',
 		);
 		$out   = array_fill_keys( array( 'sku', 'name', 'price', 'category', 'brand', 'stock' ), '' );
 		$best  = array();
@@ -233,7 +233,7 @@ class Field_Names {
 		foreach ( $keys as $key ) {
 			[ $target, $score ] = self::meaning( self::words( (string) $key ) );
 
-			if ( isset( $roles[ $target ] ) && ( 'stock' !== $target || self::fits( 'stock', (string) ( $first[ $key ] ?? '' ) ) ) ) {
+			if ( isset( $roles[ $target ] ) && ( 'stock_quantity' !== $target || self::fits( $target, (string) ( $first[ $key ] ?? '' ) ) ) ) {
 				$best[ $roles[ $target ] ][ $score ][] = (string) $key;
 			}
 

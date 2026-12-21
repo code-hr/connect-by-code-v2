@@ -728,8 +728,16 @@ class Product_Media {
 		}
 
 		$status = is_wp_error( $result ) ? (int) ( $result->get_error_data()['status'] ?? 0 ) : 0;
+		$code   = is_wp_error( $result ) ? (string) $result->get_error_code() : '';
 
-		return array( 'result' => 404 === $status ? 'gone' : 'failed' );
+		// Only the supplier's own 404 is "gone" (asked again after GONE). Connect's answer that the address is
+		// no longer in the current catalog is "stale" (the request goes); anything else (not connected, the
+		// regulator, a transfer error) is a passing failure on the usual retry schedule.
+		if ( 'photo_stale' === $code ) {
+			return array( 'result' => 'stale' );
+		}
+
+		return array( 'result' => 404 === $status && 'no_image' === $code ? 'gone' : 'failed' );
 	}
 
 	/**

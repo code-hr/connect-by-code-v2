@@ -193,7 +193,7 @@ $fields   = array(
 	'sifra'    => 'sku',
 	'naziv'    => 'name',
 	'vpc'      => 'regular_price',
-	'kolicina' => 'stock',
+	'kolicina' => 'stock_quantity',
 	$main      => 'images',
 	$gallery   => 'gallery',
 	$weight    => 'weight',
@@ -266,7 +266,7 @@ $saved = r04_connect(
 	array(),
 	array(),
 	array( 'sku' => 'sifra', 'name' => 'naziv', 'price' => 'cijena', 'category' => 'grupa', 'brand' => '', 'stock' => 'kolicina' ),
-	array( 'sifra' => 'sku', 'naziv' => 'name', 'cijena' => 'regular_price', 'kolicina' => 'stock' )
+	array( 'sifra' => 'sku', 'naziv' => 'name', 'cijena' => 'regular_price', 'kolicina' => 'stock_quantity' )
 );
 r04_check( empty( $saved['error'] ), 'CSV + cjenik: povezano', (string) ( $saved['error'] ?? '' ) );
 

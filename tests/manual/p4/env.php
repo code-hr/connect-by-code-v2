@@ -264,7 +264,7 @@ function cbc_p4_connect_custom( string $supplier, array $credentials ): void {
 	cbc_p4_call( 'POST', "/v1/connections/{$supplier}/keys", $map );
 	cbc_p4_drain();
 
-	cbc_p4_configure( $supplier, array_intersect_key( array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock', 'opis' => 'description', 'proizvodjac' => 'brand' ), array_flip( $keys ) ) );
+	cbc_p4_configure( $supplier, array_intersect_key( array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock_quantity', 'opis' => 'description', 'proizvodjac' => 'brand' ), array_flip( $keys ) ) );
 }
 
 /**

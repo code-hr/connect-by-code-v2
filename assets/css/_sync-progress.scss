@@ -154,6 +154,11 @@
         font-weight: 600;
         color: $heading;
     }
+
+    // The counts of new products (2.1.7) show only where the card has them.
+    &[hidden] {
+        display: none;
+    }
 }
 
 .cdc-sync-progress__sep {

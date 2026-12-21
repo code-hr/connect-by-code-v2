@@ -59,7 +59,7 @@ class Admin {
 	private const LICENSE_ERRORS = array( 'empty', 'invalid', 'expired', 'suspended', 'blocked', 'revoked', 'site', 'local', 'public', 'offline', 'admin' );
 
 	/** Settings posted as cbc_{key}, by how they are read. */
-	private const CHOICES = array( 'role', 'product_status', 'stock_mode', 'on_request_status', 'out_of_stock', 'missing', 'excluded', 'paused', 'rounding', 'ean_rule', 'prior' );
+	private const CHOICES = array( 'role', 'product_status', 'on_request_status', 'out_of_stock', 'missing', 'excluded', 'paused', 'rounding', 'ean_rule', 'prior' );
 	private const TOGGLES = array( 'create_new', 'skip_no_stock', 'import_on_request', 'skip_no_image', 'notify', 'erase' );
 	private const TEXTS   = array( 'notify_email' );
 	private const AMOUNTS = array( 'margin', 'min_profit', 'vat' );
@@ -72,7 +72,7 @@ class Admin {
 	private const RULES = array( 'create_new', 'skip_no_stock', 'import_on_request', 'skip_no_image', 'out_of_stock', 'missing', 'excluded' );
 
 	/** Rules that only rewrite stock on products already in the shop. */
-	private const STOCK_RULES = array( 'stock_mode', 'on_request_status' );
+	private const STOCK_RULES = array( 'on_request_status' );
 
 	public function register(): void {
 		add_action( 'admin_menu', array( $this, 'route_license' ), 9 );

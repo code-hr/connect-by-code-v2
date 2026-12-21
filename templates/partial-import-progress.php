@@ -45,6 +45,17 @@ foreach ( $cbc_rows as $cbc_row ) :
 			<?php echo esc_html__( 'Procijenjeno preostalo:', 'connect-by-code' ); ?>
 			<strong data-cbc-import-remaining><?php echo esc_html( $cbc_busy ? $cbc_import['remaining'] : '—' ); ?></strong>
 		</span>
+		<?php $cbc_counts = is_array( $cbc_first['counts'] ?? null ) ? $cbc_first['counts'] : null; ?>
+		<span class="cdc-sync-progress__times" data-cbc-import-counts<?php echo null === $cbc_counts ? ' hidden' : ''; ?>>
+			<?php echo esc_html__( 'Pripremljeno:', 'connect-by-code' ); ?>
+			<strong data-cbc-count="prepared"><?php echo esc_html( (string) ( $cbc_counts['prepared'] ?? '—' ) ); ?></strong>
+			<span class="cdc-sync-progress__sep" aria-hidden="true">|</span>
+			<?php echo esc_html__( 'Čeka fotografiju:', 'connect-by-code' ); ?>
+			<strong data-cbc-count="waiting"><?php echo esc_html( (string) ( $cbc_counts['waiting'] ?? '—' ) ); ?></strong>
+			<span class="cdc-sync-progress__sep" aria-hidden="true">|</span>
+			<?php echo esc_html__( 'Objavljeno:', 'connect-by-code' ); ?>
+			<strong data-cbc-count="published"><?php echo esc_html( (string) ( $cbc_counts['published'] ?? '—' ) ); ?></strong>
+		</span>
 	</div>
 </div>
 <div class="cdc-notice cdc-notice--success" data-cbc-import-result="<?php echo esc_attr( $cbc_row['id'] ); ?>" hidden role="status">

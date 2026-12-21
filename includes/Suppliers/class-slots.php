@@ -16,6 +16,7 @@ namespace ConnectByCode\Suppliers;
 
 use ConnectByCode\Import\Config;
 
+use ConnectByCode\Hub\Catalog\Feed;
 use ConnectByCode\Hub\Hub_Client;
 use ConnectByCode\Import\Import;
 use ConnectByCode\Import\Schema;
@@ -44,8 +45,22 @@ class Slots {
 		return License::paused()[ $supplier ] ?? '';
 	}
 
+	/**
+	 * Whether the supplier writes into the shop: not paused, and its mapping does not wait for stock to be
+	 * mapped again (Feed::remap(), 2.1.7). That wait stops writes as the shop's pause does and is no pause:
+	 * its offers still count, nothing is hidden and the plan's slots stay as they are.
+	 */
 	public static function active( string $supplier ): bool {
-		return '' === self::state( $supplier );
+		return '' === self::state( $supplier ) && ! Feed::remap( $supplier );
+	}
+
+	/**
+	 * Saved suppliers that write nothing into the shop now (active() false).
+	 *
+	 * @return list<string>
+	 */
+	public static function halted(): array {
+		return array_values( array_filter( array_map( 'strval', array_keys( Sources::all() ) ), static fn ( string $supplier ): bool => ! self::active( $supplier ) ) );
 	}
 
 	/**

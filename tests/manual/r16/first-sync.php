@@ -119,7 +119,7 @@ function fs_choose( array $names ): void {
 		'/v1/connections/' . FS_S . '/settings',
 		array(
 			'categories' => $chosen,
-			'fields'     => array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock' ),
+			'fields'     => array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock_quantity' ),
 			'intake'     => Settings::intake(),
 		)
 	);

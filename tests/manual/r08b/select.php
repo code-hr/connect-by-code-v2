@@ -187,7 +187,7 @@ $choose = static function ( array $names, array $fields = array() ) use ( $ids )
 		'/v1/connections/' . R08B_S . '/settings',
 		array(
 			'categories' => array_values( array_intersect_key( $ids, array_flip( $names ) ) ),
-			'fields'     => array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock', 'slika' => 'image', 'galerija' => 'gallery' ) + $fields,
+			'fields'     => array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock_quantity', 'slika' => 'image', 'galerija' => 'gallery' ) + $fields,
 			'intake'     => Settings::intake(),
 		)
 	);

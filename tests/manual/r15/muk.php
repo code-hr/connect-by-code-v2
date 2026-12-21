@@ -93,7 +93,7 @@ $want = array(
 	'sku'            => 'sku',
 	'izdelekime'     => 'name',
 	'nabavnacena'    => 'regular_price',
-	'zaloga'         => 'stock',
+	'zaloga'         => 'stock_quantity',
 	'blagovnaznamka' => 'brand',
 	'bar'            => 'global_unique_id',
 	'opis'           => 'description',
@@ -310,6 +310,9 @@ r10_check( array() === $changed && array() === $moved && ! isset( r15_requests( 
 global $wpdb;
 wp_delete_post( $links[ $g ], true );
 $wpdb->delete( $wpdb->prefix . 'cbc_products', array( 'supplier' => R15_S, 'sku' => $g ) );
+// As Product_Writer::forget() does: the local hub hears the shop no longer keeps it (else a full run with fit skips it).
+ConnectByCode\Import\Held::drop( R15_S, $g );
+ConnectByCode\Import\Held::flush();
 delete_option( 'cbc_since_' . R15_S ); // A full import, as the first one: the whole choice, missing products made.
 Import::start( R15_S );
 r10_imports();
@@ -318,13 +321,66 @@ r10_check( $made > 0 && $main === $asked( $g ), '2.1.4: novi proizvod s poznatom
 
 // The price file joined again (here: gone) and the gallery back in the catalog: the next refresh reads
 // every source whole, and the new product gets its gallery.
+// 2.1.7: the source read again while the shop paused the supplier: the hub prepares, the shop is untouched.
+$at    = static fn( string $sku ): string => (string) Db::value( 'SELECT content_changed_at FROM {catalog_products} WHERE connection_id = ? AND sku = ?', array( $conn, $sku ) );
+$free  = (string) Db::value( 'SELECT p.sku FROM {catalog_products} AS p WHERE p.connection_id = ? AND p.active = 1 AND NOT EXISTS (SELECT 1 FROM {connection_held} AS h WHERE h.connection_id = p.connection_id AND h.sku = p.sku) ORDER BY p.sku LIMIT 1', array( $conn ) );
+$free0 = $at( $free );
 Db::run( 'UPDATE {catalog_fields} SET source = ? WHERE connection_id = ? AND field_key = ?', array( 'katalog', $conn, $gallery_key ) );
 Hub_Connections::merge_credentials( $conn, array( 'offers_url' => '' ) );
+$paused = ConnectByCode\Suppliers\Slots::pause( R15_S, true );
+sleep( 1 );
+$start = gmdate( 'Y-m-d H:i:s' );
 r15_stale( R15_S );
 r10_refresh( R15_S );
 r10_sync( R15_S );
 r10_imports();
+r15_media();
+$paused_g = $asked( $g );
+r10_check( true === $paused && array() === Gaps::unread_of( $conn ) && $main === $paused_g && $at( $g ) >= $start && $free0 === $at( $free ), '2.1.7: izvor ponovno pročitan dok je dobavljač pauziran: trgovina se ne mijenja; proizvodi trgovine označeni za ponovno slanje, ostali ne', wp_json_encode( array( $paused, $paused_g, $at( $g ), $start, $free, $free0 === $at( $free ) ) ) );
+ConnectByCode\Suppliers\Slots::pause( R15_S, false );
+r10_sync( R15_S );
+r10_imports();
+r15_media();
+wp_cache_flush();
 r10_check( array() === Gaps::unread_of( $conn ) && '' === Gaps::unread_message( R15_S ) && r15_photos( $rows[ $g ] ) === $asked( $g ), '2.1.4: izvor ponovno pročitan: upozorenje nestaje, novi proizvod traži i galeriju redom', wp_json_encode( array( Gaps::unread_of( $conn ), $asked( $g ) ) ) );
+
+// 2.1.7: a source read again with the same data: the shop's products go out once, nothing is saved, no
+// photo is asked again, and the next refresh sends nothing more.
+$links = r15_links( R15_S );
+$state = static function () use ( $links, $column ): array {
+	wp_cache_flush();
+	$out = array();
+	foreach ( $links as $sku => $id ) {
+		$out[ $sku ] = array( (string) get_post_field( 'post_modified_gmt', $id ), $column( $sku ) );
+	}
+	return $out;
+};
+$before = $state();
+$all    = (array) get_option( 'cbc_source_unread', array() );
+$all[ $conn ] = array( 'cjenik' );
+update_option( 'cbc_source_unread', $all, false );
+sleep( 1 );
+$start = gmdate( 'Y-m-d H:i:s' );
+$mark  = r15_mark();
+r15_stale( R15_S );
+r10_refresh( R15_S );
+$held_bumped = (int) Db::value( 'SELECT COUNT(*) FROM {catalog_products} AS p JOIN {connection_held} AS h ON h.connection_id = p.connection_id AND h.sku = p.sku WHERE p.connection_id = ? AND p.active = 1 AND p.content_changed_at >= ?', array( $conn, $start ) );
+$held_all    = (int) Db::value( 'SELECT COUNT(*) FROM {catalog_products} AS p JOIN {connection_held} AS h ON h.connection_id = p.connection_id AND h.sku = p.sku WHERE p.connection_id = ? AND p.active = 1', array( $conn ) );
+$free_bumped = (int) Db::value( 'SELECT COUNT(*) FROM {catalog_products} AS p WHERE p.connection_id = ? AND p.active = 1 AND p.content_changed_at >= ? AND NOT EXISTS (SELECT 1 FROM {connection_held} AS h WHERE h.connection_id = p.connection_id AND h.sku = p.sku)', array( $conn, $start ) );
+r10_sync( R15_S );
+r10_imports();
+r15_media();
+$photos = 0;
+foreach ( array_slice( is_file( R10_DIR . '/requests.log' ) ? (array) file( R10_DIR . '/requests.log' ) : array(), $mark ) as $line ) {
+	$photos += str_starts_with( (string) ( ( (array) json_decode( (string) $line, true ) )['kind'] ?? '' ), 'photo' ) ? 1 : 0;
+}
+$moved = array_keys( array_diff_assoc( array_map( 'wp_json_encode', $state() ), array_map( 'wp_json_encode', $before ) ) );
+sleep( 1 );
+$again = gmdate( 'Y-m-d H:i:s' );
+r15_stale( R15_S );
+r10_refresh( R15_S );
+$rebumped = (int) Db::value( 'SELECT COUNT(*) FROM {catalog_products} WHERE connection_id = ? AND content_changed_at >= ?', array( $conn, $again ) );
+r10_check( $held_all > 0 && $held_bumped === $held_all && 0 === $free_bumped && array() === $moved && 0 === $photos && 0 === $rebumped, '2.1.7: isti izvor ponovno pročitan: proizvodi trgovine jednom poslani, nijedan spremljen, nijedna fotografija ponovno, sljedeće osvježavanje ništa', wp_json_encode( array( $held_bumped, $held_all, $free_bumped, $moved, $photos, $rebumped ) ) );
 $links = r15_links( R15_S );
 
 // --- 9. Plain http (no credentials; answered by the test): accepted as in V1 and the Hub. Basic login over http is the owner's decision. ---

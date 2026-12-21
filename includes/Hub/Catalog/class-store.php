@@ -157,14 +157,16 @@ class Store {
 	 * @return array{products: int, available: int, requested: int, categories: int, brands: int}
 	 */
 	private static function close( int $connection, array $categories, bool $refreshed, callable $missing ): array {
+		[ $in, $requested ] = Stock_Rules::sql( Stock_Rules::of( $connection, true ) );
+
 		[ $counts, $rows ] = Db::transaction(
-			static function () use ( $connection, $categories, $missing ): array {
+			static function () use ( $connection, $categories, $missing, $in, $requested ): array {
 				$missing();
 
 				$counts = array();
 
 				foreach ( Db::lists(
-					'SELECT category_id, COUNT(*), SUM(available), SUM(on_request) FROM {catalog_products} WHERE connection_id = ? AND active = 1 GROUP BY category_id',
+					"SELECT category_id, COUNT(*), SUM({$in}), SUM({$requested}) FROM {catalog_products} WHERE connection_id = ? AND active = 1 GROUP BY category_id",
 					array( $connection )
 				) as $row ) {
 					$counts[ (string) $row[0] ] = array( (int) $row[1], (int) $row[2], (int) $row[3] );
@@ -225,6 +227,41 @@ class Store {
 		);
 
 		return $totals;
+	}
+
+	/**
+	 * Available and on request counts again after the stock result changed without a catalog (a recompute
+	 * of the rules, 2.1.7): the same expressions as close(), the tree and the other counts stay.
+	 */
+	public static function recount( int $connection ): void {
+		[ $in, $requested ] = Stock_Rules::sql( Stock_Rules::of( $connection, true ) );
+
+		Db::transaction(
+			static function () use ( $connection, $in, $requested ): void {
+				$available = 0;
+				$asked     = 0;
+
+				Db::run( 'UPDATE {catalog_categories} SET available = 0, requested = 0 WHERE connection_id = ?', array( $connection ) );
+
+				foreach ( Db::lists(
+					"SELECT category_id, SUM({$in}), SUM({$requested}) FROM {catalog_products} WHERE connection_id = ? AND active = 1 GROUP BY category_id",
+					array( $connection )
+				) as $row ) {
+					$available += (int) $row[1];
+					$asked     += (int) $row[2];
+
+					Db::run(
+						'UPDATE {catalog_categories} SET available = ?, requested = ? WHERE connection_id = ? AND category_id = ?',
+						array( (int) $row[1], (int) $row[2], $connection, (string) $row[0] )
+					);
+				}
+
+				Db::run(
+					'UPDATE {catalogs} SET available = ?, requested = ?, sample = ? WHERE connection_id = ?',
+					array( $available, $asked, self::sample( $connection ), $connection )
+				);
+			}
+		);
 	}
 
 	public static function specs_done( int $connection ): void {
@@ -295,10 +332,11 @@ class Store {
 			return array();
 		}
 
-		[ $where, $params ] = self::in_categories( $connection, $categories );
+		[ $where, $params ]  = self::in_categories( $connection, $categories );
+		[ $in, $requested ] = Stock_Rules::sql( Stock_Rules::of( $connection ) );
 
 		$rows = Db::lists(
-			"SELECT brand, COUNT(*) AS n, SUM(available), SUM(on_request) FROM {catalog_products} WHERE {$where} GROUP BY brand ORDER BY n DESC, brand",
+			"SELECT brand, COUNT(*) AS n, SUM({$in}), SUM({$requested}) FROM {catalog_products} WHERE {$where} GROUP BY brand ORDER BY n DESC, brand",
 			$params
 		);
 
@@ -316,10 +354,11 @@ class Store {
 			return array();
 		}
 
-		[ $where, $params ] = self::in_categories( $connection, $categories );
+		[ $where, $params ]  = self::in_categories( $connection, $categories );
+		[ $in, $requested ] = Stock_Rules::sql( Stock_Rules::of( $connection ) );
 
 		$rows = Db::lists(
-			"SELECT brand, category_id, COUNT(*) AS n, SUM(available), SUM(on_request) FROM {catalog_products} WHERE {$where} GROUP BY brand, category_id ORDER BY brand, n DESC",
+			"SELECT brand, category_id, COUNT(*) AS n, SUM({$in}), SUM({$requested}) FROM {catalog_products} WHERE {$where} GROUP BY brand, category_id ORDER BY brand, n DESC",
 			$params
 		);
 		$out  = array();
@@ -417,6 +456,13 @@ class Store {
 	}
 
 	/**
+	 * SQL of "available" for a connection's stock result (Stock_Rules::sql()), for ordering by it.
+	 */
+	public static function available( int $connection ): string {
+		return Stock_Rules::sql( Stock_Rules::of( $connection ) )[0];
+	}
+
+	/**
 	 * A well filled product: available, priced, with EAN and specs when there are any, the most text.
 	 * A custom catalog has no price until the shop maps one, so the same article is taken without that filter.
 	 */
@@ -458,12 +504,13 @@ class Store {
 	 */
 	private static function sample_row( int $connection, bool $priced ): ?array {
 		$price = $priced ? ' AND price IS NOT NULL' : '';
+		$in    = self::available( $connection );
 
 		return Db::row(
 			"SELECT sku, name, brand, category_id, ean, price, retail_price, stock, availability, on_sale, content, specs
 			FROM {catalog_products}
 			WHERE connection_id = ? AND active = 1{$price}
-			ORDER BY available DESC, ean <> '' DESC, specs IS NOT NULL DESC, LENGTH(content) DESC
+			ORDER BY {$in} DESC, ean <> '' DESC, specs IS NOT NULL DESC, LENGTH(content) DESC
 			LIMIT 1",
 			array( $connection )
 		);

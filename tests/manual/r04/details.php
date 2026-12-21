@@ -60,7 +60,7 @@ Db::run( "DELETE FROM {calls} WHERE method = 'ItemData'" );
 $counts = Db::lists( 'SELECT category_id, COUNT(*) FROM {catalog_products} WHERE connection_id = ? AND active = 1 GROUP BY category_id HAVING COUNT(*) BETWEEN 2 AND 6 ORDER BY COUNT(*), category_id LIMIT 1', array( $ml ) );
 [ $category, $count ] = $counts[0] ?? array( '', 0 );
 $wanted               = Db::column( 'SELECT sku FROM {catalog_products} WHERE connection_id = ? AND active = 1 AND category_id = ? ORDER BY sku', array( $ml, $category ) );
-$base                 = array( 'sku' => 'sku', 'name' => 'name', 'price' => 'regular_price', 'stock' => 'stock' );
+$base                 = array( 'sku' => 'sku', 'name' => 'name', 'price' => 'regular_price', 'stock' => 'stock_quantity' );
 $detail               = Source_Fields::id( Source_Fields::PER_ITEM, 'availability' );
 
 // ---------------------------------------------------------------- 1. Specs not mapped: no ItemData.
@@ -145,7 +145,7 @@ r04_check( null !== $warranty && $warranty[1] * 12 === (int) ( $content['warrant
 
 $own   = 'c00000045';
 $saves = 0;
-$base4 = array( 'sifra' => 'sku', 'naziv' => 'name', 'cijena' => 'regular_price', 'kolicina' => 'stock' );
+$base4 = array( 'sifra' => 'sku', 'naziv' => 'name', 'cijena' => 'regular_price', 'kolicina' => 'stock_quantity' );
 r04_remap( $own, $base4 ); // Rewrite due: short description off.
 add_action(
 	'woocommerce_update_product',
@@ -249,7 +249,7 @@ r04_jobs();
 r04_call( 'POST', '/v1/connections/c00000046/keys', array( 'sku' => 'sifra', 'name' => 'naziv', 'price' => 'vpc', 'category' => 'grupa', 'brand' => '', 'stock' => 'kolicina' ) );
 r04_jobs();
 $tree = (array) ( r04_call( 'GET', '/v1/connections/c00000046/catalog' )['categories'] ?? array() );
-r04_call( 'POST', '/v1/connections/c00000046/settings', array( 'categories' => array_map( static fn ( $node ): string => (string) $node[0], $tree ), 'fields' => array( 'kod' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock' ), 'intake' => Settings::intake() ) );
+r04_call( 'POST', '/v1/connections/c00000046/settings', array( 'categories' => array_map( static fn ( $node ): string => (string) $node[0], $tree ), 'fields' => array( 'kod' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock_quantity' ), 'intake' => Settings::intake() ) );
 $c46      = r04_id( 'c00000046' );
 $waiting  = r04_call( 'GET', '/v1/connections/c00000046/products' );
 $marked   = null !== Db::value( 'SELECT identity_at FROM {connections} WHERE id = ?', array( $c46 ) );

@@ -62,11 +62,11 @@ $all = Targets::all();
 
 if ( 'business' === $r04e_mode ) {
 	// --- The registry: standard destinations, translated names, groups, no internal fields. --------
-	$standard = array( 'name', 'description', 'short_description', 'brand', 'tags', 'featured', 'regular_price', 'tax_status', 'tax_class', 'virtual', 'sku', 'global_unique_id', 'stock', 'backorders', 'low_stock_amount', 'sold_individually', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery', 'images', 'specifications', 'purchase_note', 'menu_order', 'reviews_allowed' );
+	$standard = array( 'name', 'description', 'short_description', 'brand', 'tags', 'featured', 'regular_price', 'tax_status', 'tax_class', 'virtual', 'sku', 'global_unique_id', 'stock', 'stock_quantity', 'stock_status', 'backorders', 'low_stock_amount', 'sold_individually', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery', 'images', 'specifications', 'purchase_note', 'menu_order', 'reviews_allowed' );
 	$missing  = array_diff( $standard, array_keys( $all ) );
 	r04_check( array() === $missing, 'standardna WooCommerce odredišta su u registru', array() === $missing ? count( $standard ) . ' odredišta' : 'nedostaje ' . implode( ', ', $missing ) );
 
-	$internal = array( 'id', 'price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to', 'total_sales', 'average_rating', 'rating_count', 'review_count', 'product_version', 'status', 'catalog_visibility', 'stock_status', 'manage_stock', 'categories', 'category_ids', 'slug', 'type', 'permalink', 'date_created', 'parent_id', 'downloads', 'upsell_ids', 'cross_sell_ids' );
+	$internal = array( 'id', 'price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to', 'total_sales', 'average_rating', 'rating_count', 'review_count', 'product_version', 'status', 'catalog_visibility', 'manage_stock', 'categories', 'category_ids', 'slug', 'type', 'permalink', 'date_created', 'parent_id', 'downloads', 'upsell_ids', 'cross_sell_ids' );
 	$present  = array_intersect( $internal, array_keys( $all ) );
 	r04_check( array() === $present, 'interna, izračunata i polja koja vodi Connect nisu odredišta', implode( ', ', $present ) );
 
@@ -344,7 +344,7 @@ if ( 'business' === $r04e_mode ) {
 	r04_check( abs( (float) $product->get_regular_price() - $expected ) < 0.001, 'cijena po maržama trgovine (Calculator, Margins)', $product->get_regular_price() . ' / ' . $expected );
 	r04_check( 1 === count( $product->get_category_ids() ) && 'instock' === $product->get_stock_status() && ( ! $product->get_manage_stock() || 6 === (int) $product->get_stock_quantity() ), 'kategorija iz odabira kategorija, zaliha po pravilima zalihe', implode( ',', $product->get_category_ids() ) . ' / ' . $product->get_stock_status() . ' / ' . var_export( $product->get_stock_quantity(), true ) );
 
-	r04_check( ! r04_remap( R04E_A, array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock', 'napomena' => 'name' ) ) && 'name' === ( r04_call( 'GET', '/v1/connections/' . R04E_A . '/catalog' )['settings']['fields']['naziv'] ?? '' ), 'isto odredište iz dva polja se odbija, spremljeno ostaje' );
+	r04_check( ! r04_remap( R04E_A, array( 'sifra' => 'sku', 'naziv' => 'name', 'vpc' => 'regular_price', 'kolicina' => 'stock_quantity', 'napomena' => 'name' ) ) && 'name' === ( r04_call( 'GET', '/v1/connections/' . R04E_A . '/catalog' )['settings']['fields']['naziv'] ?? '' ), 'isto odredište iz dva polja se odbija, spremljeno ostaje' );
 } elseif ( 'pro' === $r04e_mode ) {
 	$extensions = array_keys( array_filter( $all, static fn ( array $target ): bool => in_array( $target['kind'], array( 'acf', 'taxonomy', 'meta' ), true ) ) );
 	r04_check( array() === $extensions && isset( $all['pa_boja'], $all['regular_price'], $all['brand'] ), 'bez prava (Pro): nema ACF, meta ni taksonomija drugih dodataka; globalni atributi i brend WooCommercea ostaju', implode( ', ', $extensions ) );

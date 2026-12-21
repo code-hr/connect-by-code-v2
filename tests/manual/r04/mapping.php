@@ -170,7 +170,7 @@ r04_check( ! in_array( 'cjenik:@userConfigurableKit', $registry, true ) && ! in_
 // A mapping saved on the keys (as before R04b) comes back unchanged, and one saved on a source field a key
 // shows is that key.
 $categories = array_map( static fn ( $node ): string => (string) $node[0], (array) ( r04_call( 'GET', '/v1/connections/microline/catalog' )['categories'] ?? array() ) );
-$saved      = array( 'sku' => 'sku', 'name' => 'name', 'price' => 'regular_price', 'stock' => 'stock', 'ean' => 'global_unique_id', 'image' => 'images', 'weight' => 'weight', 'model' => '' );
+$saved      = array( 'sku' => 'sku', 'name' => 'name', 'price' => 'regular_price', 'stock' => 'stock_quantity', 'ean' => 'global_unique_id', 'image' => 'images', 'weight' => 'weight', 'model' => '' );
 r04_call( 'POST', '/v1/connections/microline/settings', array( 'categories' => $categories, 'fields' => $saved ) );
 $before = (array) ( r04b_view( 'microline' )['settings']['fields'] ?? array() );
 r04_check( array_filter( $saved ) === array_filter( $before ), 'MICROLINE: spremljeno mapiranje (interni ključevi) nepromijenjeno', wp_json_encode( $before ) );
@@ -244,7 +244,7 @@ $saved = r04_connect(
 	array(),
 	array(),
 	array( 'sku' => 'sifra', 'name' => 'naziv', 'price' => 'cijena', 'category' => 'grupa', 'brand' => '', 'stock' => 'kolicina' ),
-	array( 'sifra' => 'sku', 'naziv' => 'name', 'cijena' => 'regular_price', 'kolicina' => 'stock' )
+	array( 'sifra' => 'sku', 'naziv' => 'name', 'cijena' => 'regular_price', 'kolicina' => 'stock_quantity' )
 );
 r04_check( empty( $saved['error'] ), 'dva izvora: povezano', (string) ( $saved['error'] ?? '' ) );
 
@@ -263,8 +263,8 @@ r04_check( 'cijena' === ( $by['cjenik:Cijena'] ?? '' ) && isset( $by['cjenik:Akc
 r04_check( ! empty( $view['fields'][ $by['katalog:Sifra'] ?? '' ]['link'] ) && ! empty( $view['fields'][ $by['cjenik:Sifra'] ?? '' ]['link'] ) && empty( $view['fields']['naziv']['link'] ), 'dva izvora: ključevi povezivanja označeni (Sifra ↔ Sifra)' );
 
 $categories = array_map( 'strval', (array) ( $view['settings']['categories'] ?? array() ) );
-$base       = array( 'sifra' => 'sku', 'naziv' => 'name', 'cijena' => 'regular_price', 'kolicina' => 'stock' );
-$error      = r04_call( 'POST', '/v1/connections/' . R04B_C . '/settings', array( 'categories' => $categories, 'fields' => $base + array( $by['cjenik:Kolicina'] => 'stock' ) ) );
+$base       = array( 'sifra' => 'sku', 'naziv' => 'name', 'cijena' => 'regular_price', 'kolicina' => 'stock_quantity' );
+$error      = r04_call( 'POST', '/v1/connections/' . R04B_C . '/settings', array( 'categories' => $categories, 'fields' => $base + array( $by['cjenik:Kolicina'] => 'stock_quantity' ) ) );
 r04_check( str_starts_with( (string) ( $error['error'] ?? '' ), 'Isto odredište' ), 'dva izvora: isto odredište iz dva izvora odbijeno', wp_json_encode( $error ) );
 
 $requests = r04b_requests();

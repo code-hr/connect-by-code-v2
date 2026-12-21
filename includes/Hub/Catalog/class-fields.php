@@ -16,10 +16,10 @@ class Fields {
 	/**
 	 * key => label, suggested WooCommerce target ('' = not imported). A picture list is suggested as the
 	 * main photo and the gallery (its first address, then the rest), never as the legacy "Slike".
-	 * Availability goes to Zaliha only where no piece count exists (MSAN levels 0–4: above 0 in stock, 0 out
-	 * of stock, as V1). It is a recommendation the shop may change (2.1.6, no longer locked); a level that is
-	 * missing or out of range keeps the shop's stock (Feed::LEVELS). Where pieces exist describe() leaves
-	 * availability out.
+	 * Pieces go to the quantity, a level without pieces (MSAN 0–4) to the status with the supplier's
+	 * recommended rules (Stock_Rules::recommended()); SUGGEST changes that where the supplier's data means
+	 * more. Where pieces exist describe() leaves availability out. Recommendations only: the shop changes
+	 * them, and stock may stay unmapped.
 	 *
 	 * @var array<string, array{0: string, 1: string|list<string>}>
 	 */
@@ -27,8 +27,8 @@ class Fields {
 		'sku'               => array( 'SKU', 'sku' ),
 		'name'              => array( 'Naziv', 'name' ),
 		'price'             => array( 'Nabavna cijena', 'regular_price' ),
-		'availability'      => array( 'Dostupnost', 'stock' ),
-		'stock'             => array( 'Zaliha', 'stock' ),
+		'availability'      => array( 'Dostupnost', 'stock_status' ),
+		'stock'             => array( 'Zaliha', 'stock_quantity' ),
 		'ean'               => array( 'EAN / GTIN', 'global_unique_id' ),
 		'brand'             => array( 'Brend', 'brand' ),
 		'description'       => array( 'Opis', 'description' ),
@@ -44,6 +44,19 @@ class Fields {
 		'part_no'           => array( 'Kataloški broj', '' ),
 		'warranty'          => array( 'Jamstvo (mjeseci)', '' ),
 		'retail_price'      => array( 'Preporučena MPC', '' ),
+	);
+
+	/**
+	 * Suggestions of a Quick Connect supplier where its data means more than ALL says:
+	 * - MICROLINE quantityAvailable is pieces and -1 "only to order": the quantity, and the status rules
+	 *   for the -1 (both from the same field: the pieces decide, the rules allow the order);
+	 * - ALSO's stock key reads the catalog Status first (Raspoloživo, Na upit) and pieces only from the
+	 *   optional sFTP stock.txt, which does not list every product: the status with its rules. The shop may
+	 *   add the quantity when its sFTP file is reliable.
+	 */
+	private const SUGGEST = array(
+		'microline' => array( 'stock' => array( 'stock_quantity', 'stock_status' ) ),
+		'also'      => array( 'stock' => 'stock_status' ),
 	);
 
 	private const SAMPLE_LENGTH = 300;
@@ -69,6 +82,7 @@ class Fields {
 	 */
 	public static function describe( array $labels, ?array $sample, bool $file, int $connection, array $origins, array $sources, array $links = array(), array $mapped = array() ): array {
 		$registry = self::registry( $connection );
+		$suggest  = $file ? array() : ( self::SUGGEST[ (string) Db::value( 'SELECT supplier FROM {connections} WHERE id = ?', array( $connection ) ) ] ?? array() );
 		$joins    = array();
 		$taken    = array();
 		$groups   = array_fill_keys( array_keys( $sources ), array() );
@@ -97,7 +111,7 @@ class Fields {
 				'source' => $source,
 				'link'   => isset( $joins[ $source . "\n" . $path ] ),
 				'rule'   => $rule,
-				'target' => ! $file && is_array( $known ) ? $known[1] : '',
+				'target' => ! $file && is_array( $known ) ? ( $suggest[ $key ] ?? $known[1] ) : '',
 				'sample' => self::example( null === $sample ? '' : self::sample( $sample, $key, $file ), $registry[ $key ][2] ?? '' ),
 			);
 		}

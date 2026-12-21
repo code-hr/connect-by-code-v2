@@ -365,7 +365,7 @@ function r10_connect( string $supplier, string $label, string $file, string $off
 				'sifra'    => 'sku',
 				'naziv'    => 'name',
 				'vpc'      => 'regular_price',
-				'kolicina' => 'stock',
+				'kolicina' => 'stock_quantity',
 			) + $fields,
 			'intake'     => Settings::intake(),
 		) + $extra

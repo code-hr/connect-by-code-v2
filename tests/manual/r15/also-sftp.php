@@ -182,11 +182,12 @@ foreach ( (array) ( $view['fields'] ?? array() ) as $field ) {
 }
 
 r15_info( 'preporučeno mapiranje: ' . wp_json_encode( $suggest ) );
-r10_check( 'description' === ( $suggest['description'] ?? '' ) && 'short_description' === ( $suggest['short_description'] ?? '' ) && 'stock' === ( $suggest['stock'] ?? '' ) && 'specifications' === ( $suggest['specs'] ?? '' ) && ! isset( $suggest['gallery'] ), 'preporučeno: CNET opis i kratki opis, zaliha, SCI specifikacije; CNET galerija samo kad je trgovina mapira (R10)', wp_json_encode( array_intersect_key( $suggest, array_flip( array( 'description', 'short_description', 'specs', 'stock', 'gallery' ) ) ) ) );
+r10_check( 'description' === ( $suggest['description'] ?? '' ) && 'short_description' === ( $suggest['short_description'] ?? '' ) && 'stock_status' === ( $suggest['stock'] ?? '' ) && 'specifications' === ( $suggest['specs'] ?? '' ) && ! isset( $suggest['gallery'] ), 'preporučeno: CNET opis i kratki opis, status zalihe, SCI specifikacije; CNET galerija samo kad je trgovina mapira (R10)', wp_json_encode( array_intersect_key( $suggest, array_flip( array( 'description', 'short_description', 'specs', 'stock', 'gallery' ) ) ) ) );
 wc_create_attribute( array( 'name' => 'Dostupno od', 'slug' => 'dostupno-od' ) );
 register_taxonomy( 'pa_dostupno-od', 'product' );
-// The shop maps the CNET gallery and the next stock date itself; the suggestion never maps them.
-$fields_map = array( 'gallery' => 'gallery', $next_key => 'pa_dostupno-od' ) + $suggest;
+// The shop maps the CNET gallery, the next stock date and the pieces of stock.txt itself; the suggestion maps
+// only the catalog status (stock.txt does not list every product).
+$fields_map = array( 'gallery' => 'gallery', $next_key => 'pa_dostupno-od', 'stock' => array( 'stock_quantity', 'stock_status' ) ) + $suggest;
 $answer     = r10_call( 'POST', '/v1/connections/also/settings', array( 'categories' => $choice, 'woo' => array(), 'fields' => $fields_map, 'intake' => ConnectByCode\Settings\Settings::intake() ) );
 $sheets0    = count( $GLOBALS['sheets'] );
 r10_jobs();

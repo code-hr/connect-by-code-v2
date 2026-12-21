@@ -26,10 +26,11 @@ class Queue {
 		'catalog_specs'    => 15,
 		'catalog_fields'   => 20,
 		'custom_identity'  => 5,
+		'stock_rules'      => 5,
 	);
 
 	/** Job types that belong to one connection. */
-	private const CONNECTION = array( 'connection_check', 'catalog_refresh', 'catalog_offers', 'catalog_specs', 'catalog_fields', 'custom_identity' );
+	private const CONNECTION = array( 'connection_check', 'catalog_refresh', 'catalog_offers', 'catalog_specs', 'catalog_fields', 'custom_identity', 'stock_rules' );
 
 	/** Hook of a job type. */
 	public static function hook( string $type ): string {

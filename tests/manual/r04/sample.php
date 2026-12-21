@@ -52,7 +52,7 @@ function r04f_scan( int $ml ): void {
 }
 
 $ml   = r04_id( 'microline' );
-$base = array( 'sku' => 'sku', 'name' => 'name', 'price' => 'regular_price', 'stock' => 'stock' );
+$base = array( 'sku' => 'sku', 'name' => 'name', 'price' => 'regular_price', 'stock' => 'stock_quantity' );
 
 // The shop's mapping takes nothing of the item details; none is stored and the registry has none.
 r04_call( 'POST', '/v1/connections/microline/settings', array( 'categories' => array_map( 'strval', (array) ( r04_call( 'GET', '/v1/connections/microline/catalog' )['settings']['categories'] ?? array() ) ), 'fields' => $base ) );
