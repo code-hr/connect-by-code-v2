@@ -330,7 +330,9 @@ class Also_Catalog implements Catalog_Source, Specs_By_Choice {
 			'sku'         => array( array( 'katalog', 'BrojArtikla' ) ),
 			'name'        => array( array( 'katalog', 'Opis' ), array( 'katalog', 'Naziv' ) ),
 			'price'       => array( array( 'katalog', 'NetoPrice' ) ),
-			'stock'       => array( array( 'katalog', 'Status' ), array( 'zaliha', 'AvailableQuantity' ) ),
+			// The pieces of stock.txt only (2.1.8). The catalog's Status is a field of its own (text), mapped
+			// to the stock status on its own: two different data, never one field under the other's name.
+			'stock'       => array( array( 'zaliha', 'AvailableQuantity' ) ),
 			'ean'         => array( array( 'katalog', 'EAN_Code' ) ),
 			'brand'       => array( array( 'katalog', 'Proizvodjac' ) ),
 			'image'       => array( array( 'katalog', 'image' ) ),

@@ -46,6 +46,10 @@ foreach ( $catalogs as $supplier => $products ) {
 
 	r09_catalog( $id, $products );
 
+	// The merged keys as stored before 2.1.8, saved again unchanged; the quantity is mapped by this save,
+	// so its stock is worked out as on a first mapping (Stock_Recompute).
+	Db::run( 'UPDATE {connections} SET settings = ? WHERE id = ?', array( (string) wp_json_encode( array( 'fields' => array( 'name' => 'name', 'price' => 'regular_price' ) ) ), $id ) );
+
 	$saved = Hub_Client::request(
 		'POST',
 		'/v1/connections/' . $supplier . '/settings',

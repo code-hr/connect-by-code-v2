@@ -100,7 +100,7 @@ $fields = array_column( Db::rows( 'SELECT source, COUNT(*) n FROM {catalog_field
 r15_info( 'izvorna polja po izvorima: ' . wp_json_encode( $fields ) );
 $origins = ( new ConnectByCode\Hub\Suppliers\Also_Catalog() )->origins();
 $groups  = array_keys( ( new ConnectByCode\Hub\Suppliers\Also_Catalog() )->sources( R15_LOGIN ) );
-r10_check( (int) ( $fields['katalog'] ?? 0 ) >= 15 && array( 'katalog', 'zaliha', 'cnet', 'sci' ) === $groups && 'zaliha' === $origins['stock'][1][0] && 'cnet' === $origins['description'][0][0], 'izvori Katalog, Zaliha, CNET i SCI; izvedena polja na svojim izvornim putanjama (Zaliha: AvailableQuantity, CNET: cnet-text-en/Text…)', wp_json_encode( $groups ) . ' ' . wp_json_encode( $fields ) );
+r10_check( (int) ( $fields['katalog'] ?? 0 ) >= 15 && array( 'katalog', 'zaliha', 'cnet', 'sci' ) === $groups && array( array( 'zaliha', 'AvailableQuantity' ) ) === $origins['stock'] && 'cnet' === $origins['description'][0][0], 'izvori Katalog, Zaliha, CNET i SCI; izvedena polja na svojim izvornim putanjama (Zaliha: AvailableQuantity, CNET: cnet-text-en/Text…)', wp_json_encode( $groups ) . ' ' . wp_json_encode( $fields ) );
 
 // Every business column of the sFTP files, under its own source and original name.
 $want = array(
@@ -124,7 +124,11 @@ $next_key = ConnectByCode\Hub\Catalog\Source_Fields::id( 'zaliha', 'AvailableNex
 $listed   = array_column( (array) ( r10_call( 'GET', '/v1/connections/also/catalog' )['fields'] ?? array() ), null, 'key' );
 r15_info( 'u tablici mapiranja: ' . wp_json_encode( array_intersect_key( $listed[ $next_key ] ?? array(), array_flip( array( 'key', 'label', 'source', 'path', 'sample' ) ) ), JSON_UNESCAPED_UNICODE ) );
 r10_check( isset( $listed[ $next_key ] ) && isset( $listed[ ConnectByCode\Hub\Catalog\Source_Fields::id( 'cnet', 'cnet-resource-en/Width' ) ] ) && isset( $listed[ ConnectByCode\Hub\Catalog\Source_Fields::id( 'cnet', 'cnet-product-en/DatasheetUrl' ) ] ), 'polja su u zajedničkoj tablici mapiranja (AvailableNextDate, CNET Width, DatasheetUrl…)', (string) count( $listed ) );
-r10_check( isset( $listed[ ConnectByCode\Hub\Catalog\Source_Fields::id( 'zaliha', 'AvailableQuantity' ) ] ) && array() !== (array) ( $listed['stock']['rule'] ?? array() ), 'Zaliha ostaje na Status s pravilom „Čita i: AvailableQuantity”, izvorni AvailableQuantity je zasebno polje (R04d)', wp_json_encode( $listed['stock']['rule'] ?? null ) );
+$status_row = $listed[ ConnectByCode\Hub\Catalog\Source_Fields::id( 'katalog', 'Status' ) ] ?? array();
+$pieces_row = $listed['stock'] ?? array();
+r15_info( 'Status / AvailableQuantity: ' . wp_json_encode( array( array_intersect_key( $status_row, array_flip( array( 'source', 'label', 'sample', 'target', 'rule' ) ) ), array_intersect_key( $pieces_row, array_flip( array( 'source', 'label', 'sample', 'target', 'rule' ) ) ) ), JSON_UNESCAPED_UNICODE ) );
+r10_check( 'katalog' === ( $status_row['source'] ?? '' ) && 'Status' === ( $status_row['label'] ?? '' ) && '' !== (string) ( $status_row['sample'] ?? '' ) && ! is_numeric( $status_row['sample'] ) && 'stock_status' === ( $status_row['target'] ?? '' ), 'Status iz XML kataloga je zasebno polje s izvornim tekstom, preporučen za Status zalihe (2.1.8)', (string) ( $status_row['sample'] ?? '' ) );
+r10_check( 'zaliha' === ( $pieces_row['source'] ?? '' ) && 'AvailableQuantity' === ( $pieces_row['label'] ?? '' ) && is_numeric( $pieces_row['sample'] ?? '' ) && array() === (array) ( $pieces_row['rule'] ?? array() ) && in_array( $pieces_row['target'] ?? '', array( '', array() ), true ), 'AvailableQuantity iz stock.txt je zasebno polje s brojem, bez pravila „Čita i” i bez automatskog mapiranja (2.1.8)', (string) ( $pieces_row['sample'] ?? '' ) );
 
 $tree = array();
 
@@ -182,12 +186,12 @@ foreach ( (array) ( $view['fields'] ?? array() ) as $field ) {
 }
 
 r15_info( 'preporučeno mapiranje: ' . wp_json_encode( $suggest ) );
-r10_check( 'description' === ( $suggest['description'] ?? '' ) && 'short_description' === ( $suggest['short_description'] ?? '' ) && 'stock_status' === ( $suggest['stock'] ?? '' ) && 'specifications' === ( $suggest['specs'] ?? '' ) && ! isset( $suggest['gallery'] ), 'preporučeno: CNET opis i kratki opis, status zalihe, SCI specifikacije; CNET galerija samo kad je trgovina mapira (R10)', wp_json_encode( array_intersect_key( $suggest, array_flip( array( 'description', 'short_description', 'specs', 'stock', 'gallery' ) ) ) ) );
+r10_check( 'description' === ( $suggest['description'] ?? '' ) && 'short_description' === ( $suggest['short_description'] ?? '' ) && 'stock_status' === ( $suggest[ ConnectByCode\Hub\Catalog\Source_Fields::id( 'katalog', 'Status' ) ] ?? '' ) && ! isset( $suggest['stock'] ) && 'specifications' === ( $suggest['specs'] ?? '' ) && ! isset( $suggest['gallery'] ), 'preporučeno: CNET opis i kratki opis, status zalihe, SCI specifikacije; CNET galerija samo kad je trgovina mapira (R10)', wp_json_encode( array_intersect_key( $suggest, array_flip( array( 'description', 'short_description', 'specs', 'stock', 'gallery' ) ) ) ) );
 wc_create_attribute( array( 'name' => 'Dostupno od', 'slug' => 'dostupno-od' ) );
 register_taxonomy( 'pa_dostupno-od', 'product' );
 // The shop maps the CNET gallery, the next stock date and the pieces of stock.txt itself; the suggestion maps
 // only the catalog status (stock.txt does not list every product).
-$fields_map = array( 'gallery' => 'gallery', $next_key => 'pa_dostupno-od', 'stock' => array( 'stock_quantity', 'stock_status' ) ) + $suggest;
+$fields_map = array( 'gallery' => 'gallery', $next_key => 'pa_dostupno-od', 'stock' => 'stock_quantity' ) + $suggest;
 $answer     = r10_call( 'POST', '/v1/connections/also/settings', array( 'categories' => $choice, 'woo' => array(), 'fields' => $fields_map, 'intake' => ConnectByCode\Settings\Settings::intake() ) );
 $sheets0    = count( $GLOBALS['sheets'] );
 r10_jobs();
@@ -239,6 +243,19 @@ r15_info( 'uvezeno ' . count( $links ) . ': ' . wp_json_encode( array_slice( $re
 r15_info( 'galerija u WooCommerceu čeka red fotografija (bez mreže u ovom testu): ' . count( (array) ( $content( (string) array_key_first( $links ) )['gallery'] ?? array() ) ) . ' adresa' );
 r10_check( count( $links ) > 0 && array() === array_filter( $report, static fn( $r ) => '' === $r['next_in'] || $r['next'] !== $r['next_in'] ), 'AvailableNextDate (Zaliha) mapiran na atribut „Dostupno od” upisan u WooCommerce', wp_json_encode( array_column( $report, 'next' ) ) );
 r10_check( count( $links ) > 0 && array() === array_filter( $report, static fn( $r ) => null !== $r['file'] && $r['qty'] !== $r['file'] ), 'količina iz stock.txt u WooCommerceu', count( array_filter( $report, static fn( $r ) => null !== $r['file'] ) ) . ' / ' . count( $links ) );
+// A product stock.txt does not list: its pieces are unknown (NULL), never 0 (2.1.8).
+$config  = ConnectByCode\Hub\Catalog\Stock_Rules::of( $id, true ) ?? array();
+$absent  = null;
+
+foreach ( Db::rows( 'SELECT sku, stock, availability, content, offer_fields FROM {catalog_products} WHERE connection_id = ? AND active = 1 LIMIT 2000', array( $id ) ) as $row ) {
+	if ( ! isset( $stock[ $row['sku'] ] ) ) {
+		$absent = $row;
+		break;
+	}
+}
+
+$absent_pieces = null === $absent ? 'x' : ConnectByCode\Hub\Catalog\Stock_Rules::pieces( $config, $absent, null === $absent['offer_fields'] ? null : (array) json_decode( (string) $absent['offer_fields'], true ), (array) json_decode( (string) $absent['content'], true ) );
+r10_check( null !== $absent && null === $absent['stock'] && null === $absent_pieces && array( 'stock' ) === array_values( array_intersect( (array) ( $config['quantity'] ?? array() ), array( 'stock' ) ) ), 'artikl kojeg nema u stock.txt: količina nepoznata (NULL), ne 0; Količina zalihe čita AvailableQuantity', null === $absent ? 'nema takvog artikla' : wp_json_encode( array( $absent['sku'], $absent['stock'], $absent_pieces, $config['quantity'] ?? null ) ) );
 $texts = array_filter( $report, static fn( $r, $s ) => '' !== (string) ( $content( (string) $s )['description'] ?? '' ), ARRAY_FILTER_USE_BOTH );
 r10_check( count( $texts ) > 0 && array() === array_filter( $texts, static fn( $r ) => 0 === $r['desc'] ), 'opis iz CNET Text u WooCommerceu (proizvodi koje CNET opisuje)', count( $texts ) . ' / ' . count( $links ) );
 r10_check( count( $links ) > 0 && array() === array_filter( $report, static fn( $r ) => 0 === $r['gallery'] ), 'galerija iz CNET Resource (adrese za red fotografija)', wp_json_encode( array_column( $report, 'gallery' ) ) );

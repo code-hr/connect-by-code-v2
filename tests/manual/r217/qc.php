@@ -155,6 +155,7 @@ if ( 'ready' !== ( r10_call( 'GET', '/v1/connections/microline/catalog' )['statu
 
 $view = r10_call( 'GET', '/v1/connections/microline/catalog' );
 $base = array_merge( r15_restock_fields( (array) $real['fields'] ), array( 'image' => '', 'specs' => '' ) );
+r10_stored_fields( 'microline', $base ); // The shop's mapping as stored before 2.1.8.
 $rec  = array_column( (array) ( $view['fields'] ?? array() ), 'recommended', 'key' );
 r10_check( 'ready' === r10_catalog( 'microline' )['status'] && 'sku' === ( $rec['sku'] ?? '' ) && 'regular_price' === ( $rec['price'] ?? '' ) && 'sku' === ( $view['identity'] ?? '' ) && array( 'price', 'retail_price' ) === ( $view['price_keys'] ?? null ), 'katalog: preporuka po polju (Vrati preporučeno), identitet i polja cijene u odgovoru čarobnjaka', wp_json_encode( array( $rec['sku'] ?? null, $rec['price'] ?? null, $view['identity'] ?? null, $view['price_keys'] ?? null ) ) );
 
@@ -164,16 +165,19 @@ Sources::save( 'microline', array( 'label' => 'MICROLINE', 'logo' => '', 'connec
 foreach ( array( 'name' => 'naziv', 'price' => 'cijena', 'sku' => 'SKU' ) as $key => $what ) {
 	$fields         = $base;
 	$fields[ $key ] = '';
+	r10_stored_fields( 'microline', $base ); // A merged key mapped again after "Ne uvozi" is a new mapping (2.1.8).
 	$answer         = r217_save( $fields );
 	r10_jobs();
 	r217_full_import();
 	r10_check( ! isset( $answer['error'] ) && 0 === count( r15_links( 'microline' ) ), "bez mapiranja: $what — spremljeno, novi proizvodi se ne stvaraju", (string) ( $answer['error'] ?? '' ) . ' veza s proizvodom: ' . count( r15_links( 'microline' ) ) );
 }
 
+r10_stored_fields( 'microline', $base );
 $answer = r217_save( array_merge( $base, array( 'model' => 'regular_price', 'price' => '' ) ) );
 r10_check( str_contains( (string) ( $answer['error'] ?? '' ), 'Nabavna cijena' ), 'cijena iz polja koje cjenik ne osvježava se ne sprema (2.1.8)', wp_json_encode( $answer ) );
 
 // --- 3. The shop's mapping: import; the items are as before 2.1.7 (no woo_sku, so no hash changes). ---
+r10_stored_fields( 'microline', $base );
 $answer = r217_save( $base );
 r10_jobs();
 Import::remember_content_fingerprint( 'microline', $base, array() );

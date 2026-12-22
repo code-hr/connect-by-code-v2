@@ -198,6 +198,11 @@ class Product_Writer {
 			$parts[] = array_key_exists( 'offer_used', $offer ) ? $offer['offer_used'] : ( $offer['offer_fields'] ?? null );
 		}
 
+		// Mapped selling and sale price fields (2.1.8); only then, so every other hash stays.
+		if ( array_key_exists( 'price_used', $offer ) ) {
+			$parts[] = array( 'p' => $offer['price_used'] );
+		}
+
 		return md5( (string) json_encode( $parts ) );
 	}
 

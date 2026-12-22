@@ -46,6 +46,16 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                     <button type="button" class="cdc-btn cdc-btn--ghost cdc-stock-mode__edit" data-stock-rules-open hidden><?php echo esc_html__( 'Uredi pravila', 'connect-by-code' ); ?></button>
                 </div>
 
+                <div class="cdc-notice" id="cbc-fields-price-way" role="status" style="display:none;">
+                    <span class="cdc-notice__icon dashicons dashicons-info"></span>
+                    <p><?php echo esc_html__( 'Konačnu cijenu određuje Prodajna cijena, bez marže i minimalne zarade. Nabavna cijena ostaje poznati podatak i ne koristi se za obračun, ni kad prodajna cijena privremeno nije dostupna.', 'connect-by-code' ); ?></p>
+                </div>
+
+                <div class="cdc-notice cdc-notice--warning" id="cbc-fields-split" role="alert" style="display:none;">
+                    <span class="cdc-notice__icon dashicons dashicons-warning"></span>
+                    <p data-cbc-fields-split-text></p>
+                </div>
+
                 <div class="cdc-notice" id="cbc-stock-recompute" role="status" style="display:none;">
                     <span class="cdc-notice__icon dashicons dashicons-update"></span>
                     <p data-cbc-stock-recompute-text></p>
@@ -129,7 +139,11 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                     <span class="dashicons dashicons-arrow-left-alt"></span>
                     Nazad
                 </button>
-                <div class="cdc-wizard-footer__actions">
+                <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="next" data-wizard-more hidden>
+                    Nastavi
+                    <span class="dashicons dashicons-arrow-right-alt"></span>
+                </button>
+                <div class="cdc-wizard-footer__actions" data-wizard-last>
                     <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="save">
                         <span class="dashicons dashicons-saved"></span>
                         Spremi dobavljača i pokreni uvoz
@@ -220,6 +234,65 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
             <button type="button" class="cdc-btn cdc-btn--ghost cdc-stock-rules__restore" data-stock-rules-restore hidden><?php echo esc_html__( 'Vrati preporučena pravila', 'connect-by-code' ); ?></button>
             <button type="button" class="cdc-btn cdc-btn--ghost" data-stock-rules-cancel><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
             <button type="button" class="cdc-btn cdc-btn--primary" data-stock-rules-apply><?php echo esc_html__( 'Primijeni', 'connect-by-code' ); ?></button>
+        </div>
+    </div>
+</dialog>
+<dialog class="cdc-confirm cdc-confirm--price" id="cbc-price-options" aria-labelledby="cbc-price-options-title">
+    <div class="cdc-confirm-box">
+        <button type="button" class="cdc-confirm-close" data-price-options-cancel aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+            <span class="dashicons dashicons-no-alt"></span>
+        </button>
+        <div class="cdc-confirm-head">
+            <span class="cdc-confirm-icon dashicons dashicons-tag" aria-hidden="true"></span>
+            <h1 id="cbc-price-options-title" class="cdc-confirm-title" data-price-options-title></h1>
+        </div>
+        <p class="cdc-confirm-text" data-price-options-text></p>
+        <div class="cdc-price-options">
+            <span class="cdc-price-options__label"><?php echo esc_html__( 'Izvorna cijena', 'connect-by-code' ); ?></span>
+            <div data-price-tax-box></div>
+            <span class="cdc-price-options__label" data-price-rounding-label><?php echo esc_html__( 'Zaokruživanje', 'connect-by-code' ); ?></span>
+            <div data-price-rounding-box></div>
+        </div>
+        <div class="cdc-confirm-actions">
+            <button type="button" class="cdc-btn cdc-btn--ghost" data-price-options-cancel><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
+            <button type="button" class="cdc-btn cdc-btn--primary" data-price-options-apply><?php echo esc_html__( 'Primijeni', 'connect-by-code' ); ?></button>
+        </div>
+    </div>
+</dialog>
+<dialog class="cdc-confirm cdc-confirm--price" id="cbc-attribute-name" aria-labelledby="cbc-attribute-name-title">
+    <div class="cdc-confirm-box">
+        <button type="button" class="cdc-confirm-close" data-attribute-name-cancel aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+            <span class="dashicons dashicons-no-alt"></span>
+        </button>
+        <div class="cdc-confirm-head">
+            <span class="cdc-confirm-icon dashicons dashicons-tag" aria-hidden="true"></span>
+            <h1 id="cbc-attribute-name-title" class="cdc-confirm-title"><?php echo esc_html__( 'Naziv atributa', 'connect-by-code' ); ?></h1>
+        </div>
+        <p class="cdc-confirm-text" data-attribute-name-text></p>
+        <div class="cdc-price-options">
+            <label class="cdc-price-options__label" for="cbc-attribute-name-input"><?php echo esc_html__( 'Naziv', 'connect-by-code' ); ?></label>
+            <input type="text" id="cbc-attribute-name-input" class="cdc-wizard-card__body-item-input-field" maxlength="200" data-attribute-name-input>
+        </div>
+        <div class="cdc-confirm-actions">
+            <button type="button" class="cdc-btn cdc-btn--ghost" data-attribute-name-cancel><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
+            <button type="button" class="cdc-btn cdc-btn--primary" data-attribute-name-apply><?php echo esc_html__( 'Primijeni', 'connect-by-code' ); ?></button>
+        </div>
+    </div>
+</dialog>
+<dialog class="cdc-confirm" id="cbc-source-confirm" aria-labelledby="cbc-source-confirm-title">
+    <div class="cdc-confirm-box">
+        <button class="cdc-confirm-close" type="button" data-source-confirm-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+            <span class="dashicons dashicons-no-alt"></span>
+        </button>
+        <div class="cdc-confirm-head">
+            <span class="cdc-confirm-icon dashicons dashicons-randomize" aria-hidden="true"></span>
+            <h1 id="cbc-source-confirm-title" class="cdc-confirm-title"><?php echo esc_html__( 'Promijeniti izvor polja?', 'connect-by-code' ); ?></h1>
+        </div>
+        <p class="cdc-confirm-text"><?php echo esc_html__( 'Ova polja postoje i u katalogu i u drugom izvoru. Nakon potvrde i spremanja čitaju vrijednost iz kataloga:', 'connect-by-code' ); ?></p>
+        <ul class="cdc-confirm-text cdc-source-confirm__list" data-source-confirm-list></ul>
+        <div class="cdc-confirm-actions">
+            <button class="cdc-btn cdc-btn--ghost" type="button" data-source-confirm-close><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
+            <button class="cdc-btn cdc-btn--primary" type="button" data-source-confirm-apply><?php echo esc_html__( 'Potvrdi', 'connect-by-code' ); ?></button>
         </div>
     </div>
 </dialog>

@@ -11,8 +11,10 @@
  * class can check, normalize and write it; nothing is offered just because the product model has it.
  * Never offered: read-only and computed data (id, price, total_sales, ratings, product_version…) and
  * what Connect manages by the shop's rules (status, catalog visibility, categories, stock status and
- * management, sale price and its dates: those would bypass margins, the winner rule and the product
- * life cycle).
+ * management, the sale price's dates: those would bypass margins, the winner rule and the product
+ * life cycle). The three prices are destinations of their own (2.1.8): "Nabavna cijena" (purchase price,
+ * margins), "Prodajna cijena" (the supplier's selling price as it is) and "Akcijska cijena" (sale price);
+ * the writer puts them on the product (Pricing\Price_Way), never props().
  *
  * Extensions follow the signed license: ACF (acf), registered meta (meta), taxonomies of other plugins
  * (taxonomies). Global attributes and WooCommerce's own taxonomies need no right. A saved mapping whose
@@ -40,7 +42,7 @@ class Targets {
 	private static array $terms = array();
 
 	/** Destinations several supplier fields may feed, in mapping order. */
-	private const MULTI = array( 'images', 'gallery' );
+	private const MULTI = array( 'images', 'gallery', 'attribute' );
 
 	/**
 	 * Destinations kept only for mappings saved with them, never offered for a new one: "Slike" (images,
@@ -60,6 +62,8 @@ class Targets {
 		'tags'              => array( 'product', 'terms', 'sv', 'tags', true ),
 		'featured'          => array( 'product', 'bool', 'sv', 'featured', false ),
 		'regular_price'     => array( 'general', 'cost', 'svn', 'regular_price', false ),
+		'selling_price'     => array( 'general', 'price', 'svn', 'regular_price', false ),
+		'sale_price'        => array( 'general', 'price', 'svn', 'sale_price', false ),
 		'tax_status'        => array( 'general', 'choice', 'svn', 'tax_status', false ),
 		'tax_class'         => array( 'general', 'choice', 'svn', 'tax_class', false ),
 		'virtual'           => array( 'general', 'bool', 'sn', 'virtual', false ),
@@ -78,6 +82,7 @@ class Targets {
 		'image'             => array( 'media', 'media', 'sv', 'images', false ),
 		'gallery'           => array( 'media', 'media', 'sv', 'images', true ),
 		'images'            => array( 'media', 'media', 'sv', 'images', false ),
+		'attribute'         => array( 'attributes', 'local', 'sv', 'attributes', true ),
 		'specifications'    => array( 'attributes', 'specs', 'sv', 'attributes', false ),
 		'purchase_note'     => array( 'advanced', 'html', 'sv', 'purchase_note', false ),
 		'menu_order'        => array( 'advanced', 'integer', 'svn', 'menu_order', false ),
@@ -155,6 +160,8 @@ class Targets {
 	/**
 	 * For the wizard and the Polja page: [id, label, kind, group title, {multi, copy, legacy}] in display order.
 	 * A legacy destination is listed only so a mapping saved with it keeps its name; the menus do not offer it.
+	 * Global WooCommerce attributes are legacy too (2.1.8): a new field goes to "Atribut proizvoda", the
+	 * product's own attribute named after the field; a saved mapping on a global one keeps working.
 	 *
 	 * @return list<array{0: string, 1: string, 2: string, 3: string, 4: array<string, bool>}>
 	 */
@@ -170,7 +177,7 @@ class Targets {
 				array(
 					'multi'  => self::multiple( (string) $id ),
 					'copy'   => $target['copy'],
-					'legacy' => in_array( $id, self::LEGACY, true ),
+					'legacy' => in_array( $id, self::LEGACY, true ) || 'attribute' === $target['kind'],
 				),
 			);
 		}
@@ -440,10 +447,13 @@ class Targets {
 		);
 		$own     = array(
 			'regular_price'  => __( 'Nabavna cijena', 'connect-by-code' ),
+			'selling_price'  => __( 'Prodajna cijena', 'connect-by-code' ),
+			'sale_price'     => __( 'Akcijska cijena', 'connect-by-code' ),
 			'stock_quantity' => __( 'Količina zalihe', 'connect-by-code' ),
 			'stock_status'   => __( 'Status zalihe', 'connect-by-code' ),
 			'image'          => __( 'Product image', 'woocommerce' ),
 			'gallery'        => __( 'Product gallery', 'woocommerce' ),
+			'attribute'      => __( 'Atribut proizvoda', 'connect-by-code' ),
 			'specifications' => __( 'Atributi iz specifikacija', 'connect-by-code' ),
 			'virtual'        => __( 'Virtual', 'woocommerce' ),
 			'brand'          => taxonomy_exists( 'product_brand' ) ? (string) get_taxonomy( 'product_brand' )->labels->singular_name : '',

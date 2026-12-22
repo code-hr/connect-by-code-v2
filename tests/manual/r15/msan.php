@@ -213,6 +213,59 @@ $after = array_map( static fn( $s ) => wc_get_product( $links[ $s ] ), $pick );
 r10_check( $after[0]->get_regular_price() !== $before[0] && $after[1]->get_regular_price() !== $before[1] && 'outofstock' === $after[2]->get_stock_status(), 'promijenjene cijene upisane, dostupnost 0 = nema na zalihi', wp_json_encode( array( $before, array_map( static fn( $p ) => $p->get_regular_price() . ' ' . $p->get_stock_status(), $after ) ) ) );
 r10_check( 0 === $n1 - $n0 && $s1 - $s0 <= 3 && 0 === $a1 - $a0, 'cjenik: spremljeni samo promijenjeni proizvodi odabira (proizvod izvan odabira ne)', sprintf( 'spremanja %d, %.1f s, zahtjevi %s', $s1 - $s0, $offers, wp_json_encode( r15_requests( $mark ) ) ) );
 
+// --- 2.1.8: the purchase price from another real price list field than the recommended one. ---
+$cost_of = static function ( string $sku ): ?float {
+	global $wpdb;
+
+	$value = $wpdb->get_var( $wpdb->prepare( 'SELECT cost FROM ' . ConnectByCode\Import\Schema::products() . " WHERE supplier = 'msan' AND sku = %s", $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+	return null === $value ? null : (float) $value;
+};
+$list_key = '';
+
+foreach ( (array) ( r10_call( 'GET', '/v1/connections/msan/catalog' )['fields'] ?? array() ) as $field ) {
+	if ( 'cjenik' === ( $field['source'] ?? '' ) && in_array( (string) $field['label'], array( 'ProductListPrice', 'RecommendedRetailPrice' ), true ) && '' === $list_key ) {
+		$list_key = (string) $field['key'];
+	}
+}
+
+$hub_value = static function ( string $sku ) use ( $list_key ): ?float {
+	$offer = json_decode( (string) Db::value( 'SELECT offer_fields FROM {catalog_products} WHERE connection_id = ? AND sku = ?', array( r10_id( 'msan' ), $sku ) ), true );
+
+	return ConnectByCode\Hub\Suppliers\Custom_File::money( (string) ( is_array( $offer ) ? ( $offer[ $list_key ] ?? '' ) : '' ) );
+};
+$remap = $suggest;
+unset( $remap['price'] );
+$remap[ $list_key ] = 'regular_price';
+$answer = r10_call( 'POST', '/v1/connections/msan/settings', array( 'categories' => R15_CHOICE, 'woo' => array(), 'fields' => $remap, 'intake' => ConnectByCode\Settings\Settings::intake() ) );
+r10_jobs();
+Import::request_offers_rewrite( 'msan' );
+r15_stale( 'msan' );
+Catalogs::queue_offers( r10_id( 'msan' ) );
+r10_jobs();
+r10_sync( 'msan' );
+$mapped = $hub_value( $pick[0] );
+r10_check( '' !== $list_key && ! isset( $answer['error'] ) && null !== $mapped && $mapped > 0 && $mapped === $cost_of( $pick[0] ), '2.1.8: nabavna cijena iz drugog polja cjenika (preporuka nije nametnuta): trgovina čita točno mapirano polje', wp_json_encode( array( $list_key, $answer['error'] ?? null, null !== $mapped, $mapped === $cost_of( $pick[0] ) ) ) );
+r15_edit(
+	'GetProductsPriceList',
+	static fn( string $xml ): string => (string) preg_replace_callback( '#(<ProductCode>' . preg_quote( $pick[0], '#' ) . '</ProductCode>.*?<ProductListPrice>)([0-9.]+)(</ProductListPrice>)#s', static fn( $m ) => $m[1] . number_format( (float) $m[2] + 2.22, 2, '.', '' ) . $m[3], $xml, 1 )
+);
+r15_stale( 'msan' );
+Catalogs::queue_offers( r10_id( 'msan' ) );
+r10_jobs();
+r10_sync( 'msan' );
+r10_check( null !== $mapped && abs( (float) $cost_of( $pick[0] ) - ( $mapped + 2.22 ) ) < 0.001, '2.1.8: prolaz cijena osvježava mapirano polje cjenika (nova vrijednost)', wp_json_encode( abs( (float) $cost_of( $pick[0] ) - ( (float) $mapped + 2.22 ) ) < 0.001 ) );
+// Back to the recommendation: the price column again, as before.
+r10_call( 'POST', '/v1/connections/msan/settings', array( 'categories' => R15_CHOICE, 'woo' => array(), 'fields' => $suggest, 'intake' => ConnectByCode\Settings\Settings::intake() ) );
+r10_jobs();
+Import::request_offers_rewrite( 'msan' );
+r15_stale( 'msan' );
+Catalogs::queue_offers( r10_id( 'msan' ) );
+r10_jobs();
+r10_sync( 'msan' );
+$column = (float) Db::value( 'SELECT price FROM {catalog_products} WHERE connection_id = ? AND sku = ?', array( r10_id( 'msan' ), $pick[0] ) );
+r10_check( abs( (float) $cost_of( $pick[0] ) - $column ) < 0.001, '2.1.8: preporučeno mapiranje (stupac cijene) radi kao prije', '' );
+
 // --- 8. Controlled catalog: one name changes; the photo is not fetched again. ---
 $renamed = $pick[0];
 r15_edit( 'GetProductsList', static fn( string $xml ): string => (string) preg_replace( '#(<ProductCode>' . preg_quote( $renamed, '#' ) . '</ProductCode>\s*<ProductName>)#', '${1}R15 ', $xml, 1 ) );

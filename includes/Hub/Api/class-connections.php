@@ -9,6 +9,8 @@
 namespace ConnectByCode\Hub\Api;
 
 use ConnectByCode\Hub\Catalog\Catalogs;
+use ConnectByCode\Hub\Catalog\Files;
+use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Connections as Store;
 use ConnectByCode\Hub\Http_Error;
 use ConnectByCode\Hub\Jobs\Connection_Check;
@@ -16,7 +18,9 @@ use ConnectByCode\Hub\Queue;
 use ConnectByCode\Hub\Schedule;
 use ConnectByCode\Hub\Slots;
 use ConnectByCode\Hub\Suppliers\Custom;
+use ConnectByCode\Hub\Suppliers\Custom_Catalog;
 use ConnectByCode\Hub\Suppliers\Custom_File;
+use ConnectByCode\Hub\Suppliers\Custom_Sources;
 use ConnectByCode\Hub\Suppliers\Registry;
 use ConnectByCode\Hub\Suppliers\Supplier_Error;
 use ConnectByCode\License\License;
@@ -74,6 +78,11 @@ class Connections {
 
 		if ( Custom::is( $id ) && null !== $existing ) {
 			$credentials = self::keep_custom_cert( $credentials, $existing );
+
+			// Secrets the browser never gets back stay with their source (2.1.8).
+			if ( '' !== trim( (string) ( $credentials['sources'] ?? '' ) ) ) {
+				$credentials['sources'] = Custom_Sources::keep( $credentials['sources'], Store::credentials( $existing ) );
+			}
 		}
 
 		$keeping  = self::keep_files( $id, $credentials, $existing );
@@ -96,6 +105,41 @@ class Connections {
 
 		$credentials['filenames'] = $filenames;
 		$form                     = self::form_snapshot( $credentials, $existing, $keeping );
+
+		// A connected own supplier whose main catalog stays the same file (2.1.8): names only change nothing
+		// else; a source with a new address or login, or a new source, is downloaded alone (the others are
+		// reused), and other join keys or a removed source rebuild the catalog from the files it has. Every
+		// source keeps its id, fields and mappings; nothing is written to WooCommerce here.
+		$change = null !== $existing && Custom::is( $id ) && Store::CONNECTED === (string) $existing['status']
+			? Custom_Sources::changes( Store::credentials( $existing ), $prepared['credentials'] )
+			: null;
+
+		if ( null !== $change ) {
+			$connection_id = (int) $existing['id'];
+
+			// The form is written over the stored row as it is after the merge (remember_form() writes the
+			// credentials it is given).
+			Store::merge_credentials( $connection_id, $prepared['credentials'] );
+			Store::remember_form( (array) Store::by_id( $connection_id ), $form );
+
+			foreach ( $change['removed'] as $gone ) {
+				wp_delete_file( Files::path( $connection_id, Custom_Sources::file( $gone ) ) );
+			}
+
+			if ( array() !== $change['fetch'] ) {
+				Custom_Catalog::check_sources( $connection_id, $change['fetch'] );
+			} elseif ( $change['rebuild'] ) {
+				Custom_Catalog::reuse( $connection_id );
+				Catalogs::queue( $connection_id );
+			}
+
+			$fresh = (array) Store::by_id( $connection_id );
+
+			return array(
+				'ok'         => true,
+				'connection' => Store::view( $fresh, Slots::paused( $fresh ) ),
+			);
+		}
 
 		if ( null !== $existing && Store::same( $existing, $prepared['credentials'] ) ) {
 			$connection_id = (int) $existing['id'];
@@ -145,7 +189,7 @@ class Connections {
 		if ( null !== $existing && Custom::is( $id ) ) {
 			$previous = Store::credentials( $existing );
 
-			foreach ( array( 'map', 'probe' ) as $kept ) {
+			foreach ( array( 'map', 'probe', 'extra_code', 'sheets_path' ) as $kept ) {
 				if ( '' === (string) ( $prepared['credentials'][ $kept ] ?? '' ) && '' !== (string) ( $previous[ $kept ] ?? '' ) ) {
 					$prepared['credentials'][ $kept ] = $previous[ $kept ];
 				}
@@ -157,6 +201,44 @@ class Connections {
 		return array(
 			'ok'         => true,
 			'connection' => Store::view( $connection, Slots::paused( $connection ) ),
+		);
+	}
+
+	/**
+	 * POST /v1/connections/{supplier}/sources/{id}/check: one source of a connected own supplier downloaded
+	 * again through the call gate, in the background (2.1.8). The other sources are reused; the catalog is
+	 * built again from the files, as after any refresh. Nothing is imported here.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function check_source( string $supplier, string $source ): array {
+		self::site();
+
+		if ( ! License::is_active() ) {
+			throw new Http_Error( 403, 'license', 'Licenca je istekla. Obnovi je pa provjeri izvor.' );
+		}
+
+		$existing = Store::find( $supplier );
+
+		if ( null === $existing || ! Custom::is( $supplier ) ) {
+			throw new Http_Error( 404, 'supplier', 'Dobavljač nije povezan.' );
+		}
+
+		if ( Store::CONNECTED !== (string) $existing['status'] ) {
+			throw new Http_Error( 409, 'checking', 'Najprije provjeri vezu s dobavljačem.' );
+		}
+
+		if ( null === Custom_Sources::find( Store::credentials( $existing ), $source ) ) {
+			throw new Http_Error( 404, 'source', 'Taj izvor više ne postoji. Osvježi stranicu.' );
+		}
+
+		Custom_Catalog::check_sources( (int) $existing['id'], array( $source ) );
+
+		$fresh = (array) Store::by_id( (int) $existing['id'] );
+
+		return array(
+			'ok'         => true,
+			'connection' => Store::view( $fresh, Slots::paused( $fresh ) ),
 		);
 	}
 
@@ -207,28 +289,53 @@ class Connections {
 			throw new Http_Error( 409, 'not_connected', 'Veza s dobavljačem nije aktivna. Poveži ga ponovo.' );
 		}
 
+		$id          = (int) $connection['id'];
 		$credentials = Store::credentials( $connection );
 		$probe       = json_decode( (string) ( $credentials['probe'] ?? '' ), true );
 		$known       = is_array( $probe ) && is_array( $probe['keys'] ?? null ) ? array_fill_keys( $probe['keys'], true ) : array();
+		$saved       = json_decode( (string) ( $credentials['map'] ?? '' ), true );
+		$saved       = is_array( $saved ) ? $saved : array();
 		$map         = array();
 
-		foreach ( array( 'sku', 'name', 'price', 'category', 'brand', 'stock' ) as $role ) {
-			$key = Custom_File::key( (string) ( $input[ $role ] ?? '' ) );
+		// Every source field the connection learned is a choice too (the categories of a price list, 2.1.8).
+		foreach ( Db::lists( 'SELECT field_key FROM {catalog_fields} WHERE connection_id = ?', array( $id ) ) as [ $field ] ) {
+			$known[ (string) $field ] = true;
+		}
 
-			if ( '' !== $key && ! isset( $known[ $key ] ) ) {
+		// A role not sent keeps its saved column: the Kategorije tab changes only the categories. SKU, name
+		// and price come from the Polja mapping, the identity from the first save (Custom_Catalog::identity()),
+		// so a catalog already built under temporary ids is never keyed again from here (2.1.8).
+		foreach ( array( 'sku', 'name', 'price', 'category', 'brand', 'stock' ) as $role ) {
+			$given = array_key_exists( $role, $input ) && in_array( $role, array( 'category', 'brand', 'stock' ), true );
+			$key   = $given ? self::field_key( (string) $input[ $role ] ) : (string) ( $saved[ $role ] ?? '' );
+
+			if ( $given && '' !== $key && ! isset( $known[ $key ] ) ) {
 				throw new Http_Error( 422, 'keys', 'Odabrani ključ nije u katalogu.' );
 			}
 
 			$map[ $role ] = $key;
 		}
 
-		Store::merge_credentials( (int) $connection['id'], array( 'map' => (string) wp_json_encode( $map ) ) );
-		Catalogs::queue( (int) $connection['id'] );
+		Store::merge_credentials( $id, array( 'map' => (string) wp_json_encode( $map ) ) );
+
+		// The files already downloaded are read again: a new choice of columns asks the supplier nothing.
+		if ( array() !== $saved ) {
+			Custom_Catalog::reuse( $id );
+		}
+
+		Catalogs::queue( $id );
 
 		return array(
 			'ok'         => true,
 			'connection' => Store::view( (array) Store::by_id( (int) $connection['id'] ), Slots::paused( $connection ) ),
 		);
+	}
+
+	/** A column's key, or a source field id (f + 12 hex) as the registry keeps it. */
+	private static function field_key( string $key ): string {
+		$key = trim( $key );
+
+		return 1 === preg_match( '/^f[0-9a-f]{12}$/', $key ) ? $key : Custom_File::key( $key );
 	}
 
 	/**
@@ -274,7 +381,7 @@ class Connections {
 		$filenames = is_array( $credentials['filenames'] ?? null ) ? $credentials['filenames'] : array();
 
 		foreach ( $credentials as $key => $value ) {
-			if ( ! is_string( $value ) || strlen( $value ) > 2000 || str_contains( $value, 'BEGIN ' ) || in_array( $key, array( 'p12', 'client_file', 'key_file', 'ca_file', 'cert', 'key', 'ca', 'filenames' ), true ) ) {
+			if ( ! is_string( $value ) || strlen( $value ) > 2000 || str_contains( $value, 'BEGIN ' ) || in_array( $key, array( 'p12', 'client_file', 'key_file', 'ca_file', 'cert', 'key', 'ca', 'filenames', 'sources' ), true ) ) {
 				continue;
 			}
 
@@ -347,6 +454,18 @@ class Connections {
 	 * @param array<string, mixed> $posted
 	 */
 	private static function unfinished_same( array $posted ): ?string {
+		$list = json_decode( is_scalar( $posted['sources'] ?? null ) ? (string) $posted['sources'] : '', true );
+
+		// A list of sources (2.1.8): its first is the catalog; the form's own fields show the source being edited.
+		if ( is_array( $list ) && is_array( $list[0] ?? null ) ) {
+			$posted = array(
+				'url'          => $list[0]['url'] ?? '',
+				'mode'         => $list[0]['mode'] ?? '',
+				'host'         => $list[0]['host'] ?? '',
+				'catalog_path' => $list[0]['path'] ?? '',
+			);
+		}
+
 		$url = is_scalar( $posted['url'] ?? null ) ? (string) $posted['url'] : '';
 
 		if ( '' !== trim( $url ) ) {

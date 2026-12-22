@@ -484,76 +484,6 @@
   height: 44px;
 }
 
-.cdc-wizard-creds[data-supplier-fields="custom"] .cdc-choice-group {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.cdc-wizard-creds[data-supplier-fields="custom"]
-  .cdc-choice-group[data-toggle-group="auth"] {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.cdc-confirm--keys {
-  overflow: visible;
-
-  .cdc-confirm-box {
-    overflow: visible;
-    width: min(640px, calc(100vw - 32px));
-    padding: 24px;
-  }
-
-  .cdc-confirm-text {
-    margin: 0 0 16px;
-  }
-
-  .cdc-custom-keys__fields {
-    display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
-    gap: 16px;
-    margin: 0;
-  }
-
-  .cdc-custom-keys__row {
-    display: grid;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .cdc-custom-keys__label {
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1.3;
-    color: $heading;
-  }
-
-  .cdc-confirm-actions {
-    margin-top: 20px;
-
-    #cbc-custom-keys-preview {
-      margin-right: auto;
-    }
-  }
-
-  .cdc-dropdown {
-    display: block;
-    width: 100%;
-    max-width: none;
-  }
-
-  .cdc-dropdown.is-open .cdc-dropdown__menu,
-  .cdc-dropdown.is-drop-up .cdc-dropdown__menu {
-    top: calc(100% + 4px);
-    bottom: auto;
-    overflow-y: auto;
-    max-height: 280px;
-  }
-}
-
-#cbc-custom-keys-open {
-  margin-top: 16px;
-}
-
-#cbc-custom-keys-preview[hidden],
 #cbc-catalog-preview-open-wrap[hidden] {
   display: none !important;
 }
@@ -1027,6 +957,18 @@
   .cdc-stock-mode__edit[hidden] {
     display: none;
   }
+
+  .cdc-stock-mode__confirm {
+    margin-left: 6px;
+    padding: 3px 10px;
+    font-size: 12px;
+    vertical-align: baseline;
+  }
+}
+
+.cdc-source-confirm__list {
+  margin: 0 0 16px 18px;
+  list-style: disc;
 }
 
 @media (max-width: 900px) {
@@ -1155,29 +1097,6 @@
 
 #cbc-variation-map-error {
   color: #9a3412;
-}
-
-.cdc-custom-keys {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 8px;
-  padding-top: 20px;
-  border-top: 1px solid #e2e4e7;
-
-  &[hidden] {
-    display: none !important;
-  }
-
-  .cdc-tab-head {
-    margin-bottom: 0;
-  }
-
-  .cdc-dropdown {
-    display: block;
-    width: 100%;
-    max-width: 280px;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1892,6 +1811,12 @@
       gap: 20px;
       margin-left: auto;
     }
+
+    // An own supplier saves on its last step (2.1.8): the other buttons of that step are hidden.
+    .cdc-btn[hidden],
+    .cdc-wizard-footer__actions[hidden] {
+      display: none;
+    }
   }
 }
 
@@ -2508,6 +2433,33 @@
     .cdc-toggle {
       flex-shrink: 0;
     }
+
+    // Own supplier: the catalog field the categories come from (2.1.8).
+    .cdc-categories__source {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+
+      &[hidden] {
+        display: none;
+      }
+
+      .cdc-dropdown {
+        width: 240px;
+        max-width: 100%;
+      }
+    }
+
+    .cdc-categories__source-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      color: $heading;
+    }
   }
 
   [data-woo-picker][hidden],
@@ -2690,4 +2642,375 @@
       max-width: 260px;
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Own supplier: list of sources (2.1.8)
+// DOM: .cdc-sources > ul.cdc-sources__list > li.cdc-sources__row
+//   > .cdc-sources__icon, .cdc-sources__main (.cdc-sources__title, .cdc-sources__meta),
+//     .cdc-sources__status, .cdc-sources__actions, [.cdc-sources__confirm]
+// ---------------------------------------------------------------------------
+
+.cdc-sources {
+  .cdc-sources__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid #e2e4e7;
+    border-radius: 8px;
+    background: #fff;
+    overflow: hidden;
+  }
+
+  .cdc-sources__row {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 12px;
+    min-height: 60px;
+    margin: 0;
+    padding: 10px 14px;
+    box-sizing: border-box;
+
+    & + .cdc-sources__row {
+      border-top: 1px solid #e2e4e7;
+    }
+  }
+
+  .cdc-sources__icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: #f6f7f7;
+    color: $text;
+    font-size: 16px;
+
+    &::before {
+      width: 16px;
+      height: 16px;
+      font-size: 16px;
+    }
+  }
+
+  .cdc-sources__main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .cdc-sources__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .cdc-sources__name {
+    overflow: hidden;
+    color: $heading;
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cdc-sources__badge {
+    flex-shrink: 0;
+    padding: 1px 8px;
+    border-radius: 20px;
+    background: #fde8e4;
+    color: #c92508;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.6;
+    white-space: nowrap;
+  }
+
+  .cdc-sources__meta {
+    overflow: hidden;
+    color: $text;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  // State of one source: the colours of .cdc-badge (mapped / unmapped / text).
+  .cdc-sources__status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px;
+    border-radius: 20px;
+    background: #f0f0f1;
+    color: $text;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.6;
+    white-space: nowrap;
+
+    &::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    &.is-ok {
+      background: #e6f4ea;
+      color: #1a7341;
+    }
+
+    &.is-error {
+      background: #fce8e4;
+      color: #c0392b;
+    }
+
+    &.is-keys {
+      background: #fcf3e0;
+      color: #996800;
+    }
+
+    &.is-ready {
+      background: #eaf3f8;
+      color: #2271b1;
+    }
+
+    &.is-busy::before {
+      animation: cdc-sources-pulse 1s ease-in-out infinite;
+    }
+  }
+
+  .cdc-sources__row.is-error .cdc-sources__meta {
+    color: #c0392b;
+  }
+
+  .cdc-sources__actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    min-width: 72px;
+
+    .cdc-btn {
+      height: 30px;
+      margin-right: 4px;
+      padding: 0 12px;
+    }
+  }
+
+  .cdc-sources__icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: $text;
+    cursor: pointer;
+
+    .dashicons {
+      width: 18px;
+      height: 18px;
+      font-size: 18px;
+    }
+
+    &:hover,
+    &:focus-visible {
+      background: #eaf3f8;
+      color: #2271b1;
+      outline: none;
+    }
+
+    &.is-danger:hover,
+    &.is-danger:focus-visible {
+      background: #fce8e4;
+      color: #c0392b;
+    }
+  }
+
+  // Removing a source whose login other sources use.
+  .cdc-sources__confirm {
+    grid-column: 2 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #fdf5f4;
+
+    p {
+      flex-basis: 100%;
+      margin: 0;
+      color: $heading;
+      font-size: 12px;
+    }
+
+    .cdc-btn {
+      height: 30px;
+      padding: 0 12px;
+    }
+  }
+
+  .cdc-sources__add {
+    width: 100%;
+    margin-top: 10px;
+    border-style: dashed;
+  }
+
+  @media (max-width: 600px) {
+    .cdc-sources__row {
+      grid-template-columns: 32px minmax(0, 1fr) auto;
+      row-gap: 8px;
+    }
+
+    .cdc-sources__status {
+      grid-column: 2;
+      justify-self: start;
+    }
+
+    .cdc-sources__actions {
+      grid-column: 3;
+      grid-row: 1 / span 2;
+    }
+  }
+}
+
+@keyframes cdc-sources-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+// The source dialog: the fields of one source, two columns (one on small screens).
+.cdc-source-modal {
+  overflow: visible;
+
+  .cdc-confirm-box {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: min(720px, calc(100vw - 32px));
+    max-height: calc(100vh - 48px);
+  }
+
+  // Every field fills its column; inputs, dropdowns and file pickers share one height.
+  .cdc-source-modal__fields {
+    overflow-y: auto;
+    min-height: 0;
+    margin: 6px -4px 0;
+    padding: 4px;
+    gap: 16px;
+    align-items: start;
+
+    .cdc-form-row {
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .cdc-form-label {
+      display: block;
+      min-height: 18px;
+      margin: 0;
+      line-height: 18px;
+    }
+
+    .cdc-form-hint {
+      margin: 0;
+      line-height: 1.45;
+    }
+
+    .cdc-form-input,
+    .cdc-form-input-wrap,
+    .cdc-dropdown,
+    .cdc-form-file {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      max-width: none;
+    }
+
+    .cdc-form-input,
+    .cdc-dropdown__trigger {
+      box-sizing: border-box;
+      height: 38px;
+      min-height: 38px;
+      margin: 0;
+    }
+
+    .cdc-dropdown__trigger {
+      padding: 0 12px;
+      line-height: 36px;
+    }
+
+    .cdc-dropdown__trigger-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .cdc-form-file {
+      display: flex;
+      min-height: 38px;
+    }
+
+    .cdc-form-row.has-error .cdc-dropdown__trigger {
+      border-color: #d63638;
+    }
+  }
+
+  .cdc-source-modal__error {
+    margin: 0 0 8px;
+    color: #d63638;
+    font-size: 13px;
+
+    &[hidden] {
+      display: none;
+    }
+  }
+
+  .cdc-confirm-actions {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid #e2e4e7;
+  }
+}
+
+// A choice as a compact dropdown (source dialog); the radios behind it stay hidden.
+.cdc-choice-menu {
+  .cdc-dropdown__option .dashicons {
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    font-size: 16px;
+    color: $text;
+    vertical-align: text-bottom;
+  }
+}
+
+
+// Selling and sale price options (2.1.8): two choices in the confirm dialog.
+.cdc-price-options {
+  display: grid;
+  grid-template-columns: minmax(120px, auto) 1fr;
+  align-items: center;
+  gap: 12px 16px;
+  margin: 8px 0 4px;
+
+  .cdc-dropdown {
+    width: 100%;
+  }
+}
+
+.cdc-price-options__label {
+  font-weight: 600;
 }

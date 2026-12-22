@@ -359,6 +359,18 @@ class Catalogs {
 	}
 
 	/**
+	 * A refused file (damaged, cut, without products) says the last good catalog stays only when there is
+	 * one: on a first connection nothing was kept.
+	 */
+	public static function kept( int $connection, string $message, string $reason ): string {
+		if ( ! in_array( $reason, array( 'format', 'empty' ), true ) || null === ( self::find( $connection )['refreshed_at'] ?? null ) ) {
+			return $message;
+		}
+
+		return rtrim( $message ) . ' Zadržan je zadnji ispravan katalog.';
+	}
+
+	/**
 	 * @return array<string, mixed>|null
 	 */
 	public static function find( int $connection ): ?array {

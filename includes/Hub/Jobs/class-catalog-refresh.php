@@ -156,6 +156,8 @@ class Catalog_Refresh {
 	}
 
 	public static function failed( int $id, string $message, string $reason ): void {
+		$message = Catalogs::kept( $id, $message, $reason );
+
 		Catalogs::abandon( $id );
 		Catalogs::mark( $id, Catalogs::FAILED, '', 0, $message, $reason );
 		Events::add( $id, 'catalog.error', Calls::explained( $message ), $reason );

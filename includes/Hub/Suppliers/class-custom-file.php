@@ -73,26 +73,10 @@ class Custom_File {
 	}
 
 	/**
-	 * Column shared by the catalog and the price file, so stock and price can be attached to the same article.
-	 *
-	 * @param list<string> $catalog
-	 * @param list<string> $offers
-	 */
-	public static function join_key( array $catalog, array $offers ): string {
-		$in_catalog = array_fill_keys( $catalog, true );
-		$in_offers  = array_fill_keys( $offers, true );
-
-		foreach ( self::CODES as $key ) {
-			if ( isset( $in_catalog[ $key ], $in_offers[ $key ] ) ) {
-				return $key;
-			}
-		}
-
-		return '';
-	}
-
-	/**
-	 * Same column name when both files have it, otherwise the code pair whose values actually overlap.
+	 * The key pair that joins a source to the catalog, found by values: the pair whose codes overlap most
+	 * (2.1.8). A pair that only shares a name is no join. When another pair joins nearly as many records
+	 * (90 %), the join is not clear and none is chosen: the shop picks it. Of pairs equally good, the one
+	 * with the same name on both sides is chosen.
 	 *
 	 * @param list<string> $catalog
 	 * @param list<string> $offers
@@ -100,53 +84,67 @@ class Custom_File {
 	 * @return array{catalog: string, offers: string}
 	 */
 	public static function join_pair( array $catalog, array $offers, Codes $codes ): array {
-		$same = self::join_key( $catalog, $offers );
-
-		if ( '' !== $same ) {
-			return array(
-				'catalog' => $same,
-				'offers'  => $same,
-			);
-		}
-
-		$best = array(
+		$none    = array(
 			'catalog' => '',
 			'offers'  => '',
 		);
-		$hits    = 0;
+		$options = self::join_options( $codes );
+
+		if ( array() === $options ) {
+			return $none;
+		}
+
+		$best = $options[0]['hits'];
+		$band = array_values( array_filter( $options, static fn ( array $option ): bool => $option['hits'] * 10 >= $best * 9 ) );
+
+		if ( 1 === count( $band ) ) {
+			return array_intersect_key( $band[0], $none );
+		}
+
+		$same = array_values( array_filter( $band, static fn ( array $option ): bool => $option['catalog'] === $option['offers'] ) );
+
+		if ( 1 === count( $same ) && $same[0]['hits'] === $best ) {
+			return array_intersect_key( $same[0], $none );
+		}
+
+		return $none;
+	}
+
+	/**
+	 * Key pairs whose values overlap, the most first: each pair joins at least half of the smaller side's
+	 * codes, or 20.
+	 *
+	 * @return list<array{catalog: string, offers: string, hits: int}>
+	 */
+	public static function join_options( Codes $codes ): array {
 		$present = $codes->present();
 		$counts  = $codes->hits();
+		$sizes   = $codes->sizes();
+		$options = array();
 
-		foreach ( self::CODES as $left ) {
-			if ( ! isset( $present[0][ $left ] ) ) {
-				continue;
-			}
+		foreach ( array_keys( $present[0] ) as $left ) {
+			foreach ( array_keys( $present[1] ) as $right ) {
+				$found = $counts[ $left ][ $right ] ?? 0;
+				$least = min( $sizes[0][ $left ] ?? 0, $sizes[1][ $right ] ?? 0 );
 
-			foreach ( self::CODES as $right ) {
-				if ( $left === $right || ! isset( $present[1][ $right ] ) ) {
+				if ( $found <= 0 || $found < min( 20, max( 1, (int) ceil( $least / 2 ) ) ) ) {
 					continue;
 				}
 
-				$found = $counts[ $left ][ $right ] ?? 0;
-
-				if ( $found > $hits ) {
-					$hits = $found;
-					$best = array(
-						'catalog' => $left,
-						'offers'  => $right,
-					);
-				}
+				$options[] = array(
+					'catalog' => (string) $left,
+					'offers'  => (string) $right,
+					'hits'    => $found,
+				);
 			}
 		}
 
-		if ( $hits < 20 ) {
-			return array(
-				'catalog' => '',
-				'offers'  => '',
-			);
-		}
+		usort(
+			$options,
+			static fn ( array $a, array $b ): int => array( $b['hits'], (int) ( $b['catalog'] === $b['offers'] ), $a['catalog'], $a['offers'] ) <=> array( $a['hits'], (int) ( $a['catalog'] === $a['offers'] ), $b['catalog'], $b['offers'] )
+		);
 
-		return $best;
+		return array_slice( $options, 0, 10 );
 	}
 
 	/**
@@ -187,8 +185,15 @@ class Custom_File {
 	public static function codes( array $row ): array {
 		$codes = array();
 
-		foreach ( self::CODES as $key ) {
-			$value = trim( (string) ( $row[ $key ] ?? '' ) );
+		foreach ( $row as $key => $value ) {
+			$key = (string) $key;
+
+			if ( ! is_scalar( $value ) || ! self::code_like( $key ) ) {
+				continue;
+			}
+
+			// Text as it is: leading zeros and letters stay, so 0123 never joins 123.
+			$value = trim( (string) $value );
 
 			if ( '' !== $value && strlen( $value ) <= 64 ) {
 				$codes[ $key ] = $value;
@@ -196,6 +201,22 @@ class Custom_File {
 		}
 
 		return $codes;
+	}
+
+	/**
+	 * Whether a column may hold a record's code: a known code name, or a name with id, code, sku, šifra,
+	 * article, item, ref, EAN and the like (ProductID, ArticleID, ItemCode, Ref). Names and texts never.
+	 */
+	public static function code_like( string $key ): bool {
+		if ( in_array( $key, self::CODES, true ) ) {
+			return true;
+		}
+
+		if ( 1 === preg_match( '/(name|naziv|opis|desc|title|text|url|image|slika|price|cijena)/', $key ) ) {
+			return false;
+		}
+
+		return 1 === preg_match( '/(^id|id$|_id_|^ref$|^ref_|referen|code|kod|sku|sifra|artikl|article|artno|partno|item|ean|gtin|barcode|mpn|upc|ident)/', $key );
 	}
 
 	/**
@@ -497,6 +518,16 @@ class Custom_File {
 	}
 
 	/**
+	 * Name and value pairs from rows of a source, one specification per row (name and value columns).
+	 *
+	 * @param list<array<string, mixed>> $rows
+	 * @return list<array{0: string, 1: string, 2: string, 3: bool}>
+	 */
+	public static function record_pairs( array $rows ): array {
+		return array() === $rows ? array() : self::value_pairs( array_values( $rows ) );
+	}
+
+	/**
 	 * Rows of "naziv: vrijednost". A single line, or HTML, is not a table.
 	 *
 	 * @return list<array{0: string, 1: string, 2: string, 3: bool}>
@@ -565,33 +596,44 @@ class Custom_File {
 	 * @return array{sku: string, name: string, brand: string, category: string, ean: string, price: ?float, retail_price: ?float, stock: ?int, availability: ?int, on_sale: bool, on_request: bool, content: array<string, mixed>}|null
 	 */
 	public static function product( array $row, array $map ): ?array {
+		// One value of a mapped column. Joined rows that disagree give a list: never one of them picked,
+		// the value is unknown (2.1.8).
+		$own = is_string( $row['cbc_own'] ?? null ) ? $row['cbc_own'] : '';
+		unset( $row['cbc_own'] );
+
+		$one = static function ( string $key ) use ( $row ): string {
+			$value = '' === $key ? '' : ( $row[ $key ] ?? '' );
+
+			return is_array( $value ) ? '' : trim( (string) $value );
+		};
+
 		if ( '' !== $map['sku'] ) {
-			$sku = trim( (string) ( $row[ $map['sku'] ] ?? '' ) );
+			$sku = $one( $map['sku'] );
 
 			if ( '' === $sku ) {
 				return null;
 			}
 		} else {
-			$sku = substr( hash( 'sha256', (string) json_encode( $row ) ), 0, 16 );
+			$sku = '' !== $own ? $own : substr( hash( 'sha256', (string) json_encode( $row ) ), 0, 16 );
 		}
 
-		$name = '' !== $map['name'] ? trim( (string) ( $row[ $map['name'] ] ?? '' ) ) : '';
+		$name = $one( $map['name'] );
 
 		if ( '' === $name ) {
 			$name = $sku;
 		}
 
-		$price = '' !== $map['price'] ? self::money( (string) ( $row[ $map['price'] ] ?? '' ) ) : null;
+		$price     = '' !== $map['price'] ? self::money( $one( $map['price'] ) ) : null;
 		$has_stock = '' !== $map['stock'];
-		$stock   = $has_stock
-			? self::stock( (string) ( $row[ $map['stock'] ] ?? '' ) )
+		$stock     = $has_stock
+			? self::stock( $one( $map['stock'] ) )
 			: array(
 				'stock'        => null,
 				'availability' => 1,
 			);
-		$brand = trim( (string) ( $row[ $map['brand'] ] ?? '' ) );
+		$brand = $one( $map['brand'] );
 		$ean   = self::ean( $row );
-		$text  = $has_stock ? self::availability_text( (string) ( $row[ $map['stock'] ] ?? '' ) ) : array( 'on_request' => false );
+		$text  = $has_stock ? self::availability_text( $one( $map['stock'] ) ) : array( 'on_request' => false );
 
 		// Every column stays its own field: a picture comes only from the column the shop mapped (Images::urls()
 		// splits lists), relative picture paths are made absolute against the catalog's own address.
@@ -653,13 +695,6 @@ class Custom_File {
 	 * @param array<string, string> $credentials
 	 */
 	private static function transfer( array $credentials, string $kind, string $dest ): void {
-		$exposed = self::exposed( $credentials );
-
-		// Also a connection saved before this rule: nothing is sent, the connection and its data stay.
-		if ( '' !== $exposed ) {
-			throw new Supplier_Error( 'insecure', $exposed );
-		}
-
 		$mode = (string) ( $credentials['mode'] ?? 'link' );
 
 		if ( ! in_array( $mode, array( 'link', 'cert', 'ftp' ), true ) ) {
@@ -770,8 +805,12 @@ class Custom_File {
 			$options += 'ftps' === $scheme ? self::ftp_tls( 'login' ) : self::ftp_tls( $user );
 		}
 
+		// A login, a header key, a client certificate or an address that carries its access (the query of
+		// "Pristup je u linku") is never sent over plain HTTP without the source's own consent.
+		$secret = 'cert' === $mode || isset( $options[ CURLOPT_USERPWD ] ) || isset( $options[ CURLOPT_HTTPHEADER ] ) || ( 'none' !== $auth && '' !== (string) ( $parts['query'] ?? '' ) );
+
 		try {
-			self::http_save( self::without_user( $parts ), $dest, $options );
+			self::http_save( self::without_user( $parts ), $dest, $options, $secret, 'yes' === (string) ( $credentials['plain'] ?? '' ) );
 		} finally {
 			if ( array() !== $files ) {
 				Certificate::delete( $files );
@@ -780,20 +819,151 @@ class Custom_File {
 	}
 
 	/**
+	 * One source file into $dest. An http address is tried over HTTPS first (same host, path and query); plain
+	 * HTTP only when the server has no HTTPS, and with a login only by the source's consent. Redirects are
+	 * followed up to Net::MAX_REDIRECTS, each target checked like the address itself (Net::hop()): never from
+	 * HTTPS back to HTTP, and a login never to another server. Only the final successful answer stays in
+	 * $dest for the parser; a redirect's own body never does.
+	 *
 	 * @param array<int, mixed> $options
 	 */
-	private static function http_save( string $url, string $dest, array $options ): void {
+	private static function http_save( string $url, string $dest, array $options, bool $secret = false, bool $plain = false ): void {
 		$options[ Net::progress() ] = static function ( $curl, $total, $now ): int {
 			self::bytes( (int) $total, (int) $now );
 
 			return 0;
 		};
 
-		$response = in_array( strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ), array( 'ftp', 'ftps' ), true )
-			? Net::ftp( $url, $dest, $options, self::TIMEOUT )
-			: Net::download( $url, $dest, $options, self::TIMEOUT );
-		$errno    = $response['errno'];
-		$status   = $response['status'];
+		if ( in_array( strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ), array( 'ftp', 'ftps' ), true ) ) {
+			self::answer( Net::ftp( $url, $dest, $options, self::TIMEOUT ) );
+
+			return;
+		}
+
+		$secure = self::secure( $url );
+		$known  = '' !== $secure ? (string) get_transient( self::https_key( $url ) ) : '';
+
+		if ( '' !== $secure && 'no' !== $known ) {
+			$answer = self::web( $secure, $dest, $options, $secret, true );
+
+			if ( null !== $answer ) {
+				set_transient( self::https_key( $url ), 'yes', 30 * DAY_IN_SECONDS );
+				self::answer( $answer );
+
+				return;
+			}
+
+			set_transient( self::https_key( $url ), 'no', DAY_IN_SECONDS );
+		}
+
+		if ( $secret && ! $plain && 'http' === strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ) ) {
+			throw new Supplier_Error( 'insecure', 'Adresa nije dostupna preko HTTPS-a, a preko nešifriranog HTTP-a pristupni podaci se ne šalju bez dozvole. Ako dobavljač nudi samo HTTP, u izvoru za „Nešifrirani HTTP” odaberi „Dopusti” i ponovno testiraj vezu.' );
+		}
+
+		self::answer( (array) self::web( $url, $dest, $options, $secret, false ) );
+	}
+
+	/**
+	 * The HTTPS twin of an http address on the scheme's own port: same host, path and query. '' for anything else.
+	 */
+	private static function secure( string $url ): string {
+		$parts = (array) wp_parse_url( $url );
+
+		if ( 'http' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || empty( $parts['host'] ) || ( isset( $parts['port'] ) && 80 !== (int) $parts['port'] ) ) {
+			return '';
+		}
+
+		unset( $parts['port'] );
+		$parts['scheme'] = 'https';
+
+		return self::without_user( $parts );
+	}
+
+	/**
+	 * Remembers per server whether its HTTPS answered, so an HTTP-only server is not tried on every refresh.
+	 */
+	private static function https_key( string $url ): string {
+		return 'cbc_https_' . md5( strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) );
+	}
+
+	/**
+	 * Fetches with the checked redirects. On a trial of HTTPS ($trial) null means the server has no usable
+	 * HTTPS for this address: no connection, a broken certificate, a redirect back to HTTP, or an answer that
+	 * is neither the file nor a refused login.
+	 *
+	 * @param array<int, mixed> $options
+	 * @return array<string, mixed>|null
+	 */
+	private static function web( string $url, string $dest, array $options, bool $secret, bool $trial ): ?array {
+		for ( $hop = 0; ; $hop++ ) {
+			$response = Net::download( $url, $dest, $options, self::TIMEOUT );
+			$status   = (int) $response['status'];
+
+			if ( 0 !== (int) $response['errno'] ) {
+				return $trial ? null : $response;
+			}
+
+			if ( ! in_array( $status, Net::REDIRECTS, true ) ) {
+				return ! $trial || ( $status >= 200 && $status < 300 ) || in_array( $status, array( 401, 403 ), true ) ? $response : null;
+			}
+
+			if ( $hop >= Net::MAX_REDIRECTS ) {
+				throw new Supplier_Error( 'url', sprintf( 'Dobavljač preusmjerava ovu adresu više od %d puta. Upiši konačnu adresu kataloga.', Net::MAX_REDIRECTS ) );
+			}
+
+			$location = trim( (string) ( $response['location'] ?? '' ) );
+
+			if ( '' === $location ) {
+				if ( $trial ) {
+					return null;
+				}
+
+				self::answer( $response );
+			}
+
+			$next     = Net::hop( $url, $location );
+			$from     = (array) wp_parse_url( $url );
+			$to       = (array) wp_parse_url( '' !== $next ? $next : (string) \WP_Http::make_absolute_url( $location, $url ) );
+			$scheme   = strtolower( (string) ( $to['scheme'] ?? '' ) );
+			$host     = strtolower( (string) ( $to['host'] ?? '' ) );
+
+			if ( '' === $next ) {
+				if ( 'http' === $scheme && 'https' === strtolower( (string) ( $from['scheme'] ?? '' ) ) ) {
+					if ( $trial ) {
+						return null;
+					}
+
+					throw new Supplier_Error( 'insecure', 'Dobavljač preusmjerava HTTPS adresu na nešifrirani HTTP. Connect se s HTTPS-a ne vraća na HTTP.' );
+				}
+
+				throw new Supplier_Error( 'url', 'Dobavljač preusmjerava ovu adresu na adresu koja nije dopuštena' . ( '' !== $host && in_array( $scheme, array( 'http', 'https' ), true ) ? ' (' . $scheme . '://' . $host . ')' : '' ) . '. Upiši konačnu adresu kataloga.' );
+			}
+
+			$same = strtolower( (string) ( $from['host'] ?? '' ) ) === $host;
+
+			// The login was made for this server: another one never gets it (the target alone, scheme and host, is named).
+			if ( ! $same && $secret ) {
+				throw new Supplier_Error( 'url', 'Dobavljač preusmjerava ovu adresu na drugi poslužitelj (' . $scheme . '://' . $host . '). Pristupni podaci se ne šalju drugom poslužitelju; upiši konačnu adresu kataloga.' );
+			}
+
+			// The same file moved to HTTPS on the same server keeps its query (the access in the link) when the
+			// server's redirect leaves it out.
+			if ( $same && 'https' === $scheme && 'http' === strtolower( (string) ( $from['scheme'] ?? '' ) ) && (string) ( $to['path'] ?? '/' ) === (string) ( $from['path'] ?? '/' ) && empty( $to['query'] ) && ! empty( $from['query'] ) ) {
+				$next .= '?' . $from['query'];
+			}
+
+			$url = $next;
+		}
+	}
+
+	/**
+	 * What the final answer means: the file, or the reason it is not one.
+	 *
+	 * @param array<string, mixed> $response
+	 */
+	private static function answer( array $response ): void {
+		$errno  = (int) $response['errno'];
+		$status = (int) $response['status'];
 
 		if ( self::TLS_REFUSED === $errno ) {
 			throw new Supplier_Error( 'insecure', 'FTP poslužitelj ne podržava šifriranu vezu (FTPS), pa se pristupni podaci ne šalju. Koristi FTPS ili SFTP.' );
@@ -809,6 +979,11 @@ class Custom_File {
 
 		if ( $status >= 500 ) {
 			throw new Supplier_Error( 'supplier_offline', 'Dobavljač javlja grešku na svom serveru.', true );
+		}
+
+		// A redirect without a target, or one that is not followed: its body is no catalog.
+		if ( $status >= 300 && $status < 400 ) {
+			throw new Supplier_Error( 'url', 'Dobavljač preusmjerava ovu adresu bez valjanog odredišta. Upiši konačnu adresu kataloga.' );
 		}
 
 		if ( $status >= 400 || ( $status > 0 && $status < 200 ) ) {
@@ -1175,7 +1350,7 @@ class Custom_File {
 
 			// The file ends inside the product array: it was cut, and what came so far is not the catalog.
 			if ( null === $char ) {
-				throw new Supplier_Error( 'format', 'JSON katalog je nepotpun ili oštećen. Zadržan je zadnji ispravan katalog.' );
+				throw new Supplier_Error( 'format', 'JSON katalog je nepotpun ili oštećen.' );
 			}
 
 			if ( ']' === $char ) {
@@ -1510,7 +1685,7 @@ class Custom_File {
 
 		// A file that stops inside its root (cut or damaged) is no catalog; junk after a whole one is ignored.
 		if ( $broken && ! $closed ) {
-			throw new Supplier_Error( 'format', 'XML katalog je nepotpun ili oštećen. Zadržan je zadnji ispravan katalog.' );
+			throw new Supplier_Error( 'format', 'XML katalog je nepotpun ili oštećen.' );
 		}
 
 		foreach ( array( 'product', 'item', 'artikel', 'article', 'entry' ) as $name ) {
@@ -1690,7 +1865,7 @@ class Custom_File {
 				}
 
 				if ( feof( $handle ) && self::csv_cut( $handle, $start, count( $cells ) < count( $header ) ) ) {
-					throw new Supplier_Error( 'format', 'CSV katalog je nepotpun ili oštećen. Zadržan je zadnji ispravan katalog.' );
+					throw new Supplier_Error( 'format', 'CSV katalog je nepotpun ili oštećen.' );
 				}
 
 				$row = array();
@@ -1747,48 +1922,22 @@ class Custom_File {
 	}
 
 	/**
-	 * Why the connection's login would cross the network unencrypted; '' when it would not. A login (user and
-	 * password, a header key, a client certificate) goes only over HTTPS, FTPS or SFTP: plain HTTP and FTP
-	 * carry only public sources without one. FTP with a login is sent with TLS required (explicit FTPS), so
-	 * it is never refused here: a server without TLS refuses it at the transfer.
-	 *
-	 * @param array<string, string> $credentials
-	 */
-	public static function exposed( array $credentials ): string {
-		$mode = (string) ( $credentials['mode'] ?? 'link' );
-
-		if ( 'ftp' === $mode ) {
-			return '';
-		}
-
-		$auth = (string) ( $credentials['auth'] ?? '' );
-
-		foreach ( array( 'url' => 'Adresa kataloga', 'offers_url' => 'Adresa cijena i zaliha' ) as $which => $label ) {
-			$parts = parse_url( trim( (string) ( $credentials[ $which ] ?? '' ) ) );
-
-			if ( ! is_array( $parts ) || 'http' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) ) {
-				continue;
-			}
-
-			$login = 'cert' === $mode
-				|| ( 'basic' === $auth && '' !== (string) ( $credentials['user'] ?? '' ) )
-				|| ( 'header' === $auth && '' !== (string) ( $credentials['header'] ?? '' ) )
-				|| ! self::anonymous( rawurldecode( (string) ( $parts['user'] ?? '' ) ) );
-
-			if ( $login ) {
-				return $label . ' koristi nešifrirani HTTP, pa se pristupni podaci ne šalju. Upiši HTTPS adresu ili ukloni prijavu.';
-			}
-		}
-
-		return '';
-	}
-
-	/**
 	 * Whether a source of the connection is read over an unencrypted connection (public HTTP or anonymous FTP).
 	 *
 	 * @param array<string, string> $credentials
 	 */
 	public static function plain( array $credentials ): bool {
+		// Every source of its own (2.1.8), each with its own address and login.
+		if ( Custom_Sources::listed( $credentials ) ) {
+			foreach ( Custom_Sources::of( $credentials ) as $source ) {
+				if ( self::plain( Custom_Sources::flat( $credentials, $source ) ) ) {
+					return true;
+				}
+			}
+
+			return false;
+		}
+
 		if ( 'ftp' === (string) ( $credentials['mode'] ?? 'link' ) ) {
 			return 21 === (int) ( $credentials['port'] ?? 0 ) && self::anonymous( (string) ( $credentials['user'] ?? '' ) );
 		}
@@ -1797,7 +1946,8 @@ class Custom_File {
 			$parts  = parse_url( trim( (string) ( $credentials[ $which ] ?? '' ) ) );
 			$scheme = is_array( $parts ) ? strtolower( (string) ( $parts['scheme'] ?? '' ) ) : '';
 
-			if ( 'http' === $scheme || ( 'ftp' === $scheme && self::anonymous( rawurldecode( (string) ( $parts['user'] ?? '' ) ) ) ) ) {
+			// An http address whose server answered over HTTPS is read over HTTPS (http_save()).
+			if ( ( 'http' === $scheme && 'yes' !== get_transient( self::https_key( (string) $credentials[ $which ] ) ) ) || ( 'ftp' === $scheme && self::anonymous( rawurldecode( (string) ( $parts['user'] ?? '' ) ) ) ) ) {
 				return true;
 			}
 		}
@@ -1896,7 +2046,7 @@ class Custom_File {
 	 */
 	private static function ean( array $row ): string {
 		foreach ( array( 'ean', 'gtin', 'barcode', 'upc' ) as $key ) {
-			$ean = preg_replace( '/\D/', '', (string) ( $row[ $key ] ?? '' ) ) ?? '';
+			$ean = is_scalar( $row[ $key ] ?? null ) ? preg_replace( '/\D/', '', (string) $row[ $key ] ) ?? '' : '';
 
 			if ( strlen( $ean ) >= 8 && strlen( $ean ) <= 14 ) {
 				return $ean;

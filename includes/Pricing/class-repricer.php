@@ -111,6 +111,8 @@ class Repricer {
 			return;
 		}
 
+		Price_Way::forget();
+
 		$deadline = microtime( true ) + self::BUDGET;
 		$more     = true;
 		$table    = Schema::products();
@@ -118,7 +120,7 @@ class Repricer {
 
 		try {
 			while ( $more && microtime( true ) < $deadline ) {
-				$rows = $wpdb->get_results( $wpdb->prepare( "SELECT c.sku, c.product_id, c.cost, c.ean, c.category_path, c.brand, ( SELECT COUNT(*) FROM {$table} o WHERE o.product_id = c.product_id ) AS offers FROM {$table} c WHERE c.supplier = %s AND c.winner = 1 AND c.sku > %s ORDER BY c.sku LIMIT %d", $supplier, $after, self::BATCH ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+				$rows = $wpdb->get_results( $wpdb->prepare( "SELECT c.sku, c.product_id, c.cost, c.retail, c.sale, c.ean, c.category_path, c.brand, ( SELECT COUNT(*) FROM {$table} o WHERE o.product_id = c.product_id ) AS offers FROM {$table} c WHERE c.supplier = %s AND c.winner = 1 AND c.sku > %s ORDER BY c.sku LIMIT %d", $supplier, $after, self::BATCH ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 				$more = count( $rows ) === self::BATCH;
 
 				foreach ( $rows as $row ) {
@@ -129,8 +131,8 @@ class Repricer {
 						static function ( Product_Writer $writer ) use ( $row, $supplier ): void {
 							if ( (int) $row->offers > 1 ) {
 								self::settle( $writer, (int) $row->product_id, (string) $row->ean );
-							} elseif ( null !== $row->cost ) {
-								Product_Writer::reprice( (int) $row->product_id, (float) $row->cost, Margins::pricing( $supplier, Margins::decode_path( (string) $row->category_path ), (string) $row->brand, (string) $row->sku ) );
+							} elseif ( null !== $row->cost || null !== $row->retail || null !== $row->sale ) {
+								Product_Writer::reprice( $supplier, $row );
 							}
 						}
 					);

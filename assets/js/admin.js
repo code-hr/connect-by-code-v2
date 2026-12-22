@@ -50,11 +50,20 @@
 		}
 	} );
 
-	function resetMenuHeight( dropdown ) {
+	// ── Shared custom dropdown (.cdc-dropdown) ───────────────────────────────
+	// An open list floats over the page (position: fixed, at its trigger), so no scrolling or clipping parent
+	// (a dialog's scrolling fields) cuts it off or grows a scrollbar; it stays in its dropdown, so every
+	// screen's own click and keyboard handlers keep working. Only one list is open at a time, wherever it is.
+
+	const MENU_STYLE = [ 'position', 'left', 'right', 'top', 'bottom', 'width', 'minWidth', 'maxWidth', 'maxHeight' ];
+
+	function resetMenu( dropdown ) {
 		const menu = dropdown && dropdown.querySelector( '.cdc-dropdown__menu' );
 
 		if ( menu ) {
-			menu.style.maxHeight = '';
+			MENU_STYLE.forEach( function ( key ) {
+				menu.style[ key ] = '';
+			} );
 		}
 	}
 
@@ -64,13 +73,34 @@
 		}
 
 		dropdown.classList.remove( 'is-open', 'is-drop-up' );
-		resetMenuHeight( dropdown );
+		resetMenu( dropdown );
 
 		const trigger = dropdown.querySelector( '.cdc-dropdown__trigger' );
 
 		if ( trigger ) {
 			trigger.setAttribute( 'aria-expanded', 'false' );
 		}
+	}
+
+	function closeAll( except, within ) {
+		( within || document ).querySelectorAll( '.cdc-dropdown.is-open' ).forEach( function ( open ) {
+			if ( open !== except && ! open.contains( except ) ) {
+				closeCdcDropdown( open );
+			}
+		} );
+	}
+
+	// The nearest parent that cuts off what overflows it (a scrolling dialog body, a table…).
+	function clipper( element ) {
+		for ( let node = element.parentElement; node && node !== document.body; node = node.parentElement ) {
+			const style = window.getComputedStyle( node );
+
+			if ( /(auto|scroll|hidden|clip)/.test( style.overflowY + style.overflowX ) ) {
+				return node;
+			}
+		}
+
+		return null;
 	}
 
 	function placeCdcDropdown( dropdown ) {
@@ -83,7 +113,7 @@
 
 		if ( ! dropdown.classList.contains( 'is-open' ) ) {
 			dropdown.classList.remove( 'is-drop-up' );
-			resetMenuHeight( dropdown );
+			resetMenu( dropdown );
 			return;
 		}
 
@@ -91,26 +121,139 @@
 			return;
 		}
 
-		menu.style.maxHeight = '';
+		const rect = trigger.getBoundingClientRect();
+		const box  = clipper( dropdown );
+		const view = box ? box.getBoundingClientRect() : null;
+
+		// The trigger scrolled out of sight (page or its scrolling parent): the list closes with it.
+		if ( rect.bottom < 0 || rect.top > window.innerHeight || ( view && ( rect.bottom < view.top || rect.top > view.bottom ) ) || ( 0 === rect.width && 0 === rect.height ) ) {
+			closeCdcDropdown( dropdown );
+			return;
+		}
+
+		MENU_STYLE.forEach( function ( key ) {
+			menu.style[ key ] = '';
+		} );
+
+		// As wide as the dropdown; wider only where the screen's CSS allows it (max-width) for long one-line options.
+		const cssWide = parseFloat( window.getComputedStyle( menu ).maxWidth );
+
+		menu.style.position = 'fixed';
+		menu.style.right    = 'auto';
+		menu.style.left     = rect.left + 'px';
+		menu.style.width    = rect.width + 'px';
+		menu.style.minWidth = rect.width + 'px';
+
+		const room  = Math.max( rect.width, window.innerWidth - rect.left - 16 );
+		const wide  = Number.isFinite( cssWide ) && cssWide > rect.width && menu.scrollWidth > rect.width + 1
+			? Math.min( menu.scrollWidth + 2, cssWide, room )
+			: rect.width;
+
+		menu.style.width    = wide + 'px';
+		menu.style.maxWidth = wide + 'px';
 
 		const gap        = 4;
-		const edge       = 32;
-		const rect       = trigger.getBoundingClientRect();
-		const menuHeight = menu.offsetHeight;
+		const edge       = 16;
+		const menuHeight = menu.scrollHeight;
 		const spaceBelow = Math.max( 0, window.innerHeight - rect.bottom - gap - edge );
 		const spaceAbove = Math.max( 0, rect.top - gap - edge );
 		const dropUp     = spaceBelow < menuHeight && spaceAbove > spaceBelow;
 		const available  = dropUp ? spaceAbove : spaceBelow;
 		const cssMax     = parseFloat( window.getComputedStyle( menu ).maxHeight );
-		const cap        = Number.isFinite( cssMax ) ? cssMax : available;
+		const cap        = Number.isFinite( cssMax ) ? Math.min( cssMax, available ) : available;
 
 		dropdown.classList.toggle( 'is-drop-up', dropUp );
-		menu.style.maxHeight = Math.max( 0, Math.min( available, cap ) ) + 'px';
+		menu.style.top       = dropUp ? 'auto' : rect.bottom + gap + 'px';
+		menu.style.bottom    = dropUp ? window.innerHeight - rect.top + gap + 'px' : 'auto';
+		menu.style.maxHeight = Math.max( 0, cap ) + 'px';
+
+		// A transformed parent makes "fixed" relative to itself: move the list by what is off.
+		const real = menu.getBoundingClientRect();
+		const dx   = real.left - rect.left;
+
+		if ( Math.abs( dx ) > 0.5 ) {
+			menu.style.left = rect.left - dx + 'px';
+		}
+
+		if ( ! dropUp && Math.abs( real.top - ( rect.bottom + gap ) ) > 0.5 ) {
+			menu.style.top = rect.bottom + gap - ( real.top - ( rect.bottom + gap ) ) + 'px';
+		}
 	}
 
 	function replaceOpenDropdowns() {
 		document.querySelectorAll( '.cdc-dropdown.is-open' ).forEach( placeCdcDropdown );
 	}
+
+	// Whatever code opens a dropdown (each screen has its own), the shared rules follow: the other list
+	// closes and this one is placed; a closed one loses its placement.
+	const openNow = new WeakSet();
+
+	new MutationObserver( function ( records ) {
+		records.forEach( function ( record ) {
+			const dropdown = record.target;
+
+			if ( ! dropdown.classList || ! dropdown.classList.contains( 'cdc-dropdown' ) ) {
+				return;
+			}
+
+			const open = dropdown.classList.contains( 'is-open' );
+
+			if ( open && ! openNow.has( dropdown ) ) {
+				openNow.add( dropdown );
+				closeAll( dropdown );
+				placeCdcDropdown( dropdown );
+
+				const trigger = dropdown.querySelector( '.cdc-dropdown__trigger' );
+
+				if ( trigger ) {
+					trigger.setAttribute( 'aria-expanded', 'true' );
+				}
+			} else if ( ! open && openNow.has( dropdown ) ) {
+				openNow.delete( dropdown );
+				resetMenu( dropdown );
+			}
+		} );
+	} ).observe( document.documentElement, { attributes: true, attributeFilter: [ 'class' ], subtree: true } );
+
+	// A click outside every open list closes it (before the screen's own handlers, which may stop the click).
+	document.addEventListener( 'pointerdown', function ( event ) {
+		const target = event.target instanceof Element ? event.target : null;
+
+		closeAll( target ? target.closest( '.cdc-dropdown' ) : null );
+	}, true );
+
+	// Escape closes the open list first; only the next Escape reaches the dialog.
+	window.addEventListener( 'keydown', function ( event ) {
+		if ( 'Escape' !== event.key ) {
+			return;
+		}
+
+		const open = document.querySelectorAll( '.cdc-dropdown.is-open' );
+
+		if ( ! open.length ) {
+			return;
+		}
+
+		event.preventDefault();
+		event.stopPropagation();
+
+		open.forEach( function ( dropdown ) {
+			const trigger = dropdown.querySelector( '.cdc-dropdown__trigger' );
+
+			closeCdcDropdown( dropdown );
+
+			if ( trigger && dropdown.contains( document.activeElement ) ) {
+				trigger.focus( { preventScroll: true } );
+			}
+		} );
+	}, true );
+
+	// A dialog that closes takes its lists with it.
+	document.addEventListener( 'close', function ( event ) {
+		if ( event.target instanceof Element ) {
+			closeAll( null, event.target );
+		}
+	}, true );
 
 	window.addEventListener( 'resize', replaceOpenDropdowns );
 	window.addEventListener( 'scroll', function ( e ) {

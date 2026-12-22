@@ -183,6 +183,7 @@ if ( 'ready' !== ( r10_call( 'GET', '/v1/connections/microline/catalog' )['statu
 Sources::save( 'microline', array( 'label' => 'MICROLINE', 'logo' => '', 'connection' => 'XML', 'products' => 0, 'categories' => count( R217_CHOICE ), 'catalog_categories' => 0, 'saved_at' => time(), 'import_quantity' => false ) );
 
 $base = array_merge( r15_restock_fields( (array) $real['fields'] ), array( 'image' => '', 'specs' => '' ) );
+r10_stored_fields( 'microline', $base ); // The shop's mapping as stored before 2.1.8.
 r217_save( $base );
 r10_jobs();
 Import::remember_content_fingerprint( 'microline', $base, array() );
@@ -205,12 +206,14 @@ $links_hash  = r217_hashes();
 $rewrite     = get_option( 'cbc_rewrite_microline' );
 Db::run( 'ALTER TABLE {catalog_products} DROP COLUMN stock_state, DROP COLUMN offer_fields' );
 Db::run( 'ALTER TABLE {connections} DROP COLUMN stock_at' );
+$wpdb->query( 'ALTER TABLE ' . Schema::products() . ' DROP COLUMN retail, DROP COLUMN sale' ); // phpcs:ignore WordPress.DB
 update_option( 'cbc_db_version', 26 );
 Schema::install();
 $columns = array_column( Db::rows( 'SHOW COLUMNS FROM {catalog_products}' ), 'Field' );
 r10_check(
 	in_array( 'stock_state', $columns, true ) && in_array( 'offer_fields', $columns, true ) && array_key_exists( 'stock_at', ConnectByCode\Hub\Connections::find( 'microline' ) )
-	&& 28 === (int) get_option( 'cbc_db_version' ) // Schema 28 (2.1.7 photo ranks) runs on top.
+	&& 29 === (int) get_option( 'cbc_db_version' ) // Schemas 28 (2.1.7 photo ranks) and 29 (2.1.8 prices, empty columns) run on top.
+	&& 2 === count( array_intersect( array( 'retail', 'sale' ), $wpdb->get_col( 'SHOW COLUMNS FROM ' . Schema::products() ) ) ) // phpcs:ignore WordPress.DB
 	&& $shop_before === $wpdb->get_results( "SELECT post_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ('_stock', '_stock_status', '_manage_stock', '_backorders', '_sku', '_regular_price') ORDER BY post_id, meta_key", ARRAY_N ) // phpcs:ignore WordPress.DB
 	&& $hub_before === Db::lists( 'SELECT sku, offer_hash, content_hash, available, on_request FROM {catalog_products} ORDER BY connection_id, sku' )
 	&& $set_before === (string) ConnectByCode\Hub\Connections::find( 'microline' )['settings'] && $links_hash === r217_hashes() && get_option( 'cbc_rewrite_microline' ) === $rewrite,
@@ -304,8 +307,8 @@ $after = r217_state( $links );
 r10_check( '' !== $probe && null === r217_states()[ $probe ] && 'instock' === $after[ $probe ][0], 'nepoznata vrijednost: proizvod zadržava status (nikad automatski „nema”)', $probe . ' → ' . ( $after[ $probe ][0] ?? '-' ) );
 
 r10_check(
-	! ConnectByCode\Import\Offers::in_stock( (object) array( 'in_stock' => null, 'supplier' => 'microline' ) ) && ConnectByCode\Import\Offers::in_stock( (object) array( 'in_stock' => null, 'supplier' => 'asbis' ) ),
-	'ponuda bez poznatog stanja (pravila) nije potvrđena zaliha pri izboru pobjednika; dobavljač bez pravila kao prije'
+	! ConnectByCode\Import\Offers::in_stock( (object) array( 'in_stock' => null, 'supplier' => 'microline' ) ) && ! ConnectByCode\Import\Offers::in_stock( (object) array( 'in_stock' => null, 'supplier' => 'asbis' ) ) && ConnectByCode\Import\Offers::in_stock( (object) array( 'in_stock' => 1, 'supplier' => 'asbis' ) ),
+	'ponuda bez poznatog stanja nije potvrđena zaliha pri izboru pobjednika, za sve dobavljače; potvrđena zaliha jest'
 );
 
 // Rules saved again during a run start it over; saving works while the supplier is paused.

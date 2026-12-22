@@ -25,32 +25,58 @@ defined( 'ABSPATH' ) || exit;
 
 class Custom_Catalog implements Catalog_Source {
 
+	/** Option with the fields of joined sources that had different values for one product, by count. */
+	public const SPLIT = 'cbc_source_split_';
+
+	/** @var array<string, int> Fields with different values in several rows of one code, this build. */
+	private static array $split = array();
+
+	private static int $building = 0;
+
 	public function refresh( int $connection, array $credentials, callable $stage ): void {
 		$map   = self::with_saved_fields( $connection, self::map( $credentials ) );
 		$path  = Files::path( $connection, Custom_File::CATALOG );
 		$fresh = Files::path( $connection, Custom_File::FRESH );
 
-		if ( ! is_file( $path ) || ( ! is_file( $fresh ) && ! Run::pinned() ) ) {
+		$main  = Custom_Sources::flat( $credentials, Custom_Sources::of( $credentials )[0] );
+		$again = in_array( Custom_Sources::MAIN, Custom_Sources::again( $connection ), true );
+
+		if ( ! is_file( $path ) || $again || ( ! is_file( $fresh ) && ! Run::pinned() ) ) {
 			$stage( 'file', 20, 'Preuzimam katalog…' );
-			Custom_File::pull( $credentials, 'catalog', $path );
+
+			try {
+				Custom_File::pull( $main, 'catalog', $path );
+			} catch ( Supplier_Error $error ) {
+				if ( $again ) {
+					self::note_source( $connection, Custom_Sources::MAIN, array( 'count' => 0, 'read' => false, 'error' => $error->getMessage() ) );
+					Custom_Sources::asked( $connection, Custom_Sources::MAIN );
+				}
+
+				throw $error;
+			}
+
+			if ( $again ) {
+				self::note_source( $connection, Custom_Sources::MAIN, array( 'count' => (int) Custom_File::scan( $path )['count'], 'read' => true ) );
+				Custom_Sources::asked( $connection, Custom_Sources::MAIN );
+			}
 		}
 
-		$offers = self::offer_rows( $connection, $credentials, is_file( $fresh ) || Run::pinned() );
+		// A joined source that cannot be downloaded or joined to the catalog gives no column to a product: its
+		// fields are unknown, never empty, until a refresh reads it again (2.1.4); the other sources work (2.1.8).
+		$unread = array();
+		$offers = self::joins( $connection, $credentials, is_file( $fresh ) || Run::pinned(), $unread );
 
 		if ( is_file( $fresh ) ) {
 			unlink( $fresh );
 		}
 
-		$link              = (string) ( $credentials['url'] ?? '' );
+		$link              = $main['url'];
 		Custom_File::$base = 1 === preg_match( '#^https?://#i', $link ) ? $link : '';
+		$names             = self::source_names( $credentials );
 
-		// A price file that could not be joined to the catalog is read, but none of its columns reach a product:
-		// its fields are unknown, never empty, until a refresh joins it again (2.1.4). Unread from now on, read
-		// again only once every row is written with it.
-		$unread = Custom_File::has_offers( $credentials ) && '' === $offers['catalog'] ? array( 'cjenik' ) : array();
-
+		// Unread from now on, read again only once every row is written with it.
 		if ( array() !== $unread ) {
-			Gaps::unread( $connection, array_merge( Gaps::unread_of( $connection ), $unread ), Gaps::source_message( $unread ) );
+			Gaps::unread( $connection, array_merge( Gaps::unread_of( $connection ), $unread ), Gaps::source_message( $unread, $names ) );
 		}
 
 		try {
@@ -59,13 +85,21 @@ class Custom_Catalog implements Catalog_Source {
 			Custom_File::$base = '';
 		}
 
-		Gaps::unread( $connection, $unread, Gaps::source_message( $unread ) );
+		Gaps::unread( $connection, $unread, Gaps::source_message( $unread, $names ) );
+	}
+
+	/**
+	 * @param array<string, string> $credentials
+	 * @return array<string, string> Source id => the shop's name of it.
+	 */
+	private static function source_names( array $credentials ): array {
+		return array_column( Custom_Sources::of( $credentials ), 'name', 'id' );
 	}
 
 	/**
 	 * @param array<string, string> $credentials
 	 * @param array<string, string> $map
-	 * @param array<string, mixed>  $offers
+	 * @param list<array<string, mixed>> $offers
 	 */
 	private function build( int $connection, array $credentials, callable $stage, string $path, array $map, array $offers ): void {
 		$seen   = Run::seen_at( $connection );
@@ -76,8 +110,12 @@ class Custom_Catalog implements Catalog_Source {
 		$done   = 0;
 		$marked = 0.0;
 
+		self::$split    = array();
+		self::$building = $connection;
+
 		Run::keep( 'tree', $tree );
 		Run::keep( 'done', $done );
+		Run::keep( 'split', self::$split );
 
 		$stage( 'products', 60, self::built( 0, $total ) );
 
@@ -111,6 +149,12 @@ class Custom_Catalog implements Catalog_Source {
 		$writer->finish();
 		$stage( 'products', self::built_pct( $done, $total ), self::built( $done, $total ) );
 		Store::finish( $connection, $seen, array_values( $tree ) );
+
+		if ( array() === self::$split ) {
+			delete_option( self::SPLIT . $connection );
+		} else {
+			update_option( self::SPLIT . $connection, self::$split, false );
+		}
 		$stage( 'done', 100, 'Katalog je spreman.' );
 	}
 
@@ -149,12 +193,8 @@ class Custom_Catalog implements Catalog_Source {
 			return false;
 		}
 
-		$offers_path = Files::path( $connection, Custom_File::OFFERS );
-		$offers      = is_file( $offers_path ) ? self::offer_rows( $connection, $credentials, true ) : array(
-			'catalog' => '',
-			'offers'  => '',
-			'rows'    => array(),
-		);
+		$unread = array();
+		$offers = self::joins( $connection, $credentials, true, $unread, false );
 		$writer = new Spec_Writer( $connection, true );
 		$parsed = 0;
 		$seen   = array();
@@ -163,12 +203,10 @@ class Custom_Catalog implements Catalog_Source {
 		Run::keep( 'seen', $seen );
 
 		$take = static function ( array $product, mixed $raw, bool $merge ) use ( &$parsed, &$seen, $writer, $offers, $spec_keys, $sku_key ): void {
-			if ( $merge && '' !== $offers['catalog'] ) {
-				$id = trim( (string) ( $product[ $offers['catalog'] ] ?? '' ) );
+			$joined = $merge ? self::joined_rows( $product, $offers ) : array();
 
-				if ( '' !== $id && isset( $offers['rows'][ $id ] ) ) {
-					$product = $product + $offers['rows'][ $id ];
-				}
+			if ( $merge ) {
+				$product = self::with_offer( $product, $offers );
 			}
 
 			$pairs = array();
@@ -176,8 +214,14 @@ class Custom_Catalog implements Catalog_Source {
 			foreach ( $spec_keys as $key ) {
 				$got = Custom_File::pairs_of( $raw, $key );
 
+				// A field of a joined source with a row per specification: each row gives its name and value
+				// (2.1.8), never only the last row.
 				if ( array() === $got ) {
-					$got = Custom_File::text_pairs( (string) ( $product[ $key ] ?? '' ) );
+					$got = self::source_pairs( $joined, $key );
+				}
+
+				if ( array() === $got && is_scalar( $product[ $key ] ?? null ) ) {
+					$got = Custom_File::text_pairs( (string) $product[ $key ] );
 				}
 
 				$pairs = array_merge( $pairs, $got );
@@ -206,13 +250,20 @@ class Custom_Catalog implements Catalog_Source {
 			'specs'
 		);
 
-		if ( 0 === $parsed && is_file( $offers_path ) ) {
+		// Specifications only in a joined source: read from its own file. The price list keeps its step name.
+		foreach ( Custom_Sources::extra( $credentials ) as $source ) {
+			$extra = Files::path( $connection, Custom_Sources::file( $source['id'] ) );
+
+			if ( 0 !== $parsed || ! is_file( $extra ) ) {
+				continue;
+			}
+
 			Custom_File::visit(
-				$offers_path,
+				$extra,
 				static function ( array $product, mixed $raw ) use ( $take ): void {
 					$take( $product, $raw, false );
 				},
-				'specs-offers'
+				Custom_Sources::PRICES === $source['id'] ? 'specs-offers' : 'specs-' . $source['id']
 			);
 		}
 
@@ -223,77 +274,203 @@ class Custom_Catalog implements Catalog_Source {
 	}
 
 	/**
-	 * Price-file rows keyed by the shared article code. Catalog columns stay when both files have them.
+	 * The joined sources' rows, each keyed by the code it shares with the catalog (2.1.8: any number of
+	 * sources; a connection saved before has only its price list, read as before). Catalog columns stay
+	 * when a source has them too.
 	 *
 	 * @param array<string, string> $credentials
-	 * @return array{catalog: string, offers: string, rows: Lookup|array<string, array<string, string>>} Rows by code in a Lookup, so a large price file stays out of memory.
+	 * @param list<string>          $unread Ids of sources not downloaded or not joined.
+	 * @param bool                  $pull   Download a source whose file is missing or not reused.
+	 * @return list<array{source: string, catalog: string, offers: string, rows: Lookup|array<string, array<string, mixed>>}> Rows by code in a Lookup, so a large file stays out of memory.
 	 */
-	private static function offer_rows( int $connection, array $credentials, bool $reuse ): array {
-		$empty = array(
-			'catalog' => '',
-			'offers'  => '',
-			'rows'    => array(),
-		);
+	private static function joins( int $connection, array $credentials, bool $reuse, array &$unread, bool $pull = true ): array {
+		$joins   = array();
+		$catalog = Files::path( $connection, Custom_File::CATALOG );
+		$again   = $pull ? Custom_Sources::again( $connection ) : array();
 
-		if ( ! Custom_File::has_offers( $credentials ) ) {
-			return $empty;
-		}
+		foreach ( Custom_Sources::extra( $credentials ) as $source ) {
+			$id    = $source['id'];
+			$path  = Files::path( $connection, Custom_Sources::file( $id ) );
+			$asked = in_array( $id, $again, true );
 
-		$path = Files::path( $connection, Custom_File::OFFERS );
-
-		if ( ! $reuse || ! is_file( $path ) ) {
-			Custom_File::pull( $credentials, 'offers', $path );
-		}
-
-		$pair = self::pair( $connection, $credentials, Files::path( $connection, Custom_File::CATALOG ), $path );
-
-		if ( '' === $pair['catalog'] || '' === $pair['offers'] ) {
-			return $empty;
-		}
-
-		$key  = $pair['offers'];
-		$rows = Lookup::of(
-			$connection,
-			'custom-offers-2-' . substr( md5( $key ), 0, 16 ),
-			$path,
-			static function ( Lookup $rows ) use ( $path, $key ): void {
-				Custom_File::$source = 'cjenik';
-
+			// Reusing the files (a local rebuild) downloads only a source asked for again: a missing file
+			// is an unread source, never a call to the supplier.
+			if ( $pull && ( ! $reuse || $asked ) ) {
 				try {
-					Custom_File::scan(
-						$path,
-						static function ( array $row ) use ( $rows, $key ): void {
-							$id = trim( (string) ( $row[ $key ] ?? '' ) );
+					Custom_File::pull( Custom_Sources::flat( $credentials, $source ), 'catalog', $path );
+				} catch ( Supplier_Error $error ) {
+					// The catalog and the other sources go on; this one's fields stay as they are (Gaps). Its
+					// older copy goes: never read as current, and never the time of this refresh's data.
+					wp_delete_file( $path );
+					$unread[] = $id;
 
-							if ( '' !== $id ) {
-								$rows->put( $id, $row + array( 'cbc_names' => self::spelled( $row ) ) );
-							}
-						}
-					);
-				} finally {
-					Custom_File::$source = 'katalog';
+					if ( $asked ) {
+						self::note_source( $connection, $id, array( 'count' => 0, 'read' => false, 'error' => $error->getMessage() ) );
+						Custom_Sources::asked( $connection, $id );
+					}
+
+					continue;
 				}
-			},
-			true
-		);
 
-		return array(
-			'catalog' => $pair['catalog'],
-			'offers'  => $pair['offers'],
-			'rows'    => $rows,
-		);
+				if ( $asked ) {
+					self::inspect( $connection, $credentials, $source, $catalog, $path );
+					Custom_Sources::asked( $connection, $id );
+					$credentials = Connections::credentials( (array) Connections::by_id( $connection ) );
+				}
+			}
+
+			if ( ! is_file( $path ) ) {
+				$unread[] = $id;
+				continue;
+			}
+
+			$pair = self::pair( $connection, $credentials, $source, $catalog, $path );
+
+			if ( '' === $pair['catalog'] || '' === $pair['offers'] ) {
+				$unread[] = $id;
+				continue;
+			}
+
+			// The keys the shop picked (or a pair found now) are what the Povezivanje tab shows.
+			$probe = json_decode( (string) ( $credentials['probe'] ?? '' ), true );
+			$state = is_array( $probe['sources'][ $id ] ?? null ) ? $probe['sources'][ $id ] : array();
+
+			if ( ( $state['join'] ?? null ) !== $pair && ! empty( $state['read'] ) ) {
+				self::note_source( $connection, $id, array_merge( $state, array( 'joined' => true, 'join' => $pair, 'ambiguous' => false ) ) );
+			}
+
+			$key  = $pair['offers'];
+			// Up to 32 characters (catalog_lookup.name). Every row of a code is kept (lists), never the last.
+			$name = 'lst-' . $id . '-' . substr( md5( $key ), 0, 16 );
+			$rows = Lookup::of(
+				$connection,
+				$name,
+				$path,
+				static function ( Lookup $rows ) use ( $path, $key, $id ): void {
+					Custom_File::$source = $id;
+
+					try {
+						Custom_File::scan(
+							$path,
+							static function ( array $row ) use ( $rows, $key, $id ): void {
+								$code = trim( (string) ( $row[ $key ] ?? '' ) );
+
+								if ( '' !== $code ) {
+									$rows->put( $code, $row + array( 'cbc_names' => self::spelled( $row, $id ) ) );
+								}
+							}
+						);
+					} finally {
+						Custom_File::$source = 'katalog';
+					}
+				},
+				false,
+				true
+			);
+
+			$joins[] = array(
+				'source'  => $id,
+				'catalog' => $pair['catalog'],
+				'offers'  => $pair['offers'],
+				'rows'    => $rows,
+			);
+		}
+
+		return $joins;
 	}
 
 	/**
-	 * The stored pair, or a pair found by comparing code values when the columns are named differently.
+	 * One or more sources of a connected own supplier downloaded again, alone (2.1.8): a check of one
+	 * source, or a save that changed its address or login. The next refresh reuses every other file; the
+	 * download goes through the call gate like every other.
+	 *
+	 * @param list<string> $ids
+	 */
+	public static function check_sources( int $connection, array $ids ): void {
+		Custom_Sources::ask( $connection, $ids );
+
+		foreach ( $ids as $id ) {
+			self::note_source( $connection, $id, array( 'checking' => true ) );
+		}
+
+		self::reuse( $connection );
+		\ConnectByCode\Hub\Catalog\Catalogs::queue( $connection );
+	}
+
+	/**
+	 * What one source's check found (Custom::source_state()): records, keys, the pairs that join it; the
+	 * pair found is stored for the refresh when the shop chose none.
+	 *
+	 * @param array<string, mixed>  $credentials
+	 * @param array<string, string> $source
+	 */
+	private static function inspect( int $connection, array $credentials, array $source, string $catalog_path, string $path ): void {
+		$codes = new Codes( $connection );
+		$main  = Custom_File::scan(
+			$catalog_path,
+			static function ( array $row ) use ( $codes ): void {
+				$codes->add( 0, Custom_File::codes( $row ) );
+			}
+		);
+
+		Custom_File::$source = $source['id'];
+
+		try {
+			$read = Custom_File::scan(
+				$path,
+				static function ( array $row ) use ( $codes ): void {
+					$codes->add( 1, Custom_File::codes( $row ) );
+				}
+			);
+		} finally {
+			Custom_File::$source = Custom_Sources::MAIN;
+		}
+
+		$state = Custom::source_state( $credentials, $source, $main['keys'], $read, $codes );
+
+		$codes->clear();
+		self::note_source( $connection, $source['id'], $state, $state['joined'] && '' === $source['join_main'] ? $state['join'] : null );
+	}
+
+	/**
+	 * Stores one source's state in the connection's probe (what the Povezivanje tab shows).
+	 *
+	 * @param array<string, mixed>                      $state
+	 * @param array{catalog: string, offers: string}|null $join A pair found by values.
+	 */
+	private static function note_source( int $connection, string $id, array $state, ?array $join = null ): void {
+		$stored = Connections::by_id( $connection );
+		$probe  = json_decode( (string) ( null === $stored ? '' : ( Connections::credentials( $stored )['probe'] ?? '' ) ), true );
+		$probe  = is_array( $probe ) ? $probe : array();
+
+		$probe['sources']        = is_array( $probe['sources'] ?? null ) ? $probe['sources'] : array();
+		$probe['sources'][ $id ] = $state;
+
+		if ( null !== $join ) {
+			if ( Custom_Sources::PRICES === $id ) {
+				$probe['join'] = $join;
+			} else {
+				$probe['joins']        = is_array( $probe['joins'] ?? null ) ? $probe['joins'] : array();
+				$probe['joins'][ $id ] = $join;
+			}
+		} elseif ( ! empty( $state['read'] ) && empty( $state['joined'] ) && Custom_Sources::PRICES !== $id ) {
+			// A source that no longer joins clearly keeps no pair found before.
+			unset( $probe['joins'][ $id ] );
+		}
+
+		Connections::merge_credentials( $connection, array( 'probe' => (string) wp_json_encode( $probe, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) );
+	}
+
+	/**
+	 * The shop's pair, the stored one, or a pair found by comparing code values when the columns are named
+	 * differently (stored for the next refresh).
 	 *
 	 * @param array<string, string> $credentials
+	 * @param array<string, string> $source
 	 * @return array{catalog: string, offers: string}
 	 */
-	private static function pair( int $connection, array $credentials, string $catalog_path, string $offers_path ): array {
-		$probe  = json_decode( (string) ( $credentials['probe'] ?? '' ), true );
-		$probe  = is_array( $probe ) ? $probe : array();
-		$stored = Custom_File::stored_join( $probe['join'] ?? '' );
+	private static function pair( int $connection, array $credentials, array $source, string $catalog_path, string $offers_path ): array {
+		$stored = Custom_Sources::join( $credentials, $source );
 
 		if ( '' !== $stored['catalog'] && '' !== $stored['offers'] ) {
 			return $stored;
@@ -327,7 +504,16 @@ class Custom_Catalog implements Catalog_Source {
 			return $pair;
 		}
 
-		$probe['join'] = $pair;
+		$stored = Connections::by_id( $connection );
+		$probe  = json_decode( (string) ( null === $stored ? '' : ( Connections::credentials( $stored )['probe'] ?? '' ) ), true );
+		$probe  = is_array( $probe ) ? $probe : array();
+
+		if ( Custom_Sources::PRICES === $source['id'] ) {
+			$probe['join'] = $pair;
+		} else {
+			$probe['joins']                  = is_array( $probe['joins'] ?? null ) ? $probe['joins'] : array();
+			$probe['joins'][ $source['id'] ] = $pair;
+		}
 
 		Connections::merge_credentials(
 			$connection,
@@ -358,21 +544,40 @@ class Custom_Catalog implements Catalog_Source {
 	}
 
 	public function refresh_offers( int $connection, array $credentials ): int {
+		if ( ! Custom_Sources::classic_prices( $credentials ) ) {
+			return self::refresh_sources( $connection, $credentials );
+		}
+
 		$map    = self::with_saved_fields( $connection, self::map( $credentials ) );
 		$path   = Files::path( $connection, Custom_File::OFFERS );
 		$writer = new Offer_Writer( $connection );
+
+		// A price column the catalog and the price list both have, mapped as the catalog's (2.1.8): the price
+		// stays the catalog's value of that field; the price list's column of the same name never replaces it.
+		if ( '' !== $map['price'] && $map['price'] === (string) ( self::stored_settings( $connection )['price_catalog'] ?? '' ) ) {
+			$writer->price_from_catalog( $map['price'] );
+		}
 		$probe  = json_decode( (string) ( $credentials['probe'] ?? '' ), true );
 		$pair   = Custom_File::stored_join( is_array( $probe ) ? ( $probe['join'] ?? '' ) : '' );
 
-		Custom_File::pull( $credentials, 'offers', $path );
+		$prices = Custom_Sources::find( $credentials, Custom_Sources::PRICES );
+
+		// The price list with its own address and login; without one, the catalog file read as prices.
+		if ( null !== $prices ) {
+			Custom_File::pull( Custom_Sources::flat( $credentials, $prices ), 'catalog', $path );
+		} else {
+			Custom_File::pull( $credentials, 'offers', $path );
+		}
 
 		$registry            = new Field_Registry( $connection );
 		Custom_File::$source = 'cjenik';
+		$seen                = array();
+		$clash               = array();
 
 		try {
 			Custom_File::scan(
 				$path,
-				static function ( array $row ) use ( $writer, $map, $pair, $registry ): void {
+				static function ( array $row ) use ( $writer, $map, $pair, $registry, &$seen, &$clash ): void {
 					$raw = self::offer_fields( $row );
 
 					$registry->see( $raw );
@@ -390,11 +595,41 @@ class Custom_Catalog implements Catalog_Source {
 						$used['sku'] = 'sku';
 					}
 
-					$product = Custom_File::product( $row, $used );
+					// The price list's own fields (Source_Fields ids) too: a mapped price list column of a name the
+					// catalog has as well is read under its id (2.1.8).
+					$product = Custom_File::product( $row + $raw, $used );
 
 					if ( null === $product ) {
 						return;
 					}
+
+					// Several rows of one code that disagree on price or stock (2.1.8): neither is written, the
+					// product's price and stock stay unknown (kept), never the last row's.
+					$at   = substr( md5( $product['sku'], true ), 0, 8 );
+					$sign = crc32( serialize( array( $product['price'], $product['stock'], $product['availability'], $product['on_request'] ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+
+					if ( isset( $clash[ $at ] ) ) {
+						return;
+					}
+
+					if ( isset( $seen[ $at ] ) && $seen[ $at ] !== $sign ) {
+						$clash[ $at ] = true;
+						$writer->set(
+							$product['sku'],
+							array(
+								'price'        => null,
+								'retail_price' => null,
+								'stock'        => null,
+								'availability' => null,
+								'on_sale'      => false,
+								'on_request'   => false,
+							)
+						);
+
+						return;
+					}
+
+					$seen[ $at ] = $sign;
 
 					$writer->set(
 						$product['sku'],
@@ -420,14 +655,52 @@ class Custom_Catalog implements Catalog_Source {
 	}
 
 	/**
+	 * The price schedule of a supplier with sources of its own (2.1.8): each source refreshed with prices
+	 * is downloaded again, and the catalog is rebuilt from the files on disk (no other download). Its rows
+	 * carry the new prices and stock to the shop as any catalog change. A source that fails keeps its last
+	 * file; its error is the run's error once the others are in.
+	 *
+	 * @param array<string, string> $credentials
+	 */
+	private static function refresh_sources( int $connection, array $credentials ): int {
+		$failed = null;
+		$got    = 0;
+
+		foreach ( Custom_Sources::prices( $credentials ) as $source ) {
+			try {
+				Custom_File::pull( Custom_Sources::flat( $credentials, $source ), 'catalog', Files::path( $connection, Custom_Sources::file( $source['id'] ) ) );
+				++$got;
+			} catch ( Supplier_Error $error ) {
+				// Its older copy goes, so the rebuild reads the source as unread (Gaps), never as current.
+				wp_delete_file( Files::path( $connection, Custom_Sources::file( $source['id'] ) ) );
+				$failed ??= $error;
+			}
+		}
+
+		if ( $got > 0 ) {
+			$fresh = Files::path( $connection, Custom_File::FRESH );
+
+			file_put_contents( $fresh, '1' );
+			chmod( $fresh, 0600 );
+			\ConnectByCode\Hub\Catalog\Catalogs::queue( $connection );
+		}
+
+		if ( null !== $failed ) {
+			throw $failed;
+		}
+
+		return 0;
+	}
+
+	/**
 	 * A price list row's columns under their names as in the file (what this process read of them), for a
 	 * Lookup row that a later slice reads without the file.
 	 *
 	 * @param array<string, mixed> $row
 	 * @return array<string, string>
 	 */
-	private static function spelled( array $row ): array {
-		$names = array_intersect_key( Source_Fields::names( 'cjenik' ), $row );
+	private static function spelled( array $row, string $source = Custom_Sources::PRICES ): array {
+		$names = array_intersect_key( Source_Fields::names( $source ), $row );
 
 		return array_filter( $names, static fn ( string $name, string $key ): bool => $name !== $key, ARRAY_FILTER_USE_BOTH );
 	}
@@ -439,8 +712,8 @@ class Custom_Catalog implements Catalog_Source {
 	 * @param array<string, mixed> $row
 	 * @return array<string, mixed>
 	 */
-	private static function offer_fields( array $row ): array {
-		$names  = Source_Fields::names( 'cjenik' );
+	private static function offer_fields( array $row, string $source = Custom_Sources::PRICES ): array {
+		$names  = Source_Fields::names( $source );
 		$fields = array();
 		$flat   = array();
 
@@ -452,7 +725,7 @@ class Custom_Catalog implements Catalog_Source {
 			}
 		}
 
-		return $fields + Source_Fields::data( $flat, 'cjenik' );
+		return $fields + Source_Fields::data( $flat, $source );
 	}
 
 	public function fields(): array {
@@ -478,13 +751,20 @@ class Custom_Catalog implements Catalog_Source {
 	}
 
 	public function sources( array $credentials ): array {
-		$ftp     = 'ftp' === (string) ( $credentials['mode'] ?? 'link' );
-		$sources = array(
-			'katalog' => array( 'Katalog', self::file_name( (string) ( $credentials[ $ftp ? 'catalog_path' : 'url' ] ?? '' ) ) ),
-		);
+		$sources = array();
 
-		if ( Custom_File::has_offers( $credentials ) ) {
-			$sources['cjenik'] = array( 'Cijene i zalihe', self::file_name( (string) ( $credentials[ $ftp ? 'offers_path' : 'offers_url' ] ?? '' ) ) );
+		// A connection saved before 2.1.8 keeps the names its fields were shown under.
+		$legacy = ! Custom_Sources::listed( $credentials );
+
+		foreach ( Custom_Sources::of( $credentials ) as $source ) {
+			$name = $source['name'];
+
+			if ( $legacy ) {
+				$name = Custom_Sources::MAIN === $source['id'] ? 'Katalog' : 'Cijene i zalihe';
+			}
+
+			$flat                      = Custom_Sources::flat( $credentials, $source );
+			$sources[ $source['id'] ] = array( $name, self::file_name( 'ftp' === $flat['mode'] ? $flat['catalog_path'] : $flat['url'] ) );
 		}
 
 		return $sources;
@@ -503,8 +783,11 @@ class Custom_Catalog implements Catalog_Source {
 	public function scan_fields( int $connection, Field_Registry $registry ): bool {
 		$whole = true;
 
-		foreach ( array( 'katalog' => Custom_File::CATALOG, 'cjenik' => Custom_File::OFFERS ) as $source => $file ) {
-			$path = Files::path( $connection, $file );
+		$row         = Connections::by_id( $connection );
+		$credentials = null === $row ? array() : Connections::credentials( $row );
+
+		foreach ( array_column( Custom_Sources::of( $credentials ), 'id' ) as $source ) {
+			$path = Files::path( $connection, Custom_Sources::file( $source ) );
 
 			if ( ! $whole || ! is_file( $path ) ) {
 				continue;
@@ -520,7 +803,7 @@ class Custom_Catalog implements Catalog_Source {
 							return true;
 						}
 
-						$registry->see( 'cjenik' === $source ? $row + self::offer_fields( $row ) : $row );
+						$registry->see( Custom_Sources::MAIN === $source ? $row : $row + self::offer_fields( $row, $source ) );
 
 						if ( $registry->time_up() ) {
 							$whole = false;
@@ -570,13 +853,18 @@ class Custom_Catalog implements Catalog_Source {
 		}
 
 		try {
-			$keys   = Custom_File::scan( $catalog )['keys'];
-			$offers = Files::path( $connection, Custom_File::OFFERS );
+			$keys = Custom_File::scan( $catalog )['keys'];
 
-			if ( is_file( $offers ) ) {
-				$keys = array_values( array_unique( array_merge( $keys, Custom_File::scan( $offers )['keys'] ) ) );
-				sort( $keys );
+			foreach ( Custom_Sources::extra( $credentials ) as $source ) {
+				$extra = Files::path( $connection, Custom_Sources::file( $source['id'] ) );
+
+				if ( is_file( $extra ) ) {
+					$keys = array_merge( $keys, Custom_File::scan( $extra )['keys'] );
+				}
 			}
+
+			$keys = array_values( array_unique( $keys ) );
+			sort( $keys );
 		} catch ( \Throwable ) {
 			return;
 		}
@@ -739,6 +1027,28 @@ class Custom_Catalog implements Catalog_Source {
 	}
 
 	/**
+	 * The first catalog of a new own connection (2.1.8): without a saved column map, the categories come
+	 * from the recommended field (the shop picks another on the Kategorije tab); SKU, name, price, brand
+	 * and stock are mapped on the Polja tab, never here.
+	 */
+	public static function first_map( int $connection ): void {
+		$row         = Connections::by_id( $connection );
+		$credentials = null === $row ? array() : Connections::credentials( $row );
+
+		if ( null === $row || '' !== (string) ( $credentials['map'] ?? '' ) ) {
+			return;
+		}
+
+		$probe = json_decode( (string) ( $credentials['probe'] ?? '' ), true );
+		$guess = is_array( $probe ) && is_array( $probe['guess'] ?? null ) ? $probe['guess'] : array();
+		$map   = array_fill_keys( array( 'sku', 'name', 'price', 'category', 'brand', 'stock' ), '' );
+
+		$map['category'] = Custom_File::key( (string) ( $guess['category'] ?? '' ) );
+
+		Connections::merge_credentials( $connection, array( 'map' => (string) wp_json_encode( $map ) ) );
+	}
+
+	/**
 	 * Marks the catalog file already on disk as fresh, so the rebuild reads it instead of downloading again.
 	 */
 	public static function reuse( int $connection ): void {
@@ -869,12 +1179,12 @@ class Custom_Catalog implements Catalog_Source {
 	/**
 	 * @param array{sku: string, name: string, price: string, category: string, brand: string, stock: string} $map
 	 * @param array<string, array{id: string, parent: string, name: string}> $tree
-	 * @param array{catalog: string, offers: string, rows: array<string, array<string, string>>} $offers
+	 * @param list<array{source: string, catalog: string, offers: string, rows: Lookup|array<string, array<string, mixed>>}> $offers
 	 */
 	/**
 	 * @param array{sku: string, name: string, price: string, category: string, brand: string, stock: string} $map
 	 * @param array<string, array{id: string, parent: string, name: string}> $tree
-	 * @param array{catalog: string, offers: string, rows: array<string, array<string, mixed>>} $offers
+	 * @param list<array{source: string, catalog: string, offers: string, rows: Lookup|array<string, array<string, mixed>>}> $offers
 	 * @param array{list: string, parent: string, fallback: string, sku: string, price: string, stock: string, attributes: array<string, string>} $shape
 	 */
 	private static function refresh_mapped( int $connection, string $path, Product_Writer $writer, array $map, array &$tree, array $offers, array $shape, callable $stage, int $total, int &$done, float &$marked ): void {
@@ -1014,21 +1324,45 @@ class Custom_Catalog implements Catalog_Source {
 	}
 
 	/**
-	 * @param array<string, mixed> $row
-	 * @param array{catalog: string, offers: string, rows: array<string, array<string, mixed>>} $offers
+	 * A catalog row with the rows of every joined source that share its code (2.1.8).
+	 *
+	 * Every column of a joined source is a field of its own under that source. One named like a column read
+	 * before (the catalog, an earlier source) keeps the earlier value under the shared name. Several rows of
+	 * one code make one value per column: the same value once, different values a list in the file's order
+	 * (pictures, specifications, tags take it). Such a column is in cbc_many, so a destination of one value
+	 * never takes one of them (Feed::fields(), Custom_File::product()).
+	 *
+	 * @param array<string, mixed>                                                                    $row
+	 * @param list<array{source: string, catalog: string, offers: string, rows: Lookup|array<string, mixed>}> $offers
 	 * @return array<string, mixed>
 	 */
 	private static function with_offer( array $row, array $offers ): array {
-		$id = '' === $offers['catalog'] ? '' : trim( (string) ( $row[ $offers['catalog'] ] ?? '' ) );
+		// Before the first save a row is known by a hash of the main catalog's own columns: joined values
+		// (a key picked later, a new price) never give it another code.
+		$row['cbc_own'] ??= substr( hash( 'sha256', (string) json_encode( $row ) ), 0, 16 );
+		$many            = array();
 
-		if ( '' !== $id && isset( $offers['rows'][ $id ] ) ) {
-			$offer = $offers['rows'][ $id ];
-			$names = is_array( $offer['cbc_names'] ?? null ) ? $offer['cbc_names'] : array();
+		foreach ( is_array( $row['cbc_many'] ?? null ) ? $row['cbc_many'] : array() as $key ) {
+			$many[ (string) $key ] = true;
+		}
 
-			unset( $offer['cbc_names'] );
+		foreach ( $offers as $join ) {
+			$id = $row[ $join['catalog'] ] ?? '';
+			$id = is_scalar( $id ) ? trim( (string) $id ) : '';
 
-			// Every price list column is a field of its own under the price list's source. One named like a
-			// catalog column keeps the catalog's value under the shared key, as before.
+			if ( '' === $id ) {
+				continue;
+			}
+
+			$found = $join['rows'][ $id ] ?? null;
+
+			if ( ! is_array( $found ) || array() === $found ) {
+				continue;
+			}
+
+			[ $offer, $names, $split ] = self::merged( array_is_list( $found ) ? $found : array( $found ) );
+			$source                    = $join['source'];
+
 			foreach ( $offer as $name => $value ) {
 				$name = (string) $name;
 
@@ -1036,17 +1370,244 @@ class Custom_Catalog implements Catalog_Source {
 					continue;
 				}
 
-				$row += Source_Fields::data( array( $names[ $name ] ?? $name => $value ), 'cjenik' );
+				foreach ( Source_Fields::data( array( $names[ $name ] ?? $name => $value ), $source ) as $key => $data ) {
+					if ( array_key_exists( $key, $row ) ) {
+						continue;
+					}
+
+					$row[ $key ] = $data;
+
+					if ( isset( $split[ $name ] ) ) {
+						$many[ $key ] = true;
+					}
+				}
 
 				if ( ! array_key_exists( $name, $row ) ) {
-					Source_Fields::name( $name, 'cjenik', $names[ $name ] ?? $name, false );
+					Source_Fields::name( $name, $source, $names[ $name ] ?? $name, false );
+
+					if ( isset( $split[ $name ] ) ) {
+						$many[ $name ] = true;
+					}
 				}
 			}
 
 			$row += $offer;
 		}
 
+		if ( array() !== $many ) {
+			$keys = array_keys( $many );
+			sort( $keys );
+			$row['cbc_many'] = $keys;
+
+			foreach ( $keys as $key ) {
+				self::$split[ $key ] = ( self::$split[ $key ] ?? 0 ) + 1;
+			}
+		}
+
 		return $row;
+	}
+
+	/**
+	 * The rows of one code as one row: a column with one value keeps it, a column with different values is
+	 * the list of them in the file's order (each once). The column names as spelled in the file go with it.
+	 *
+	 * @param list<array<string, mixed>> $rows
+	 * @return array{0: array<string, mixed>, 1: array<string, string>, 2: array<string, true>} Row, names, columns with different values.
+	 */
+	private static function merged( array $rows ): array {
+		$names = array();
+		$cols  = array();
+
+		foreach ( $rows as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+
+			$names += is_array( $row['cbc_names'] ?? null ) ? $row['cbc_names'] : array();
+			unset( $row['cbc_names'] );
+
+			foreach ( $row as $name => $value ) {
+				$cols[ (string) $name ][] = $value;
+			}
+		}
+
+		if ( 1 === count( $rows ) ) {
+			return array( array_map( static fn ( array $values ) => $values[0], $cols ), $names, array() );
+		}
+
+		$out   = array();
+		$split = array();
+
+		foreach ( $cols as $name => $values ) {
+			$flat   = array();
+			$nested = false;
+
+			foreach ( $values as $value ) {
+				if ( is_array( $value ) ) {
+					$nested = true;
+					break;
+				}
+
+				$text = trim( (string) $value );
+
+				if ( '' !== $text && ! in_array( $text, $flat, true ) ) {
+					$flat[] = $text;
+				}
+			}
+
+			// A nested value (a JSON object) stays whole: one when every row has the same, else the list.
+			if ( $nested ) {
+				$unique = array_values( array_unique( array_map( 'serialize', $values ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+				$out[ $name ] = 1 === count( $unique ) ? $values[0] : $values;
+
+				if ( count( $unique ) > 1 ) {
+					$split[ $name ] = true;
+				}
+
+				continue;
+			}
+
+			$out[ $name ] = match ( count( $flat ) ) {
+				0       => '',
+				1       => $flat[0],
+				default => $flat,
+			};
+
+			if ( count( $flat ) > 1 ) {
+				$split[ $name ] = true;
+			}
+		}
+
+		return array( $out, $names, $split );
+	}
+
+	/**
+	 * Specifications from the joined rows of the source a mapped field belongs to: rows with a name and a
+	 * value column give one pair each; otherwise each row's text of the field ("Boja: crna").
+	 *
+	 * @param array<string, list<array<string, mixed>>> $joined Rows by source.
+	 * @return list<array{0: string, 1: string, 2: string, 3: bool}>
+	 */
+	private static function source_pairs( array $joined, string $key ): array {
+		foreach ( $joined as $source => $rows ) {
+			$column = null;
+
+			foreach ( $rows as $row ) {
+				$names = is_array( $row['cbc_names'] ?? null ) ? $row['cbc_names'] : array();
+
+				foreach ( array_keys( $row ) as $name ) {
+					$name = (string) $name;
+
+					if ( 'cbc_names' !== $name && ( $name === $key || Source_Fields::id( $source, $names[ $name ] ?? $name ) === $key ) ) {
+						$column = $name;
+						break 2;
+					}
+				}
+			}
+
+			if ( null === $column ) {
+				continue;
+			}
+
+			$clean = array_map(
+				static function ( array $row ): array {
+					unset( $row['cbc_names'] );
+
+					return $row;
+				},
+				$rows
+			);
+			$pairs = Custom_File::record_pairs( $clean );
+
+			if ( array() !== $pairs ) {
+				return $pairs;
+			}
+
+			$pairs = array();
+
+			foreach ( $clean as $row ) {
+				if ( is_scalar( $row[ $column ] ?? null ) ) {
+					$pairs = array_merge( $pairs, Custom_File::text_pairs( (string) $row[ $column ] ) );
+				}
+			}
+
+			return $pairs;
+		}
+
+		return array();
+	}
+
+	/**
+	 * The rows of every joined source for a catalog row, as read from the file (one list per source).
+	 *
+	 * @param array<string, mixed> $row
+	 * @param list<array{source: string, catalog: string, offers: string, rows: Lookup|array<string, mixed>}> $offers
+	 * @return array<string, list<array<string, mixed>>>
+	 */
+	private static function joined_rows( array $row, array $offers ): array {
+		$out = array();
+
+		foreach ( $offers as $join ) {
+			$id = $row[ $join['catalog'] ] ?? '';
+			$id = is_scalar( $id ) ? trim( (string) $id ) : '';
+
+			if ( '' === $id ) {
+				continue;
+			}
+
+			$found = $join['rows'][ $id ] ?? null;
+
+			if ( is_array( $found ) && array() !== $found ) {
+				$out[ $join['source'] ] = array_is_list( $found ) ? $found : array( $found );
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The product's category: from the mapped field, or, when joined rows give it different values, the
+	 * category the product has (never one of them picked, never none).
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, string> $map
+	 * @param array<string, array{id: string, parent: string, name: string}> $tree
+	 */
+	private static function category( array $row, array $map, array &$tree, string $sku ): string {
+		$value = $row[ $map['category'] ] ?? '';
+
+		if ( ! is_array( $value ) ) {
+			return Custom_File::leaf( (string) $value, $tree );
+		}
+
+		$kept = (string) Db::value( 'SELECT category_id FROM {catalog_products} WHERE connection_id = ? AND sku = ?', array( self::$building, $sku ) );
+
+		if ( Store::NO_CATEGORY === $kept ) {
+			return '';
+		}
+
+		// A new product: no category can be told, so the active category choice never takes it in.
+		if ( '' === $kept || Store::SPLIT_CATEGORY === $kept ) {
+			return Store::SPLIT_CATEGORY;
+		}
+
+		// The category and its parents stay in the tree this build writes.
+		for ( $id = $kept, $depth = 0; '' !== $id && ! isset( $tree[ $id ] ) && $depth < 50; ++$depth ) {
+			$known = Db::row( 'SELECT parent_id, name FROM {catalog_categories} WHERE connection_id = ? AND category_id = ?', array( self::$building, $id ) );
+
+			if ( null === $known ) {
+				break;
+			}
+
+			$tree[ $id ] = array(
+				'id'     => $id,
+				'parent' => (string) $known['parent_id'],
+				'name'   => (string) $known['name'],
+			);
+			$id          = (string) $known['parent_id'];
+		}
+
+		return $kept;
 	}
 
 	/**
@@ -1061,7 +1622,7 @@ class Custom_Catalog implements Catalog_Source {
 			return false;
 		}
 
-		$product['category'] = Custom_File::leaf( (string) ( $row[ $map['category'] ] ?? '' ), $tree );
+		$product['category'] = self::category( $row, $map, $tree, $product['sku'] );
 		$writer->add( $product );
 
 		return true;
@@ -1072,7 +1633,7 @@ class Custom_Catalog implements Catalog_Source {
 	 * @param array<string, array{id: string, parent: string, name: string}> $tree
 	 * @param array<string, mixed> $row
 	 * @param array{attributes: list<array{name: string, options: list<string>}>, children: list<array{sku: string, attrs: array<string, string>, fields: array<string, mixed>}>, parent?: string} $found
-	 * @param array{catalog: string, offers: string, rows: array<string, array<string, mixed>>} $offers
+	 * @param list<array{source: string, catalog: string, offers: string, rows: Lookup|array<string, array<string, mixed>>}> $offers
 	 */
 	private static function write_family( Product_Writer $writer, array $map, array &$tree, array $row, array $found, array $offers ): int {
 		$source = $row;
@@ -1100,7 +1661,7 @@ class Custom_Catalog implements Catalog_Source {
 		$parent['stock']                   = null;
 		$parent['availability']            = null;
 		$parent['on_request']              = false;
-		$parent['category']                = Custom_File::leaf( (string) ( $row[ $map['category'] ] ?? '' ), $tree );
+		$parent['category']                = self::category( $row, $map, $tree, $parent['sku'] );
 		$parent['content']['cbc_variable'] = $found['attributes'];
 
 		if ( '' !== $map['price'] ) {
@@ -1149,10 +1710,6 @@ class Custom_Catalog implements Catalog_Source {
 				if ( '' !== $key && '' === trim( (string) ( $child_row[ $key ] ?? '' ) ) ) {
 					unset( $child_row[ $key ] );
 				}
-			}
-
-			if ( isset( $offers['rows'][ $sku ] ) ) {
-				$child_row += $offers['rows'][ $sku ];
 			}
 
 			$child_row = self::with_offer( $child_row, $offers );

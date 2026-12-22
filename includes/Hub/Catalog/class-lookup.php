@@ -36,16 +36,18 @@ final class Lookup implements \ArrayAccess, \Countable, \IteratorAggregate {
 	/** @var array<string, true> Keys taken out for the rest of this read (unset). */
 	private array $gone = array();
 
-	private function __construct( private int $connection, private string $name, private bool $last ) {}
+	private function __construct( private int $connection, private string $name, private bool $last, private bool $lists = false ) {}
 
 	/**
 	 * The lookup filled from $file: read again only when the file changed. $fill puts the rows.
 	 *
 	 * @param callable(Lookup): void $fill
-	 * @param bool                   $last A repeated key keeps its last row (else the first), in the first one's place.
+	 * @param bool                   $last  A repeated key keeps its last row (else the first), in the first one's place.
+	 * @param bool                   $lists Every row of a repeated key, in the file's order: a read gives the list
+	 *                                      of rows (2.1.8), never one of them.
 	 */
-	public static function of( int $connection, string $name, string $file, callable $fill, bool $last = false ): self {
-		$lookup = new self( $connection, $name, $last );
+	public static function of( int $connection, string $name, string $file, callable $fill, bool $last = false, bool $lists = false ): self {
+		$lookup = new self( $connection, $name, $last, $lists );
 		$print  = self::print( $file );
 
 		if ( get_option( self::OPTION . $connection . '_' . $name ) === $print ) {
@@ -110,6 +112,7 @@ final class Lookup implements \ArrayAccess, \Countable, \IteratorAggregate {
 			'connection' => $this->connection,
 			'name'       => $this->name,
 			'last'       => $this->last,
+			'lists'      => $this->lists,
 			'gone'       => $this->gone,
 		);
 	}
@@ -121,11 +124,32 @@ final class Lookup implements \ArrayAccess, \Countable, \IteratorAggregate {
 		$this->connection = (int) $data['connection'];
 		$this->name       = (string) $data['name'];
 		$this->last       = (bool) $data['last'];
+		$this->lists      = ! empty( $data['lists'] );
 		$this->gone       = is_array( $data['gone'] ) ? $data['gone'] : array();
 	}
 
 	public function put( string $key, mixed $row ): void {
 		$hash = md5( $key );
+
+		// Lists: each row is appended, length first, to what the key holds (here or in the table).
+		if ( $this->lists ) {
+			$value = serialize( $row ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+			$value = pack( 'N', strlen( $value ) ) . $value;
+
+			if ( isset( $this->rows[ $hash ] ) ) {
+				$this->rows[ $hash ][1] .= $value;
+			} else {
+				$this->rows[ $hash ] = array( $key, $value );
+			}
+
+			$this->bytes += strlen( $value );
+
+			if ( count( $this->rows ) >= self::BATCH || $this->bytes >= self::BYTES ) {
+				$this->flush();
+			}
+
+			return;
+		}
 
 		if ( ! $this->last && isset( $this->rows[ $hash ] ) ) {
 			return;
@@ -178,7 +202,7 @@ final class Lookup implements \ArrayAccess, \Countable, \IteratorAggregate {
 				$after = (int) $row['id'];
 
 				if ( ! isset( $this->gone[ $row['k'] ] ) ) {
-					yield (string) $row['k'] => unserialize( (string) $row['v'], array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+					yield (string) $row['k'] => $this->lists ? self::unpack_list( (string) $row['v'] ) : unserialize( (string) $row['v'], array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
 				}
 			}
 		} while ( self::BATCH === count( $rows ) );
@@ -271,6 +295,10 @@ final class Lookup implements \ArrayAccess, \Countable, \IteratorAggregate {
 			return null;
 		}
 
+		if ( $this->lists ) {
+			return array( self::unpack_list( (string) $row['v'] ) );
+		}
+
 		return array( unserialize( (string) $row['v'], array( 'allowed_classes' => false ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
 	}
 
@@ -291,14 +319,33 @@ final class Lookup implements \ArrayAccess, \Countable, \IteratorAggregate {
 		}
 
 		Db::run(
-			'INSERT ' . ( $this->last ? '' : 'IGNORE ' ) . 'INTO {catalog_lookup} (connection_id, name, hash, k, v) VALUES '
+			'INSERT ' . ( $this->last || $this->lists ? '' : 'IGNORE ' ) . 'INTO {catalog_lookup} (connection_id, name, hash, k, v) VALUES '
 			. implode( ', ', array_fill( 0, count( $this->rows ), '(?, ?, UNHEX(?), _binary ?, _binary ?)' ) )
-			. ( $this->last ? ' ON DUPLICATE KEY UPDATE v = VALUES(v)' : '' ),
+			. ( $this->lists ? ' ON DUPLICATE KEY UPDATE v = CONCAT(v, VALUES(v))' : ( $this->last ? ' ON DUPLICATE KEY UPDATE v = VALUES(v)' : '' ) ),
 			$params
 		);
 
 		$this->rows  = array();
 		$this->bytes = 0;
+	}
+
+	/**
+	 * The rows of a key kept as a list.
+	 *
+	 * @return list<mixed>
+	 */
+	private static function unpack_list( string $bytes ): array {
+		$out = array();
+		$at  = 0;
+		$end = strlen( $bytes );
+
+		while ( $at + 4 <= $end ) {
+			$size  = (int) unpack( 'N', substr( $bytes, $at, 4 ) )[1];
+			$out[] = unserialize( substr( $bytes, $at + 4, $size ), array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+			$at   += 4 + $size;
+		}
+
+		return $out;
 	}
 
 	private static function print( string $file ): string {

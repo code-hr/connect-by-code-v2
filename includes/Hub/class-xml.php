@@ -137,7 +137,7 @@ class Xml {
 
 		// Junk after a complete document changes nothing; a document that stops inside its root does.
 		if ( $broken && ! $closed ) {
-			throw new Suppliers\Supplier_Error( 'format', '' !== $error ? $error : 'Datoteka dobavljača je nepotpuna ili oštećena. Zadržan je zadnji ispravan katalog.' );
+			throw new Suppliers\Supplier_Error( 'format', '' !== $error ? $error : 'Datoteka dobavljača je nepotpuna ili oštećena.' );
 		}
 
 		if ( '' !== $pass ) {

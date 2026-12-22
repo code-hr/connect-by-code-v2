@@ -1,5 +1,77 @@
 # Connect by CODE. — promjene
 
+## 2.1.8 (u razvoju; objavu radi vlasnik)
+
+### Izvorna polja dobavljača (svi dobavljači)
+- Kartica Polja prikazuje samo stvarna izvorna polja dobavljača, svako sa svojim izvornim nazivom, izvorom i vlastitim primjerom vrijednosti. Polja istog naziva iz različitih izvora su zasebna.
+- Connect više ne prikazuje kao izvorno polje ključ koji sam puni iz više polja (prvo jedno, a ako je prazno, drugo). Svako od tih polja je zaseban redak, a preporuka ide na prvo. Promjena se odnosi na Naziv (ALSO, ASBIS, MICROLINE) te na ASBIS Kratki opis, Brend, EAN i Jamstvo. Nove preporuke:
+  - ALSO: Opis → Naziv;
+  - ASBIS: DESCRIPTION → Naziv i Kratki opis (cijeli tekst, bez skraćivanja do zareza), Vendor → Brend, EAN iz cjenika → GTIN;
+  - MICROLINE: katalog `name` → Naziv.
+- Jedinica istog polja ostaje dio polja (MICROLINE jamstvo s `warranty/@uom`).
+- ALSO: „Status” (XML katalog) i „AvailableQuantity” (stock.txt) su dva zasebna polja. Status ima tekstualni primjer i preporuku Status zalihe. AvailableQuantity ima brojčani primjer, bez preporuke. Mapiraju se neovisno. Artikl kojeg nema u stock.txt ima nepoznatu količinu, nikad 0.
+- Spremljena mapiranja se ne mijenjaju:
+  - mapiranje na spojeni ključ iz starije verzije radi kao dosad i označeno je oznakom „Spojeno: provjeri”, s opisom koja polja čita, dok trgovac ne odabere izvorno polje i ne spremi;
+  - spremljeni Status zalihe čija pravila čitaju izvorni Status prikazuje se na tom polju.
+- Marže po brendu, popis brendova za marže i spajanje ponuda po EAN-u čitaju polje mapirano na Brend ili EAN. Bez mapiranja i za staro spojeno mapiranje vrijedi dosadašnja vrijednost.
+- Redak „Spojeno: provjeri” služi samo za prijelaz na izvorna polja: nudi samo spremljeno odredište ili „Ne uvozi” (tada nestaje), a pravila zalihe ga ne nude. Poslužitelj prihvaća nepromijenjeno spremanje i uklanjanje, a novo ili drugo odredište na takvom ključu odbija.
+- **Vlastiti dobavljač, polje istog naziva u katalogu i cjeniku:** to su dva polja (Katalog i Cjenik), svako s vlastitim primjerom. Mapiranje, pravila zalihe, pregled pravila, puni uvoz i sinkronizacija cijena i zaliha čitaju samo odabrani izvor. Vrijednost iz cjenika nikad ne zamjenjuje kataloško polje samo zbog istog naziva, a nedostupan cjenik ne prebacuje čitanje na katalog (ni obrnuto). To vrijedi za količinu, status zalihe i cijenu.
+  - Postojeće mapiranje takvog polja (zaliha ili cijena) radi kao dosad, tj. čita cjenik, dok trgovac ne potvrdi izvor. Kartica Polja prikazuje obavijest „Potvrdi izvor polja”. Spremanje je potvrda: redak Kataloga čita katalog, a za cjenik se mapira redak tog polja u Cjeniku.
+- Nadogradnja ne mijenja proizvode, mapiranja, zalihe ni fotografije i ne pokreće uvoz. Bez nove sheme.
+
+### Atributi (svi dobavljači)
+- Grupa „Atributi” na kartici Polja nudi samo „Atribut proizvoda” i „Atributi iz specifikacija”; popis globalnih atributa WooCommercea više se ne nudi.
+- „Atribut proizvoda”: naziv polja postaje naziv atributa, a vrijednost polja vrijednost atributa (npr. Color: Black, Memory: 16 GB). Više polja smije na to odredište; svako je zaseban atribut proizvoda, bez stvaranja globalnih taksonomija. Naziv se mijenja zupčanikom uz mapiranje; izvorni ključ ostaje.
+- Dva polja istog naziva atributa se ne spajaju: čarobnjak i poslužitelj odbijaju spremanje uz poruku.
+- Connect zamjenjuje i uklanja samo atribute koje je sam dodao (`_cbc_attribute_keys`); ručni atributi trgovine i atributi iz specifikacija ostaju.
+- Spremljena mapiranja na globalne atribute rade kao dosad i prikazuju se, ali se ne pretvaraju.
+
+### Čarobnjak vlastitog dobavljača
+- Novi redoslijed: Odabir dobavljača, Povezivanje, Polja, Kategorije, Marža po brendu. Spremanje je na zadnjem koraku. Quick Connect je nepromijenjen.
+- Uklonjen je prozor „Ključevi kataloga”. Nakon povezivanja katalog se odmah priprema, a čarobnjak vodi na Polja. Brend i zaliha mapiraju se samo na kartici Polja.
+- Kartica Kategorije ima izbornik „Izvor kategorija” (polje kataloga ili „Bez kategorija”). Promjena ponovno čita već preuzete datoteke, bez novog zahtjeva dobavljaču, i traži potvrdu kad su kategorije već odabrane.
+- Marža po brendu prikazuje brendove iz polja mapiranog na Brend. Bez tog mapiranja korak se preskače.
+
+### Izvori vlastitog dobavljača
+- Vlastiti dobavljač može imati proizvoljan broj izvora (datoteka). Svaki izvor ima naziv, način povezivanja (adresa, adresa s certifikatom, FTP/FTPS/SFTP), vlastite ili tuđe pristupne podatke („Isti kao izvor …”) i raspored osvježavanja (s katalogom ili s cijenama i zalihom).
+- Na kartici Povezivanje i u čarobnjaku izvori su kompaktan popis u kartici: vrsta izvora, naziv, oznaka „Glavni izvor”, sigurni sažetak adrese (naziv datoteke i poslužitelj, nikad pristupni podaci ni upit), stanje (Nije postavljeno, Spremno za provjeru, Provjera u tijeku, Povezano, Greška, Potrebno odabrati ključeve) te radnje Provjeri, Uredi i Ukloni. „Povezano” se prikazuje tek nakon uspješne provjere na poslužitelju.
+- „Dodaj izvor podataka” i Uredi otvaraju prozor izvora (naziv, osvježavanje, pristupni podaci, način veze, adresa, prijava, ključevi povezivanja) s kompaktnim izbornicima umjesto velikih kartica. „Spremi izvor” mijenja samo popis; vezu i dalje sprema „Poveži” ili „Spremi”. „Odustani” vraća izvor kakav je bio.
+- Svaki izvor ima trajnu oznaku neovisnu o nazivu. Preimenovanje ne mijenja polja, mapiranja ni pravila i ne traži novu provjeru veze.
+- Polja svakog dodatnog izvora prikazuju se pod njegovim nazivom. Polje istog naziva iz drugog izvora je zasebno polje.
+- Izvor koji se ne može preuzeti ili povezati ne ruši osvježavanje: njegova polja su nepoznata (nikad prazna ni 0), a ostali izvori rade.
+- Izvor s rasporedom cijena i zaliha preuzima se u prolazu cijena. Ostali izvori preuzimaju se samo s katalogom.
+- Promjena izvora za polje istog naziva (katalog ili drugi izvor) sprema se samo uz potvrdu u prozoru koji navodi polje, dosadašnji i novi izvor. Spremanje drugih postavki ne potvrđuje promjenu.
+- Postojeći vlastiti dobavljači (katalog i cjenik) rade bez pretvorbe: ista polja, mapiranja, pravila, ključevi spajanja i pristupni podaci. Novi oblik upisuje se tek kad trgovac spremi vezu.
+- Lozinke, tokeni, certifikati i adrese s pristupnim podacima ne vraćaju se u obrazac: prazno polje pri uređivanju čuva spremljenu vrijednost.
+
+### Preuzimanje izvora vlastitog dobavljača
+- HTTP i HTTPS izvori: HTTP adresu Connect prvo otvara preko HTTPS-a (isti poslužitelj, putanja i parametri, i pristup iz adrese), pa trgovac ne mora ispravljati adresu koju je dobio od dobavljača. Poslužitelj bez HTTPS-a zapamti se na dan.
+- Preusmjeravanja se prate do 3 puta, svako odredište uz iste provjere adrese (javna adresa, bez prijave u adresi). Nikad s HTTPS-a na HTTP; pristupni podaci nikad na drugi poslužitelj; pri prelasku na HTTPS istog poslužitelja zadržavaju se putanja i parametri. Parser dobiva samo konačni uspješni odgovor, nikad tijelo preusmjeravanja.
+- Dobavljač samo s HTTP-om: izvor bez prijave radi uz upozorenje „Nešifrirana veza”; izvor s prijavom (ključ u adresi, korisnik i lozinka, ključ u zaglavlju) ne šalje se dok trgovac u izvoru za „Nešifrirani HTTP” ne odabere „Dopusti”. HTTP adresa s prijavom više se ne odbija pri spremanju.
+- „Zadržan je zadnji ispravan katalog” prikazuje se samo kad prethodni katalog postoji; kod prvog povezivanja poruka to više ne tvrdi.
+
+### Povezivanje zapisa vlastitog dobavljača
+- Za svaki dodatni izvor trgovac bira polje glavnog izvora i polje izvora po kojima se zapisi povezuju („Prema prijedlogu” ili odabrano polje), u obrascu izvora na čarobnjaku i na kartici Povezivanje. Šifre se uspoređuju kao tekst (vodeće nule ostaju, `000101` nije `101`).
+- Connect predlaže ključ prema stvarnim vrijednostima. Izvor koji se može povezati na više jednakovrijednih načina ostaje nepovezan dok trgovac ne odabere ključeve; njegova polja su do tada nepoznata. Odabir ključeva slaže katalog iz spremljenih datoteka, bez novog preuzimanja.
+- Izvor s više redaka po proizvodu daje sve retke: fotografije prema mapiranju (polje na „Slika proizvoda” daje samo prvu kao glavnu; „Galerija proizvoda” sve redom u galeriju, bez glavne fotografije; nemapirana polja ništa), specifikacije (naziv i vrijednost iz svakog retka), oznake, atributi i ostala polja s više vrijednosti. Nikad se ne zadržava samo zadnji redak.
+- Novi proizvod čija se kategorija ne može odrediti (različite kategorije u više redaka) ne ulazi u trgovinu ni uz aktivan odabir kategorija; postojeći zadržava svoju kategoriju.
+- Polje s jednom vrijednošću (cijena, zaliha, naziv, brend, EAN, opis, kategorija…) s različitim vrijednostima u više redaka se ne upisuje: trgovina zadržava dosadašnju vrijednost, a kartica Polja prikazuje obavijest s poljima i brojem proizvoda.
+- Gumb „Provjeri” uz izvor ponovno preuzima i provjerava samo taj izvor (kroz regulator, u pozadini) i prikazuje njegov status. Promjena adrese ili prijave jednog izvora preuzima samo taj izvor. Provjera ne pokreće uvoz i ne mijenja proizvode; nove vrijednosti upisuje sljedeća redovna sinkronizacija.
+- „Isti kao izvor” nudi samo raniji izvor s vlastitom prijavom (bez kružnih i neispravnih veza). Uklanjanje izvora čiju prijavu koriste drugi traži potvrdu, a ti izvori zadržavaju kopiju prijave.
+- Polja „Dodatna šifra” i „Putanja tablice”, koja nijedan dio Connecta nije koristio, više se ne prikazuju vlastitom dobavljaču; spremljene vrijednosti ostaju.
+
+### Cijene (svi dobavljači)
+- Tri odvojena odredišta cijene u istom registru za Quick Connect i vlastite dobavljače: **Nabavna cijena** (kao dosad: marže po kategoriji, brendu i artiklu, minimalna zarada, PDV pravila cijena i zaokruživanje), **Prodajna cijena** i **Akcijska cijena**. Preporuke Quick Connecta se ne mijenjaju; nova odredišta trgovac bira sam.
+- **Prodajna cijena** dobavljača upisuje se kakva jest: bez marže i minimalne zarade, zaokruživanje samo kad ga trgovac odabere. Kad je mapirana, ona odlučuje cijenu (obavijest na kartici Polja); nabavna se i dalje čuva, ali se ne koristi, ni dok je prodajna nepoznata.
+- **PDV prodajne i akcijske cijene:** zupčanik uz polje otvara postavke („Cijena izvora uključuje PDV” ili „bez PDV-a”, zaokruživanje). Uz uključene poreze WooCommercea vrijedi osnovna stopa porezne klase proizvoda (neoporezivi bez poreza), a cijena se sprema s porezom ili bez njega kako trgovina upisuje cijene. Uz isključene poreze vrijedi stopa PDV-a iz pravila cijena. PDV se nikad ne dodaje ni ne oduzima dvaput. Promjena postavki preračunava cijene iz spremljenih ponuda, bez zahtjeva dobavljaču.
+- **Akcijska cijena:** upisuje se samo kad je niža od redovne cijene. Connect pamti akciju koju je sam upisao (`_cbc_sale_applied`) i uklanja samo nju, i to samo kad dobavljač potvrdi kraj (prazno ili 0) ili akcija više nije niža od redovne. Akcija trgovine (druga vrijednost, vlastiti datumi) i akcija koju je trgovina promijenila se ne diraju. Nedostupan izvor ili neispravna vrijednost ne mijenja ništa.
+- Prazna, nedostupna, neispravna ili negativna cijena nikad nije 0: proizvod zadržava dosadašnju cijenu i ne prelazi na drugu cijenu. Novi proizvod uz mapiranu prodajnu cijenu nastaje samo s valjanom prodajnom cijenom.
+- Cijene se čitaju iz točno mapiranog izvora i polja u prvom uvozu, prolazu cijena i zaliha, promjeni pobjednika i preračunu nakon promjene postavki.
+- **Nabavna cijena iz bilo kojeg izvornog polja** i kod Quick Connect dobavljača (npr. MSAN ProductListPrice umjesto preporučenog ProductPartnerPrice). Preporuka ostaje preporuka. Polje iz izvora koji prolaz cijena ne čita označeno je satom („Osvježava se s katalogom”); nikad se ne zamjenjuje drugim poljem cjenika. Spremljena mapiranja rade kao prije.
+- **PDV nabavne cijene:** zupčanik uz Nabavnu cijenu nudi „Kao dosad” (zadano, nadogradnja ništa ne mijenja), „Ne uključuje PDV” i „Uključuje PDV”. Uz izbor trgovca marža se računa na neto, a PDV jednom: uz poreze WooCommercea prema poreznoj klasi proizvoda i načinu upisa cijena (bez dvostrukog PDV-a), bez njih prema pravilima cijena.
+- **Pobjednik:** dok svi dobavljači proizvoda koriste nabavnu cijenu, pravila su ista. Čim jedan koristi prodajnu cijenu, uspoređuju se izračunate redovne cijene svih ponuda. Potvrđena zaliha ostaje prva; ponuda bez poznate cijene ne pobjeđuje na cijeni, a pobjednik bez poznate cijene ne mijenja cijenu proizvoda.
+- Nadogradnja (shema 29) samo dodaje prazne stupce; spremljena mapiranja, cijene, hashevi i proizvodi ostaju nepromijenjeni, bez uvoza.
+
 ## 2.1.7 (21. 12. 2026., razvoj zaključen; objavu radi vlasnik)
 
 ### Mapiranje

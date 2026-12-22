@@ -88,7 +88,7 @@ foreach ( (array) ( $view['fields'] ?? array() ) as $field ) {
 }
 
 r15_info( 'preporučeno mapiranje: ' . wp_json_encode( $suggest ) );
-r10_check( 'sku' === ( $suggest['sku'] ?? '' ) && 'name' === ( $suggest['name'] ?? '' ) && 'regular_price' === ( $suggest['price'] ?? '' ) && 'global_unique_id' === ( $suggest['ean'] ?? '' ) && 'stock_status' === ( $suggest['stock'] ?? '' ) && ! isset( $suggest['availability'] ) && isset( $suggest['image'] ), 'preporučeno mapiranje: šifra, naziv, cijena, EAN, Status → Status zalihe, fotografija', wp_json_encode( array_intersect_key( $suggest, array_flip( array( 'sku', 'name', 'price', 'ean', 'stock', 'availability', 'image' ) ) ) ) );
+r10_check( 'sku' === ( $suggest['sku'] ?? '' ) && 'name' === ( $suggest[ ConnectByCode\Hub\Catalog\Source_Fields::id( 'katalog', 'Opis' ) ] ?? '' ) && ! isset( $suggest['name'] ) && 'regular_price' === ( $suggest['price'] ?? '' ) && 'global_unique_id' === ( $suggest['ean'] ?? '' ) && 'stock_status' === ( $suggest[ ConnectByCode\Hub\Catalog\Source_Fields::id( 'katalog', 'Status' ) ] ?? '' ) && ! isset( $suggest['stock'] ) && ! isset( $suggest['availability'] ) && isset( $suggest['image'] ), 'preporučeno mapiranje: šifra, naziv, cijena, EAN, Status → Status zalihe, fotografija', wp_json_encode( array_intersect_key( $suggest, array_flip( array( 'sku', 'name', 'price', 'ean', 'stock', 'availability', 'image' ) ) ) ) );
 
 $answer = r10_call( 'POST', '/v1/connections/also/settings', array( 'categories' => R15_CHOICE, 'woo' => array(), 'fields' => $suggest, 'intake' => ConnectByCode\Settings\Settings::intake() ) );
 r10_jobs();

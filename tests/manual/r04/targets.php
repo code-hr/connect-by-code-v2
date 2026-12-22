@@ -62,16 +62,18 @@ $all = Targets::all();
 
 if ( 'business' === $r04e_mode ) {
 	// --- The registry: standard destinations, translated names, groups, no internal fields. --------
-	$standard = array( 'name', 'description', 'short_description', 'brand', 'tags', 'featured', 'regular_price', 'tax_status', 'tax_class', 'virtual', 'sku', 'global_unique_id', 'stock', 'stock_quantity', 'stock_status', 'backorders', 'low_stock_amount', 'sold_individually', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery', 'images', 'specifications', 'purchase_note', 'menu_order', 'reviews_allowed' );
+	$standard = array( 'name', 'description', 'short_description', 'brand', 'tags', 'featured', 'regular_price', 'selling_price', 'sale_price', 'tax_status', 'tax_class', 'virtual', 'sku', 'global_unique_id', 'stock_quantity', 'stock_status', 'backorders', 'low_stock_amount', 'sold_individually', 'weight', 'length', 'width', 'height', 'shipping_class', 'image', 'gallery', 'images', 'specifications', 'purchase_note', 'menu_order', 'reviews_allowed' );
 	$missing  = array_diff( $standard, array_keys( $all ) );
 	r04_check( array() === $missing, 'standardna WooCommerce odredišta su u registru', array() === $missing ? count( $standard ) . ' odredišta' : 'nedostaje ' . implode( ', ', $missing ) );
 
-	$internal = array( 'id', 'price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to', 'total_sales', 'average_rating', 'rating_count', 'review_count', 'product_version', 'status', 'catalog_visibility', 'manage_stock', 'categories', 'category_ids', 'slug', 'type', 'permalink', 'date_created', 'parent_id', 'downloads', 'upsell_ids', 'cross_sell_ids' );
+	$internal = array( 'id', 'price', 'stock', 'date_on_sale_from', 'date_on_sale_to', 'total_sales', 'average_rating', 'rating_count', 'review_count', 'product_version', 'status', 'catalog_visibility', 'manage_stock', 'categories', 'category_ids', 'slug', 'type', 'permalink', 'date_created', 'parent_id', 'downloads', 'upsell_ids', 'cross_sell_ids' );
 	$present  = array_intersect( $internal, array_keys( $all ) );
 	r04_check( array() === $present, 'interna, izračunata i polja koja vodi Connect nisu odredišta', implode( ', ', $present ) );
 
 	$labels = array(
 		'regular_price'  => 'Nabavna cijena',
+		'selling_price'  => 'Prodajna cijena',
+		'sale_price'     => 'Akcijska cijena',
 		'image'          => 'Slika proizvoda',
 		'gallery'        => 'Galerija proizvoda',
 		'images'         => 'Slike',
@@ -92,7 +94,8 @@ if ( 'business' === $r04e_mode ) {
 	$groups = array(
 		'name'           => 'Polja proizvoda',
 		'regular_price'  => 'Polja proizvoda',
-		'stock'          => 'Polja proizvoda',
+		'selling_price'  => 'Polja proizvoda',
+		'sale_price'     => 'Polja proizvoda',
 		'weight'         => 'Polja proizvoda',
 		'gallery'        => 'Polja proizvoda',
 		'menu_order'     => 'Polja proizvoda',

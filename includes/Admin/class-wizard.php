@@ -46,6 +46,7 @@ class Wizard {
 		add_action( 'wp_ajax_cbc_article_search', array( $this, 'articles' ) );
 		add_action( 'wp_ajax_cbc_save_supplier', array( $this, 'save' ) );
 		add_action( 'wp_ajax_cbc_custom_keys', array( $this, 'custom_keys' ) );
+		add_action( 'wp_ajax_cbc_custom_sources', array( $this, 'custom_sources' ) );
 		add_action( 'wp_ajax_cbc_wizard_sku_review', array( $this, 'sku_review' ) );
 		add_action( 'wp_ajax_cbc_wizard_stock_preview', array( $this, 'stock_preview' ) );
 	}
@@ -108,7 +109,7 @@ class Wizard {
 				/* translators: %s: list of destinations */
 				'createNeeds'    => __( 'Novi proizvodi se neće stvarati dok nisu mapirani: %s. Proizvodi koji su već u trgovini i dalje se ažuriraju.', 'connect-by-code' ),
 				'identityNeeded' => __( 'Mapiraj polje na SKU: po njemu se proizvodi ovog dobavljača razlikuju. Kasnije SKU možeš preuzimati i iz drugog polja.', 'connect-by-code' ),
-				'priceKeys'      => __( 'Nabavna cijena se zasad preuzima samo iz polja cijene dobavljača, jer ga osvježava i cjenik.', 'connect-by-code' ),
+				'priceCatalog'   => __( 'Osvježava se s katalogom, ne u prolazu cijena i zaliha.', 'connect-by-code' ),
 				'skuChecking'    => __( 'Provjeravam SKU proizvoda u trgovini…', 'connect-by-code' ),
 				'productFields'  => __( 'Polja proizvoda', 'connect-by-code' ),
 				'attributes'     => __( 'Atributi', 'connect-by-code' ),
@@ -410,7 +411,9 @@ class Wizard {
 	 */
 	public function brands(): void {
 		$supplier = $this->supplier();
-		$brands   = Catalog::brands( $supplier['id'], self::category_ids( $this->json( 'categories' ) ) );
+		// The field mapped to Brand on the Polja tab, also before the first save (2.1.8).
+		$field    = isset( $_POST['brand_field'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['brand_field'] ) ) : null; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+		$brands   = Catalog::brands( $supplier['id'], self::category_ids( $this->json( 'categories' ) ), $field );
 
 		if ( is_wp_error( $brands ) ) {
 			$this->fail( $brands );
@@ -470,9 +473,26 @@ class Wizard {
 			$settings['stock_rules'] = $raw['stock_rules'];
 		}
 
+		// VAT and rounding of the selling and sale price (2.1.8), kept when not sent.
+		if ( is_array( $raw['price_options'] ?? null ) ) {
+			$settings['price_options'] = \ConnectByCode\Pricing\Price_Way::options( $raw['price_options'] );
+		}
+
+		// Names of the attributes "Atribut proizvoda" makes (2.1.8), kept when not sent.
+		$names = \ConnectByCode\Suppliers\Catalog::attribute_names( $raw['attribute_names'] ?? null );
+
+		if ( null !== $names ) {
+			$settings['attribute_names'] = $names;
+		}
+
 		// New SKUs on the products already in the shop: only an administrator confirms it (after the review).
 		if ( ! empty( $raw['sku_apply'] ) && current_user_can( Admin::ADMIN ) ) {
 			$settings['sku_apply'] = true;
+		}
+
+		// The shop confirmed the new source of same-named catalog and joined-source fields (2.1.8).
+		if ( ! empty( $raw['confirm_sources'] ) ) {
+			$settings['confirm_sources'] = true;
 		}
 
 		if ( Custom::is( $supplier['id'] ) ) {
@@ -608,6 +628,14 @@ class Wizard {
 					number_format_i18n( (int) $saved['products'] )
 				)
 			);
+		}
+
+		// Other VAT or rounding of the supplier's own selling or sale price: its prices are worked out again from
+		// the stored offers (2.1.8), with no request to the supplier.
+		$options = static fn ( array $settings ): string => (string) wp_json_encode( \ConnectByCode\Pricing\Price_Way::options( $settings['price_options'] ?? null ) );
+
+		if ( ! $added && is_array( $after ) && $options( $before ) !== $options( $after ) ) {
+			$repriced = true;
 		}
 
 		if ( $repriced ) {
@@ -764,6 +792,18 @@ class Wizard {
 				continue;
 			}
 
+			// The list of sources (2.1.8) goes as JSON, checked source by source by the catalog (Custom::prepare()).
+			if ( 'sources' === $field['type'] ) {
+				$value = is_scalar( $posted[ $name ] ?? null ) ? (string) $posted[ $name ] : '';
+
+				if ( strlen( $value ) > 4 * MB_IN_BYTES ) {
+					return new \WP_Error( 'sources', __( 'Izvori podataka su preveliki.', 'connect-by-code' ) );
+				}
+
+				$credentials[ $name ] = $value;
+				continue;
+			}
+
 			if ( 'file' === $field['type'] ) {
 				$file = $this->upload( $files, $bucket, $field );
 
@@ -881,8 +921,11 @@ class Wizard {
 
 		$map = array();
 
+		// Only the roles sent change (2.1.8: the Kategorije tab sends the categories field alone).
 		foreach ( array( 'sku', 'name', 'price', 'category', 'brand', 'stock' ) as $role ) {
-			$map[ $role ] = isset( $_POST[ $role ] ) ? sanitize_key( wp_unslash( (string) $_POST[ $role ] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+			if ( isset( $_POST[ $role ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+				$map[ $role ] = sanitize_key( wp_unslash( (string) $_POST[ $role ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			}
 		}
 
 		$body = \ConnectByCode\Hub\Hub_Client::request( 'POST', '/v1/connections/' . rawurlencode( $supplier['id'] ) . '/keys', $map, 20 );
@@ -892,6 +935,37 @@ class Wizard {
 		}
 
 		wp_send_json_success( array( 'ok' => true ) );
+	}
+
+	/**
+	 * POST cbc_supplier, optional check=<source id>: the saved sources of an own supplier and whether its
+	 * catalog is being prepared; with check, that one source is downloaded again first (2.1.8).
+	 */
+	public function custom_sources(): void {
+		$supplier = $this->supplier();
+
+		if ( ! Custom::is( $supplier['id'] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Ovaj dobavljač nema izvore.', 'connect-by-code' ) ) );
+		}
+
+		$check = isset( $_POST['check'] ) ? sanitize_key( wp_unslash( (string) $_POST['check'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked in supplier().
+
+		if ( '' !== $check ) {
+			$body = \ConnectByCode\Hub\Hub_Client::request( 'POST', '/v1/connections/' . rawurlencode( $supplier['id'] ) . '/sources/' . rawurlencode( $check ) . '/check', array(), 20 );
+
+			if ( is_wp_error( $body ) ) {
+				$this->fail( $body );
+			}
+		}
+
+		$hub = \ConnectByCode\Hub\Connections::find( $supplier['id'] );
+
+		wp_send_json_success(
+			array(
+				'sources' => Custom::sources_view( $supplier['id'] ) ?? array(),
+				'busy'    => null !== $hub && \ConnectByCode\Hub\Catalog\Catalogs::busy( (int) $hub['id'] ),
+			)
+		);
 	}
 
 	/**

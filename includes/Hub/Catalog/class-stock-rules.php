@@ -98,12 +98,23 @@ class Stock_Rules {
 		$rules = $status && is_array( $settings['stock_rules'] ?? null ) && is_array( $settings['stock_rules']['groups'] ?? null ) ? $settings['stock_rules'] : array();
 		$keys  = is_array( $settings['stock_quantity'] ?? null ) ? array_values( array_map( 'strval', $settings['stock_quantity'] ) ) : array();
 
-		return array(
+		$config = array(
 			'groups'   => $rules['groups'] ?? array(),
 			'default'  => (string) ( $rules['default'] ?? 'keep' ),
 			'status'   => $status,
 			'quantity' => '' === $quantity ? array() : ( array() !== $keys && $keys[0] === $quantity ? $keys : array( $quantity ) ),
 		);
+
+		// Fields of the catalog (or another source than the price list) the rules read (2.1.8): read from the
+		// catalog only, never from a price list column of the same name. Only when there are any, so the
+		// configuration (and its revision) of every other shop stays as it was.
+		$catalog = is_array( $settings['stock_catalog'] ?? null ) ? array_values( array_map( 'strval', $settings['stock_catalog'] ) ) : array();
+
+		if ( array() !== $catalog ) {
+			$config['catalog'] = $catalog;
+		}
+
+		return $config;
 	}
 
 	/**
@@ -300,7 +311,8 @@ class Stock_Rules {
 			}
 		}
 
-		return array_keys( $out );
+		// A catalog field is never kept from the price list (its own value is the catalog's).
+		return array_values( array_diff( array_keys( $out ), $rules['catalog'] ?? array() ) );
 	}
 
 	/**
@@ -346,7 +358,7 @@ class Stock_Rules {
 	 * @param array<string, mixed>      $content
 	 */
 	public static function pieces( array $config, array $row, ?array $offer, array $content ): ?int {
-		$value = self::value( array( 'keys' => $config['quantity'] ?? array() ), $row, $offer, $content );
+		$value = self::value( array( 'keys' => $config['quantity'] ?? array() ), $row, $offer, $content, $config['catalog'] ?? array() );
 		$value = is_array( $value ) && 1 === count( $value ) ? reset( $value ) : $value;
 
 		if ( ! is_scalar( $value ) || '' === trim( (string) $value ) ) {
@@ -388,7 +400,7 @@ class Stock_Rules {
 			$holds = true;
 
 			foreach ( $group['when'] as $condition ) {
-				$value = self::value( $condition, $row, $offer, $content );
+				$value = self::value( $condition, $row, $offer, $content, $rules['catalog'] ?? array() );
 				$check = self::check( $condition['op'], $condition['value'], $value );
 
 				if ( null === $check ) {
@@ -420,14 +432,33 @@ class Stock_Rules {
 	 * @param array<string, mixed>      $row
 	 * @param array<string, mixed>|null $offer
 	 * @param array<string, mixed>      $content
+	 * @param list<string>              $catalog Keys read from the catalog only (from()['catalog']).
 	 * @return mixed
 	 */
-	public static function value( array $condition, array $row, ?array $offer, array $content ) {
+	public static function value( array $condition, array $row, ?array $offer, array $content, array $catalog = array() ) {
 		$keys = $condition['keys'] ?? array( $condition['field'] ?? '' );
+		$many = is_array( $content['cbc_many'] ?? null ) ? $content['cbc_many'] : array();
+
+		// Joined rows that disagree (2.1.8) say nothing about stock: unknown, never one of them.
+		foreach ( $keys as $key ) {
+			if ( in_array( $key, $many, true ) && is_array( $content[ $key ] ?? null ) ) {
+				return null;
+			}
+		}
 
 		foreach ( $keys as $key ) {
 			if ( in_array( $key, self::COLUMNS, true ) && array_key_exists( $key, $row ) ) {
 				return $row[ $key ];
+			}
+
+			// A catalog field (2.1.8) is the catalog's value only: a price list column of the same name is
+			// another field, and a missing catalog value never falls back to it.
+			if ( in_array( $key, $catalog, true ) ) {
+				if ( array_key_exists( $key, $content ) ) {
+					return $content[ $key ];
+				}
+
+				continue;
 			}
 
 			if ( null !== $offer && array_key_exists( $key, $offer ) ) {

@@ -14,6 +14,7 @@ use ConnectByCode\Hub\Catalog\Store;
 use ConnectByCode\Hub\Suppliers\Also;
 use ConnectByCode\Hub\Suppliers\Custom;
 use ConnectByCode\Hub\Suppliers\Custom_File;
+use ConnectByCode\Hub\Suppliers\Custom_Sources;
 use ConnectByCode\Support\Crypto;
 
 defined( 'ABSPATH' ) || exit;
@@ -201,8 +202,8 @@ class Connections {
 	}
 
 	/**
-	 * Whether an own supplier's saved source travels unencrypted (public HTTP or anonymous FTP). A source
-	 * with a login over plain HTTP or FTP is never fetched (Custom_File::exposed()).
+	 * Whether an own supplier's saved source travels unencrypted (HTTP whose server has no HTTPS, or anonymous
+	 * FTP). A login goes over plain HTTP only with the source's consent (Custom_File::http_save()).
 	 */
 	public static function plain( string $supplier ): bool {
 		$connection = Custom::is( $supplier ) ? self::find( $supplier ) : null;
@@ -533,11 +534,14 @@ class Connections {
 
 				if ( is_file( $path ) ) {
 					$outline = Custom_File::outline( $path );
-					$offers  = Files::path( (int) $connection['id'], Custom_File::OFFERS );
 					$source  = $outline['source'];
 
-					if ( is_file( $offers ) ) {
-						$source = Custom_File::join_source( $source, Custom_File::outline( $offers )['source'] );
+					foreach ( Custom_Sources::extra( $credentials ) as $extra ) {
+						$file = Files::path( (int) $connection['id'], Custom_Sources::file( $extra['id'] ) );
+
+						if ( is_file( $file ) ) {
+							$source = Custom_File::join_source( $source, Custom_File::outline( $file )['source'] );
+						}
 					}
 
 					$probe['source'] = $source;
@@ -548,7 +552,8 @@ class Connections {
 				}
 			}
 
-			$view['label']  = (string) ( $credentials['label'] ?? '' );
+			$view['label']   = (string) ( $credentials['label'] ?? '' );
+			$view['sources'] = Custom_Sources::view( $credentials, is_array( $probe ) ? $probe : array() );
 			$view['mapped'] = is_array( $map ) && '' !== (string) ( $map['sku'] ?? '' );
 			$view['probe']  = is_array( $probe ) ? $probe : null;
 			$view['map']    = is_array( $map ) ? $map : null;

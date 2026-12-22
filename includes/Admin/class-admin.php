@@ -192,13 +192,22 @@ class Admin {
 		return isset( $_GET['page'] ) && Supplier_Page::PAGE === sanitize_key( wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- menu highlight only.
 	}
 
+	/**
+	 * The plugin version with the file's time: a newly compiled or changed asset is never served from the browser cache.
+	 */
+	private static function asset_version( string $file ): string {
+		$path = CBC_PATH . $file;
+
+		return CBC_VERSION . ( is_file( $path ) ? '.' . filemtime( $path ) : '' );
+	}
+
 	public function enqueue_assets( string $hook ): void {
 		if ( ! str_contains( $hook, 'connect-by-code' ) ) {
 			return;
 		}
 
-		wp_enqueue_style( 'cbc-admin', CBC_URL . 'assets/css/admin.css', array(), CBC_VERSION );
-		wp_enqueue_script( 'cbc-admin', CBC_URL . 'assets/js/admin.js', array(), CBC_VERSION, true );
+		wp_enqueue_style( 'cbc-admin', CBC_URL . 'assets/css/admin.css', array(), self::asset_version( 'assets/css/admin.css' ) );
+		wp_enqueue_script( 'cbc-admin', CBC_URL . 'assets/js/admin.js', array(), self::asset_version( 'assets/js/admin.js' ), true );
 		wp_enqueue_script( 'cbc-confirm', CBC_URL . 'assets/js/confirm.js', array(), CBC_VERSION, true );
 		wp_localize_script(
 			'cbc-confirm',
@@ -224,7 +233,7 @@ class Admin {
 				);
 			}
 
-			wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array( 'cbc-confirm' ), CBC_VERSION, true );
+			wp_enqueue_script( 'cbc-wizard', CBC_URL . 'assets/js/wizard.js', array( 'cbc-confirm' ), self::asset_version( 'assets/js/wizard.js' ), true );
 			wp_localize_script( 'cbc-wizard', 'cbcWizard', $data );
 		}
 

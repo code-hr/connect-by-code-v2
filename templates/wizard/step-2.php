@@ -113,43 +113,6 @@ defined( 'ABSPATH' ) || exit;
         </div>
         <?php endif; ?>
         <?php
-		$cbc_show_keys = empty( $cbc_tabs );
-
-		if ( ! $cbc_show_keys ) {
-			foreach ( $cbc_suppliers as $cbc_keys_supplier ) {
-				if ( \ConnectByCode\Suppliers\Custom::is( (string) $cbc_keys_supplier['id'] ) ) {
-					$cbc_show_keys = true;
-				}
-			}
-		}
-		?>
-        <?php if ( ! empty( $cbc_tabs ) && $cbc_show_keys ) : ?>
-        <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-custom-keys-open" hidden>
-            <?php echo esc_html__( 'Ključevi kataloga', 'connect-by-code' ); ?>
-        </button>
-        <?php endif; ?>
-        <?php if ( $cbc_show_keys ) : ?>
-        <dialog class="cdc-confirm cdc-confirm--keys" id="cbc-custom-keys" aria-labelledby="cbc-custom-keys-title">
-            <div class="cdc-confirm-box">
-                <button type="button" class="cdc-confirm-close" data-custom-keys-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
-                    <span class="dashicons dashicons-no-alt"></span>
-                </button>
-                <div class="cdc-confirm-head">
-                    <span class="cdc-confirm-icon dashicons dashicons-tag" aria-hidden="true"></span>
-                    <h1 id="cbc-custom-keys-title" class="cdc-confirm-title"><?php echo esc_html__( 'Ključevi kataloga', 'connect-by-code' ); ?></h1>
-                </div>
-                <p class="cdc-confirm-text" id="cbc-custom-keys-count"></p>
-                <div class="cdc-custom-keys__fields" id="cbc-custom-keys-fields"></div>
-                <div class="cdc-confirm-actions">
-                    <button type="button" class="cdc-btn cdc-btn--ghost" id="cbc-custom-keys-preview" hidden><?php echo esc_html__( 'Pogledaj katalog', 'connect-by-code' ); ?></button>
-                    <button type="button" class="cdc-btn cdc-btn--ghost" data-custom-keys-close><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
-                    <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="custom-keys" disabled><?php echo esc_html__( 'Nastavi', 'connect-by-code' ); ?></button>
-                </div>
-            </div>
-        </dialog>
-        <?php endif; ?>
-
-        <?php
         if ( $cbc_tabs ) :
             $cbc_tab_action = 'connect';
             include CBC_PATH . 'templates/wizard/partial-tab-footer.php';
@@ -188,7 +151,11 @@ defined( 'ABSPATH' ) || exit;
             <?php foreach ( $cbc_suppliers as $cbc_supplier ) : ?>
                 <?php if ( $cbc_supplier['ready'] ) : ?>
                 <ol class="cdc-help-box__list" data-supplier-help="<?php echo esc_attr( $cbc_supplier['id'] ); ?>" hidden>
-                    <?php if ( $cbc_tabs ) : ?>
+                    <?php if ( $cbc_tabs && Custom::is( (string) $cbc_supplier['id'] ) ) : ?>
+                        <?php foreach ( Custom::describe( 'custom' )['steps'] as $cbc_step ) : ?>
+                        <li><?php echo esc_html( $cbc_step ); ?></li>
+                        <?php endforeach; ?>
+                    <?php elseif ( $cbc_tabs ) : ?>
                         <?php foreach ( array_slice( $cbc_supplier['steps'], 0, -1 ) as $cbc_step ) : ?>
                         <li><?php echo esc_html( $cbc_step ); ?></li>
                         <?php endforeach; ?>

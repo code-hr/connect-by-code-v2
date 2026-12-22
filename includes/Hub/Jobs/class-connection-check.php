@@ -16,6 +16,7 @@ use ConnectByCode\Hub\Retry_Later;
 use ConnectByCode\Hub\Suppliers\Also;
 use ConnectByCode\Hub\Suppliers\Custom;
 use ConnectByCode\Hub\Suppliers\Custom_File;
+use ConnectByCode\Hub\Suppliers\Custom_Catalog;
 use ConnectByCode\Hub\Suppliers\Msan;
 use ConnectByCode\Hub\Suppliers\Registry;
 use ConnectByCode\Hub\Suppliers\Supplier_Error;
@@ -66,7 +67,7 @@ class Connection_Check {
 				throw $error;
 			}
 
-			self::failed( $id, $check, $error->reason, Calls::explained( $error->getMessage() ) );
+			self::failed( $id, $check, $error->reason, Calls::explained( Catalogs::kept( $id, $error->getMessage(), $error->reason ) ) );
 
 			return;
 		} catch ( Retry_Later $later ) {
@@ -96,9 +97,14 @@ class Connection_Check {
 				Events::add( $id, 'connection.plain', 'Izvor se preuzima nešifriranom vezom (HTTP ili anonimni FTP). Podaci se mogu pročitati ili izmijeniti na putu; koristi HTTPS, FTPS ili SFTP ako ga dobavljač nudi.' );
 			}
 
-			if ( ! Custom::is( (string) $connection['supplier'] ) ) {
-				Catalogs::queue( $id );
+			// An own supplier's catalog is built right away (2.1.8, no "Ključevi kataloga" step): the
+			// categories from the recommended field until the shop picks another on the Kategorije tab;
+			// brand, stock and prices come from the Polja mapping.
+			if ( Custom::is( (string) $connection['supplier'] ) ) {
+				Custom_Catalog::first_map( $id );
 			}
+
+			Catalogs::queue( $id );
 		}
 	}
 

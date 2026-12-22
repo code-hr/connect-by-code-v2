@@ -186,6 +186,7 @@ $own->set_regular_price( '99.00' );
 $own->set_status( 'publish' );
 $own_id = $own->save();
 
+r10_stored_fields( 'microline', (array) ( $keep['fields'] ?? array() ) ); // The shop's mapping as stored before 2.1.8.
 r10_call( 'POST', '/v1/connections/microline/settings', array( 'categories' => R18_CHOICE ) + $keep );
 r10_jobs();
 Sources::save( 'microline', array( 'categories' => count( R18_CHOICE ), 'saved_at' => time(), 'logo' => '' ) + $source );

@@ -380,7 +380,7 @@ class Import {
 		return array(
 			'sku'      => $item['sku'] ?? '',
 			'part'     => 'offer',
-			'fields'   => array_key_exists( 'regular_price', $fields ) ? array( 'regular_price' => $fields['regular_price'] ) : array(),
+			'fields'   => array_intersect_key( $fields, array_flip( array( 'regular_price', 'selling_price', 'sale_price' ) ) ),
 			'stock'    => $item['stock'] ?? null,
 			'offer_at' => (int) ( $item['offer_at'] ?? 0 ),
 		);

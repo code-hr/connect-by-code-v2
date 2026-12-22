@@ -121,6 +121,10 @@ class Local_Hub {
 			return ( new Catalog( $query, $input ) )->$action( $match[1] );
 		}
 
+		if ( preg_match( '#^/v1/connections/([a-z0-9_-]+)/sources/([a-z0-9]+)/check$#', $route, $match ) && 'POST' === $method ) {
+			return Connection_Api::check_source( $match[1], $match[2] );
+		}
+
 		if ( preg_match( '#^/v1/connections/([a-z0-9_-]+)/keys$#', $route, $match ) && 'POST' === $method ) {
 			return Connection_Api::keys( $match[1], $input );
 		}

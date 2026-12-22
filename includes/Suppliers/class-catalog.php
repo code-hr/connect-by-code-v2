@@ -43,8 +43,11 @@ class Catalog {
 				'source'     => mb_substr( wp_check_invalid_utf8( (string) ( $body['source'] ?? '' ) ), 0, 42000 ),
 				'itemFields' => in_array( $body['item_fields'] ?? '', array( 'loading', 'missing' ), true ) ? (string) $body['item_fields'] : '',
 				'identity'   => sanitize_key( (string) ( $body['identity'] ?? '' ) ),
-				'price_keys' => is_array( $body['price_keys'] ?? null ) ? array_values( array_map( static fn ( $key ): string => sanitize_key( (string) $key ), $body['price_keys'] ) ) : null,
 				'stock'      => self::stock( is_array( $body['stock'] ?? null ) ? $body['stock'] : array() ),
+				'priceSource' => sanitize_key( (string) ( $body['price_source'] ?? '' ) ),
+				'split'       => self::split( is_array( $body['split'] ?? null ) ? $body['split'] : array() ),
+				// The own supplier's field the categories come from (2.1.8, Kategorije tab).
+				'categoryField' => sanitize_key( (string) ( $body['category_field'] ?? '' ) ),
 			);
 
 			if ( $custom && is_array( $body['needs'] ?? null ) ) {
@@ -69,6 +72,32 @@ class Catalog {
 	}
 
 	/**
+	 * Fields of joined sources with different values for one product (2.1.8) and the list destinations.
+	 *
+	 * @param array<string, mixed> $raw
+	 * @return array{fields: list<array{key: string, count: int}>, lists: list<string>}
+	 */
+	private static function split( array $raw ): array {
+		$fields = array();
+
+		foreach ( is_array( $raw['fields'] ?? null ) ? $raw['fields'] : array() as $field ) {
+			$key = is_array( $field ) ? sanitize_key( (string) ( $field['key'] ?? '' ) ) : '';
+
+			if ( '' !== $key ) {
+				$fields[] = array(
+					'key'   => $key,
+					'count' => max( 0, (int) ( $field['count'] ?? 0 ) ),
+				);
+			}
+		}
+
+		return array(
+			'fields' => $fields,
+			'lists'  => array_values( array_filter( array_map( static fn ( $id ): string => sanitize_key( (string) $id ), is_array( $raw['lists'] ?? null ) ? $raw['lists'] : array() ) ) ),
+		);
+	}
+
+	/**
 	 * Asks the server to download the catalog again.
 	 *
 	 * @return array<string, mixed>|\WP_Error The new state.
@@ -85,8 +114,8 @@ class Catalog {
 	 * @param list<string> $categories
 	 * @return list<array{0: string, 1: int, 2: int, 3: int, 4: list<array{0: string, 1: int, 2: int, 3: int}>}>|\WP_Error
 	 */
-	public static function brands( string $supplier, array $categories ) {
-		$body = Hub_Client::request( 'POST', self::path( $supplier, 'brands' ), array( 'categories' => array_values( $categories ) ), 20 );
+	public static function brands( string $supplier, array $categories, ?string $field = null ) {
+		$body = Hub_Client::request( 'POST', self::path( $supplier, 'brands' ), array( 'categories' => array_values( $categories ) ) + ( null === $field ? array() : array( 'brand_field' => $field ) ), 20 );
 
 		return is_wp_error( $body ) ? $body : self::brands_list( $body['brands'] ?? array() );
 	}
@@ -273,6 +302,8 @@ class Catalog {
 				'source'  => sanitize_key( (string) ( $field['source'] ?? '' ) ),
 				'link'    => ! empty( $field['link'] ),
 				'rule'    => $rule,
+				// A key saved from before 2.1.8 that reads several source fields: the shop maps one of them.
+				'merged'  => ! empty( $field['merged'] ),
 				// A suggestion is one destination or a list of them (a picture list: main photo and gallery).
 				'target'  => is_array( $field['target'] ?? null ) ? array_values( array_filter( array_map( static fn ( $item ): string => sanitize_key( (string) $item ), $field['target'] ) ) ) : sanitize_key( (string) ( $field['target'] ?? '' ) ),
 				'sample'  => wp_check_invalid_utf8( wp_strip_all_tags( (string) ( $field['sample'] ?? '' ) ) ),
@@ -326,6 +357,8 @@ class Catalog {
 					'id'   => sanitize_key( (string) ( $source['id'] ?? '' ) ),
 					'name' => sanitize_text_field( (string) ( $source['name'] ?? '' ) ),
 					'file' => sanitize_text_field( (string) ( $source['file'] ?? '' ) ),
+					// Read again by the price schedule (2.1.8): a price field of another source follows the catalog.
+					'prices' => ! empty( $source['prices'] ),
 				);
 			}
 		}
@@ -377,8 +410,35 @@ class Catalog {
 			'fields'          => $fields,
 			'variations'      => self::variations( $raw['variations'] ?? null ),
 			'sku_apply'       => sanitize_key( (string) ( $raw['sku_apply'] ?? '' ) ),
+			'confirm_sources' => ! empty( $raw['confirm_sources'] ),
 			'stock_rules'     => is_array( $raw['stock_rules'] ?? null ) ? self::rules( $raw['stock_rules'] ) : null,
+			// VAT of the prices (2.1.8), completed with the defaults; not sent keeps the saved ones.
+			'price_options'   => is_array( $raw['price_options'] ?? null ) ? \ConnectByCode\Pricing\Price_Way::options( $raw['price_options'] ) : null,
+			// Names of the attributes "Atribut proizvoda" makes (2.1.8); not sent keeps the saved ones.
+			'attribute_names' => self::attribute_names( $raw['attribute_names'] ?? null ),
 		);
+	}
+
+	/**
+	 * Supplier field => attribute name, as the shop typed it; null when not sent.
+	 *
+	 * @param mixed $raw
+	 * @return array<string, string>|null
+	 */
+	public static function attribute_names( $raw ): ?array {
+		if ( ! is_array( $raw ) ) {
+			return null;
+		}
+
+		$out = array();
+
+		foreach ( $raw as $key => $name ) {
+			if ( is_scalar( $name ) && preg_match( '/^[A-Za-z0-9_.-]{1,64}$/', (string) $key ) ) {
+				$out[ (string) $key ] = mb_substr( sanitize_text_field( (string) $name ), 0, 200 );
+			}
+		}
+
+		return $out;
 	}
 
 	/**
@@ -407,6 +467,8 @@ class Catalog {
 			'fields'      => $fields,
 			'recommended' => is_array( $raw['recommended'] ?? null ) ? self::rules( $raw['recommended'] ) : null,
 			'remap'       => sanitize_key( (string) ( $raw['remap'] ?? '' ) ),
+			// Saved stock fields both files have (2.1.8): the shop picks the source (catalog or price list).
+			'sources'     => array_values( array_filter( array_map( static fn ( $key ): string => sanitize_key( (string) $key ), is_array( $raw['sources'] ?? null ) ? $raw['sources'] : array() ) ) ),
 			'paused'      => ! empty( $raw['paused'] ),
 			'recompute'   => is_array( $raw['recompute'] ?? null ) ? array( 'paused' => ! empty( $raw['recompute']['paused'] ) ) : null,
 		);

@@ -44,7 +44,6 @@
   const saveSuccess = document.getElementById("cbc-save-success");
 
   let currentTab = tabs ? tabs.tab : "";
-  let customBrand = null;
   let busy = false;
   let saving = false;
   let busyRaf = 0;
@@ -71,7 +70,65 @@
     return active ? parseInt(active.dataset.step, 10) : 1;
   }
 
+  // An own supplier maps its fields before the categories, so brands follow the field mapped to Brand
+  // (2.1.8). Quick Connect keeps its order.
+  function steps() {
+    const list = isCustom(selectedSupplier())
+      ? [1, 2, 5, 3, 4]
+      : [1, 2, 3, 4, 5];
+
+    return list.filter(function (step) {
+      return 4 !== step || brandStep();
+    });
+  }
+
+  function after(step) {
+    const list = steps();
+    const at = list.indexOf(step);
+
+    return at >= 0 && at < list.length - 1 ? list[at + 1] : 0;
+  }
+
+  function previous(step) {
+    const list = steps();
+    const at = list.indexOf(step);
+
+    return at > 0 ? list[at - 1] : 1;
+  }
+
+  // The stepper follows the order; the last step carries the save buttons.
+  function syncOrder() {
+    const wrap = document.querySelector(".cdc-wizard-steps");
+    const list = isCustom(selectedSupplier()) ? [1, 2, 5, 3, 4] : [1, 2, 3, 4, 5];
+
+    if (wrap) {
+      list.forEach(function (step) {
+        const el = wrap.querySelector('.cdc-wizard-step[data-step="' + step + '"]');
+
+        if (el) {
+          wrap.appendChild(el);
+        }
+      });
+    }
+
+    syncBrandStep();
+
+    form.querySelectorAll("[data-footer-step]").forEach(function (el) {
+      const last = 0 === after(parseInt(el.dataset.footerStep, 10));
+
+      el.querySelectorAll("[data-wizard-last]").forEach(function (part) {
+        part.hidden = !last;
+      });
+      el.querySelectorAll("[data-wizard-more]").forEach(function (part) {
+        part.hidden = last;
+      });
+    });
+  }
+
   function goToStep(step) {
+    const list = steps();
+    const at = list.indexOf(step);
+
     panels.forEach(function (panel) {
       panel.classList.toggle(
         "is-active",
@@ -79,11 +136,13 @@
       );
     });
 
-    stepEls.forEach(function (el) {
-      const num = parseInt(el.dataset.step, 10);
+    syncOrder();
 
-      el.classList.toggle("is-done", num < step);
-      el.classList.toggle("is-active", num === step);
+    stepEls.forEach(function (el) {
+      const num = list.indexOf(parseInt(el.dataset.step, 10));
+
+      el.classList.toggle("is-done", num >= 0 && num < at);
+      el.classList.toggle("is-active", num === at);
     });
 
     form.querySelectorAll("[data-footer-step]").forEach(function (el) {
@@ -180,6 +239,16 @@
     return fieldsBlock(selectedSupplier());
   }
 
+  function categoriesReady() {
+    if (!catalog.loaded || 0 === selection().products) {
+      showError(catalogError, texts.noCategories, false);
+      return false;
+    }
+
+    hideNotice(catalogError);
+    return true;
+  }
+
   function next(step) {
     if (1 === step) {
       if (!activeBlock()) {
@@ -199,60 +268,81 @@
       }
 
       goToStep(2);
+      return;
     }
 
-    if (3 === step) {
-      if (!catalog.loaded || 0 === selection().products) {
-        showError(catalogError, texts.noCategories, false);
-        return;
-      }
-
-      hideNotice(catalogError);
-      goToStep(brandStep() ? 4 : 5);
+    if (3 === step && !categoriesReady()) {
+      return;
     }
 
-    if (4 === step) {
-      goToStep(5);
+    if (5 === step && (!catalog.loaded || !fieldsReady())) {
+      return;
+    }
+
+    const to = after(step);
+
+    if (to) {
+      goToStep(to);
     }
   }
 
-  // A custom catalog with no brand column skips the brand step, the same way Starter does.
+  // The field mapped to Brand on the Polja tab (2.1.8); "" when none.
+  function brandField() {
+    const key = Object.keys(catalog.targets || {}).find(function (field) {
+      return "brand" === catalog.targets[field];
+    });
+
+    if (key) {
+      return key;
+    }
+
+    const row = (catalog.extraRows || []).find(function (item) {
+      return item.source && "brand" === item.target;
+    });
+
+    return row ? row.source : "";
+  }
+
+  // An own supplier with no field mapped to Brand skips the brand step, the same way Starter does.
   function brandStep() {
     if (!settings.brandMargin) {
       return false;
     }
 
-    return null === customBrand || "" !== customBrand;
+    return !isCustom(selectedSupplier()) || "" !== brandField();
   }
 
   function syncBrandStep() {
+    const wrap = document.querySelector(".cdc-wizard-steps");
     const step = document.querySelector('.cdc-wizard-step[data-step="4"]');
-    const hide = settings.brandMargin && null !== customBrand && "" === customBrand;
+    const hide = settings.brandMargin && !brandStep();
 
     if (step) {
       step.classList.toggle("is-skipped", hide);
+    }
 
-      const connector = step.nextElementSibling;
+    // Connectors and numbers between the steps that are shown, in their order.
+    if (wrap) {
+      wrap.querySelectorAll(".cdc-wizard-step__connector").forEach(function (el) {
+        el.remove();
+      });
 
-      if (
-        connector &&
-        connector.classList.contains("cdc-wizard-step__connector")
-      ) {
-        connector.hidden = hide;
-      }
+      const shown = Array.from(
+        wrap.querySelectorAll(".cdc-wizard-step:not(.is-skipped)"),
+      );
 
-      let shown = 0;
-
-      document.querySelectorAll(".cdc-wizard-step").forEach(function (el) {
-        if (el.classList.contains("is-skipped")) {
-          return;
-        }
-
-        shown += 1;
+      shown.forEach(function (el, at) {
         const num = el.querySelector(".cdc-wizard-step__num");
 
         if (num) {
-          num.textContent = String(shown);
+          num.textContent = String(at + 1);
+        }
+
+        if (at < shown.length - 1) {
+          const connector = document.createElement("div");
+
+          connector.className = "cdc-wizard-step__connector";
+          shown[at + 1].before(connector);
         }
       });
     }
@@ -266,15 +356,6 @@
           item.hidden = hide;
         }
       });
-  }
-
-  function rememberBrand(value) {
-    customBrand = value || "";
-    syncBrandStep();
-  }
-
-  function previous(step) {
-    return 4 === step - 1 && !brandStep() ? 3 : step - 1;
   }
 
   // ---------------------------------------------------------------------------
@@ -348,10 +429,6 @@
     }
 
     if (e.target.closest('[data-wizard="prev"]') && currentStep() > 1) {
-      if (2 === currentStep()) {
-        hideCustomKeys();
-      }
-
       goToStep(previous(currentStep()));
     }
 
@@ -377,19 +454,7 @@
       close.closest(".cdc-notice").style.display = "none";
     }
 
-    if (e.target.closest('[data-wizard="custom-keys"]')) {
-      submitCustomKeys();
-      return;
-    }
-
     if (e.target.closest('[data-wizard="connect"]')) {
-      const button = e.target.closest('[data-wizard="connect"]');
-
-      if (button && button.dataset.customKeys && customProbe) {
-        showCustomKeys(customProbe);
-        return;
-      }
-
       if (waitUntil > Date.now()) {
         showWait();
         return;
@@ -419,6 +484,7 @@
     });
 
     syncToggleGroups();
+    syncOrder();
   }
 
   function showWhenMatches(when, values) {
@@ -476,11 +542,26 @@
             !!chosen && label.contains(chosen),
           );
         });
+
+        const menu = group.querySelector("[data-choice-menu]");
+
+        if (menu) {
+          menu.dataset.value = chosen ? chosen.value : "";
+          menu.querySelector(".cdc-dropdown__trigger-text").textContent = chosen ? chosen.dataset.label || "" : "";
+          menu.querySelectorAll(".cdc-dropdown__option").forEach(function (option) {
+            const on = !!chosen && option.dataset.value === chosen.value;
+
+            option.classList.toggle("is-selected", on);
+            option.setAttribute("aria-selected", on ? "true" : "false");
+          });
+        }
       });
 
       block.querySelectorAll("[data-show-when]").forEach(function (row) {
         row.hidden = !showWhenMatches(row.dataset.showWhen, values);
       });
+
+      syncSourceRows(block);
     });
   }
 
@@ -534,9 +615,17 @@
   function validate(block) {
     let valid = true;
 
+    const dialog = block.matches("[data-source-modal]");
+
     block.querySelectorAll("[data-cbc-required]").forEach(function (input) {
       const row = input.closest(".cdc-form-row");
-      const empty = !(row && row.hidden) && "" === input.value.trim();
+
+      // A source's fields are checked in its dialog, not with the whole form.
+      if (!dialog && input.closest("[data-source-modal]")) {
+        return;
+      }
+
+      const empty = !(row && row.hidden) && "" === input.value.trim() && !input.dataset.cbcKept;
 
       if (row) {
         row.classList.toggle("has-error", empty);
@@ -548,6 +637,957 @@
     });
 
     return valid;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Own supplier: its sources (2.1.8). The form's connection fields edit the chosen source; the list
+  // goes to the server as JSON. Saved sources come without a secret: an empty password, key or
+  // certificate keeps the saved one (Custom_Sources::keep()).
+  // ---------------------------------------------------------------------------
+
+  const SOURCE_TEXT = ["url", "user", "password", "header", "token", "host", "port", "catalog_path", "passphrase"];
+  const SOURCE_FILES = ["p12", "client_file", "key_file", "ca_file"];
+  const SOURCE_LOGIN = ["mode", "auth", "user", "password", "header", "token", "cert_mode", "p12", "client_file", "key_file", "ca_file", "passphrase", "host", "port"];
+
+  function sourceInput(block, name) {
+    return block.querySelector('[name="credentials[custom][' + name + ']"]');
+  }
+
+  function sourceRow(block, name) {
+    const group = block.querySelector('[data-toggle-group="' + name + '"]');
+    const input = group || sourceInput(block, name);
+
+    return input ? input.closest(".cdc-form-row") : null;
+  }
+
+  function sourceChoice(block, name) {
+    const chosen = block.querySelector('input[name="credentials[custom][' + name + ']"]:checked');
+
+    return chosen ? chosen.value : "";
+  }
+
+  function setSourceChoice(block, name, value) {
+    const radio = block.querySelector('input[name="credentials[custom][' + name + ']"][value="' + value + '"]');
+
+    if (radio) {
+      radio.checked = true;
+    }
+  }
+
+  function sourceState(block) {
+    if (block._cbcSources) {
+      return block._cbcSources;
+    }
+
+    const box = block.querySelector("[data-sources]");
+
+    if (!box) {
+      return null;
+    }
+
+    let saved = [];
+
+    try {
+      saved = JSON.parse(box.querySelector("[data-sources-saved]").textContent || "[]");
+    } catch (error) {
+      saved = [];
+    }
+
+    const list = Array.isArray(saved) && saved.length ? saved : [{ id: "katalog", name: "Katalog", fresh: true }];
+
+    block._cbcSources = { box: box, list: list, at: 0, files: {}, reading: [], epoch: 0, saved: Array.isArray(saved) && saved.length > 0, removed: {}, confirm: -1, timer: 0, modal: block.querySelector("[data-source-modal]"), before: null, added: false };
+
+    // The source dialog's file inputs are read as soon as they are chosen.
+    block.addEventListener("change", function (e) {
+      const name = (e.target.name || "").replace(/^credentials\[custom\]\[(.+)\]$/, "$1");
+
+      if (-1 !== SOURCE_FILES.indexOf(name) && e.target.files && e.target.files[0]) {
+        readSourceFile(block, name, e.target.files[0]);
+      }
+    });
+
+    bindSourceModal(block);
+
+    box.addEventListener("click", function (e) {
+      const add = e.target.closest("[data-sources-add]");
+      const edit = e.target.closest("[data-source-edit]");
+      const remove = e.target.closest("[data-source-remove]");
+      const check = e.target.closest("[data-source-check]");
+      const yes = e.target.closest("[data-source-remove-yes]");
+      const no = e.target.closest("[data-source-remove-no]");
+
+      if (yes) {
+        e.preventDefault();
+        removeSource(block, Number(yes.dataset.sourceRemoveYes), true);
+      } else if (no) {
+        e.preventDefault();
+        sourceState(block).confirm = -1;
+        drawSources(block);
+      } else if (check) {
+        e.preventDefault();
+        checkSource(block, Number(check.dataset.sourceCheck));
+      } else if (add) {
+        e.preventDefault();
+        addSource(block);
+      } else if (edit) {
+        e.preventDefault();
+        openSource(block, Number(edit.dataset.sourceEdit), false);
+      } else if (remove) {
+        e.preventDefault();
+        removeSource(block, Number(remove.dataset.sourceRemove));
+      }
+    });
+
+    block.querySelectorAll("[data-source-dropdown]").forEach(function (dropdown) {
+      dropdown.addEventListener("click", function (e) {
+        const trigger = e.target.closest(".cdc-dropdown__trigger");
+        const option = e.target.closest(".cdc-dropdown__option");
+
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (trigger) {
+          const open = !dropdown.classList.contains("is-open");
+
+          dropdown.classList.remove("is-open", "is-drop-up");
+
+          if (open) {
+            dropdown.classList.add("is-open");
+
+            if (window.cbcDropdown) {
+              window.cbcDropdown.place(dropdown);
+            }
+          }
+
+          return;
+        }
+
+        if (option && !option.classList.contains("is-header")) {
+          dropdown.classList.remove("is-open", "is-drop-up");
+          setSourceDropdown(block, dropdown.dataset.sourceDropdown, option.dataset.value || "");
+          storeSource(block);
+          loadSource(block);
+        }
+      });
+    });
+
+    return block._cbcSources;
+  }
+
+  function readSourceFile(block, name, file) {
+    const state = sourceState(block);
+    const epoch = state.epoch;
+    const reading = new Promise(function (resolve) {
+      const reader = new FileReader();
+
+      reader.onload = function () {
+        const data = String(reader.result || "");
+
+        // A file chosen in a dialog that was closed with "Odustani" belongs to no source.
+        if (epoch === state.epoch) {
+          state.files[name] = data.slice(data.indexOf(",") + 1);
+        }
+        resolve();
+      };
+      reader.onerror = function () {
+        resolve();
+      };
+      reader.readAsDataURL(file);
+    });
+
+    state.reading.push(reading);
+  }
+
+  function sourceDropdownChoices(block, id) {
+    const state = sourceState(block);
+
+    if (/_same$/.test(id)) {
+      const choices = [{ value: "", label: "Vlastiti pristupni podaci" }];
+      const current = state.list[state.at] || {};
+
+      state.list.forEach(function (source, index) {
+        if (index < state.at && !source.same) {
+          choices.push({ value: source.id || "#" + index, label: "Isti kao „" + (source.name || "Izvor " + (index + 1)) + "”" });
+        }
+      });
+
+      // The login of a saved source removed in this edit: copied into this one when saved.
+      if (current.same && state.removed[current.same]) {
+        choices.push({ value: current.same, label: "Pristupni podaci uklonjenog izvora „" + state.removed[current.same] + "”" });
+      }
+
+      return choices;
+    }
+
+    if (/_join_(main|own)$/.test(id)) {
+      const own = /_join_own$/.test(id);
+      const source = state.list[state.at] || {};
+      const keys = (own ? source.keys : state.list[0] && state.list[0].keys) || {};
+      const found = source.join ? source.join[own ? "offers" : "catalog"] : "";
+      const choices = [{ value: "", label: found ? "Prema prijedlogu: " + (keys[found] || found) : "Odaberi polje" }];
+
+      Object.keys(keys).forEach(function (key) {
+        choices.push({ value: key, label: keys[key] });
+      });
+
+      return choices;
+    }
+
+    const dropdown = block.querySelector('[data-source-dropdown="' + id + '"]');
+    const options = JSON.parse(dropdown.querySelector(".cdc-dropdown__menu").dataset.options || "{}");
+
+    return Object.keys(options).map(function (key) {
+      return { value: key, label: options[key] };
+    });
+  }
+
+  function setSourceDropdown(block, id, value) {
+    const dropdown = block.querySelector('[data-source-dropdown="' + id + '"]');
+    const input = document.getElementById(id);
+
+    if (!dropdown || !input) {
+      return;
+    }
+
+    input.value = value;
+    fillVariationPicker(dropdown, value, sourceDropdownChoices(block, id));
+    dropdown.classList.remove("is-empty");
+    dropdown.querySelector(".cdc-dropdown__trigger").classList.remove("is-empty");
+  }
+
+  // The form's fields into the chosen source.
+  function storeSource(block) {
+    const state = sourceState(block);
+    const source = state.list[state.at];
+
+    if (!source) {
+      return;
+    }
+
+    const name = sourceInput(block, "source_name");
+    const same = sourceInput(block, "same");
+    const every = sourceInput(block, "every");
+
+    if (name) {
+      source.name = name.value.trim() || source.name;
+    }
+
+    const plain = sourceInput(block, "plain");
+
+    if (plain) {
+      source.plain = plain.value;
+    }
+
+    if (state.at > 0) {
+      source.same = same ? same.value : "";
+      source.every = every ? every.value : "";
+
+      const main = sourceInput(block, "join_main");
+      const own = sourceInput(block, "join_own");
+
+      if (main && own) {
+        source.join_main = main.value;
+        source.join_own = own.value;
+
+        // One side chosen: the other is the suggested one, so the pair is whole.
+        if (source.join_main && !source.join_own && source.join) {
+          source.join_own = source.join.offers || "";
+        } else if (source.join_own && !source.join_main && source.join) {
+          source.join_main = source.join.catalog || "";
+        }
+      }
+    }
+
+    if (!source.same) {
+      source.mode = sourceChoice(block, "mode") || "link";
+      source.auth = sourceChoice(block, "auth");
+      source.cert_mode = sourceChoice(block, "cert_mode");
+    }
+
+    SOURCE_TEXT.forEach(function (key) {
+      const input = sourceInput(block, key);
+
+      if (input) {
+        source["catalog_path" === key ? "path" : key] = input.value;
+      }
+    });
+
+    Object.keys(state.files).forEach(function (key) {
+      source[key] = state.files[key];
+    });
+
+    state.files = {};
+  }
+
+  // The chosen source into the form's fields.
+  function loadSource(block) {
+    const state = sourceState(block);
+    const source = state.list[state.at];
+    const login = source.same ? findSource(state, source.same) : source;
+
+    setSourceChoice(block, "mode", (login && login.mode) || "link");
+    setSourceChoice(block, "auth", (login && login.auth) || "embedded");
+
+    if (login && login.cert_mode) {
+      setSourceChoice(block, "cert_mode", login.cert_mode);
+    }
+
+    SOURCE_TEXT.forEach(function (key) {
+      const input = sourceInput(block, key);
+
+      if (!input) {
+        return;
+      }
+
+      input.value = source["catalog_path" === key ? "path" : key] || ("port" === key && "ftp" === (login && login.mode) ? "22" : "");
+
+      // Saved secrets never come back: empty keeps them.
+      const kept = ("password" === key || "token" === key) && source.secret && !source[key];
+      const url = "url" === key && source.url_kept && !source.url;
+
+      input.placeholder = kept || url ? "Spremljeno: ostavi prazno za istu vrijednost" : "";
+      if (kept || url) {
+        input.dataset.cbcKept = "1";
+      } else {
+        delete input.dataset.cbcKept;
+      }
+    });
+
+    SOURCE_FILES.forEach(function (key) {
+      const input = sourceInput(block, key);
+
+      if (input) {
+        input.value = "";
+        if (source.cert) {
+          input.dataset.cbcKept = "1";
+        } else {
+          delete input.dataset.cbcKept;
+        }
+      }
+    });
+
+    const name = sourceInput(block, "source_name");
+
+    if (name) {
+      name.value = source.name || "";
+    }
+
+    setSourceDropdown(block, sourceInput(block, "plain") ? sourceInput(block, "plain").id : "", source.plain || "");
+    setSourceDropdown(block, sourceInput(block, "same") ? sourceInput(block, "same").id : "", source.same || "");
+    setSourceDropdown(block, sourceInput(block, "every") ? sourceInput(block, "every").id : "", source.every || (state.at > 0 ? "offers" : "catalog"));
+    setSourceDropdown(block, sourceInput(block, "join_main") ? sourceInput(block, "join_main").id : "", source.join_main || "");
+    setSourceDropdown(block, sourceInput(block, "join_own") ? sourceInput(block, "join_own").id : "", source.join_own || "");
+
+    syncToggleGroups();
+    drawSources(block);
+  }
+
+  function findSource(state, ref) {
+    const place = /^#(\d+)$/.exec(ref || "");
+
+    return place ? state.list[Number(place[1])] : state.list.find(function (source) {
+      return source.id === ref;
+    });
+  }
+
+  // ---- The source dialog: one source at a time. "Spremi izvor" only changes the list in the browser (the
+  // connection is saved with "Poveži" / "Spremi"); "Odustani" puts the source back as it was.
+
+  const SOURCE_STATUS = ["count", "error", "read", "checking", "joined", "join", "keys", "options", "ambiguous", "users", "shown", "edited"];
+
+  function sourceDraft(source) {
+    const copy = Object.assign({}, source || {});
+
+    SOURCE_STATUS.forEach(function (key) {
+      delete copy[key];
+    });
+
+    return JSON.stringify(copy);
+  }
+
+  function openSource(block, index, added) {
+    const state = sourceState(block);
+    const source = state.list[index];
+
+    if (!state.modal || !source) {
+      return;
+    }
+
+    state.at = index;
+    state.added = added;
+    state.before = JSON.parse(JSON.stringify(source));
+    state.files = {};
+    state.epoch++;
+    loadSource(block);
+
+    state.modal.querySelectorAll(".cdc-form-row.has-error").forEach(function (row) {
+      row.classList.remove("has-error");
+    });
+    state.modal.querySelector("[data-source-modal-error]").hidden = true;
+    state.modal.querySelector("[data-source-modal-title]").textContent = added
+      ? "Novi izvor podataka"
+      : 0 === index
+        ? "Glavni izvor: katalog"
+        : "Uredi izvor „" + (source.name || "Izvor " + (index + 1)) + "”";
+
+    if (!state.modal.open) {
+      state.modal.showModal();
+    }
+
+    const name = sourceInput(block, "source_name");
+
+    if (name && added) {
+      name.select();
+    }
+  }
+
+  function closeSource(block) {
+    const state = sourceState(block);
+
+    state.modal.querySelectorAll(".cdc-dropdown.is-open").forEach(function (open) {
+      open.classList.remove("is-open", "is-drop-up");
+    });
+
+    if (state.modal.open) {
+      state.modal.close();
+    }
+
+    state.before = null;
+    state.added = false;
+  }
+
+  function cancelSource(block) {
+    const state = sourceState(block);
+
+    if (!state.modal || !state.modal.open) {
+      return;
+    }
+
+    state.epoch++;
+    state.files = {};
+    state.reading = [];
+
+    if (state.added) {
+      state.list.splice(state.at, 1);
+      state.at = 0;
+    } else if (state.before) {
+      state.list[state.at] = state.before;
+    }
+
+    closeSource(block);
+    // The form's fields follow the list again, so nothing typed in the dialog is sent.
+    loadSource(block);
+  }
+
+  function saveSource(block) {
+    const state = sourceState(block);
+    const modal = state.modal;
+
+    if (!modal || !modal.open) {
+      return;
+    }
+
+    if (!validate(modal)) {
+      modal.querySelector("[data-source-modal-error]").hidden = false;
+      return;
+    }
+
+    const at = state.at;
+    const before = state.before;
+
+    Promise.all(state.reading).then(function () {
+      state.reading = [];
+      storeSource(block);
+
+      const source = state.list[at];
+
+      if (source && !source.fresh && before && sourceDraft(before) !== sourceDraft(source)) {
+        source.edited = true;
+      }
+
+      closeSource(block);
+      drawSources(block);
+    });
+  }
+
+  function addSource(block) {
+    const state = sourceState(block);
+
+    state.list.push({ id: "", name: "Izvor " + (state.list.length + 1), fresh: true, every: "offers" });
+    openSource(block, state.list.length - 1, true);
+  }
+
+  function bindSourceModal(block) {
+    const modal = block.querySelector("[data-source-modal]");
+
+    if (!modal) {
+      return;
+    }
+
+    modal.addEventListener("cancel", function (e) {
+      e.preventDefault();
+      cancelSource(block);
+    });
+
+    modal.addEventListener("click", function (e) {
+      if (e.target.closest("[data-source-modal-cancel]")) {
+        e.preventDefault();
+        cancelSource(block);
+        return;
+      }
+
+      if (e.target.closest("[data-source-modal-save]")) {
+        e.preventDefault();
+        saveSource(block);
+        return;
+      }
+
+      if (!e.target.closest(".cdc-dropdown")) {
+        modal.querySelectorAll(".cdc-dropdown.is-open").forEach(function (open) {
+          open.classList.remove("is-open", "is-drop-up");
+        });
+      }
+    });
+
+    // Method, login and certificate: a compact dropdown over the radios the form sends.
+    modal.querySelectorAll("[data-choice-menu]").forEach(function (dropdown) {
+      dropdown.addEventListener("click", function (e) {
+        const trigger = e.target.closest(".cdc-dropdown__trigger");
+        const option = e.target.closest(".cdc-dropdown__option");
+
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (trigger) {
+          const open = !dropdown.classList.contains("is-open");
+
+          modal.querySelectorAll(".cdc-dropdown.is-open").forEach(function (other) {
+            other.classList.remove("is-open", "is-drop-up");
+          });
+
+          if (open) {
+            dropdown.classList.add("is-open");
+
+            if (window.cbcDropdown) {
+              window.cbcDropdown.place(dropdown);
+            }
+          }
+
+          return;
+        }
+
+        if (option) {
+          const radio = dropdown.closest("[data-toggle-group]").querySelector('input[value="' + option.dataset.value + '"]');
+
+          dropdown.classList.remove("is-open", "is-drop-up");
+
+          if (radio && !radio.checked) {
+            radio.checked = true;
+            radio.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }
+      });
+    });
+  }
+
+  function sourceUsers(state, index) {
+    const gone = state.list[index];
+
+    return state.list.filter(function (source, at) {
+      const place = /^#(\d+)$/.exec(source.same || "");
+
+      return at !== index && source.same && ((gone.id && source.same === gone.id) || (place && Number(place[1]) === index));
+    });
+  }
+
+  function removeSource(block, index, confirmed) {
+    const state = sourceState(block);
+    const gone = state.list[index];
+
+    if (index < 1 || !gone) {
+      return;
+    }
+
+    storeSource(block);
+
+    const users = sourceUsers(state, index);
+
+    // Other sources use this one's login: say so first.
+    if (users.length && !confirmed) {
+      state.confirm = index;
+      drawSources(block);
+      return;
+    }
+
+    state.confirm = -1;
+    state.list.splice(index, 1);
+
+    users.forEach(function (source) {
+      if (gone.id && !gone.fresh) {
+        // Saved: the server copies its login into them (the browser never had its secrets).
+        source.same = gone.id;
+        state.removed[gone.id] = gone.name || "";
+      } else {
+        // Entered in this edit: its fields go with them.
+        SOURCE_LOGIN.concat(SOURCE_FILES).forEach(function (key) {
+          if (undefined !== gone[key]) {
+            source[key] = gone[key];
+          }
+        });
+        source.same = "";
+      }
+    });
+
+    state.list.forEach(function (source) {
+      const place = /^#(\d+)$/.exec(source.same || "");
+
+      if (place && Number(place[1]) > index) {
+        source.same = "#" + (Number(place[1]) - 1);
+      }
+    });
+
+    state.at = Math.min(state.at > index ? state.at - 1 : state.at === index ? 0 : state.at, state.list.length - 1);
+    loadSource(block);
+  }
+
+  // One saved source downloaded again in the background; the list follows its state.
+  function checkSource(block, index) {
+    const state = sourceState(block);
+    const source = state.list[index];
+
+    if (!source || !source.id) {
+      return;
+    }
+
+    const body = new FormData();
+
+    body.set("action", "cbc_custom_sources");
+    body.set("cbc_supplier", selectedSupplier());
+    body.set("check", source.id);
+    source.checking = true;
+    source.error = "";
+    drawSources(block);
+
+    post(body)
+      .then(function (result) {
+        if (!result || !result.success) {
+          source.checking = false;
+          source.error = (result && result.data && result.data.message) || texts.network;
+          drawSources(block);
+          return;
+        }
+
+        followSources(block, result.data, Date.now());
+      })
+      .catch(function () {
+        source.checking = false;
+        source.error = texts.network;
+        drawSources(block);
+      });
+  }
+
+  // After a saved connection: the list as the server keeps it (ids of new sources, checked state).
+  function refreshSources(block) {
+    const state = block ? sourceState(block) : null;
+
+    if (!state) {
+      return;
+    }
+
+    const body = new FormData();
+
+    body.set("action", "cbc_custom_sources");
+    body.set("cbc_supplier", selectedSupplier());
+    post(body)
+      .then(function (result) {
+        const list = result && result.success && result.data ? result.data.sources || [] : [];
+
+        if (!list.length || (state.modal && state.modal.open)) {
+          return;
+        }
+
+        state.list = list;
+        state.saved = true;
+        state.removed = {};
+        state.confirm = -1;
+        state.at = 0;
+        loadSource(block);
+        followSources(block, result.data, Date.now());
+      })
+      .catch(function () {});
+  }
+
+  function followSources(block, data, started) {
+    const state = sourceState(block);
+    const fields = ["count", "error", "read", "checking", "joined", "join", "keys", "options", "ambiguous", "users", "shown"];
+
+    (data.sources || []).forEach(function (fresh) {
+      const source = state.list.find(function (item) {
+        return item.id === fresh.id;
+      });
+
+      if (source) {
+        fields.forEach(function (key) {
+          source[key] = fresh[key];
+        });
+      }
+    });
+
+    drawSources(block);
+    syncSourceRows(block);
+
+    const waiting = data.busy || (data.sources || []).some(function (fresh) {
+      return fresh.checking;
+    });
+
+    clearTimeout(state.timer);
+
+    if (!waiting || Date.now() - started > 10 * 60 * 1000) {
+      return;
+    }
+
+    state.timer = setTimeout(function () {
+      const body = new FormData();
+
+      body.set("action", "cbc_custom_sources");
+      body.set("cbc_supplier", selectedSupplier());
+      post(body)
+        .then(function (result) {
+          if (result && result.success) {
+            followSources(block, result.data, started);
+          }
+        })
+        .catch(function () {});
+    }, 4000);
+  }
+
+  // Where a source reads from, never its login: the file name (when it looks like one) and the host.
+  function sourceSummary(state, source) {
+    if (source.shown && !source.edited) {
+      return source.shown;
+    }
+
+    const login = (source.same && findSource(state, source.same)) || source;
+    let host = "";
+    let path = "";
+
+    if ("ftp" === (login.mode || "link")) {
+      host = login.host || "";
+      path = source.path || "";
+    } else {
+      try {
+        const url = new URL(source.url || "");
+
+        host = url.hostname;
+        path = url.pathname;
+      } catch (error) {
+        return "";
+      }
+    }
+
+    let file = "";
+
+    try {
+      file = decodeURIComponent(path.split("/").pop() || "");
+    } catch (error) {
+      file = "";
+    }
+
+    // A path part that is not a file name may be a key: only the host then.
+    if (!/^[\w .()-]{1,120}\.(xml|csv|json|txt|zip|gz|tsv|xlsx?)$/i.test(file)) {
+      file = "";
+    }
+
+    return [file, host.toLowerCase()].filter(Boolean).join(" · ");
+  }
+
+  // One state per source; "Povezano" only after the server read it.
+  function sourceStatus(state, source, index) {
+    const login = (source.same && findSource(state, source.same)) || source;
+    const set = "ftp" === (login.mode || "link") ? !!((login.host || "") && (source.path || "")) : !!(source.url || source.url_kept);
+
+    if (source.checking) {
+      return { kind: "busy", label: "Provjera u tijeku" };
+    }
+
+    if (!set) {
+      return { kind: "empty", label: "Nije postavljeno" };
+    }
+
+    if (source.fresh || source.edited) {
+      return { kind: "ready", label: "Spremno za provjeru" };
+    }
+
+    if (source.error) {
+      return { kind: "error", label: "Greška", note: source.error };
+    }
+
+    if (!source.read) {
+      return { kind: "ready", label: "Spremno za provjeru" };
+    }
+
+    const count = (source.count || 0).toLocaleString("hr-HR") + " zapisa";
+
+    if (index > 0 && !(source.join && source.join.catalog)) {
+      return {
+        kind: "keys",
+        label: "Potrebno odabrati ključeve",
+        note: source.ambiguous ? count + ", može se povezati na više načina" : count + ", nije povezan s glavnim izvorom",
+      };
+    }
+
+    if (index > 0) {
+      const keys = (state.list[0] && state.list[0].keys) || {};
+      const own = source.keys || {};
+
+      return { kind: "ok", label: "Povezano", note: count + ", " + (keys[source.join.catalog] || source.join.catalog) + " = " + (own[source.join.offers] || source.join.offers) };
+    }
+
+    return { kind: "ok", label: "Povezano", note: count };
+  }
+
+  const SOURCE_ICONS = { link: "dashicons-admin-links", cert: "dashicons-lock", ftp: "dashicons-portfolio" };
+
+  function drawSources(block) {
+    const state = sourceState(block);
+    const list = state.box.querySelector("[data-sources-list]");
+
+    list.innerHTML = state.list
+      .map(function (source, index) {
+        const status = sourceStatus(state, source, index);
+        const login = (source.same && findSource(state, source.same)) || source;
+        const summary = sourceSummary(state, source);
+        const meta = [summary || (index > 0 ? "" : "Adresa još nije upisana"), status.note || ""].filter(Boolean).join(" · ");
+        const name = source.name || "Izvor " + (index + 1);
+        const users = index > 0 && state.confirm === index ? sourceUsers(state, index) : [];
+
+        return (
+          '<li class="cdc-sources__row is-' + status.kind + '">' +
+          '<span class="cdc-sources__icon dashicons ' + (SOURCE_ICONS[login.mode] || SOURCE_ICONS.link) + '" aria-hidden="true"></span>' +
+          '<span class="cdc-sources__main">' +
+          '<span class="cdc-sources__title"><strong class="cdc-sources__name">' + esc(name) + "</strong>" +
+          (0 === index ? '<span class="cdc-sources__badge">Glavni izvor</span>' : "") +
+          "</span>" +
+          (meta ? '<span class="cdc-sources__meta" title="' + esc(meta) + '">' + esc(meta) + "</span>" : "") +
+          "</span>" +
+          '<span class="cdc-sources__status is-' + status.kind + '">' + esc(status.label) + "</span>" +
+          '<span class="cdc-sources__actions">' +
+          (state.saved && source.id && !source.fresh && !source.edited && !source.checking
+            ? '<button type="button" class="cdc-btn cdc-btn--ghost" data-source-check="' + index + '">Provjeri</button>'
+            : "") +
+          '<button type="button" class="cdc-sources__icon-btn" data-source-edit="' + index + '" aria-label="' + esc("Uredi izvor „" + name + "”") + '" title="Uredi"><span class="dashicons dashicons-edit" aria-hidden="true"></span></button>' +
+          (index > 0
+            ? '<button type="button" class="cdc-sources__icon-btn is-danger" data-source-remove="' + index + '" aria-label="' + esc("Ukloni izvor „" + name + "”") + '" title="Ukloni"><span class="dashicons dashicons-trash" aria-hidden="true"></span></button>'
+            : "") +
+          "</span>" +
+          (users.length
+            ? '<div class="cdc-sources__confirm" role="alert"><p>' +
+              esc(
+                "Pristupne podatke ovog izvora koriste: " +
+                  users.map(function (user) {
+                    return "„" + (user.name || "Izvor") + "”";
+                  }).join(", ") +
+                  ". Nakon uklanjanja ti izvori zadržavaju kopiju tih pristupnih podataka.",
+              ) +
+              '</p><button type="button" class="cdc-btn cdc-btn--primary" data-source-remove-yes="' + index + '">Ukloni izvor</button>' +
+              '<button type="button" class="cdc-btn cdc-btn--ghost" data-source-remove-no>Odustani</button></div>'
+            : "") +
+          "</li>"
+        );
+      })
+      .join("");
+  }
+
+  // After the mode groups: rows only of the chosen source's place, and no login of a source that uses another's.
+  function syncSourceRows(block) {
+    const state = sourceState(block);
+
+    if (!state) {
+      return;
+    }
+
+    const source = state.list[state.at] || {};
+    const readable = Object.keys(source.keys || {}).length > 0 && Object.keys((state.list[0] && state.list[0].keys) || {}).length > 0;
+
+    block.querySelectorAll("[data-source-only]").forEach(function (row) {
+      const name = row.querySelector("[name]") ? row.querySelector("[name]").name : "";
+
+      // The main source has no login of another and keeps the catalog's schedule; the join keys after
+      // both files are read, and only for a joined source.
+      row.hidden = (/\[(same|every|join_main|join_own)\]$/.test(name) && 0 === state.at) || (/\[join_(main|own)\]$/.test(name) && !readable);
+    });
+
+    block.querySelectorAll("[data-main-only]").forEach(function (row) {
+      if (state.at > 0) {
+        row.hidden = true;
+      }
+    });
+
+    if (source.same) {
+      SOURCE_LOGIN.forEach(function (name) {
+        const row = sourceRow(block, name);
+
+        if (row) {
+          row.hidden = true;
+        }
+      });
+    }
+
+    if (!block._cbcDrawn) {
+      block._cbcDrawn = true;
+      drawSources(block);
+    }
+  }
+
+  // Before the connection is sent: a source without an address opens in its dialog.
+  function sourcesReady(block) {
+    const state = sourceState(block);
+
+    if (!state) {
+      return true;
+    }
+
+    const index = state.list.findIndex(function (source, at) {
+      return "empty" === sourceStatus(state, source, at).kind;
+    });
+
+    if (index < 0) {
+      return true;
+    }
+
+    openSource(block, index, false);
+    validate(state.modal);
+    state.modal.querySelector("[data-source-modal-error]").hidden = false;
+
+    return false;
+  }
+
+  // Before the connection is sent: the list as JSON, once every chosen file is read.
+  function serializeSources(block) {
+    const state = block ? sourceState(block) : null;
+
+    if (!state) {
+      return Promise.resolve();
+    }
+
+    return Promise.all(state.reading).then(function () {
+      state.reading = [];
+      storeSource(block);
+
+      const out = state.list.map(function (source) {
+        const row = {};
+
+        ["id", "name", "same", "every", "plain", "join_main", "join_own", "mode", "auth", "cert_mode", "url", "user", "password", "header", "token", "host", "port", "path", "passphrase", "url_kept"].concat(SOURCE_FILES).forEach(function (key) {
+          if (undefined !== source[key] && null !== source[key] && "" !== source[key]) {
+            row[key] = source[key];
+          }
+        });
+
+        return row;
+      });
+
+      state.box.querySelector("[data-sources-input]").value = JSON.stringify(out);
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -766,8 +1806,6 @@
     }
   }
 
-  let customProbe = null;
-
   function toggleButtons(disabled) {
     form
       .querySelectorAll(".cdc-wizard-panel.step-2 .cdc-wizard-footer button")
@@ -826,16 +1864,7 @@
     if ("connected" === connection.status) {
       hideNotice(waitNotice);
       stopBusy(true);
-
-      if (
-        !tabs &&
-        isCustom(supplier) &&
-        connection.probe &&
-        !connection.mapped
-      ) {
-        showCustomKeys(connection.probe);
-        return;
-      }
+      refreshSources(activeBlock());
 
       if (!tabs) {
         enterCatalog(supplier, connection.message);
@@ -1017,6 +2046,16 @@
       return;
     }
 
+    if (!sourcesReady(block)) {
+      return;
+    }
+
+    serializeSources(block).then(function () {
+      send(block, supplier);
+    });
+  }
+
+  function send(block, supplier) {
     const body = new FormData(form);
     const label = block
       ? block.querySelector('[name="credentials[custom][label]"]')
@@ -1117,6 +2156,8 @@
     supplier: "",
     label: "",
     state: null,
+    after: 0,
+    categoryField: "",
     loaded: false,
     nodes: new Map(),
     order: [],
@@ -1312,289 +2353,6 @@
     );
   }
 
-  function connectButton() {
-    return form.querySelector('[data-footer-step="2"] [data-wizard="connect"]');
-  }
-
-  function setConnectLabel(ready) {
-    const button = connectButton();
-
-    if (!button) {
-      return;
-    }
-
-    if (ready) {
-      button.dataset.customKeys = "1";
-      button.innerHTML = "Ključevi";
-      return;
-    }
-
-    delete button.dataset.customKeys;
-    button.innerHTML =
-      '<span class="dashicons dashicons-admin-links"></span> Poveži';
-  }
-
-  function hideCustomKeys() {
-    const dialog = document.getElementById("cbc-custom-keys");
-
-    if (dialog && dialog.open) {
-      dialog.close();
-    }
-
-    customProbe = null;
-    setConnectLabel(false);
-  }
-
-  function closeKeyMenus() {
-    const fields = document.getElementById("cbc-custom-keys-fields");
-
-    if (!fields) {
-      return;
-    }
-
-    fields
-      .querySelectorAll("[data-key-picker].is-open")
-      .forEach(function (dropdown) {
-        if (window.cbcDropdown) {
-          window.cbcDropdown.close(dropdown);
-        } else {
-          dropdown.classList.remove("is-open");
-        }
-
-        const trigger = dropdown.querySelector(".cdc-dropdown__trigger");
-
-        if (trigger) {
-          trigger.setAttribute("aria-expanded", "false");
-        }
-      });
-  }
-
-  function keysReady() {
-    const pickers = document.querySelectorAll(
-      "#cbc-custom-keys [data-key-picker]",
-    );
-
-    if (pickers.length < 3) {
-      return false;
-    }
-
-    let ready = true;
-
-    pickers.forEach(function (picker) {
-      if ("1" !== picker.dataset.picked) {
-        ready = false;
-      }
-    });
-
-    return ready;
-  }
-
-  function syncKeysContinue() {
-    const button = document.querySelector(
-      '#cbc-custom-keys [data-wizard="custom-keys"]',
-    );
-
-    if (button) {
-      button.disabled = !keysReady();
-    }
-  }
-
-  function showCustomKeys(probe) {
-    const dialog = document.getElementById("cbc-custom-keys");
-    const fields = document.getElementById("cbc-custom-keys-fields");
-    const count = document.getElementById("cbc-custom-keys-count");
-    const roles = [
-      { id: "category", label: "Kategorija" },
-      { id: "brand", label: "Brend" },
-      {
-        id: "stock",
-        label: "Zaliha",
-        help: "Polje s brojem komada ili statusom zalihe. Kako se zaliha upisuje odlučuje mapiranje: Količina zalihe ili Status zalihe.",
-      },
-    ];
-
-    if (!dialog || !fields || typeof dialog.showModal !== "function") {
-      return;
-    }
-
-    customProbe = probe;
-
-    if (count) {
-      count.textContent =
-        "Pronađeno " +
-        (probe.count || 0) +
-        " artikala. Odaberi kljuc koji označava kategoriju, brend i zalihu za nastavak na sljedeći korak.";
-    }
-
-    const preview = document.getElementById("cbc-custom-keys-preview");
-
-    if (preview) {
-      preview.hidden = !(probe.preview || []).length && !probe.source;
-    }
-
-    fields.innerHTML = roles
-      .map(function (role) {
-        let menu =
-          '<li class="cdc-dropdown__option" role="option" data-value="" data-none="1" aria-selected="false">' +
-          '<span class="cdc-dropdown__option-label">Nema vrijednosti</span></li>';
-
-        (probe.keys || []).forEach(function (key) {
-          menu +=
-            '<li class="cdc-dropdown__option" role="option" data-value="' +
-            esc(key) +
-            '" aria-selected="false">' +
-            '<span class="cdc-dropdown__option-label">' +
-            esc(key) +
-            "</span></li>";
-        });
-
-        return (
-          '<div class="cdc-custom-keys__row">' +
-          '<span class="cdc-custom-keys__label">' +
-          esc(role.label) +
-          (role.help
-            ? ' <button type="button" class="help dashicons dashicons-editor-help" data-tooltip="' +
-              esc(role.help) +
-              '" aria-label="' +
-              esc(role.help) +
-              '"></button>'
-            : "") +
-          "</span>" +
-          '<div class="cdc-dropdown is-empty" data-key-picker data-custom-key="' +
-          role.id +
-          '">' +
-          '<button type="button" class="cdc-dropdown__trigger is-empty" aria-haspopup="listbox" aria-expanded="false">' +
-          '<span class="cdc-dropdown__trigger-text">Odaberi</span>' +
-          CHEVRON +
-          "</button>" +
-          '<ul class="cdc-dropdown__menu" role="listbox">' +
-          menu +
-          "</ul></div>" +
-          "</div>"
-        );
-      })
-      .join("");
-
-    syncKeysContinue();
-    setConnectLabel(true);
-
-    if (!dialog.open) {
-      dialog.showModal();
-    }
-  }
-
-  function submitCustomKeys() {
-    const body = new FormData();
-
-    body.set("action", "cbc_custom_keys");
-    body.set("cbc_supplier", selectedSupplier());
-    if (!keysReady()) {
-      return;
-    }
-
-    document
-      .querySelectorAll("#cbc-custom-keys [data-key-picker]")
-      .forEach(function (picker) {
-        body.set(picker.dataset.customKey, picker.dataset.value || "");
-
-        if ("brand" === picker.dataset.customKey) {
-          rememberBrand(picker.dataset.value || "");
-        }
-      });
-
-    const dialog = document.getElementById("cbc-custom-keys");
-
-    if (dialog && dialog.open) {
-      dialog.close();
-    }
-
-    startBusy(selectedSupplier());
-
-    post(body)
-      .then(function (result) {
-        if (!result || !result.success) {
-          fail(result && result.data && result.data.message);
-          return;
-        }
-
-        stopBusy(true);
-        enterCatalog(selectedSupplier(), "Katalog se preuzima.");
-      })
-      .catch(function () {
-        fail(texts.network);
-      });
-  }
-
-  const keyRows = document.getElementById("cbc-custom-keys-fields");
-
-  if (keyRows) {
-    keyRows.addEventListener("click", function (e) {
-      const trigger = e.target.closest(".cdc-dropdown__trigger");
-      const option = e.target.closest(".cdc-dropdown__option");
-      const dropdown = e.target.closest("[data-key-picker]");
-
-      if (trigger && dropdown) {
-        e.preventDefault();
-        e.stopPropagation();
-
-        const wasOpen = dropdown.classList.contains("is-open");
-
-        closeKeyMenus();
-
-        if (!wasOpen) {
-          dropdown.classList.add("is-open");
-          dropdown.classList.remove("is-drop-up");
-          trigger.setAttribute("aria-expanded", "true");
-        }
-
-        return;
-      }
-
-      if (!option || !dropdown) {
-        return;
-      }
-
-      e.preventDefault();
-      e.stopPropagation();
-
-      dropdown.dataset.picked = "1";
-      dropdown.dataset.value = option.dataset.value || "";
-      dropdown
-        .querySelectorAll(".cdc-dropdown__option")
-        .forEach(function (item) {
-          const on = item === option;
-
-          item.classList.toggle("is-selected", on);
-          item.setAttribute("aria-selected", on ? "true" : "false");
-        });
-
-      const text = dropdown.querySelector(".cdc-dropdown__trigger-text");
-
-      if (text) {
-        text.textContent = option.textContent.trim();
-      }
-
-      dropdown.classList.remove("is-empty");
-      dropdown
-        .querySelector(".cdc-dropdown__trigger")
-        .classList.remove("is-empty");
-      closeKeyMenus();
-      syncKeysContinue();
-    });
-  }
-
-  const keysDialog = document.getElementById("cbc-custom-keys");
-
-  if (keysDialog) {
-    keysDialog
-      .querySelectorAll("[data-custom-keys-close]")
-      .forEach(function (button) {
-        button.addEventListener("click", function () {
-          keysDialog.close();
-        });
-      });
-  }
-
   function emptyVariations() {
     return {
       list: "",
@@ -1724,17 +2482,6 @@
       });
   }
 
-  const keysPreview = document.getElementById("cbc-custom-keys-preview");
-
-  if (keysPreview) {
-    keysPreview.addEventListener("click", function () {
-      openCatalogPreview(
-        customProbe && customProbe.preview,
-        customProbe && customProbe.source,
-      );
-    });
-  }
-
   const fieldsPreview = document.getElementById("cbc-catalog-preview-open");
 
   if (fieldsPreview) {
@@ -1779,7 +2526,7 @@
     catalog.label = block ? block.dataset.supplierLabel || supplier : supplier;
 
     rememberSupplier(supplier);
-    goToStep(3);
+    goToStep(isCustom(supplier) ? 5 : 3);
 
     if (message) {
       showNotice(catalogSuccess, message);
@@ -1857,8 +2604,14 @@
 
     catalog.state = state;
 
-    if (state.refreshed_at > 0 && data.categories) {
-      if (!catalog.loaded) {
+    // After a new category source, the catalog built before it does not count (2.1.8).
+    const stale = catalog.after > 0 && state.refreshed_at <= catalog.after;
+
+    if (!stale && state.refreshed_at > 0 && data.categories) {
+      if (catalog.after > 0) {
+        catalog.after = 0;
+        applyCategories(data);
+      } else if (!catalog.loaded) {
         applyCatalog(data);
       } else if (catalog.itemFields && "loading" !== data.itemFields) {
         refreshFields(data);
@@ -2018,6 +2771,209 @@
     catalogBusy.hidden = true;
   }
 
+  // ---------------------------------------------------------------------------
+  // Category source of an own supplier (2.1.8): a field of the catalog, read again from the files
+  // already downloaded. The supplier is not asked.
+  // ---------------------------------------------------------------------------
+
+  const categorySource = document.getElementById("cbc-category-source");
+  const categorySourceConfirm = document.getElementById(
+    "cbc-category-source-confirm",
+  );
+  let categorySourceNext = null;
+
+  function categorySourceChoices() {
+    const names = sourceNames();
+
+    return [{ value: "", label: texts.noCategorySource || "Bez kategorija" }].concat(
+      (catalog.fields || [])
+        .filter(function (field) {
+          return !field.merged && !(field.inside || []).length;
+        })
+        .map(function (field) {
+          return {
+            value: field.key,
+            label:
+              field.label + (names[field.source] ? " · " + names[field.source] : ""),
+          };
+        }),
+    );
+  }
+
+  function syncCategorySource() {
+    const wrap = document.getElementById("cbc-category-source-wrap");
+
+    if (!wrap || !categorySource) {
+      return;
+    }
+
+    const on = catalog.loaded && isCustom(catalog.supplier || "");
+
+    wrap.hidden = !on;
+
+    if (on) {
+      fillVariationPicker(
+        categorySource,
+        catalog.categoryField || "",
+        categorySourceChoices(),
+      );
+      categorySource.classList.remove("is-empty");
+      categorySource
+        .querySelector(".cdc-dropdown__trigger")
+        .classList.remove("is-empty");
+    }
+  }
+
+  function closeCategorySource() {
+    if (!categorySource) {
+      return;
+    }
+
+    if (window.cbcDropdown) {
+      window.cbcDropdown.close(categorySource);
+    } else {
+      categorySource.classList.remove("is-open", "is-drop-up");
+    }
+  }
+
+  function changeCategorySource(value) {
+    const body = new FormData();
+    const before = (catalog.state && catalog.state.refreshed_at) || 0;
+
+    body.set("action", "cbc_custom_keys");
+    body.set("cbc_supplier", catalog.supplier);
+    body.set("category", value);
+
+    hideNotice(catalogError);
+    showCatalogBusy({ progress: 0, message: "" }, false);
+
+    post(body)
+      .then(function (result) {
+        if (!result || !result.success) {
+          hideCatalogBusy();
+          showError(catalogError, result && result.data && result.data.message, false);
+          return;
+        }
+
+        if (catalog.timer) {
+          window.clearTimeout(catalog.timer);
+          catalog.timer = 0;
+        }
+
+        catalog.after = Math.max(1, before);
+        catalog.refreshed = true;
+        catalog.started = Date.now();
+        requestCatalog(false);
+      })
+      .catch(function () {
+        hideCatalogBusy();
+        showError(catalogError, texts.network, false);
+      });
+  }
+
+  // The new list keeps what it still has: chosen categories and their WooCommerce categories.
+  function applyCategories(data) {
+    buildTree(data.categories || []);
+
+    catalog.selected = new Set(
+      Array.from(catalog.selected).filter(function (id) {
+        return catalog.nodes.has(id);
+      }),
+    );
+
+    Object.keys(catalog.woo).forEach(function (id) {
+      if (!catalog.nodes.has(id)) {
+        delete catalog.woo[id];
+      }
+    });
+
+    catalog.categoryField = data.categoryField || "";
+    catalog.brandsReady = false;
+    catalog.brandsKey = "";
+    catalog.expanded = new Set();
+    catalog.opened = new Set();
+    catalog.collapsed = new Set();
+
+    renderCategories();
+    syncCategorySource();
+  }
+
+  if (categorySource) {
+    categorySource.addEventListener("click", function (e) {
+      const trigger = e.target.closest(".cdc-dropdown__trigger");
+      const option = e.target.closest(".cdc-dropdown__option");
+
+      if (trigger) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const open = !categorySource.classList.contains("is-open");
+
+        closeCategorySource();
+
+        if (open) {
+          categorySource.classList.add("is-open");
+          trigger.setAttribute("aria-expanded", "true");
+
+          if (window.cbcDropdown) {
+            window.cbcDropdown.place(categorySource);
+          }
+        }
+
+        return;
+      }
+
+      if (!option || option.classList.contains("is-header")) {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+      closeCategorySource();
+
+      const value = option.dataset.value || "";
+
+      if (busy || saving || value === (catalog.categoryField || "")) {
+        return;
+      }
+
+      // A choice already made, or a saved supplier, is confirmed first.
+      if ((catalog.selected.size > 0 || catalog.configured) && categorySourceConfirm) {
+        categorySourceNext = value;
+        categorySourceConfirm.showModal();
+        return;
+      }
+
+      changeCategorySource(value);
+    });
+
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest("#cbc-category-source")) {
+        closeCategorySource();
+      }
+    });
+  }
+
+  if (categorySourceConfirm) {
+    categorySourceConfirm.addEventListener("click", function (e) {
+      if (e.target.closest("[data-category-source-close]")) {
+        categorySourceNext = null;
+        categorySourceConfirm.close();
+      }
+
+      if (e.target.closest("[data-category-source-apply]")) {
+        const value = categorySourceNext;
+
+        categorySourceNext = null;
+        categorySourceConfirm.close();
+
+        if (null !== value) {
+          changeCategorySource(value);
+        }
+      }
+    });
+  }
+
   function applyCatalog(data) {
     const saved = data.settings || null;
 
@@ -2039,7 +2995,6 @@
     catalog.sources = data.sources || [];
     catalog.source = data.source || "";
     catalog.needs = data.needs || null;
-    catalog.priceKeys = data.price_keys || null;
     catalog.identity = data.identity || "";
     catalog.configured = !!saved;
     catalog.expanded = new Set();
@@ -2064,8 +3019,13 @@
 
     catalog.variations = copyVariations(saved && saved.variations);
     catalog.stock = data.stock || { fields: [], recommended: null, recompute: null };
+    catalog.priceSource = data.priceSource || "";
+    catalog.split = data.split || { fields: [], lists: [] };
+    catalog.categoryField = data.categoryField || "";
     catalog.stockRules = copyRules(saved && saved.stock_rules);
     catalog.stockSaved = copyRules(catalog.stockRules);
+    catalog.priceOptions = copyPriceOptions(saved && saved.price_options);
+    catalog.attributeNames = Object.assign({}, (saved && saved.attribute_names) || {});
     applyFieldTargets(saved ? saved.fields : null);
     catalog.skuApplied = (saved && saved.sku_apply) || "";
     catalog.skuSeen = null;
@@ -2079,10 +3039,17 @@
     renderCategories();
     renderFields();
     syncCatalogPreview();
+    syncCategorySource();
     syncStockRecompute(catalog.stock.recompute);
 
+    syncBrandStep();
+
     if ("brands" === currentTab) {
-      loadBrands();
+      if (tabs && !brandStep()) {
+        showTab("categories");
+      } else {
+        loadBrands();
+      }
     }
   }
 
@@ -3080,7 +4047,8 @@
   }
 
   function openWooMenu(node) {
-    const again = wooNode === node;
+    // The shared dropdown may have closed it already (another list opened, Escape): then this opens it.
+    const again = wooNode === node && node.picker.classList.contains("is-open");
 
     closeWooMenu();
     closeFieldMenus();
@@ -3183,10 +4151,6 @@
     if (!e.target.closest("[data-field-picker]")) {
       closeFieldMenus();
     }
-
-    if (!e.target.closest("[data-key-picker]")) {
-      closeKeyMenus();
-    }
   });
 
   document.addEventListener("keydown", function (e) {
@@ -3203,7 +4167,6 @@
     }
 
     closeFieldMenus();
-    closeKeyMenus();
   });
 
   // Only chosen branches keep their WooCommerce category.
@@ -3240,7 +4203,9 @@
       }
     });
 
-    const key = ids.slice().sort().join(",");
+    // An own supplier's brands follow the field mapped to Brand on the Polja step (2.1.8).
+    const field = isCustom(catalog.supplier || "") ? brandField() : "";
+    const key = ids.slice().sort().join(",") + "|" + field;
 
     if (catalog.brandsReady && key === catalog.brandsKey) {
       renderBrands();
@@ -3258,6 +4223,10 @@
     body.set("action", "cbc_catalog_brands");
     body.set("cbc_supplier", catalog.supplier);
     body.set("categories", JSON.stringify(ids));
+
+    if (field) {
+      body.set("brand_field", field);
+    }
 
     post(body)
       .then(function (result) {
@@ -4222,8 +5191,10 @@
       });
   }
 
-  // What a new product needs (Product_Writer::may_create()); a save without them only updates.
+  // What a new product needs (Product_Writer::may_create()); a save without them only updates. The price
+  // is the purchase price or the supplier's own selling price (2.1.8).
   const CREATE_TARGETS = ["sku", "name", "regular_price"];
+  const PRICE_TARGETS = ["regular_price", "selling_price", "sale_price"];
 
   function requiredTarget(value) {
     return !!value && CREATE_TARGETS.indexOf(value) >= 0;
@@ -4264,11 +5235,6 @@
     return extra.length ? extra[0].source : "";
   }
 
-  // A price only from a field the price list pass reads too (Api\Catalog::PRICE_KEYS; 2.1.8 widens it).
-  function priceAllowed(key) {
-    return !catalog.priceKeys || catalog.priceKeys.indexOf(key) >= 0;
-  }
-
   function syncCreateNotice() {
     if (!fieldCreate) {
       return;
@@ -4276,7 +5242,7 @@
 
     const mapped = mappedTargets();
     const missing = CREATE_TARGETS.filter(function (target) {
-      return !mapped.has(target);
+      return !mapped.has(target) && !("regular_price" === target && mapped.has("selling_price"));
     }).map(function (target) {
       const found = wooTarget(target);
 
@@ -4458,14 +5424,22 @@
       );
     }
 
+    // A merged key from before 2.1.8 keeps only its saved destination (or none): new destinations go to
+    // a source field's own row, never to the merged key.
+    const merged = fieldByKey(key);
+
+    if (merged && merged.merged && !merged.savedTarget) {
+      merged.savedTarget = chosen || "-";
+    }
+
     // A legacy destination ("Slike") is offered only to the field that already has it.
     const shown = wooTargets.filter(function (target) {
+      if (merged && merged.merged) {
+        return target[0] === merged.savedTarget;
+      }
+
       return (
-        !(
-          "regular_price" === target[0] &&
-          !priceAllowed(key) &&
-          "regular_price" !== chosen
-        ) && !(target[4] && target[4].legacy && target[0] !== chosen)
+        !(target[4] && target[4].legacy && target[0] !== chosen)
       );
     });
 
@@ -4622,6 +5596,12 @@
     } else if ("stock_status" !== value && gear) {
       gear.remove();
     }
+
+    // VAT (and rounding) of a mapped price, and when its field is refreshed (2.1.8).
+    row.querySelectorAll("[data-price-options-open], [data-price-hint], [data-attribute-name-open]").forEach(function (node) {
+      node.remove();
+    });
+    dropdown.insertAdjacentHTML("afterend", priceExtras(row.dataset.fieldKey || "", value));
     dropdown
       .querySelectorAll(".cdc-dropdown__option[data-value]")
       .forEach(function (option) {
@@ -4722,28 +5702,14 @@
       return false;
     }
 
-    const price = Object.keys(catalog.targets)
-      .filter(function (key) {
-        return "regular_price" === catalog.targets[key];
-      })
-      .concat(
-        (catalog.extraRows || [])
-          .filter(function (row) {
-            return row.source && "regular_price" === row.target;
-          })
-          .map(function (row) {
-            return row.source;
-          }),
-      );
+    // Two fields of one attribute name would be one attribute: never merged, the shop names them apart.
+    const twin = attributeTwin();
 
-    if (
-      price.some(function (key) {
-        return !priceAllowed(key);
-      })
-    ) {
-      showError(saveError, texts.priceKeys, false);
+    if (twin) {
+      showError(saveError, "Dva polja imaju isti naziv atributa „" + twin + "”. Promijeni naziv jednoga (zupčanik uz Atribut proizvoda).", false);
       return false;
     }
+
 
     if (!variationReady()) {
       return false;
@@ -5908,32 +6874,13 @@
   }
 
   if (stockDialog) {
-    // The rules scroll inside the dialog, so an open menu floats over it (fixed) instead of being cut off.
+    // The rules scroll inside the dialog: the shared dropdown floats the open list over it (admin.js).
     const floatStockMenu = function (picker) {
-      const trigger = picker.querySelector(".cdc-dropdown__trigger");
-      const menu = picker.querySelector(".cdc-dropdown__menu");
-      const rect = trigger.getBoundingClientRect();
-      const below = window.innerHeight - rect.bottom - 16;
-      const above = rect.top - 16;
-      const up = below < 200 && above > below;
-
-      menu.style.position = "fixed";
-      menu.style.left = rect.left + "px";
-      menu.style.width = rect.width + "px";
-      menu.style.minWidth = rect.width + "px";
-      menu.style.right = "auto";
-      menu.style.top = up ? "auto" : rect.bottom + 4 + "px";
-      menu.style.bottom = up ? window.innerHeight - rect.top + 4 + "px" : "auto";
-      menu.style.maxHeight = Math.max(120, Math.min(280, up ? above : below)) + "px";
+      window.cbcDropdown.place(picker);
     };
 
     const closeStockMenu = function (picker) {
-      const trigger = picker.querySelector(".cdc-dropdown__trigger");
-      const menu = picker.querySelector(".cdc-dropdown__menu");
-
-      picker.classList.remove("is-open", "is-drop-up");
-      trigger.setAttribute("aria-expanded", "false");
-      menu.removeAttribute("style");
+      window.cbcDropdown.close(picker);
     };
 
     const closeStockMenus = function (except) {
@@ -6109,6 +7056,327 @@
   });
 
   // How the form maps stock: the quantity, the status with its rules, both, or nothing.
+  // --- "Atribut proizvoda" (2.1.8): each field its own product attribute, named after the source field until
+  // the shop renames it here. The source key never changes.
+  const attributeDialog = document.getElementById("cbc-attribute-name");
+  let attributeKey = "";
+
+  function attributeKeys() {
+    const keys = Object.keys(catalog.targets).filter(function (key) {
+      return [].concat(catalog.targets[key] || []).indexOf("attribute") >= 0;
+    });
+
+    (catalog.extraRows || []).forEach(function (row) {
+      if (row.source && "attribute" === row.target && keys.indexOf(row.source) < 0) {
+        keys.push(row.source);
+      }
+    });
+
+    return keys;
+  }
+
+  function attributeName(key) {
+    const saved = (catalog.attributeNames || {})[key];
+    const field = fieldByKey(key);
+    const label = field ? String(field.label || "") : key;
+
+    return saved ? saved : label.replace(/^.*\//, "").replace(/^@/, "") || key;
+  }
+
+  function attributeNamesPayload() {
+    const out = {};
+
+    attributeKeys().forEach(function (key) {
+      out[key] = attributeName(key);
+    });
+
+    return out;
+  }
+
+  function attributeTwin() {
+    const seen = Object.create(null);
+    let twin = "";
+
+    attributeKeys().forEach(function (key) {
+      const name = attributeName(key).trim();
+      const slug = name.toLowerCase();
+
+      if (!twin && seen[slug]) {
+        twin = name;
+      }
+
+      seen[slug] = true;
+    });
+
+    return twin;
+  }
+
+  function attributeGear(key) {
+    const title = "Naziv atributa: " + attributeName(key);
+
+    return (
+      '<button type="button" class="cdc-field-table__gear" data-attribute-name-open data-key="' +
+      esc(key) +
+      '" title="' +
+      esc(title) +
+      '" aria-label="' +
+      esc(title) +
+      '">' +
+      '<span class="dashicons dashicons-admin-generic" aria-hidden="true"></span></button>'
+    );
+  }
+
+  function closeAttributeName() {
+    attributeKey = "";
+
+    if (attributeDialog && attributeDialog.open) {
+      attributeDialog.close();
+    }
+  }
+
+  if (attributeDialog) {
+    attributeDialog.addEventListener("click", function (e) {
+      if (e.target === attributeDialog || e.target.closest("[data-attribute-name-cancel]")) {
+        closeAttributeName();
+        return;
+      }
+
+      if (attributeKey && e.target.closest("[data-attribute-name-apply]")) {
+        const input = attributeDialog.querySelector("[data-attribute-name-input]");
+        const name = String(input.value || "").trim();
+        const field = fieldByKey(attributeKey);
+
+        catalog.attributeNames = catalog.attributeNames || {};
+
+        if (name && name !== attributeName(attributeKey)) {
+          catalog.attributeNames[attributeKey] = name;
+        } else if (!name) {
+          delete catalog.attributeNames[attributeKey];
+        }
+
+        const row = fieldRows.querySelector('tr[data-field-key="' + attributeKey + '"]');
+        const gear = row && row.querySelector("[data-attribute-name-open]");
+
+        if (gear) {
+          gear.outerHTML = attributeGear(attributeKey);
+        }
+
+        closeAttributeName();
+
+        if (field && attributeTwin()) {
+          showError(saveError, "Dva polja imaju isti naziv atributa „" + attributeTwin() + "”. Promijeni naziv jednoga.", false);
+        }
+      }
+    });
+  }
+
+  document.addEventListener("click", function (e) {
+    const open = e.target.closest("[data-attribute-name-open]");
+
+    if (!open || !attributeDialog) {
+      return;
+    }
+
+    attributeKey = open.dataset.key || "";
+    const field = fieldByKey(attributeKey);
+    attributeDialog.querySelector("[data-attribute-name-text]").textContent =
+      "Polje " +
+      (field ? field.label : attributeKey) +
+      " postaje atribut proizvoda s tim nazivom; vrijednost polja je vrijednost atributa. Izvorno polje se ne mijenja. Prazno vraća izvorni naziv.";
+    attributeDialog.querySelector("[data-attribute-name-input]").value = attributeName(attributeKey);
+
+    if ("function" === typeof attributeDialog.showModal) {
+      attributeDialog.showModal();
+    }
+  });
+
+  // --- Selling and sale price options (2.1.8): VAT of the source price and rounding, saved with the mapping.
+  const PRICE_TAX = [
+    ["incl", "Uključuje PDV"],
+    ["excl", "Ne uključuje PDV"],
+  ];
+  // The purchase price: as before (the VAT of the price rules is added) until the shop chooses.
+  const COST_TAX = [
+    ["legacy", "Kao dosad (dodaje se PDV iz pravila cijena)"],
+    ["excl", "Ne uključuje PDV"],
+    ["incl", "Uključuje PDV"],
+  ];
+  const PRICE_ROUNDING = [
+    ["none", "Bez zaokruživanja"],
+    ["099", "Na .99 (npr. 999,99 €)"],
+    ["round", "Na pune eure"],
+  ];
+  const priceDialog = document.getElementById("cbc-price-options");
+  let priceDraft = null;
+
+  function copyPriceOptions(raw) {
+    const out = {};
+
+    PRICE_TARGETS.forEach(function (target) {
+      const one = (raw && raw[target]) || {};
+
+      if ("regular_price" === target) {
+        out[target] = { tax: ["incl", "excl"].indexOf(one.tax) >= 0 ? one.tax : "legacy" };
+        return;
+      }
+
+      out[target] = {
+        tax: "excl" === one.tax ? "excl" : "incl",
+        rounding: ["099", "round"].indexOf(one.rounding) >= 0 ? one.rounding : "none",
+      };
+    });
+
+    return out;
+  }
+
+  // A price field outside the sources the price pass reads is refreshed only with the catalog. An
+  // "Atribut proizvoda" field has its attribute name.
+  function priceExtras(key, target) {
+    if ("attribute" === target) {
+      return attributeGear(key);
+    }
+
+    if (PRICE_TARGETS.indexOf(target) < 0) {
+      return "";
+    }
+
+    const field = fieldByKey(key);
+    const source = (catalog.sources || []).filter(function (one) {
+      return field && one.id === field.source;
+    })[0];
+    const hint =
+      source && false === source.prices
+        ? '<span class="dashicons dashicons-clock" data-price-hint title="' +
+          esc(texts.priceCatalog || "") +
+          '" aria-label="' +
+          esc(texts.priceCatalog || "") +
+          '"></span>'
+        : "";
+
+    return priceGear(target) + hint;
+  }
+
+  function priceGear(target) {
+    const title = "regular_price" === target ? "PDV nabavne cijene" : "PDV i zaokruživanje";
+
+    return (
+      '<button type="button" class="cdc-field-table__gear" data-price-options-open data-target="' +
+      esc(target) +
+      '" title="' +
+      title +
+      '" aria-label="' +
+      title +
+      '">' +
+      '<span class="dashicons dashicons-admin-generic" aria-hidden="true"></span></button>'
+    );
+  }
+
+  function renderPriceOptions() {
+    const cost = "regular_price" === priceDraft.target;
+    const rounding = priceDialog.querySelector("[data-price-rounding-box]");
+
+    priceDialog.querySelector("[data-price-tax-box]").innerHTML = stockPicker("data-price-tax", "Izvorna cijena", cost ? COST_TAX : PRICE_TAX, priceDraft.tax);
+    // The purchase price is rounded by the price rules (Postavke → Cijene), as before.
+    rounding.innerHTML = cost ? "" : stockPicker("data-price-rounding", "Zaokruživanje", PRICE_ROUNDING, priceDraft.rounding);
+    rounding.hidden = cost;
+    priceDialog.querySelector("[data-price-rounding-label]").hidden = cost;
+  }
+
+  function openPriceOptions(target) {
+    if (!priceDialog || PRICE_TARGETS.indexOf(target) < 0) {
+      return;
+    }
+
+    catalog.priceOptions = copyPriceOptions(catalog.priceOptions);
+    priceDraft = Object.assign({ target: target }, catalog.priceOptions[target]);
+    priceDialog.querySelector("[data-price-options-title]").textContent = targetLabel(target) + ("regular_price" === target ? ": PDV" : ": PDV i zaokruživanje");
+    priceDialog.querySelector("[data-price-options-text]").textContent =
+"regular_price" === target
+        ? "Marže, minimalna zarada i zaokruživanje ostaju iz pravila cijena. „Kao dosad” dodaje PDV iz pravila cijena kao do sada. Uključuje ili ne uključuje PDV: PDV se računa prema poreznim postavkama trgovine i poreznoj klasi proizvoda, samo jednom."
+        : "selling_price" === target
+        ? "Cijena se upisuje kako je dobavljač daje, bez marže i minimalne zarade. PDV se preračunava prema poreznim postavkama trgovine i poreznoj klasi proizvoda, samo jednom."
+        : "Akcijska cijena upisuje se samo kad je niža od redovne. Connect uklanja samo akciju koju je sam upisao, kad izvor potvrdi da je završila; ručne akcije ostaju.";
+    renderPriceOptions();
+
+    if ("function" === typeof priceDialog.showModal) {
+      priceDialog.showModal();
+    }
+  }
+
+  function closePriceOptions() {
+    priceDraft = null;
+
+    if (priceDialog && priceDialog.open) {
+      priceDialog.close();
+    }
+  }
+
+  if (priceDialog) {
+    priceDialog.addEventListener("click", function (e) {
+      if (e.target === priceDialog || e.target.closest("[data-price-options-cancel]")) {
+        closePriceOptions();
+        return;
+      }
+
+      if (!priceDraft) {
+        return;
+      }
+
+      if (e.target.closest("[data-price-options-apply]")) {
+        catalog.priceOptions[priceDraft.target] =
+          "regular_price" === priceDraft.target ? { tax: priceDraft.tax } : { tax: priceDraft.tax, rounding: priceDraft.rounding };
+        closePriceOptions();
+        return;
+      }
+
+      const picker = e.target.closest(".cdc-dropdown");
+      const trigger = e.target.closest(".cdc-dropdown__trigger");
+      const option = e.target.closest(".cdc-dropdown__option");
+
+      priceDialog.querySelectorAll(".cdc-dropdown.is-open").forEach(function (open) {
+        if (open !== picker) {
+          open.classList.remove("is-open");
+          open.querySelector(".cdc-dropdown__trigger").setAttribute("aria-expanded", "false");
+        }
+      });
+
+      if (picker && trigger) {
+        e.preventDefault();
+
+        const open = !picker.classList.contains("is-open");
+
+        picker.classList.toggle("is-open", open);
+        trigger.setAttribute("aria-expanded", open ? "true" : "false");
+        return;
+      }
+
+      if (picker && option && !option.classList.contains("is-header")) {
+        e.preventDefault();
+
+        if (picker.matches("[data-price-tax]")) {
+          priceDraft.tax = option.dataset.value || "incl";
+        } else {
+          priceDraft.rounding = option.dataset.value || "none";
+        }
+
+        renderPriceOptions();
+      }
+    });
+
+    priceDialog.addEventListener("cancel", function () {
+      priceDraft = null;
+    });
+  }
+
+  document.addEventListener("click", function (e) {
+    const open = e.target.closest("[data-price-options-open]");
+
+    if (open) {
+      e.preventDefault();
+      openPriceOptions(open.dataset.target || "");
+    }
+  });
+
   function stockGear() {
     return (
       '<button type="button" class="cdc-field-table__gear" data-stock-rules-open title="Pravila statusa zalihe" aria-label="Pravila statusa zalihe">' +
@@ -6144,7 +7412,62 @@
     return parts;
   }
 
+  // Fields of joined sources whose rows give one product different values (2.1.8): a destination of one
+  // value takes none of them, and the shop keeps what it has. Lists (pictures, tags, specifications) take all.
+  // Purchase and selling price both mapped: the selling price decides (Pricing\Price_Way).
+  function syncPriceWay() {
+    const box = document.getElementById("cbc-fields-price-way");
+
+    if (box) {
+      box.style.display = stockTargetKey("selling_price") && stockTargetKey("regular_price") ? "flex" : "none";
+    }
+  }
+
+  function syncSplit() {
+    syncPriceWay();
+
+    const box = document.getElementById("cbc-fields-split");
+
+    if (!box) {
+      return;
+    }
+
+    const split = catalog.split || { fields: [], lists: [] };
+    const lists = split.lists || [];
+    const parts = [];
+
+    (split.fields || []).forEach(function (field) {
+      const targets = [catalog.targets[field.key] || ""].concat(
+        (catalog.extraRows || [])
+          .filter(function (row) {
+            return row.source === field.key;
+          })
+          .map(function (row) {
+            return row.target;
+          }),
+      );
+      const single = targets.filter(function (target) {
+        return target && -1 === lists.indexOf(target);
+      });
+
+      if (single.length) {
+        parts.push(
+          sourceLabel(field.key) + " → " + single.map(targetLabel).join(", ") + " (" + Number(field.count || 0).toLocaleString("hr-HR") + " proizvoda)",
+        );
+      }
+    });
+
+    box.style.display = parts.length ? "flex" : "none";
+    box.querySelector("[data-cbc-fields-split-text]").textContent = parts.length
+      ? "Povezani izvor ima više redaka s različitim vrijednostima za isti proizvod: " +
+        parts.join("; ") +
+        ". Takva vrijednost se ne upisuje i proizvod zadržava dosadašnju. Odaberi odredište koje prima više vrijednosti (slike, galerija, oznake, specifikacije, atributi) ili drugo polje."
+      : "";
+  }
+
   function syncStockMode() {
+    syncSplit();
+
     if (!stockModeBox) {
       return;
     }
@@ -6171,6 +7494,44 @@
       return;
     }
 
+    // Stock or price fields saved before 2.1.8 that the catalog and the price list both have (own supplier):
+    // the price list's value is still used until the shop picks the source and saves.
+    const sources = quantity || status ? (catalog.stock && catalog.stock.sources) || [] : [];
+    const price = catalog.priceSource || "";
+
+    if (sources.length || price) {
+      const parts = [];
+
+      if (price) {
+        parts.push("Polje " + sourceLabel(price) + " (cijena) postoji i u katalogu i u cjeniku. Do sada je sinkronizacija cijena upisivala vrijednost iz cjenika.");
+      }
+
+      if (sources.length) {
+        parts.push("Polje " + sources.map(sourceLabel).join(", ") + " (zaliha) postoji i u katalogu i u cjeniku. Do sada su pravila zalihe čitala vrijednost iz cjenika.");
+      }
+
+      stockModeBox.style.display = "flex";
+      stockModeBox.classList.add("cdc-notice--warning");
+      text.textContent = catalog.confirmSources
+        ? "Izvor polja je potvrđen. Spremi za primjenu: " + sourceChanges(sources, price).map(function (change) { return change.field + " → " + change.after; }).join(", ") + "."
+        : "Potvrdi izvor polja. " +
+          parts.join(" ") +
+          " Za vrijednost iz kataloga potvrdi promjenu, a za vrijednost iz cjenika mapiraj redak tog polja u Cjeniku. Ostala spremanja ne mijenjaju izvor; do potvrde sve radi kao dosad.";
+
+      if (!catalog.confirmSources) {
+        text.appendChild(document.createTextNode(" "));
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "cdc-btn cdc-btn--ghost cdc-stock-mode__confirm";
+        button.textContent = "Potvrdi izvor…";
+        button.addEventListener("click", function () {
+          confirmSources(sources, price);
+        });
+        text.appendChild(button);
+      }
+      return;
+    }
+
     if (!quantity && !status) {
       stockModeBox.style.display = "none";
       return;
@@ -6189,6 +7550,52 @@
       parts.join(", ") +
       "." +
       (quantity && status ? " Količina odlučuje je li proizvod na zalihi; pravila još određuju narudžbu bez komada." : "");
+  }
+
+  // Same-named fields saved before 2.1.8: what each reads now, what it reads after the confirmation, and where it goes.
+  function sourceChanges(sources, price) {
+    const out = [];
+
+    if (price) {
+      out.push({ field: sourceLabel(price), before: "Cjenik", after: "Katalog", target: "Cijena" });
+    }
+
+    sources.forEach(function (key) {
+      out.push({ field: sourceLabel(key), before: "Cjenik", after: "Katalog", target: "Zaliha" });
+    });
+
+    return out;
+  }
+
+  // The dialog that confirms a change of source; the change is saved with the next "Spremi".
+  function confirmSources(sources, price) {
+    const dialog = document.getElementById("cbc-source-confirm");
+    const list = dialog ? dialog.querySelector("[data-source-confirm-list]") : null;
+
+    if (!dialog || !list || typeof dialog.showModal !== "function") {
+      return;
+    }
+
+    list.textContent = "";
+    sourceChanges(sources, price).forEach(function (change) {
+      const row = document.createElement("li");
+      row.textContent = change.field + " (" + change.target + "): " + change.before + " → " + change.after;
+      list.appendChild(row);
+    });
+
+    dialog.querySelectorAll("[data-source-confirm-close]").forEach(function (button) {
+      button.onclick = function () {
+        dialog.close();
+      };
+    });
+
+    dialog.querySelector("[data-source-confirm-apply]").onclick = function () {
+      catalog.confirmSources = true;
+      dialog.close();
+      syncStockMode();
+    };
+
+    dialog.showModal();
   }
 
   // A recompute of the stored catalog after other rules: shown until it is done, then when WooCommerce follows.
@@ -6249,6 +7656,8 @@
 
   function renderFields() {
     closeFieldMenus();
+    // Mapping Brand adds or drops the brand step of an own supplier.
+    syncOrder();
 
     if (!catalog.fields.length) {
       fieldRows.innerHTML = emptyRow(3, "");
@@ -6315,7 +7724,22 @@
 
   function fieldRowHtml(ctx, field) {
     const link = ctx.link;
-    const rule = field.rule && field.rule.length ? ruleTitle(ctx.names, field) : "";
+    const rule = field.rule && field.rule.length && !field.merged ? ruleTitle(ctx.names, field) : "";
+    // A mapping saved before 2.1.8 on a key that reads several source fields: it keeps working until the
+    // shop maps one source field instead (its own row) and saves.
+    const merged = field.merged
+      ? "Spojeno polje iz starije verzije: Connect čita " +
+        (ctx.names[field.source] || field.source) +
+        " " +
+        field.label +
+        ", a kad je prazno: " +
+        (field.rule || [])
+          .map(function (place) {
+            return (ctx.names[place.source] || place.source) + " " + place.path;
+          })
+          .join(", ") +
+        ". Sinkronizacija radi kao dosad. Odaberi odredište na retku izvornog polja i spremi."
+      : "";
     const chosen = variationRole(field.key) || catalog.targets[field.key] || "";
     const lines = (field.sample || "").indexOf("\n") !== -1;
 
@@ -6331,6 +7755,11 @@
           '" aria-label="' +
           esc(link) +
           '"></span>'
+        : "") +
+      (merged
+        ? ' <span class="cdc-badge cdc-badge--unmapped" title="' +
+          esc(merged) +
+          '">Spojeno: provjeri</span>'
         : "") +
       (rule
         ? '<span class="dashicons dashicons-randomize" title="' +
@@ -6362,6 +7791,7 @@
       '<ul class="cdc-dropdown__menu" role="listbox"></ul>' +
       "</div>" +
       ("stock_status" === chosen ? stockGear() : "") +
+      priceExtras(field.key, chosen) +
       "</div></td>" +
       "</tr>"
     );
@@ -7071,7 +8501,16 @@
     hideNotice(saveError);
     hideNotice(saveSuccess);
 
+    // An own supplier saves on its categories or brand step; the save notice is on the Polja step.
+    if (!tabs && 3 === currentStep() && !categoriesReady()) {
+      return;
+    }
+
     if (!fieldsReady()) {
+      if (!tabs && 5 !== currentStep()) {
+        goToStep(5);
+      }
+
       return;
     }
 
@@ -7104,8 +8543,19 @@
       payload.stock_rules = catalog.stockRules;
     }
 
+    if (stockTargetKey("regular_price") || stockTargetKey("selling_price") || stockTargetKey("sale_price")) {
+      payload.price_options = copyPriceOptions(catalog.priceOptions);
+    }
+
+    payload.attribute_names = attributeNamesPayload();
+
     if (skuApply && skuApply.checked && skuReview.style.display !== "none") {
       payload.sku_apply = true;
+    }
+
+    // Only a confirmed dialog changes the source of same-named fields saved before 2.1.8.
+    if (catalog.confirmSources) {
+      payload.confirm_sources = true;
     }
 
     if (isCustom(catalog.supplier)) {
@@ -7120,6 +8570,11 @@
       .then(function (result) {
         if (!result || !result.success) {
           setSaving(false);
+
+          if (!tabs && 5 !== currentStep()) {
+            goToStep(5);
+          }
+
           showError(
             saveError,
             result && result.data && result.data.message,
@@ -7145,6 +8600,16 @@
         syncSkuReview();
         showNotice(saveSuccess, texts.savedSettings);
 
+        // Only a confirmed save changes the source of same-named fields (2.1.8); any other save keeps the notice.
+        if (payload.confirm_sources) {
+          catalog.priceSource = "";
+          if (catalog.stock) {
+            catalog.stock.sources = [];
+          }
+        }
+        catalog.confirmSources = false;
+        syncStockMode();
+
         if (payload.stock_rules && !sameRules(payload.stock_rules, catalog.stockSaved)) {
           catalog.stockSaved = copyRules(payload.stock_rules);
           pollStockRecompute();
@@ -7163,35 +8628,6 @@
     catalog.label = tabs.label;
     loadCatalog(false);
     syncSummary();
-
-    if (
-      isCustom(settings.resume) &&
-      settings.customKeys &&
-      settings.customKeys.confirmed
-    ) {
-      rememberBrand(
-        settings.customKeys.map && settings.customKeys.map.brand
-          ? settings.customKeys.map.brand
-          : "",
-      );
-
-      if (!brandStep() && "brands" === currentTab) {
-        showTab("categories");
-      }
-    }
-
-    if (settings.customKeys && settings.customKeys.probe) {
-      customProbe = settings.customKeys.probe;
-
-      const openKeys = document.getElementById("cbc-custom-keys-open");
-
-      if (openKeys) {
-        openKeys.hidden = false;
-        openKeys.addEventListener("click", function () {
-          showCustomKeys(customProbe);
-        });
-      }
-    }
   } else if (settings.resume && isCustom(settings.resume)) {
     const input = document.getElementById("cbc-custom-id");
     const radio = form.querySelector(
@@ -7213,12 +8649,9 @@
       block.dataset.supplierLabel = keys.label;
     }
 
+    // A connected own supplier continues on the Polja step; otherwise at the connection.
     if (keys && keys.confirmed) {
-      rememberBrand(keys.map && keys.map.brand ? keys.map.brand : "");
       enterCatalog(settings.resume, "");
-    } else if (keys && keys.probe) {
-      goToStep(2);
-      showCustomKeys(keys.probe);
     } else {
       goToStep(2);
     }

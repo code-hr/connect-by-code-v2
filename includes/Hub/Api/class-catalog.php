@@ -31,17 +31,18 @@ use ConnectByCode\Hub\Schedule;
 use ConnectByCode\Hub\Slots;
 use ConnectByCode\Hub\Suppliers\Custom_Catalog;
 use ConnectByCode\Hub\Suppliers\Custom_File;
+use ConnectByCode\Hub\Suppliers\Custom_Sources;
 use ConnectByCode\Hub\Suppliers\Registry;
 use ConnectByCode\Hub\Suppliers\Specs_By_Choice;
 use ConnectByCode\Hub\Suppliers\Supplier_Error;
 use ConnectByCode\License\License;
+use ConnectByCode\Pricing\Price_Way;
 
 defined( 'ABSPATH' ) || exit;
 
 class Catalog {
 
 	/** Supplier fields a price list refresh updates too (hub columns): the only sources of the price for now. */
-	private const PRICE_KEYS = array( 'price', 'retail_price' );
 
 	/** @var array<string, mixed> Query of the request path. */
 	private array $query;
@@ -103,12 +104,18 @@ class Catalog {
 				$origins,
 				$sources,
 				$custom ? self::custom_links( $id, $credentials ) : ( count( $origins['sku'] ?? array() ) > 1 ? $origins['sku'] : array() ),
-				array_keys( is_array( $saved['fields'] ?? null ) ? $saved['fields'] : array() )
+				// Keys with a destination only: a key saved as "Ne uvozi" is not a mapping to keep showing.
+				array_keys( array_filter( is_array( $saved['fields'] ?? null ) ? $saved['fields'] : array(), static fn ( $target ): bool => array() !== self::target_list( $target ) ) )
 			);
 			$fields = $table['fields'];
 
+			if ( is_array( $saved['fields'] ?? null ) ) {
+				$saved['fields'] = self::status_on_read( $saved['fields'], $saved['stock_rules'] ?? null, array_column( $fields, 'key' ) );
+			}
+
 			if ( $custom ) {
-				$data['needs']  = Custom_Catalog::needs( Connections::credentials( $connection ) );
+				$data['needs']          = Custom_Catalog::needs( Connections::credentials( $connection ) );
+				$data['category_field'] = (string) ( Custom_Catalog::role_map( Connections::credentials( $connection ) )['category'] ?? '' );
 				$fields         = self::with_spec_sample( $connection, $fields, $sample );
 				$outline        = self::catalog_outline( $id );
 				$fields         = self::with_nests( $fields, $outline['nests'] );
@@ -135,16 +142,24 @@ class Catalog {
 					$fields[ $i ]['recommended'] = is_array( $target ) ? (string) ( $target[0] ?? '' ) : (string) $target;
 				}
 
-				$data['identity']   = 'sku';
-				$data['price_keys'] = self::PRICE_KEYS;
+				$data['identity'] = 'sku';
 			}
+
+			$price_source = $custom ? self::price_catalog( $id, $saved ) : '';
+			$price_source = ( $saved['price_catalog'] ?? '' ) === $price_source ? '' : $price_source;
 
 			$data += array(
 				'categories'  => Store::tree( $id ),
 				'brands'      => Store::brands( $id ),
 				'fields'      => $fields,
-				'sources'     => $table['sources'],
-				'settings'    => array() === $saved ? null : $saved,
+				'sources'     => self::with_prices( $table['sources'], $source, $credentials ),
+				'settings'    => array() === $saved ? null : array( 'price_options' => Price_Way::options( $saved['price_options'] ?? null ) ) + $saved,
+				// The own supplier's price column saved before 2.1.8 that the price list has too: the price list
+				// pass still writes the price list's value until the shop picks the source and saves.
+				'price_source' => $price_source,
+				// Fields of joined sources whose rows gave one product different values (2.1.8), by count; a
+				// destination of one value takes none of them (Feed::fields()).
+				'split'        => $custom ? self::split( $id ) : array(),
 				// Fields of item details still being learned (or not known yet): the wizard says so and asks again.
 				'item_fields' => Catalog_Fields::state( $id, $source ),
 				// The stock rule editor: the fields a rule reads, the supplier's recommendation, a recompute.
@@ -153,6 +168,9 @@ class Catalog {
 					'recommended' => $custom ? null : Stock_Rules::recommended( $supplier ),
 					// The field a mapping still sends to the removed "Zaliha" (2.1.7): the shop maps stock again.
 					'remap'       => Stock_Rules::field_of( $saved, 'stock' ),
+					// Stock fields saved before 2.1.8 that the catalog and the price list both have: the rules
+					// still read the price list's value until the shop picks the source and saves.
+					'sources'     => self::stock_ambiguous( $id, $saved ),
 					'paused'      => '' !== Slots::paused( $connection ),
 					'recompute'   => null === ( $connection['stock_at'] ?? null ) ? null : array( 'paused' => '' !== Slots::paused( $connection ) ),
 				),
@@ -160,6 +178,79 @@ class Catalog {
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Names of the product attributes of the fields mapped to "Atribut proizvoda": the shop's name, else the
+	 * saved one, else the source field's own name (the last part of its path), never translated. Two fields
+	 * of one name would make one attribute of two values: refused, the shop names them apart.
+	 *
+	 * @param array<string, string|list<string>> $fields
+	 * @param array<string, string>              $labels Fields::mappable().
+	 * @param mixed                              $input
+	 * @param mixed                              $saved
+	 * @return array<string, string>
+	 */
+	private static function attribute_names( int $id, array $fields, array $labels, $input, $saved ): array {
+		$input = is_array( $input ) ? $input : array();
+		$saved = is_array( $saved ) ? $saved : array();
+		$out   = array();
+		$taken = array();
+
+		foreach ( $fields as $key => $target ) {
+			if ( ! in_array( 'attribute', self::target_list( $target ), true ) ) {
+				continue;
+			}
+
+			$name = trim( sanitize_text_field( (string) ( $input[ $key ] ?? $saved[ $key ] ?? '' ) ) );
+
+			if ( '' === $name ) {
+				$path = (string) ( Db::value( 'SELECT path FROM {catalog_fields} WHERE connection_id = ? AND field_key = ?', array( $id, (string) $key ) ) ?? '' );
+				$path = '' === $path ? (string) ( $labels[ $key ] ?? $key ) : $path;
+				$name = ltrim( (string) preg_replace( '#^.*/#', '', $path ), '@' );
+			}
+
+			$name = mb_substr( $name, 0, 200 );
+			$slug = sanitize_title( $name );
+
+			if ( '' === $slug ) {
+				throw new Http_Error( 422, 'attribute_names', 'Atribut proizvoda treba naziv.' );
+			}
+
+			if ( isset( $taken[ $slug ] ) ) {
+				/* translators: %s: attribute name */
+				throw new Http_Error( 422, 'attribute_names', sprintf( 'Dva polja imaju isti naziv atributa „%s”. Promijeni naziv jednoga (zupčanik uz mapiranje).', $name ) );
+			}
+
+			$taken[ $slug ]       = true;
+			$out[ (string) $key ] = $name;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Marks the sources the price schedule reads again ('prices'): a price field from any other source is
+	 * refreshed only with the catalog, and the wizard says so (2.1.8).
+	 *
+	 * @param list<array{id: string, name: string, file: string}> $sources
+	 * @param array<string, mixed>                                $credentials
+	 * @return list<array<string, mixed>>
+	 */
+	private static function with_prices( array $sources, ?object $source, array $credentials ): array {
+		if ( $source instanceof Custom_Catalog ) {
+			$ids = array_column( Custom_Sources::prices( $credentials ), 'id' );
+		} elseif ( $source instanceof \ConnectByCode\Hub\Suppliers\Also_Catalog ) {
+			$ids = array( 'katalog', 'zaliha' ); // ALSO's price pass reads the XML catalog and stock.txt again.
+		} else {
+			$ids = array( 'cjenik' );
+		}
+
+		foreach ( $sources as $i => $one ) {
+			$sources[ $i ]['prices'] = in_array( (string) $one['id'], $ids, true );
+		}
+
+		return $sources;
 	}
 
 	/**
@@ -187,6 +278,153 @@ class Catalog {
 	}
 
 	/**
+	 * The status destination switches the stock rules on; the rules name the source fields they read. A
+	 * status saved on a field the rules never read (ALSO's stock, pieces since 2.1.8, with rules on the
+	 * catalog's Status) is shown on the one field they read, so the table names what is read. The saved
+	 * settings and the sync stay as they are; the next save keeps the field shown.
+	 *
+	 * @param array<string, mixed> $fields Saved field => target(s).
+	 * @param mixed                $rules  Saved stock rules.
+	 * @param list<string>         $shown  Keys of the table's rows.
+	 * @return array<string, mixed>
+	 */
+	private static function status_on_read( array $fields, $rules, array $shown ): array {
+		$key = Stock_Rules::field_of( array( 'fields' => $fields ), 'stock_status' );
+		$read = array();
+
+		foreach ( is_array( $rules ) && is_array( $rules['groups'] ?? null ) ? $rules['groups'] : array() as $group ) {
+			foreach ( is_array( $group['when'] ?? null ) ? $group['when'] : array() as $condition ) {
+				$read[ (string) ( $condition['field'] ?? '' ) ] = true;
+			}
+		}
+
+		$read = array_keys( $read );
+
+		if ( '' === $key || 1 !== count( $read ) || $read[0] === $key || array_key_exists( $read[0], $fields ) || ! in_array( $read[0], $shown, true ) ) {
+			return $fields;
+		}
+
+		$targets = array_values( array_diff( array_map( 'strval', (array) $fields[ $key ] ), array( 'stock_status' ) ) );
+
+		if ( array() === $targets ) {
+			unset( $fields[ $key ] );
+		} else {
+			$fields[ $key ] = 1 === count( $targets ) ? $targets[0] : $targets;
+		}
+
+		$fields[ $read[0] ] = 'stock_status';
+
+		return $fields;
+	}
+
+	/**
+	 * Own columns the stock reads that the catalog and the price list both have (2.1.8): read from the
+	 * catalog only (Stock_Rules::value()). A price list column is its own field (its Source_Fields id); a
+	 * column only the price list has is that field already, and source field ids name their source.
+	 *
+	 * @param array<string, mixed> $settings
+	 * @return list<string>
+	 */
+	private static function stock_catalog( int $id, array $settings ): array {
+		$config = Stock_Rules::from( array_diff_key( $settings, array( 'stock_catalog' => true ) ) );
+
+		if ( null === $config ) {
+			return array();
+		}
+
+		$out = array();
+
+		foreach ( Stock_Rules::keys( $config ) as $key ) {
+			if ( self::twin( $id, $key ) ) {
+				$out[] = $key;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The last build's fields with different values in several joined rows of one product, and the
+	 * destinations that take a list (pictures, tags, specifications, attributes, terms).
+	 *
+	 * @return array{fields: list<array{key: string, count: int}>, lists: list<string>}
+	 */
+	private static function split( int $id ): array {
+		$counts = get_option( Custom_Catalog::SPLIT . $id, array() );
+		$fields = array();
+
+		foreach ( is_array( $counts ) ? $counts : array() as $key => $count ) {
+			$fields[] = array(
+				'key'   => (string) $key,
+				'count' => (int) $count,
+			);
+		}
+
+		$lists = array_values( array_filter( array_map( 'strval', array_keys( \ConnectByCode\Import\Targets::all() ) ), array( Feed::class, 'takes_list' ) ) );
+
+		return array(
+			'fields' => array_slice( $fields, 0, 100 ),
+			'lists'  => $lists,
+		);
+	}
+
+	/**
+	 * Whether an own column of the catalog has a column of the same name in the price list (2.1.8): two
+	 * fields, the catalog's under its name, the price list's under its Source_Fields id.
+	 */
+	private static function twin( int $id, string $key ): bool {
+		if ( 1 === preg_match( '/^f[0-9a-f]{12}$/', $key ) ) {
+			return false;
+		}
+
+		$seen = Db::lists( 'SELECT source, path FROM {catalog_fields} WHERE connection_id = ? AND field_key = ?', array( $id, $key ) );
+
+		if ( array() === $seen || 'katalog' !== (string) $seen[0][0] ) {
+			return false;
+		}
+
+		// The same column in a joined source (the price list, any other since 2.1.8) is a field of its own.
+		$stored = Connections::by_id( $id );
+
+		foreach ( Custom_Sources::extra( null === $stored ? array() : Connections::credentials( $stored ) ) as $extra ) {
+			if ( null !== Db::value( 'SELECT 1 FROM {catalog_fields} WHERE connection_id = ? AND field_key = ?', array( $id, Source_Fields::id( $extra['id'], (string) $seen[0][1] ) ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * The own supplier's price column (the first field mapped to the regular price, as the price list pass
+	 * reads it) when the price list has a column of the same name (2.1.8): its price comes from the catalog.
+	 *
+	 * @param array<string, mixed> $settings
+	 */
+	private static function price_catalog( int $id, array $settings ): string {
+		foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $target ) {
+			if ( in_array( 'regular_price', self::target_list( $target ), true ) ) {
+				return self::twin( $id, (string) $key ) ? (string) $key : '';
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * Saved stock fields that need the shop's choice of source: both files have them, and the saved rules
+	 * read the price list's value under the catalog's name (as before 2.1.8).
+	 *
+	 * @param array<string, mixed> $saved
+	 * @return list<string>
+	 */
+	private static function stock_ambiguous( int $id, array $saved ): array {
+		$kept = is_array( $saved['stock_catalog'] ?? null ) ? array_map( 'strval', $saved['stock_catalog'] ) : array();
+
+		return array_values( array_diff( self::stock_catalog( $id, $saved ), $kept ) );
+	}
+
+	/**
 	 * Fields of the Polja table for the stock rules: a prepared key read from several places (ALSO's stock:
 	 * catalog status, then pieces) is offered as its first source field, whose value a rule compares.
 	 *
@@ -197,6 +435,11 @@ class Catalog {
 		$out = array();
 
 		foreach ( $fields as $field ) {
+			// A merged key from before 2.1.8 is no field a rule may read: its source fields are rows of their own.
+			if ( ! empty( $field['merged'] ) ) {
+				continue;
+			}
+
 			$out[] = array(
 				'key'    => array() === ( $field['rule'] ?? array() ) ? (string) $field['key'] : Source_Fields::id( (string) $field['source'], (string) $field['label'] ),
 				'label'  => (string) $field['label'],
@@ -239,13 +482,14 @@ class Catalog {
 		$connection = self::connection( $supplier, false );
 		$id         = (int) $connection['id'];
 		$categories = self::categories( $id, $this->input['categories'] ?? null );
-		$split      = Store::brand_categories( $id, $categories );
+		$field      = isset( $this->input['brand_field'] ) && is_scalar( $this->input['brand_field'] ) ? mb_substr( (string) $this->input['brand_field'], 0, 128 ) : null;
+		$split      = Store::brand_categories( $id, $categories, $field );
 
 		return array(
 			'ok'     => true,
 			'brands' => array_map(
 				static fn ( array $brand ): array => array_merge( $brand, array( $split[ $brand[0] ] ?? array() ) ),
-				Store::brands( $id, $categories )
+				Store::brands( $id, $categories, $field )
 			),
 		);
 	}
@@ -311,6 +555,15 @@ class Catalog {
 		}
 
 		$previous = self::settings( $connection );
+		$was      = is_array( $previous['fields'] ?? null ) ? $previous['fields'] : array();
+
+		// A key the plugin fills from several source fields (2.1.8) keeps only what was saved on it: saved
+		// again unchanged or removed (wholly or a destination of it), never a new or another destination.
+		foreach ( Fields::merged( $prepared, $source->origins(), $source->sources( Connections::credentials( $connection ) ) ) as $key ) {
+			if ( array() !== array_diff( self::target_list( $fields[ $key ] ?? '' ), self::target_list( $was[ $key ] ?? '' ) ) ) {
+				throw new Http_Error( 422, 'fields', 'Spojeno polje iz starije verzije ne prima novo odredište. Odaberi odredište na retku izvornog polja.' );
+			}
+		}
 
 		// Stock (2.1.7): the quantity and/or the status destination, or none. The old "Zaliha (dosadašnje
 		// ponašanje)" is removed and never saved again. The status is the result of the shop's rules, so it is
@@ -334,14 +587,8 @@ class Catalog {
 
 		// Nothing is required for the save itself (2.1.7): a supplier may give only prices, stock or content.
 		// New products need SKU, name and a price (Product_Writer::may_create()); the wizard says what is missing.
-		// The price goes only from a field the price list pass reads too (2.1.8 widens it), never stale.
-		if ( ! $source instanceof Custom_Catalog ) {
-			foreach ( $fields as $key => $target ) {
-				if ( in_array( 'regular_price', self::target_list( $target ), true ) && ! in_array( (string) $key, self::PRICE_KEYS, true ) ) {
-					throw new Http_Error( 422, 'fields', 'Nabavna cijena se preuzima samo iz polja cijene dobavljača.' );
-				}
-			}
-		}
+		// Any real source field may be the purchase price (2.1.8, Feed::price_of()): the recommendation is a
+		// recommendation only.
 
 		$identity = '';
 
@@ -388,8 +635,64 @@ class Catalog {
 			$settings['stock_rules'] = $stock_rules;
 		}
 
+		// "Atribut proizvoda" (2.1.8): each field its own attribute, named as the shop chose or after the source
+		// field. Kept (empty) once used, so the attributes of a mapping removed later are taken away again.
+		$attribute_names = self::attribute_names( $id, $fields, $labels, $input['attribute_names'] ?? null, $previous['attribute_names'] ?? null );
+
+		if ( array() !== $attribute_names || isset( $previous['attribute_names'] ) ) {
+			$settings['attribute_names'] = (object) $attribute_names;
+		}
+
+		// VAT of the purchase price, VAT and rounding of the supplier's own selling and sale price (2.1.8), saved
+		// while a price is mapped. Kept as saved without a choice sent: an older form keeps the purchase price as
+		// it was (legacy).
+		if ( isset( $seen['regular_price'] ) || isset( $seen['selling_price'] ) || isset( $seen['sale_price'] ) ) {
+			$settings['price_options'] = Price_Way::options( $input['price_options'] ?? $previous['price_options'] ?? null );
+		}
+
+		if ( isset( $seen['selling_price'] ) || isset( $seen['sale_price'] ) ) {
+
+			// An own catalog field of a name a joined source has too is the catalog's value (2.1.8).
+			if ( $source instanceof Custom_Catalog ) {
+				$twins = array();
+
+				foreach ( $fields as $key => $target ) {
+					if ( array() !== array_intersect( Feed::PRICES, self::target_list( $target ) ) && self::twin( $id, (string) $key ) ) {
+						$twins[] = (string) $key;
+					}
+				}
+
+				if ( array() !== $twins ) {
+					$settings['prices_catalog'] = $twins;
+				}
+			}
+		}
+
 		if ( '' !== $quantity ) {
 			$settings['stock_quantity'] = $sources[ $quantity ] ?? array( $quantity );
+		}
+
+		$catalog = self::stock_catalog( $id, $settings );
+		$confirm = ! empty( $input['confirm_sources'] );
+
+		// A field saved before 2.1.8 that the catalog and a joined source both have keeps its old source
+		// until the shop confirms the change (2.1.8): saving anything else never confirms it.
+		if ( ! $confirm && is_array( $previous ) ) {
+			$catalog = array_values( array_diff( $catalog, self::stock_ambiguous( $id, $previous ) ) );
+		}
+
+		if ( array() !== $catalog ) {
+			$settings['stock_catalog'] = $catalog;
+		}
+
+		$price = $source instanceof Custom_Catalog ? self::price_catalog( $id, $settings ) : '';
+
+		if ( ! $confirm && is_array( $previous ) && '' !== $price && $price !== (string) ( $previous['price_catalog'] ?? '' ) && $price === self::price_catalog( $id, $previous ) ) {
+			$price = '';
+		}
+
+		if ( '' !== $price ) {
+			$settings['price_catalog'] = $price;
 		}
 
 		// The SKU of products already in the shop changes only with the shop's confirmation (after the review),
@@ -817,7 +1120,9 @@ class Catalog {
 			$settings['stock_quantity'] = $keys[ $quantity ] ?? array( $quantity );
 		}
 
-		$config = Stock_Rules::from( $settings );
+		// The preview reads what a save would read (2.1.8): a catalog field from the catalog only.
+		$settings['stock_catalog'] = self::stock_catalog( $id, $settings );
+		$config                    = Stock_Rules::from( $settings );
 		$out    = array(
 			'complete'       => true,
 			'scanned'        => 0,
@@ -894,7 +1199,7 @@ class Catalog {
 				$states[ (string) $row['sku'] ] = array( $state, '' === $quantity ? null : Stock_Rules::pieces( $config, $row, $offer, $content ) );
 
 				foreach ( $watch as $field => $held ) {
-					$value = Stock_Rules::value( array( 'keys' => $held ), $row, $offer, $content );
+					$value = Stock_Rules::value( array( 'keys' => $held ), $row, $offer, $content, $config['catalog'] ?? array() );
 					$value = is_array( $value ) ? ( 1 === count( $value ) ? reset( $value ) : wp_json_encode( $value ) ) : $value;
 					$text  = is_scalar( $value ) ? trim( (string) $value ) : '';
 
@@ -912,7 +1217,7 @@ class Catalog {
 				}
 
 				if ( '' !== $quantity && null === $states[ (string) $row['sku'] ][1] ) {
-					$raw = Stock_Rules::value( array( 'keys' => $config['quantity'] ), $row, $offer, $content );
+					$raw = Stock_Rules::value( array( 'keys' => $config['quantity'] ), $row, $offer, $content, $config['catalog'] ?? array() );
 
 					if ( is_scalar( $raw ) && '' !== trim( (string) $raw ) ) {
 						++$out['invalid'];
@@ -1329,26 +1634,31 @@ class Catalog {
 	 * @return list<array{0: string, 1: string}>
 	 */
 	private static function custom_links( int $id, array $credentials ): array {
-		$probe = json_decode( (string) ( $credentials['probe'] ?? '' ), true );
-		$pair  = Custom_File::stored_join( is_array( $probe ) ? ( $probe['join'] ?? '' ) : '' );
-
-		if ( '' === $pair['catalog'] || '' === $pair['offers'] || ! Custom_File::has_offers( $credentials ) ) {
-			return array();
-		}
-
 		$links = array();
 
-		foreach ( array( 'katalog' => $pair['catalog'], 'cjenik' => $pair['offers'] ) as $source => $key ) {
-			$path = $key;
+		foreach ( Custom_Sources::extra( $credentials ) as $extra ) {
+			$pair = Custom_Sources::join( $credentials, $extra );
 
-			foreach ( Db::lists( 'SELECT field_key, path FROM {catalog_fields} WHERE connection_id = ? AND source = ?', array( $id, $source ) ) as [ $field, $at ] ) {
-				if ( $field === $key || ( ! str_contains( (string) $at, '/' ) && Custom_File::key( (string) $at ) === $key ) ) {
-					$path = (string) $at;
-					break;
-				}
+			if ( '' === $pair['catalog'] || '' === $pair['offers'] ) {
+				continue;
 			}
 
-			$links[] = array( $source, $path );
+			foreach ( array( Custom_Sources::MAIN => $pair['catalog'], $extra['id'] => $pair['offers'] ) as $source => $key ) {
+				$path = $key;
+
+				foreach ( Db::lists( 'SELECT field_key, path FROM {catalog_fields} WHERE connection_id = ? AND source = ?', array( $id, $source ) ) as [ $field, $at ] ) {
+					if ( $field === $key || ( ! str_contains( (string) $at, '/' ) && Custom_File::key( (string) $at ) === $key ) ) {
+						$path = (string) $at;
+						break;
+					}
+				}
+
+				$link = array( (string) $source, $path );
+
+				if ( ! in_array( $link, $links, true ) ) {
+					$links[] = $link;
+				}
+			}
 		}
 
 		return $links;
@@ -1452,12 +1762,14 @@ class Catalog {
 		}
 
 		$outline = Custom_File::outline( $path );
-		$offers  = Files::path( $connection, Custom_File::OFFERS );
+		$stored  = Connections::by_id( $connection );
 
-		if ( is_file( $offers ) ) {
-			$extra = Custom_File::outline( $offers );
+		foreach ( Custom_Sources::extra( null === $stored ? array() : Connections::credentials( $stored ) ) as $extra ) {
+			$file = Files::path( $connection, Custom_Sources::file( $extra['id'] ) );
 
-			$outline['source'] = Custom_File::join_source( $outline['source'], $extra['source'] );
+			if ( is_file( $file ) ) {
+				$outline['source'] = Custom_File::join_source( $outline['source'], Custom_File::outline( $file )['source'] );
+			}
 		}
 
 		return $outline;

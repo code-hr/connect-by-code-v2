@@ -17,6 +17,12 @@ class Store {
 	/** Products whose supplier category is unknown. */
 	public const NO_CATEGORY = 'none';
 
+	/**
+	 * A new product whose joined rows name different categories (2.1.8): in no category, not even "Bez
+	 * kategorije", so no choice of categories takes it in.
+	 */
+	public const SPLIT_CATEGORY = '~split';
+
 	private const PATH_GLUE = ' › ';
 
 	/**
@@ -37,7 +43,7 @@ class Store {
 		$seen = (int) Db::value( 'SELECT COUNT(*) FROM {catalog_products} WHERE connection_id = ? AND active = 1 AND seen_at >= ?', array( $connection, $seen_at ) );
 
 		if ( 0 === $seen ) {
-			throw new Supplier_Error( 'empty', 'Dobavljač je poslao katalog bez ijednog proizvoda. Zadržan je zadnji ispravan katalog.' );
+			throw new Supplier_Error( 'empty', 'Dobavljač je poslao katalog bez ijednog proizvoda.' );
 		}
 
 		$gone = (int) Db::value( 'SELECT COUNT(*) FROM {catalog_products} WHERE connection_id = ? AND active = 1 AND seen_at < ?', array( $connection, $seen_at ) );
@@ -209,14 +215,16 @@ class Store {
 			}
 		);
 
+		[ $brand, $values ] = self::brand_sql( $connection );
+
 		$totals = array(
 			'products'   => array_sum( array_column( $counts, 0 ) ),
 			'available'  => array_sum( array_column( $counts, 1 ) ),
 			'requested'  => array_sum( array_column( $counts, 2 ) ),
 			'categories' => count( array_filter( $rows, static fn ( array $row ): bool => $row[5] > 0 ) ),
 			'brands'     => (int) Db::value(
-				"SELECT COUNT(DISTINCT brand) FROM {catalog_products} WHERE connection_id = ? AND active = 1 AND brand <> ''",
-				array( $connection )
+				"SELECT COUNT(DISTINCT {$brand}) FROM {catalog_products} WHERE connection_id = ? AND active = 1 AND {$brand} <> ''",
+				array_merge( $values, array( $connection ), $values )
 			),
 		);
 
@@ -327,7 +335,7 @@ class Store {
 	 * @param list<string>|null $categories
 	 * @return list<array{0: string, 1: int, 2: int, 3: int}>
 	 */
-	public static function brands( int $connection, ?array $categories = null ): array {
+	public static function brands( int $connection, ?array $categories = null, ?string $field = null ): array {
 		if ( array() === $categories ) {
 			return array();
 		}
@@ -335,12 +343,43 @@ class Store {
 		[ $where, $params ]  = self::in_categories( $connection, $categories );
 		[ $in, $requested ] = Stock_Rules::sql( Stock_Rules::of( $connection ) );
 
+		[ $brand, $values ] = self::brand_sql( $connection, $field );
+
 		$rows = Db::lists(
-			"SELECT brand, COUNT(*) AS n, SUM({$in}), SUM({$requested}) FROM {catalog_products} WHERE {$where} GROUP BY brand ORDER BY n DESC, brand",
-			$params
+			"SELECT {$brand} AS b, COUNT(*) AS n, SUM({$in}), SUM({$requested}) FROM {catalog_products} WHERE {$where} GROUP BY b ORDER BY n DESC, b",
+			array_merge( $values, $params )
 		);
 
 		return array_map( static fn ( array $row ): array => array( (string) $row[0], (int) $row[1], (int) $row[2], (int) $row[3] ), $rows );
+	}
+
+	/**
+	 * The brand of a catalog row as the import reads it (Feed::followed_brand(), 2.1.8): the field the
+	 * shop mapped to the brand, else the brand column. [SQL expression, its parameters].
+	 *
+	 * @return array{0: string, 1: list<string>}
+	 */
+	private static function brand_sql( int $connection, ?string $field = null ): array {
+		if ( null === $field ) {
+			$settings = json_decode( (string) Db::value( 'SELECT settings FROM {connections} WHERE id = ?', array( $connection ) ), true );
+			$key      = is_array( $settings ) && is_array( $settings['fields'] ?? null ) ? Feed::mapped_to( $settings['fields'], 'brand' ) : '';
+		} else {
+			// The wizard's choice on the Polja tab, not saved yet (2.1.8).
+			$key = $field;
+		}
+
+		if ( '' === $key || 'brand' === $key ) {
+			return array( 'brand', array() );
+		}
+
+		if ( in_array( $key, array( 'name', 'ean' ), true ) ) {
+			return array( $key, array() );
+		}
+
+		$path = '$."' . addcslashes( $key, '"\\' ) . '"';
+
+		// Joined rows that disagree on the brand (cbc_many, 2.1.8) give no brand, as the import reads it.
+		return array( "(CASE WHEN JSON_CONTAINS(COALESCE(JSON_EXTRACT(content, '$.cbc_many'), JSON_ARRAY()), JSON_QUOTE(?)) THEN '' ELSE TRIM(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(content, ?)), JSON_UNQUOTE(JSON_EXTRACT(details, ?)), '')) END)", array( $key, $path, $path ) );
 	}
 
 	/**
@@ -349,7 +388,7 @@ class Store {
 	 * @param list<string> $categories
 	 * @return array<string, list<array{0: string, 1: int, 2: int, 3: int}>> Brand => [category id, products, available, requested].
 	 */
-	public static function brand_categories( int $connection, array $categories ): array {
+	public static function brand_categories( int $connection, array $categories, ?string $field = null ): array {
 		if ( array() === $categories ) {
 			return array();
 		}
@@ -357,9 +396,11 @@ class Store {
 		[ $where, $params ]  = self::in_categories( $connection, $categories );
 		[ $in, $requested ] = Stock_Rules::sql( Stock_Rules::of( $connection ) );
 
+		[ $brand, $values ] = self::brand_sql( $connection, $field );
+
 		$rows = Db::lists(
-			"SELECT brand, category_id, COUNT(*) AS n, SUM({$in}), SUM({$requested}) FROM {catalog_products} WHERE {$where} GROUP BY brand, category_id ORDER BY brand, n DESC",
-			$params
+			"SELECT {$brand} AS b, category_id, COUNT(*) AS n, SUM({$in}), SUM({$requested}) FROM {catalog_products} WHERE {$where} GROUP BY b, category_id ORDER BY b, n DESC",
+			array_merge( $values, $params )
 		);
 		$out  = array();
 

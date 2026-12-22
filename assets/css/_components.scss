@@ -82,7 +82,11 @@
         border-radius: 8px;
         box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
         z-index: 100;
-        overflow: hidden;
+        // An open list is placed by admin.js (fixed, at its trigger, height to the room left): only the list scrolls.
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        box-sizing: border-box;
     }
 
     &.is-open &__menu {

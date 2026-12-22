@@ -25,14 +25,17 @@ class Feed {
 	public const REMOVED  = 'removed';
 	public const EXCLUDED = 'excluded';
 
-	/** Targets an item carries outside its fields: the specification table comes as its own list. */
-	private const LATER = array( 'specifications' );
+	/** Targets an item carries outside its fields: the specification table and the product's own attributes come as their own lists. */
+	private const LATER = array( 'specifications', 'attribute' );
 
 	/** Columns read directly; every other field comes from the content JSON. */
 	private const COLUMNS = array( 'name', 'brand', 'ean', 'price', 'retail_price' );
 
 	/** Fields that come from price and stock, the part a price list refresh changes. */
 	private const OFFER_KEYS = array( 'price', 'retail_price', 'availability', 'stock' );
+
+	/** The supplier's selling and sale price (2.1.8): read from exactly the mapped source field (price_of()). */
+	public const PRICES = array( 'selling_price', 'sale_price' );
 
 	private const SELECT = 'SELECT sku, name, brand, category_id, ean, price, retail_price, stock, availability, available, on_request, stock_state, offer_fields, offer_at, active, content, specs, details FROM {catalog_products}';
 
@@ -439,12 +442,79 @@ class Feed {
 				continue;
 			}
 
-			$digits = preg_replace( '/\D/', '', (string) ( $content[ $key ] ?? '' ) ) ?? '';
+			$digits = is_scalar( $content[ $key ] ?? null ) ? preg_replace( '/\D/', '', (string) $content[ $key ] ) ?? '' : '';
 
 			return strlen( $digits ) >= 8 && strlen( $digits ) <= 14 ? $digits : '';
 		}
 
 		return '';
+	}
+
+	/**
+	 * The one field key a mapping sends to a destination, '' when none (one field per destination).
+	 *
+	 * @param array<string, mixed> $map Saved field => target(s).
+	 */
+	public static function mapped_to( array $map, string $target ): string {
+		foreach ( $map as $key => $raw ) {
+			if ( in_array( $target, self::target_list( $raw ), true ) ) {
+				return (string) $key;
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * A field's value as text: a prepared column from the row, a source field from the content.
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $content
+	 */
+	private static function text_of( array $row, array $content, string $key ): string {
+		$value = in_array( $key, self::COLUMNS, true ) ? ( $row[ $key ] ?? null ) : ( $content[ $key ] ?? null );
+
+		// Joined rows that disagree (2.1.8): no brand or EAN is picked from them.
+		if ( is_array( $value ) && in_array( $key, is_array( $content['cbc_many'] ?? null ) ? $content['cbc_many'] : array(), true ) ) {
+			return '';
+		}
+
+		$value = is_array( $value ) ? implode( ', ', array_filter( array_map( static fn ( $part ) => is_scalar( $part ) ? trim( (string) $part ) : '', $value ), 'strlen' ) ) : $value;
+
+		return is_scalar( $value ) ? trim( (string) $value ) : '';
+	}
+
+	/**
+	 * The brand margins and the brand list read (2.1.8): the field the shop mapped to the brand, so the
+	 * margin follows what the product shows. Without such a mapping, or on the prepared key, the catalog's
+	 * brand column as before.
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $content
+	 * @param array<string, mixed> $map
+	 */
+	private static function followed_brand( array $row, array $content, array $map ): string {
+		$key = self::mapped_to( $map, 'brand' );
+
+		return '' === $key || 'brand' === $key ? (string) ( $row['brand'] ?? '' ) : self::text_of( $row, $content, $key );
+	}
+
+	/**
+	 * The EAN offers are joined by (2.1.8): the best valid code of the field the shop mapped to the GTIN.
+	 * Without such a mapping, or on the prepared key, the catalog's EAN column as before.
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $content
+	 * @param array<string, mixed> $map
+	 */
+	private static function followed_ean( array $row, array $content, array $map ): string {
+		$key = self::mapped_to( $map, 'global_unique_id' );
+
+		if ( '' === $key || 'ean' === $key ) {
+			return (string) ( $row['ean'] ?? '' );
+		}
+
+		return Gtin::best( preg_split( '/[\s,;\/]+/', self::text_of( $row, $content, $key ) ) ?: array() );
 	}
 
 	private static function item( array $row, array $settings, array $paths, array $private_hosts ): array {
@@ -499,7 +569,7 @@ class Feed {
 			$images  = array_merge( $main, array_map( static fn ( array $entry ): array => $entry + array( 'gallery' => true ), $rest ) );
 		}
 
-		[ $fields, $stock ] = self::fields( $row, $content, $settings['fields'], false, Stock_Rules::from( $settings ) );
+		[ $fields, $stock ] = self::fields( $row, $content, $settings['fields'], false, Stock_Rules::from( $settings ), self::prices_catalog( $settings ) );
 
 		$woo  = (array) $settings['woo'];
 		$item = array(
@@ -508,8 +578,8 @@ class Feed {
 			'stock'    => $stock,
 			'offer_at' => (int) ( $row['offer_at'] ?? 0 ),
 			'images'   => $images,
-			'brand'    => (string) ( $row['brand'] ?? '' ),
-			'ean'      => self::$mapped_ean ? self::mapped_ean_value( $content, $settings['fields'] ) : (string) ( $row['ean'] ?? '' ),
+			'brand'    => self::followed_brand( $row, $content, $settings['fields'] ),
+			'ean'      => self::$mapped_ean ? self::mapped_ean_value( $content, $settings['fields'] ) : self::followed_ean( $row, $content, $settings['fields'] ),
 			'category' => array_map(
 				static fn ( array $node ): array => array( $node[0], $node[1], (int) ( $woo[ $node[0] ] ?? 0 ) ),
 				$paths[ (string) $row['category_id'] ] ?? array()
@@ -534,6 +604,15 @@ class Feed {
 
 		if ( self::takes_specs( $settings ) ) {
 			$item['specs'] = self::specs( $row['specs'] ?? null );
+		}
+
+		// "Atribut proizvoda" (2.1.8): only for a supplier that maps or mapped one, so other items stay the same.
+		if ( isset( $settings['attribute_names'] ) ) {
+			$attributes = self::attributes( $row, $content, $settings );
+
+			if ( null !== $attributes ) {
+				$item['attributes'] = $attributes;
+			}
 		}
 
 		$axes = self::axes( $content['cbc_variable'] ?? null );
@@ -677,6 +756,41 @@ class Feed {
 		return array_values( $table );
 	}
 
+	/**
+	 * The product's own attributes from the fields mapped to "Atribut proizvoda" (2.1.8): one per field, named
+	 * as saved (the source field's name unless the shop renamed it), the field's value as its value. Null when
+	 * such a field comes from a source not read whole: the product keeps the attributes it has.
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $content
+	 * @param array<string, mixed> $settings
+	 * @return list<array{0: string, 1: string}>|null
+	 */
+	private static function attributes( array $row, array $content, array $settings ): ?array {
+		$names = is_array( $settings['attribute_names'] ) ? $settings['attribute_names'] : array();
+		$out   = array();
+
+		foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $raw ) {
+			if ( ! in_array( 'attribute', self::target_list( $raw ), true ) ) {
+				continue;
+			}
+
+			if ( self::unread_field( (string) $key ) ) {
+				return null;
+			}
+
+			$value = in_array( $key, self::COLUMNS, true ) ? ( $row[ $key ] ?? null ) : ( $content[ $key ] ?? null );
+			$value = is_array( $value ) ? implode( ', ', array_filter( array_map( array( self::class, 'spec_text' ), $value ), 'strlen' ) ) : self::spec_text( $value );
+			$name  = self::spec_text( $names[ $key ] ?? $key );
+
+			if ( '' !== $name && '' !== $value ) {
+				$out[] = array( $name, $value );
+			}
+		}
+
+		return $out;
+	}
+
 	private static function spec_text( mixed $text ): string {
 		return is_scalar( $text ) ? trim( (string) preg_replace( '/\s+/u', ' ', (string) $text ) ) : '';
 	}
@@ -741,7 +855,7 @@ class Feed {
 	 * @return array{sku: string, part: string, fields: object, stock: array{quantity: int|null, in_stock: bool}|null, offer_at: int}
 	 */
 	private static function offer( array $row, array $settings ): array {
-		[ $fields, $stock ] = self::fields( $row, array(), $settings['fields'], true, Stock_Rules::from( $settings ) );
+		[ $fields, $stock ] = self::fields( $row, array(), $settings['fields'], true, Stock_Rules::from( $settings ), self::prices_catalog( $settings ) );
 
 		return array(
 			'sku'      => (string) $row['sku'],
@@ -758,11 +872,13 @@ class Feed {
 	 * @param array<string, mixed>  $row
 	 * @param array<string, mixed>  $content
 	 * @param array<string, string|list<string>> $map Supplier field => Woo target, or several targets.
+	 * @param list<string> $catalog Own catalog fields a joined source has under the same name (prices_catalog()).
 	 * @return array{0: array<string, mixed>, 1: array{quantity: int|null, in_stock: bool, on_request: bool}|null}
 	 */
-	private static function fields( array $row, array $content, array $map, bool $offer_only, ?array $config = null ): array {
+	private static function fields( array $row, array $content, array $map, bool $offer_only, ?array $config = null, array $catalog = array() ): array {
 		$fields = array();
 		$stock  = null;
+		$stored = null;
 
 		foreach ( $map as $key => $raw ) {
 			foreach ( self::target_list( $raw ) as $target ) {
@@ -770,7 +886,29 @@ class Feed {
 				continue;
 			}
 
-			if ( $offer_only && ! in_array( $key, self::OFFER_KEYS, true ) && ! in_array( $target, array( 'regular_price', 'stock_quantity', 'stock_status' ), true ) ) {
+			if ( $offer_only && ! in_array( $key, self::OFFER_KEYS, true ) && ! in_array( $target, array( 'regular_price', 'stock_quantity', 'stock_status', 'selling_price', 'sale_price' ), true ) ) {
+				continue;
+			}
+
+			// The supplier's selling and sale price: from exactly the mapped field, also in a price pass. A named
+			// supplier's purchase price from a source field other than its price columns too (2.1.8).
+			if ( in_array( $target, self::PRICES, true ) || ( 'regular_price' === $target && ! self::$mapped_ean && ! in_array( (string) $key, self::COLUMNS, true ) ) ) {
+				if ( isset( $fields[ $target ] ) ) {
+					continue;
+				}
+
+				// A price pass sends no content; the stored one serves only the price fields.
+				if ( array() === $content && null === $stored ) {
+					$stored = json_decode( (string) ( $row['content'] ?? '' ), true );
+					$stored = is_array( $stored ) ? $stored : array();
+				}
+
+				$price = self::price_of( $row, array() === $content ? (array) $stored : $content, (string) $key, $target, $catalog );
+
+				if ( null !== $price ) {
+					$fields[ $target ] = $price;
+				}
+
 				continue;
 			}
 
@@ -791,6 +929,12 @@ class Feed {
 			}
 
 			$value = in_array( $key, self::COLUMNS, true ) ? $row[ $key ] : ( $content[ $key ] ?? null );
+
+			// Joined rows of an own supplier's source that disagree (2.1.8): a destination of one value takes
+			// none of them; the shop keeps what it has.
+			if ( is_array( $value ) && ! self::takes_list( $target ) && in_array( $key, is_array( $content['cbc_many'] ?? null ) ? $content['cbc_many'] : array(), true ) ) {
+				continue;
+			}
 
 			// A repeated source field is a list: the shop's fields take text (attributes split it at commas).
 			if ( is_array( $value ) ) {
@@ -875,6 +1019,78 @@ class Feed {
 
 	public static function forget_keeps(): void {
 		self::$keeps = array();
+	}
+
+	/**
+	 * Own catalog fields mapped to a price that a joined source has under the same name (2.1.8): such a
+	 * field is the catalog's value, never the price list row's of the same name (Api\Catalog::save()).
+	 *
+	 * @param array<string, mixed> $settings
+	 * @return list<string>
+	 */
+	private static function prices_catalog( array $settings ): array {
+		return is_array( $settings['prices_catalog'] ?? null ) ? array_map( 'strval', $settings['prices_catalog'] ) : array();
+	}
+
+	/**
+	 * The mapped price field of one product (2.1.8): the latest price list row's value of this source field
+	 * (offer_fields), else the catalog's. Null is unknown and changes nothing: a source not read whole, rows
+	 * that disagree, a value that is no price, a negative one, a selling price of 0. A sale price that is
+	 * empty or 0 in a source read whole is 0: the sale has ended.
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $content
+	 * @param list<string>         $catalog
+	 */
+	private static function price_of( array $row, array $content, string $key, string $target, array $catalog ): ?float {
+		if ( self::unread_field( $key ) ) {
+			return null;
+		}
+
+		if ( in_array( $key, self::COLUMNS, true ) ) {
+			$value = $row[ $key ] ?? null;
+		} else {
+			$offer = in_array( $key, $catalog, true ) ? null : json_decode( (string) ( $row['offer_fields'] ?? '' ), true );
+			$value = is_array( $offer ) && array_key_exists( $key, $offer ) ? $offer[ $key ] : ( $content[ $key ] ?? null );
+		}
+
+		if ( is_array( $value ) ) {
+			return null;
+		}
+
+		$money = Custom_File::money( is_scalar( $value ) ? (string) $value : '' );
+		$sale  = 'sale_price' === $target;
+
+		if ( null === $money ) {
+			return $sale && ( null === $value || '' === trim( (string) $value ) ) ? 0.0 : null;
+		}
+
+		if ( $money < 0 ) {
+			return null;
+		}
+
+		return $money > 0 || $sale ? $money : null;
+	}
+
+	/**
+	 * Keys of the fields mapped to the selling or sale price (and a named supplier's purchase price) that a
+	 * price list row may carry: kept in offer_fields so a price pass reads their newest value (Offer_Writer).
+	 * Columns are read as columns; an own supplier's purchase price is its price column (Custom_Catalog).
+	 *
+	 * @param array<string, mixed> $settings
+	 * @return list<string>
+	 */
+	public static function price_keys( array $settings, bool $named = false ): array {
+		$out    = array();
+		$prices = $named ? array_merge( self::PRICES, array( 'regular_price' ) ) : self::PRICES;
+
+		foreach ( is_array( $settings['fields'] ?? null ) ? $settings['fields'] : array() as $key => $raw ) {
+			if ( array() !== array_intersect( $prices, self::target_list( $raw ) ) && ! in_array( (string) $key, self::COLUMNS, true ) ) {
+				$out[] = (string) $key;
+			}
+		}
+
+		return $out;
 	}
 
 	/**
@@ -977,6 +1193,19 @@ class Feed {
 		}
 
 		return array() === array_intersect( $pictures, self::target_list( $fields['gallery'] ?? '' ) );
+	}
+
+	/**
+	 * Whether a destination takes several values: pictures, tags, specifications, attributes, terms.
+	 */
+	public static function takes_list( string $target ): bool {
+		if ( in_array( $target, array( 'image', 'images', 'gallery', 'tags', 'specifications' ), true ) ) {
+			return true;
+		}
+
+		$entry = \ConnectByCode\Import\Targets::get( $target );
+
+		return null !== $entry && in_array( (string) ( $entry['type'] ?? '' ), array( 'terms', 'specs', 'attribute', 'media' ), true );
 	}
 
 	private static function target_list( $target ): array {

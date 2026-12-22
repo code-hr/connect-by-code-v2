@@ -105,6 +105,26 @@ final class Codes implements \ArrayAccess {
 	/**
 	 * The values of one column, for isset() only.
 	 */
+	/**
+	 * Distinct codes of each column, by side.
+	 *
+	 * @return array{0: array<string, int>, 1: array<string, int>}
+	 */
+	public function sizes(): array {
+		$this->flush();
+
+		$sizes = array(
+			0 => array(),
+			1 => array(),
+		);
+
+		foreach ( Db::lists( 'SELECT side, k, COUNT(*) FROM {catalog_codes} WHERE connection_id = ? GROUP BY side, k', array( $this->connection ) ) as [ $side, $key, $count ] ) {
+			$sizes[ (int) $side ][ (string) $key ] = (int) $count;
+		}
+
+		return $sizes;
+	}
+
 	public function of( int $side, string $key ): self {
 		$this->flush();
 
@@ -119,6 +139,14 @@ final class Codes implements \ArrayAccess {
 	 */
 	public function any(): bool {
 		return null !== $this->set && null !== Db::value( 'SELECT 1 FROM {catalog_codes} WHERE connection_id = ? AND side = ? AND k = ? LIMIT 1', array( $this->connection, $this->set[0], $this->set[1] ) );
+	}
+
+	/**
+	 * Forgets one side's values, so the next file is compared with the same other side.
+	 */
+	public function clear_side( int $side ): void {
+		$this->flush();
+		Db::run( 'DELETE FROM {catalog_codes} WHERE connection_id = ? AND side = ?', array( $this->connection, $side ) );
 	}
 
 	public function clear(): void {

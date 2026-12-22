@@ -35,6 +35,16 @@ elif [ -n "${R217_ONLY_PHOTO:-}" ]; then
 	step "$DIR/r217/photo.php"
 elif [ -n "${R217_ONLY_REMAP:-}" ]; then
 	step "$DIR/r217/remap.php"
+elif [ -n "${R217_ONLY_TWIN:-}" ]; then
+	step "$DIR/r217/twin.php"
+elif [ -n "${R217_ONLY_SOURCES:-}" ]; then
+	step "$DIR/r217/sources.php"
+elif [ -n "${R217_ONLY_JOINS:-}" ]; then
+	step "$DIR/r217/joins.php"
+elif [ -n "${R217_ONLY_PRICES:-}" ]; then
+	step "$DIR/r217/prices.php"
+elif [ -n "${R217_ONLY_ATTRIBUTES:-}" ]; then
+	step "$DIR/r217/attributes.php"
 elif [ -n "${R217_ONLY_OFFERS:-}" ]; then
 	step "$DIR/r217/offers.php"
 elif [ -n "${R217_ONLY_STOCK:-}" ]; then

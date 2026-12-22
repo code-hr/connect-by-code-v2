@@ -76,6 +76,16 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                         <span></span>
                         Prikaži prazne kategorije
                     </label>
+                    <div class="cdc-categories__source" id="cbc-category-source-wrap" hidden>
+                        <span class="cdc-categories__source-label"><?php echo esc_html__( 'Izvor kategorija', 'connect-by-code' ); ?> <?php echo $cbc_help( __( 'Polje kataloga iz kojeg dolaze kategorije. Promjena ponovno čita već preuzete datoteke, bez novog zahtjeva dobavljaču.', 'connect-by-code' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in $cbc_help. ?></span>
+                        <div class="cdc-dropdown" id="cbc-category-source" data-value="">
+                            <button type="button" class="cdc-dropdown__trigger" aria-haspopup="listbox" aria-expanded="false">
+                                <span class="cdc-dropdown__trigger-text"><?php echo esc_html__( 'Bez kategorija', 'connect-by-code' ); ?></span>
+                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                            </button>
+                            <ul class="cdc-dropdown__menu" role="listbox"></ul>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="cdc-table has-foot">
@@ -119,10 +129,19 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
                     <span class="dashicons dashicons-arrow-left-alt"></span>
                     Nazad
                 </button>
-                <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="next">
+                <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="next" data-wizard-more>
                     Nastavi
                     <span class="dashicons dashicons-arrow-right-alt"></span>
                 </button>
+                <div class="cdc-wizard-footer__actions" data-wizard-last hidden>
+                    <button type="button" class="cdc-btn cdc-btn--primary" data-wizard="save">
+                        <span class="dashicons dashicons-saved"></span>
+                        Spremi dobavljača i pokreni uvoz
+                    </button>
+                    <button type="button" class="cdc-btn cdc-btn--ghost" data-wizard="save" data-skip-import="1">
+                        Spremi i preskoči uvoz
+                    </button>
+                </div>
             </div>
         </div>
         <?php endif; ?>
@@ -164,3 +183,20 @@ $cbc_help = static fn ( string $text ): string => '<button type="button" class="
         <?php include CBC_PATH . 'templates/wizard/partial-margin-order.php'; ?>
     </aside>
 </div>
+
+<dialog class="cdc-confirm" id="cbc-category-source-confirm" aria-labelledby="cbc-category-source-confirm-title">
+    <div class="cdc-confirm-box">
+        <button class="cdc-confirm-close" type="button" data-category-source-close aria-label="<?php echo esc_attr__( 'Zatvori', 'connect-by-code' ); ?>">
+            <span class="dashicons dashicons-no-alt"></span>
+        </button>
+        <div class="cdc-confirm-head">
+            <span class="cdc-confirm-icon dashicons dashicons-category" aria-hidden="true"></span>
+            <h1 id="cbc-category-source-confirm-title" class="cdc-confirm-title"><?php echo esc_html__( 'Promijeniti izvor kategorija?', 'connect-by-code' ); ?></h1>
+        </div>
+        <p class="cdc-confirm-text"><?php echo esc_html__( 'Popis kategorija gradi se iz novog polja, iz već preuzetih datoteka. Odabrane kategorije koje nema u novom popisu više nisu odabrane, a njihovi artikli se ne uvoze dok ne odabereš kategorije i spremiš.', 'connect-by-code' ); ?></p>
+        <div class="cdc-confirm-actions">
+            <button class="cdc-btn cdc-btn--ghost" type="button" data-category-source-close><?php echo esc_html__( 'Odustani', 'connect-by-code' ); ?></button>
+            <button class="cdc-btn cdc-btn--primary" type="button" data-category-source-apply><?php echo esc_html__( 'Promijeni', 'connect-by-code' ); ?></button>
+        </div>
+    </div>
+</dialog>

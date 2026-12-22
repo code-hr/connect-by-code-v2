@@ -112,6 +112,7 @@ r10_check( 'Adapteri i kontroleri' === ( $tree['ad'] ?? '' ) && str_starts_with(
 // --- 4. The shop's mapping and rules, a part of its categories; the first import. ---
 $rows     = r15_catalog_rows( 'microline' );
 $choice   = array_filter( $rows, static fn( $r ) => in_array( $r['category_id'], R15_CHOICE, true ) );
+r10_stored_fields( 'microline', (array) ( $real['fields'] ?? array() ) ); // The shop's mapping as stored before 2.1.8.
 $answer   = r10_call( 'POST', '/v1/connections/microline/settings', array( 'categories' => R15_CHOICE ) + array_intersect_key( $real, array_flip( array( 'woo', 'fields', 'intake' ) ) ) );
 r10_jobs();
 Sources::save( 'microline', array( 'categories' => count( R15_CHOICE ), 'saved_at' => time(), 'logo' => '' ) + $source );

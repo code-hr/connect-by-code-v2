@@ -106,6 +106,14 @@ class Supplier_Products {
 					'rounding'   => (string) ( $explain['rounding'] ?? Calculator::NONE ),
 				)
 			);
+			$tip     = self::price_tip( $cost, $sale, $explain, $winner );
+
+			// The supplier's own selling price (2.1.8): no margin, the product's price as written.
+			if ( \ConnectByCode\Pricing\Price_Way::of( $supplier )['direct'] ) {
+				$sale = (float) get_post_meta( $id, '_regular_price', true );
+				$tip  = __( 'Prodajna cijena dobavljača, bez marže.', 'connect-by-code' );
+			}
+
 			$state   = self::state( (string) ( $row->last ?? '' ) );
 			$leaf    = $item['leaf'];
 
@@ -120,7 +128,7 @@ class Supplier_Products {
 				'woo_cat'      => $woo_cats[ $id ] ?? '',
 				'cost'         => $cost > 0 ? self::money( $cost ) : '',
 				'price'        => $sale > 0 ? self::money( $sale ) : '',
-				'tip'          => self::price_tip( $cost, $sale, $explain, $winner ),
+				'tip'          => $tip,
 				'when'         => self::when( (string) ( $row->synced_at ?? '' ) ),
 				'state'        => $state['label'],
 				'state_class'  => $state['class'],

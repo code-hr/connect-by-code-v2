@@ -429,3 +429,19 @@ function r10_log_last(): int {
 
 	return (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$wpdb->prefix}cbc_logs" );
 }
+
+/**
+ * A mapping as an older version stored it (2.1.8): merged keys are kept when saved again unchanged, never
+ * newly saved. Written straight into the connection's settings, as an upgraded shop has it.
+ *
+ * @param array<string, mixed> $fields
+ */
+function r10_stored_fields( string $supplier, array $fields ): void {
+	$id    = r10_id( $supplier );
+	$saved = json_decode( (string) Db::value( 'SELECT settings FROM {connections} WHERE id = ?', array( $id ) ), true );
+	$saved = is_array( $saved ) ? $saved : array();
+
+	$saved['fields'] = $fields;
+	Db::run( 'UPDATE {connections} SET settings = ? WHERE id = ?', array( (string) wp_json_encode( $saved ), $id ) );
+	ConnectByCode\Hub\Catalog\Feed::forget_keeps();
+}

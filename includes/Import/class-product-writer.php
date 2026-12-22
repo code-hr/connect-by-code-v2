@@ -24,6 +24,7 @@ use ConnectByCode\Migration\Sync_Hold;
 use ConnectByCode\Images\Product_Media;
 use ConnectByCode\Pricing\Calculator;
 use ConnectByCode\Pricing\Margins;
+use ConnectByCode\Pricing\Price_Way;
 use ConnectByCode\Settings\Settings;
 use ConnectByCode\Suppliers\Catalog;
 use ConnectByCode\Suppliers\Slots;
@@ -61,6 +62,9 @@ class Product_Writer {
 
 	/** Product meta with the keys of the attributes the specification table added. */
 	public const SPEC_KEYS = '_cbc_spec_keys';
+
+	/** Product meta: the keys of the attributes "Atribut proizvoda" added (2.1.8); only those are ever replaced. */
+	public const ATTRIBUTE_KEYS = '_cbc_attribute_keys';
 
 	/** The shop asked that imports leave this product completely alone. */
 	public const LOCKED = '_cbc_locked';
@@ -105,6 +109,8 @@ class Product_Writer {
 		$this->supplier   = $supplier;
 		$this->categories = new Categories( $supplier );
 		$this->settings   = Settings::get();
+
+		Price_Way::forget();
 	}
 
 	/**
@@ -230,6 +236,8 @@ class Product_Writer {
 		$fields   = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
 		$stock    = is_array( $item['stock'] ?? null ) ? $item['stock'] : null;
 		$cost     = self::cost( $fields );
+		$retail   = self::amount( $fields, Price_Way::SELLING );
+		$sale     = self::amount( $fields, Price_Way::SALE );
 		$path     = self::path( $item );
 		$brand    = Margins::brand( $item['brand'] ?? '' );
 		$woo      = self::woo_sku( $item, $sku );
@@ -253,23 +261,27 @@ class Product_Writer {
 
 		// A newer price list already stands on the row: the content goes on, its price and stock stay.
 		if ( $stale ) {
-			$cost  = null === $link->cost ? null : (float) $link->cost;
-			$stock = self::link_stock( $link );
-			$at    = (int) $link->offer_at;
+			$cost   = null === $link->cost ? null : (float) $link->cost;
+			$retail = null === $link->retail ? null : (float) $link->retail;
+			$sale   = null === $link->sale ? null : (float) $link->sale;
+			$stock  = self::link_stock( $link );
+			$at     = (int) $link->offer_at;
 		}
 
-		$offer    = $stale ? (string) $link->offer_hash : self::hash( array( $cost, $stock ) );
+		$offer    = $stale ? (string) $link->offer_hash : self::hash( self::offer_parts( $cost, $stock, $retail, $sale ) );
 		$in_stock = self::in_stock( $stock );
 		$standing = self::standing( $link, $stock, $in_stock, $this->supplier );
 
 		// The same supplier offer is not put on the product again: local sales and manual prices stay.
 		$same_offer = null !== $link && (string) $link->offer_hash === $offer;
 
-		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'], $content['offer_at'], $content['intake'] );
+		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'], $content['fields'][ Price_Way::SELLING ], $content['fields'][ Price_Way::SALE ], $content['offer_at'], $content['intake'] );
 
 		$hash  = self::hash( $content );
 		$terms = array(
 			'cost'          => $cost,
+			'retail'        => $retail,
+			'sale'          => $sale,
 			'stock'         => self::quantity( $stock ),
 			'in_stock'      => null === $stock ? null : (int) $in_stock,
 			'on_request'    => null === $stock ? null : (int) self::on_request( $stock ),
@@ -376,7 +388,7 @@ class Product_Writer {
 
 		if ( $group ) {
 			$this->save_link( $sku, true, $terms );
-			$winner = $this->crowned( Offers::of( $own ) );
+			$winner = $this->crowned( Offers::of( $own ), $product );
 		}
 
 		try {
@@ -399,7 +411,7 @@ class Product_Writer {
 
 			if ( null === $winner ) {
 				if ( $created || ! $same_offer ) {
-					$this->price( $product, $cost, $path, $brand, $sku );
+					$this->price( $product, $cost, $path, $brand, $sku, $retail, $sale );
 					$this->stock( $product, $stock );
 				}
 			} else {
@@ -414,6 +426,10 @@ class Product_Writer {
 
 				if ( is_array( $item['specs'] ?? null ) ) {
 					$this->specs( $product, $item['specs'] );
+				}
+
+				if ( is_array( $item['attributes'] ?? null ) ) {
+					$this->own_attributes( $product, $item['attributes'] );
 				}
 
 				$term = $this->categories->term( is_array( $item['category'] ?? null ) ? $item['category'] : array() );
@@ -590,7 +606,7 @@ class Product_Writer {
 			return false;
 		}
 
-		$winner = $this->crowned( $offers );
+		$winner = $this->crowned( $offers, $product );
 
 		try {
 			$this->offer_on( $product, $winner );
@@ -652,9 +668,9 @@ class Product_Writer {
 	 *
 	 * @param list<object> $offers
 	 */
-	private function crowned( array $offers ): object {
+	private function crowned( array $offers, ?\WC_Product $product = null ): object {
 		$live   = array_values( array_filter( $offers, static fn ( object $offer ): bool => Slots::counts( (string) $offer->supplier ) ) );
-		$winner = Offers::pick( array() === $live ? $offers : $live, Offers::rule() );
+		$winner = Offers::pick( array() === $live ? $offers : $live, Offers::rule(), $product );
 
 		Offers::crown( $offers, $winner );
 
@@ -665,11 +681,16 @@ class Product_Writer {
 	 * One offer's purchase price, with the margins of its own supplier, and its stock.
 	 */
 	private function offer_on( \WC_Product $product, object $offer ): void {
-		if ( null !== $offer->cost ) {
-			$price = Calculator::price( (float) $offer->cost, Margins::pricing( (string) $offer->supplier, Margins::decode_path( (string) $offer->category_path ), (string) $offer->brand, (string) $offer->sku ) );
-
-			$product->set_regular_price( $price > 0 ? wc_format_decimal( $price ) : '' );
-		}
+		self::put_price(
+			$product,
+			(string) $offer->supplier,
+			(string) $offer->sku,
+			null === $offer->cost ? null : (float) $offer->cost,
+			isset( $offer->retail ) && null !== $offer->retail ? (float) $offer->retail : null,
+			isset( $offer->sale ) && null !== $offer->sale ? (float) $offer->sale : null,
+			Margins::decode_path( (string) $offer->category_path ),
+			(string) $offer->brand
+		);
 
 		if ( null !== $offer->in_stock ) {
 			$this->stock(
@@ -764,11 +785,15 @@ class Product_Writer {
 		$fields   = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
 		$stock    = self::known( is_array( $item['stock'] ?? null ) ? $item['stock'] : null, $link );
 		$cost     = array_key_exists( 'regular_price', $fields ) ? self::cost( $fields ) : ( null === $link->cost ? null : (float) $link->cost );
+		$retail   = array_key_exists( Price_Way::SELLING, $fields ) ? self::amount( $fields, Price_Way::SELLING ) : ( null === $link->retail ? null : (float) $link->retail );
+		$sale     = array_key_exists( Price_Way::SALE, $fields ) ? self::amount( $fields, Price_Way::SALE ) : ( null === $link->sale ? null : (float) $link->sale );
 		$in_stock = self::in_stock( $stock );
 		$standing = self::standing( $link, $stock, $in_stock, $this->supplier );
 		$terms    = array(
-			'offer_hash' => self::hash( array( $cost, $stock ) ),
+			'offer_hash' => self::hash( self::offer_parts( $cost, $stock, $retail, $sale ) ),
 			'cost'       => $cost,
+			'retail'     => $retail,
+			'sale'       => $sale,
 			'stock'      => self::quantity( $stock ),
 			'in_stock'   => null === $stock ? null : (int) $in_stock,
 			'on_request' => null === $stock ? null : (int) self::on_request( $stock ),
@@ -778,7 +803,7 @@ class Product_Writer {
 
 		// The same offer again (an overlapping page, a repeated step): the product is not loaded or saved,
 		// so a sale made since the last write is never undone. Other mapped fields still go on below.
-		if ( $same && array() === array_diff( array_keys( $fields ), array( 'regular_price' ) ) && ( (int) $link->offers > 1 || $this->settled( $link, $standing ) ) ) {
+		if ( $same && array() === array_diff( array_keys( $fields ), array( 'regular_price', Price_Way::SELLING, Price_Way::SALE ) ) && ( (int) $link->offers > 1 || $this->settled( $link, $standing ) ) ) {
 			if ( $at > (int) $link->offer_at ) {
 				$this->save_link( $sku, true, array( 'offer_at' => $at ) );
 			}
@@ -815,7 +840,7 @@ class Product_Writer {
 			}
 
 			if ( ! $same ) {
-				$this->price( $product, $cost, Margins::decode_path( (string) $link->category_path ), (string) $link->brand, $sku );
+				$this->price( $product, $cost, Margins::decode_path( (string) $link->category_path ), (string) $link->brand, $sku, $retail, $sale );
 				$this->stock( $product, $stock );
 			}
 
@@ -1044,21 +1069,29 @@ class Product_Writer {
 	}
 
 	/**
-	 * The selling price again from the stored purchase price.
+	 * The price again from the stored offer (purchase price with the margins now in force, or the supplier's
+	 * selling and sale price with the price options now in force).
 	 *
-	 * @param array{margin: float, min_profit: float, vat: float, rounding: string} $pricing
+	 * @param object $row Link row: product_id, sku, cost, retail, sale, category_path, brand.
 	 * @return bool Whether the price changed.
 	 */
-	public static function reprice( int $product_id, float $cost, array $pricing ): bool {
-		$product = wc_get_product( $product_id );
+	public static function reprice( string $supplier, object $row ): bool {
+		$product = wc_get_product( (int) $row->product_id );
 
 		if ( ! $product instanceof \WC_Product || self::is_locked( $product ) ) {
 			return false;
 		}
 
-		$price = Calculator::price( $cost, $pricing );
-
-		$product->set_regular_price( $price > 0 ? wc_format_decimal( $price ) : '' );
+		self::put_price(
+			$product,
+			$supplier,
+			(string) $row->sku,
+			null === $row->cost ? null : (float) $row->cost,
+			null === $row->retail ? null : (float) $row->retail,
+			null === $row->sale ? null : (float) $row->sale,
+			Margins::decode_path( (string) $row->category_path ),
+			(string) $row->brand
+		);
 
 		if ( array() === $product->get_changes() ) {
 			return false;
@@ -1368,6 +1401,38 @@ class Product_Writer {
 	}
 
 	/**
+	 * The supplier's selling or sale price as the hub sent it (2.1.8): null when not sent (unknown) or no
+	 * number; a sale price of 0 is a confirmed end of the sale (Feed).
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	private static function amount( array $fields, string $target ): ?float {
+		$value = is_scalar( $fields[ $target ] ?? null ) ? wc_format_decimal( (string) $fields[ $target ] ) : '';
+
+		return is_numeric( $value ) && (float) $value >= 0 ? (float) $value : null;
+	}
+
+	/**
+	 * Price and stock in the offer hash; the selling and sale price only when the supplier has them, so the
+	 * hash of every other row stays as before.
+	 *
+	 * @param array<string, mixed>|null $stock
+	 * @return list<mixed>
+	 */
+	private static function offer_parts( ?float $cost, ?array $stock, ?float $retail, ?float $sale ): array {
+		return null === $retail && null === $sale ? array( $cost, $stock ) : array( $cost, $stock, $retail, $sale );
+	}
+
+	/**
+	 * A valid price for a new product: the mapped selling price, or else the purchase price (2.1.7).
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	private function priced( array $fields ): bool {
+		return Price_Way::of( $this->supplier )['direct'] ? self::amount( $fields, Price_Way::SELLING ) > 0 : self::cost( $fields ) > 0;
+	}
+
+	/**
 	 * Pieces the supplier states; null when it gives only whether the product is available.
 	 *
 	 * @param array<string, mixed>|null $stock
@@ -1593,7 +1658,7 @@ class Product_Writer {
 
 		// A new product needs its SKU, name and a price (2.1.7): a mapping without them only updates the
 		// products the shop has. A variation takes its name from its parent.
-		if ( '' === $sku || ! ( self::cost( $fields ) > 0 ) || ( ! $variation && '' === trim( is_scalar( $fields['name'] ?? null ) ? (string) $fields['name'] : '' ) ) ) {
+		if ( '' === $sku || ! $this->priced( $fields ) || ( ! $variation && '' === trim( is_scalar( $fields['name'] ?? null ) ? (string) $fields['name'] : '' ) ) ) {
 			return false;
 		}
 
@@ -1866,14 +1931,36 @@ class Product_Writer {
 	/**
 	 * @param list<string> $path Supplier category ids from the top down.
 	 */
-	private function price( \WC_Product $product, ?float $cost, array $path, string $brand, string $sku ): void {
-		if ( null === $cost ) {
-			return;
+	private function price( \WC_Product $product, ?float $cost, array $path, string $brand, string $sku, ?float $retail = null, ?float $sale = null ): void {
+		self::put_price( $product, $this->supplier, $sku, $cost, $retail, $sale, $path, $brand );
+	}
+
+	/**
+	 * The one place a price is put on a product (2.1.8): the supplier's mapped selling price as it is, or the
+	 * purchase price with the margins (unchanged); then the mapped sale price. An unknown price changes
+	 * nothing, and an unknown selling price never falls back to the purchase price.
+	 *
+	 * @param list<string> $path
+	 */
+	private static function put_price( \WC_Product $product, string $supplier, string $sku, ?float $cost, ?float $retail, ?float $sale, array $path, string $brand ): void {
+		$way = Price_Way::of( $supplier );
+
+		if ( ( $way['direct'] && null === $retail ) || ( ! $way['direct'] && null === $cost ) ) {
+			$pricing = null; // Nothing known: the product keeps its price.
+		} else {
+			$pricing = Margins::pricing( $supplier, $path, $brand, $sku );
+			$price   = Price_Way::regular( $product, $way, $cost, $retail, $pricing );
+
+			if ( null !== $price ) {
+				$product->set_regular_price( $price );
+			}
 		}
 
-		$price = Calculator::price( $cost, Margins::pricing( $this->supplier, $path, $brand, $sku ) );
+		if ( $way['sale'] && null !== $sale ) {
+			$pricing = $pricing ?? Margins::pricing( $supplier, $path, $brand, $sku );
 
-		$product->set_regular_price( $price > 0 ? wc_format_decimal( $price ) : '' );
+			Price_Way::sale( $product, $sale, $way[ Price_Way::SALE ], (float) $pricing['vat'] );
+		}
 	}
 
 	/**
@@ -1903,7 +1990,7 @@ class Product_Writer {
 		global $wpdb;
 
 		$table = Schema::products();
-		$row   = $wpdb->get_row( $wpdb->prepare( "SELECT c.product_id, c.hash, c.offer_hash, c.offer_at, c.cost, c.stock, c.in_stock, c.on_request, c.ean, c.owner, c.category_path, c.brand, c.hidden, c.hidden_status, ( SELECT COUNT(*) FROM {$table} o WHERE o.product_id = c.product_id ) AS offers FROM {$table} c WHERE c.supplier = %s AND c.sku = %s", $this->supplier, $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
+		$row   = $wpdb->get_row( $wpdb->prepare( "SELECT c.product_id, c.hash, c.offer_hash, c.offer_at, c.cost, c.retail, c.sale, c.stock, c.in_stock, c.on_request, c.ean, c.owner, c.category_path, c.brand, c.hidden, c.hidden_status, ( SELECT COUNT(*) FROM {$table} o WHERE o.product_id = c.product_id ) AS offers FROM {$table} c WHERE c.supplier = %s AND c.sku = %s", $this->supplier, $sku ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from Schema.
 
 		return is_object( $row ) ? $row : null;
 	}
@@ -2077,6 +2164,8 @@ class Product_Writer {
 		$fields   = is_array( $item['fields'] ?? null ) ? $item['fields'] : array();
 		$stock    = is_array( $item['stock'] ?? null ) ? $item['stock'] : null;
 		$cost     = self::cost( $fields );
+		$retail   = self::amount( $fields, Price_Way::SELLING );
+		$sale     = self::amount( $fields, Price_Way::SALE );
 		$path     = self::path( $item );
 		$brand    = Margins::brand( $item['brand'] ?? '' );
 		$link     = $this->link( $sku ) ?? $this->adopt( $sku, $sku );
@@ -2088,15 +2177,17 @@ class Product_Writer {
 
 		// A newer price list already stands on the row: the content goes on, its price and stock stay (as put()).
 		if ( $stale ) {
-			$cost  = null === $link->cost ? null : (float) $link->cost;
-			$stock = self::link_stock( $link );
-			$at    = (int) $link->offer_at;
+			$cost   = null === $link->cost ? null : (float) $link->cost;
+			$retail = null === $link->retail ? null : (float) $link->retail;
+			$sale   = null === $link->sale ? null : (float) $link->sale;
+			$stock  = self::link_stock( $link );
+			$at     = (int) $link->offer_at;
 		}
 
-		$offer = $stale ? (string) $link->offer_hash : self::hash( array( $cost, $stock ) );
+		$offer = $stale ? (string) $link->offer_hash : self::hash( self::offer_parts( $cost, $stock, $retail, $sale ) );
 
 		// The data's time (offer_at) is no content: every catalog refresh moves it.
-		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'], $content['offer_at'], $content['intake'] );
+		unset( $content['stock'], $content['ean'], $content['fields']['regular_price'], $content['fields'][ Price_Way::SELLING ], $content['fields'][ Price_Way::SALE ], $content['offer_at'], $content['intake'] );
 
 		$hash = self::hash( $content );
 
@@ -2115,7 +2206,7 @@ class Product_Writer {
 				return self::SKIPPED;
 			}
 
-			return $this->variation_offer( $sku, $linked, $link, $cost, $stock, $offer, $at, $path, $brand );
+			return $this->variation_offer( $sku, $linked, $link, array( $cost, $retail, $sale ), $stock, $offer, $at, $path, $brand );
 		}
 
 		$taxonomy  = $this->variation_taxonomy( $variation );
@@ -2152,7 +2243,7 @@ class Product_Writer {
 			$product->set_parent_id( $parent_id );
 			$product->set_status( 'publish' );
 			Targets::props( $product, $fields );
-			$this->price( $product, $cost, $path, $brand, $sku );
+			$this->price( $product, $cost, $path, $brand, $sku, $retail, $sale );
 			$this->stock( $product, $stock );
 			$product->set_attributes( $this->variation_attributes( $attrs, $taxonomy ) );
 			$id = (int) $product->save();
@@ -2177,6 +2268,8 @@ class Product_Writer {
 			'product_id' => $id,
 			'offer_hash' => $offer,
 			'cost'       => $cost,
+			'retail'     => $retail,
+			'sale'       => $sale,
 			'stock'      => self::quantity( $stock ),
 			'in_stock'   => null === $stock ? null : (int) self::in_stock( $stock ),
 			'owner'      => 1,
@@ -2198,15 +2291,18 @@ class Product_Writer {
 	 * Price and stock of a linked variation the shop keeps as its own ("Poveži cijenu i zalihu"): nothing else
 	 * of it, its parent or its photos is written.
 	 *
+	 * @param array{0: ?float, 1: ?float, 2: ?float} $prices Purchase, selling and sale price.
 	 * @param list<string> $path
 	 */
-	private function variation_offer( string $sku, \WC_Product $product, object $link, ?float $cost, ?array $stock, string $offer, int $at, array $path, string $brand ): string {
+	private function variation_offer( string $sku, \WC_Product $product, object $link, array $prices, ?array $stock, string $offer, int $at, array $path, string $brand ): string {
 		if ( $link->offer_hash === $offer ) {
 			return self::UNCHANGED;
 		}
 
+		[ $cost, $retail, $sale ] = $prices;
+
 		try {
-			$this->price( $product, $cost, $path, $brand, $sku );
+			$this->price( $product, $cost, $path, $brand, $sku, $retail, $sale );
 			$this->stock( $product, $stock );
 			$id = (int) $product->save();
 		} catch ( \Throwable $e ) {
@@ -2228,6 +2324,8 @@ class Product_Writer {
 				'product_id' => $id,
 				'offer_hash' => $offer,
 				'cost'       => $cost,
+				'retail'     => $retail,
+				'sale'       => $sale,
 				'stock'      => self::quantity( $stock ),
 				'in_stock'   => null === $stock ? null : (int) self::in_stock( $stock ),
 				'synced_at'  => current_time( 'mysql', true ),
@@ -2723,6 +2821,59 @@ class Product_Writer {
 			$product->delete_meta_data( self::SPEC_KEYS );
 		} else {
 			$product->update_meta_data( self::SPEC_KEYS, array_map( 'strval', array_keys( $table ) ) );
+		}
+	}
+
+	/**
+	 * The fields mapped to "Atribut proizvoda" as the product's own attributes (2.1.8), one per field: each
+	 * import replaces only the attributes these fields added before. An attribute the shop set up or the
+	 * specification table added under the same name stays; nothing is merged into it.
+	 *
+	 * @param array<int, mixed> $rows [name, value] per mapped field.
+	 */
+	private function own_attributes( \WC_Product $product, array $rows ): void {
+		$attributes = $product->get_attributes();
+		$owned      = $product->get_meta( self::ATTRIBUTE_KEYS, true );
+
+		foreach ( is_array( $owned ) ? $owned : array() as $key ) {
+			unset( $attributes[ $key ] );
+		}
+
+		$position = 0;
+
+		foreach ( $attributes as $attribute ) {
+			$position = max( $position, $attribute->get_position() + 1 );
+		}
+
+		$added = array();
+
+		foreach ( $rows as $row ) {
+			$name  = is_array( $row ) ? mb_substr( self::spec_text( $row[0] ?? '' ), 0, self::SPEC_NAME_LENGTH ) : '';
+			$value = is_array( $row ) ? self::spec_text( $row[1] ?? '' ) : '';
+			$key   = sanitize_title( $name );
+
+			if ( '' === $name || '' === $value || '' === $key || isset( $attributes[ $key ] ) ) {
+				continue;
+			}
+
+			$attribute = new \WC_Product_Attribute();
+			$attribute->set_id( 0 );
+			$attribute->set_name( $name );
+			$attribute->set_options( array( $value ) );
+			$attribute->set_position( $position++ );
+			$attribute->set_visible( true );
+			$attribute->set_variation( false );
+
+			$attributes[ $key ] = $attribute;
+			$added[]            = $key;
+		}
+
+		$product->set_attributes( $attributes );
+
+		if ( array() === $added ) {
+			$product->delete_meta_data( self::ATTRIBUTE_KEYS );
+		} else {
+			$product->update_meta_data( self::ATTRIBUTE_KEYS, $added );
 		}
 	}
 

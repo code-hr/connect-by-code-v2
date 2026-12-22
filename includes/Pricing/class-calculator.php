@@ -36,10 +36,25 @@ class Calculator {
 			return 0.0;
 		}
 
-		$profit = max( $cost * max( 0.0, $pricing['margin'] ) / 100, max( 0.0, $pricing['min_profit'] ) );
-		$gross  = ( $cost + $profit ) * ( 1 + max( 0.0, $pricing['vat'] ) / 100 );
+		$gross = self::net( $cost, $pricing ) * ( 1 + max( 0.0, $pricing['vat'] ) / 100 );
 
-		switch ( $pricing['rounding'] ) {
+		return self::round( $gross, (string) $pricing['rounding'] );
+	}
+
+	/**
+	 * The purchase price with the margin or the minimum profit, whichever is more, before VAT.
+	 *
+	 * @param array{margin: float, min_profit: float, vat: float, rounding: string} $pricing
+	 */
+	public static function net( float $cost, array $pricing ): float {
+		return $cost + max( $cost * max( 0.0, $pricing['margin'] ) / 100, max( 0.0, $pricing['min_profit'] ) );
+	}
+
+	/**
+	 * A price the customer pays, rounded as chosen.
+	 */
+	public static function round( float $gross, string $rounding ): float {
+		switch ( $rounding ) {
 			case self::NINES:
 				return round( floor( $gross ) + 0.99, 2 );
 			case self::WHOLE:

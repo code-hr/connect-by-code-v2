@@ -13,6 +13,8 @@
 
 namespace ConnectByCode\Import;
 
+use ConnectByCode\Pricing\Price_Way;
+
 use ConnectByCode\License\License;
 use ConnectByCode\Migration\Sync_Hold;
 use ConnectByCode\Settings\Settings;
@@ -87,12 +89,20 @@ class Offers {
 	 *
 	 * @param list<object> $offers Rows with supplier, sku, cost, stock, in_stock, on_request and winner.
 	 */
-	public static function pick( array $offers, string $rule ): ?object {
+	public static function pick( array $offers, string $rule, ?\WC_Product $product = null ): ?object {
 		$best  = null;
 		$score = array();
+		$mixed = false;
+
+		// A supplier's own selling price among the offers (2.1.8): every offer is compared by the regular
+		// price it gives the product, never one's purchase price with another's selling price. With purchase
+		// prices only the rules stay as they were.
+		foreach ( $offers as $offer ) {
+			$mixed = $mixed || Price_Way::of( (string) $offer->supplier )['direct'];
+		}
 
 		foreach ( $offers as $offer ) {
-			$mine = self::score( $offer, $rule );
+			$mine = self::score( $offer, $rule, $mixed ? Price_Way::quote( $offer, $product ) : false );
 
 			if ( null === $best || $mine < $score || ( $mine === $score && strcmp( $offer->supplier . "\n" . $offer->sku, $best->supplier . "\n" . $best->sku ) < 0 ) ) {
 				$best  = $offer;
@@ -108,15 +118,24 @@ class Offers {
 	 *
 	 * @return list<float|int>
 	 */
-	private static function score( object $offer, string $rule ): array {
+	private static function score( object $offer, string $rule, $quote = false ): array {
 		$in_stock = self::in_stock( $offer );
-		$cost     = null === $offer->cost ? null : (float) $offer->cost;
 		$current  = (int) $offer->winner ? 0 : 1;
+
+		// Compared by the regular price each offer gives (pick()); an offer without one never wins on price.
+		if ( false !== $quote ) {
+			$cost   = $quote;
+			$second = PHP_FLOAT_MAX;
+		} else {
+			$cost   = null === $offer->cost ? null : (float) $offer->cost;
+			$retail = isset( $offer->retail ) && null !== $offer->retail ? (float) $offer->retail : null;
+			$second = null === $retail ? PHP_FLOAT_MAX : ( self::DEAREST === $rule ? -$retail : $retail );
+		}
 
 		if ( self::MOST_STOCK === $rule ) {
 			$pieces = null === $offer->stock ? (int) $in_stock : max( 0, (int) $offer->stock );
 
-			return array( -$pieces, $cost ?? PHP_FLOAT_MAX, $current );
+			return array( -$pieces, $cost ?? PHP_FLOAT_MAX, false !== $quote ? PHP_FLOAT_MAX : ( isset( $offer->retail ) && null !== $offer->retail ? (float) $offer->retail : PHP_FLOAT_MAX ), $current );
 		}
 
 		if ( null === $cost ) {
@@ -125,7 +144,7 @@ class Offers {
 			$value = self::DEAREST === $rule ? -$cost : $cost;
 		}
 
-		return array( $in_stock ? 0 : ( self::on_request( $offer ) ? 1 : 2 ), $value, $current );
+		return array( $in_stock ? 0 : ( self::on_request( $offer ) ? 1 : 2 ), $value, $second, $current );
 	}
 
 	/**
@@ -166,7 +185,7 @@ class Offers {
 	public static function of( int $product_id ): array {
 		global $wpdb;
 
-		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT supplier, sku, cost, stock, in_stock, on_request, ean, owner, winner, category_path, brand, hidden, hidden_status FROM ' . Schema::products() . ' WHERE product_id = %d ORDER BY owner DESC, supplier, sku', $product_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
+		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT supplier, sku, cost, retail, sale, stock, in_stock, on_request, ean, owner, winner, category_path, brand, hidden, hidden_status FROM ' . Schema::products() . ' WHERE product_id = %d ORDER BY owner DESC, supplier, sku', $product_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from Schema.
 	}
 
 	/**

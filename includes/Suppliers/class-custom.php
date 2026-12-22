@@ -49,6 +49,37 @@ class Custom {
 				'description' => 'Prikazuje se uz naziv u tablici dobavljača. PNG, JPG, WEBP, GIF ili SVG, do 1 MB.',
 			),
 			array(
+				'name'        => 'sources',
+				'label'       => 'Izvori podataka',
+				'type'        => 'sources',
+				'description' => 'Prvi izvor je katalog. Svaki sljedeći (cjenik, zaliha, opisi…) spaja se s katalogom po zajedničkoj šifri i ima svoju adresu, prijavu i osvježavanje.',
+			),
+			array(
+				'name'        => 'source_name',
+				'label'       => 'Naziv izvora',
+				'type'        => 'text',
+				'source_only' => true,
+				'description' => 'Samo za prikaz. Promjena naziva ne mijenja polja ni mapiranje.',
+			),
+			array(
+				'name'        => 'every',
+				'label'       => 'Osvježavanje',
+				'type'        => 'dropdown',
+				'source_only' => true,
+				'options'     => array(
+					'catalog' => 'S katalogom',
+					'offers'  => 'S cijenama i zalihama',
+				),
+				'description' => 'Izvor s cijenama ili zalihom osvježava se po rasporedu cijena i zaliha, ostali po rasporedu kataloga.',
+			),
+			array(
+				'name'        => 'same',
+				'label'       => 'Pristupni podaci',
+				'type'        => 'dropdown',
+				'source_only' => true,
+				'options'     => array( '' => 'Vlastiti pristupni podaci' ),
+			),
+			array(
 				'name'     => 'mode',
 				'label'    => 'Način veze',
 				'type'     => 'choice',
@@ -77,20 +108,36 @@ class Custom {
 			),
 			array(
 				'name'        => 'url',
-				'label'       => 'Adresa kataloga',
+				'label'       => 'Adresa datoteke',
 				'type'        => 'text',
 				'wide'        => true,
 				'show_when'   => 'link,cert',
 				'required'    => true,
-				'description' => 'HTTPS adresa JSON, XML ili CSV kataloga. Može biti i zip.',
+				'description' => 'HTTPS adresa JSON, XML ili CSV datoteke. Može biti i zip.',
 			),
 			array(
-				'name'        => 'offers_url',
-				'label'       => 'Adresa cijena i zaliha',
+				'name'      => 'host',
+				'label'     => 'Poslužitelj',
+				'type'      => 'text',
+				'show_when' => 'ftp',
+				'required'  => true,
+			),
+			array(
+				'name'        => 'port',
+				'label'       => 'Port',
+				'type'        => 'text',
+				'default'     => '22',
+				'show_when'   => 'ftp',
+				'description' => '22 je SFTP. Za obični FTP upiši 21.',
+			),
+			array(
+				'name'        => 'catalog_path',
+				'label'       => 'Putanja datoteke',
 				'type'        => 'text',
 				'wide'        => true,
-				'show_when'   => 'link,cert',
-				'description' => 'Prazno: ista datoteka. Inače lakši popis samo s cijenama i zalihama.',
+				'show_when'   => 'ftp',
+				'required'    => true,
+				'description' => 'Datoteka na poslužitelju. Može biti JSON, XML, CSV ili zip.',
 			),
 			array(
 				'name'      => 'auth',
@@ -156,6 +203,17 @@ class Custom {
 				'required'  => true,
 			),
 			array(
+				'name'        => 'plain',
+				'label'       => 'Nešifrirani HTTP',
+				'type'        => 'dropdown',
+				'show_when'   => 'link',
+				'options'     => array(
+					''    => 'Ne dopuštaj (preporučeno)',
+					'yes' => 'Dopusti ako dobavljač nema HTTPS',
+				),
+				'description' => 'HTTP adresu Connect prvo otvara preko HTTPS-a. Ako dobavljač nudi samo HTTP, pristup iz adrese i prijava putuju nešifrirano, pa se šalju samo uz ovu dozvolu.',
+			),
+			array(
 				'name'      => 'cert_mode',
 				'label'     => 'Certifikat',
 				'type'      => 'choice',
@@ -218,52 +276,19 @@ class Custom {
 				'description' => 'PIN .p12 paketa, odnosno lozinka key.pem ako je ima.',
 			),
 			array(
-				'name'      => 'host',
-				'label'     => 'Poslužitelj',
-				'type'      => 'text',
-				'show_when' => 'ftp',
-				'required'  => true,
+				'name'        => 'join_main',
+				'label'       => 'Polje glavnog izvora',
+				'type'        => 'dropdown',
+				'source_only' => true,
+				'options'     => array( '' => 'Prema prijedlogu' ),
 			),
 			array(
-				'name'        => 'port',
-				'label'       => 'Port',
-				'type'        => 'text',
-				'default'     => '22',
-				'show_when'   => 'ftp',
-				'description' => '22 je SFTP. Za obični FTP upiši 21.',
-			),
-			array(
-				'name'        => 'catalog_path',
-				'label'       => 'Putanja kataloga',
-				'type'        => 'text',
-				'wide'        => true,
-				'show_when'   => 'ftp',
-				'required'    => true,
-				'description' => 'Datoteka na poslužitelju. Može biti JSON, XML, CSV ili zip.',
-			),
-			array(
-				'name'        => 'offers_path',
-				'label'       => 'Putanja cijena i zaliha',
-				'type'        => 'text',
-				'wide'        => true,
-				'show_when'   => 'ftp',
-				'description' => 'Prazno: ista datoteka.',
-			),
-			array(
-				'name'        => 'extra_code',
-				'label'       => 'Dodatna šifra',
-				'type'        => 'text',
-				'wide'        => true,
-				'show_when'   => 'link,ftp',
-				'description' => 'Neobavezno. SCI, korisnički broj ili drugi broj koji dobavljač traži. Katalog se skida i bez nje.',
-			),
-			array(
-				'name'        => 'sheets_path',
-				'label'       => 'Putanja tehničkih listova',
-				'type'        => 'text',
-				'wide'        => true,
-				'show_when'   => 'link,ftp',
-				'description' => 'Neobavezno. Mapa na FTP-u gdje su tehnički listovi, ako nisu u katalogu.',
+				'name'        => 'join_own',
+				'label'       => 'Polje ovog izvora',
+				'type'        => 'dropdown',
+				'source_only' => true,
+				'options'     => array( '' => 'Prema prijedlogu' ),
+				'description' => 'Zapisi se povezuju kad su vrijednosti ovih dvaju polja jednake (kao tekst, s vodećim nulama).',
 			),
 		);
 
@@ -289,10 +314,9 @@ class Custom {
 			'ready'      => true,
 			'features'   => array(),
 			'steps'      => array(
-				'Odaberi način: link, certifikat ili FTP.',
-				'Upiši ono što taj način traži. Kriva prijava ne ostavlja vezu.',
-				'Klikni „Poveži”. Server skine cijeli katalog i pokaže ključeve.',
-				'Odaberi kategoriju, brend i zalihu ako ih katalog ima. Dalje vrijede iste postavke kao za ostale dobavljače.',
+				'Dodaj izvore podataka dobavljača.',
+				'Unesi potrebne pristupne podatke.',
+				'Poveži izvore i nastavi na mapiranje polja.',
 			),
 			'fields'     => $fields,
 		);
@@ -401,7 +425,33 @@ class Custom {
 			$form['logo_preview'] = $logo;
 		}
 
+		// The saved sources for the list (2.1.8): names, addresses without a login or query, status; no secret.
+		$view = self::sources_view( $id );
+
+		if ( null !== $view ) {
+			$form['sources_view'] = (string) wp_json_encode( $view );
+		}
+
 		return $form;
+	}
+
+	/**
+	 * The saved sources of an own supplier for the browser (Custom_Sources::view(): no secret), null when it
+	 * is not saved.
+	 *
+	 * @return list<array<string, mixed>>|null
+	 */
+	public static function sources_view( string $id ): ?array {
+		$hub = \ConnectByCode\Hub\Connections::find( $id );
+
+		if ( null === $hub ) {
+			return null;
+		}
+
+		$credentials = \ConnectByCode\Hub\Connections::credentials( $hub );
+		$probe       = json_decode( (string) ( $credentials['probe'] ?? '' ), true );
+
+		return \ConnectByCode\Hub\Suppliers\Custom_Sources::view( $credentials, is_array( $probe ) ? $probe : array() );
 	}
 
 	public static function forget_logo( string $id ): void {

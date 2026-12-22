@@ -11,7 +11,9 @@
 
 namespace ConnectByCode\Hub\Catalog;
 
+use ConnectByCode\Hub\Connections;
 use ConnectByCode\Hub\Db;
+use ConnectByCode\Hub\Suppliers\Custom_File;
 use ConnectByCode\Hub\Worker;
 
 defined( 'ABSPATH' ) || exit;
@@ -29,7 +31,13 @@ class Offer_Writer {
 	/** @var list<string> Source keys the rules read, kept from each price list row (offer_fields). */
 	private array $keys = array();
 
+	/** @var list<string> Fields mapped to the selling or sale price (2.1.8), kept from each row too (Feed::price_of()). */
+	private array $prices = array();
+
 	private int $changed = 0;
+
+	/** An own catalog column the price comes from instead of the price list (2.1.8), '' for the list's price. */
+	private string $price_key = '';
 
 	private int $connection;
 
@@ -38,6 +46,9 @@ class Offer_Writer {
 		$this->offer_at   = (int) round( microtime( true ) * 1000000 );
 		$this->rules      = Stock_Rules::of( $connection, true );
 		$this->keys       = null === $this->rules ? array() : Stock_Rules::keys( $this->rules );
+		$row              = Connections::by_id( $connection );
+		$settings         = null === $row ? null : json_decode( (string) ( $row['settings'] ?? '' ), true );
+		$this->prices     = is_array( $settings ) ? Feed::price_keys( $settings, ! \ConnectByCode\Hub\Suppliers\Custom::is( (string) ( $row['supplier'] ?? '' ) ) ) : array();
 	}
 
 	/**
@@ -45,9 +56,17 @@ class Offer_Writer {
 	 * @param array<string, mixed> $raw The row's source fields (Source_Fields ids, an own file's columns), for the stock rules.
 	 */
 	public function set( string $sku, array $offer, array $raw = array() ): void {
-		if ( null !== $this->rules ) {
+		if ( null !== $this->rules || array() !== $this->prices ) {
 			$offer['offer_fields'] = Stock_Rules::raw( $raw + array_intersect_key( $offer, array( 'stock' => 1, 'availability' => 1 ) ) );
-			$offer['offer_used']   = Stock_Rules::keep( $this->keys, $offer['offer_fields'] ?? array() );
+		}
+
+		if ( null !== $this->rules ) {
+			$offer['offer_used'] = Stock_Rules::keep( $this->keys, $offer['offer_fields'] ?? array() );
+		}
+
+		// A new value of a mapped price field is a new offer (Product_Writer::offer_hash()).
+		if ( array() !== $this->prices ) {
+			$offer['price_used'] = Stock_Rules::keep( $this->prices, $offer['offer_fields'] ?? array() );
 		}
 
 		$this->offers[ $sku ] = $offer;
@@ -55,6 +74,14 @@ class Offer_Writer {
 		if ( count( $this->offers ) >= self::BATCH ) {
 			$this->flush();
 		}
+	}
+
+	/**
+	 * The price is the catalog's value of this own column (stored content), not the price list's column of
+	 * the same name: one field, one source (2.1.8).
+	 */
+	public function price_from_catalog( string $key ): void {
+		$this->price_key = $key;
 	}
 
 	/**
@@ -82,18 +109,19 @@ class Offer_Writer {
 			return;
 		}
 
-		$skus   = array_map( 'strval', array_keys( $this->offers ) );
+		$skus    = array_map( 'strval', array_keys( $this->offers ) );
 		$hashes  = array();
 		$content = array();
+		$read    = null !== $this->rules || '' !== $this->price_key;
 
 		foreach ( Db::lists(
-			'SELECT sku, offer_hash' . ( null === $this->rules ? '' : ', content' ) . ' FROM {catalog_products} WHERE connection_id = ? AND active = 1 AND sku IN (' . implode( ', ', array_fill( 0, count( $skus ), '?' ) ) . ')',
+			'SELECT sku, offer_hash' . ( $read ? ', content' : '' ) . ' FROM {catalog_products} WHERE connection_id = ? AND active = 1 AND sku IN (' . implode( ', ', array_fill( 0, count( $skus ), '?' ) ) . ')',
 			array_merge( array( $this->connection ), $skus )
 		) as $row ) {
 			$hashes[ (string) $row[0] ] = (string) $row[1];
 
-			if ( null !== $this->rules ) {
-				$decoded                    = json_decode( (string) $row[2], true );
+			if ( $read ) {
+				$decoded                     = json_decode( (string) $row[2], true );
 				$content[ (string) $row[0] ] = is_array( $decoded ) ? $decoded : array();
 			}
 		}
@@ -106,6 +134,10 @@ class Offer_Writer {
 
 			if ( ! isset( $hashes[ $sku ] ) ) {
 				continue;
+			}
+
+			if ( '' !== $this->price_key ) {
+				$offer['price'] = Custom_File::money( (string) ( $content[ $sku ][ $this->price_key ] ?? '' ) );
 			}
 
 			// The rules read this list's values first, the catalog's own fields for the rest.

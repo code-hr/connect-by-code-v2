@@ -4,6 +4,9 @@
  * EAN and the category path and brand its margin follows, why the plugin hid it, the last import that saw
  * it and the images it still waits for (images_at: when the photo queue may next work on them); the categories the plugin created; and the log.
  *
+ * retail is the supplier's own selling price and sale its sale price (2.1.8, only when mapped): NULL unknown,
+ * sale 0 a confirmed end of the sale.
+ *
  * offer_at is the time of the supplier's data behind cost and stock (µs, as the local hub versions its
  * offers); synced_at is when the shop applied them. A write never replaces a newer offer with an older one.
  *
@@ -23,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	private const VERSION = 28;
+	private const VERSION = 29;
 
 	private const OPTION = 'cbc_db_version';
 
@@ -74,6 +77,8 @@ class Schema {
   hash char(32) NOT NULL DEFAULT '',
   offer_hash char(32) NOT NULL DEFAULT '',
   cost decimal(14,4) NULL,
+  retail decimal(14,4) NULL,
+  sale decimal(14,4) NULL,
   stock int(11) NULL,
   in_stock tinyint(1) NULL,
   on_request tinyint(1) NULL,
@@ -186,6 +191,8 @@ class Schema {
 
 		// Stock rules (27): catalog_products.stock_state and offer_fields, connections.stock_at, all empty. Nothing
 		// is computed on the upgrade: products, mappings and hashes stay until the shop saves rules.
+
+		// Selling and sale price columns (29): empty until a supplier maps them; nothing is written on the upgrade.
 
 		// Photo queue order (28): only rows that still wait get their rank; nothing is queued or fetched.
 		if ( $installed > 0 && $installed < 28 ) {

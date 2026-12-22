@@ -359,6 +359,45 @@ class Net {
 	 * the checked address (pin()). Nothing is sent here.
 	 */
 	public static function redirect( string $from, string $location ): string {
+		$url   = self::absolute( $from, $location );
+		$parts = (array) wp_parse_url( $url );
+
+		if ( '' === $url || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) ) {
+			return '';
+		}
+
+		return self::reachable( $url ) ? $url : '';
+	}
+
+	/**
+	 * Where a source file's redirect leads, '' when it may not be followed: http or https but never from
+	 * https back to http, the scheme's own port (or the same server's port), no login in the address, and a
+	 * public host as for photos. Nothing is sent here.
+	 */
+	public static function hop( string $from, string $location ): string {
+		$url  = self::absolute( $from, $location );
+		$to   = (array) wp_parse_url( $url );
+		$was  = (array) wp_parse_url( $from );
+		$kind = strtolower( (string) ( $to['scheme'] ?? '' ) );
+
+		if ( '' === $url || ! in_array( $kind, array( 'http', 'https' ), true ) || ( 'https' === strtolower( (string) ( $was['scheme'] ?? '' ) ) && 'http' === $kind ) ) {
+			return '';
+		}
+
+		$same = strtolower( (string) ( $to['host'] ?? '' ) ) === strtolower( (string) ( $was['host'] ?? '' ) );
+
+		if ( isset( $to['port'] ) && ( 'https' === $kind ? 443 : 80 ) !== (int) $to['port'] && ! ( $same && (int) $to['port'] === (int) ( $was['port'] ?? 0 ) ) ) {
+			return '';
+		}
+
+		return self::reachable( $url ) ? $url : '';
+	}
+
+	/**
+	 * A redirect's target as an absolute address without its fragment, '' when it is unusable: empty, too
+	 * long, with control characters or a backslash, or with a login in it.
+	 */
+	private static function absolute( string $from, string $location ): string {
 		$location = trim( $location );
 
 		if ( '' === $location || strlen( $location ) > 2048 || preg_match( '/[\x00-\x20\x7f\\\\]/', $location ) ) {
@@ -368,24 +407,27 @@ class Net {
 		$url   = (string) preg_replace( '/#.*$/s', '', \WP_Http::make_absolute_url( $location, $from ) );
 		$parts = wp_parse_url( $url );
 
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) ) {
-			return '';
+		return is_array( $parts ) && ! isset( $parts['user'] ) && ! isset( $parts['pass'] ) ? $url : '';
+	}
+
+	/**
+	 * Whether an address's host may be reached: a plain name or address (numeric forms a resolver reads as
+	 * an address, such as 2130706433, 0x7f000001 or 0177.1, only as dotted IPv4) whose every address is public.
+	 */
+	private static function reachable( string $url ): bool {
+		$host = strtolower( trim( (string) wp_parse_url( $url, PHP_URL_HOST ), '[]' ) );
+
+		if ( '' === $host || ! preg_match( '/^[a-z0-9.:-]+$/', $host ) || ( preg_match( '/^(0x[0-9a-f]*|\d+)(\.(0x[0-9a-f]*|\d+))*\.?$/', $host ) && ! filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) ) {
+			return false;
 		}
 
-		$host = strtolower( trim( (string) ( $parts['host'] ?? '' ), '[]' ) );
-
-		// Numeric forms a resolver reads as an address (2130706433, 0x7f000001, 0177.1) only as dotted IPv4.
-		if ( '' === $host || ! preg_match( '/^[a-z0-9.:-]+$/', $host ) || ( preg_match( '/^(0x[0-9a-f]*|\d+)(\.(0x[0-9a-f]*|\d+))*\.?$/', $host ) && ! filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) ) {
-			return '';
+		if ( self::dev_host( false, $host ) ) {
+			return true;
 		}
 
 		$ips = filter_var( $host, FILTER_VALIDATE_IP ) ? array( $host ) : self::ips( $host );
 
-		if ( self::dev_host( false, $host ) ) {
-			return $url;
-		}
-
-		return array() !== $ips && count( $ips ) === count( array_filter( $ips, array( self::class, 'public_ip' ) ) ) ? $url : '';
+		return array() !== $ips && count( $ips ) === count( array_filter( $ips, array( self::class, 'public_ip' ) ) );
 	}
 
 	/**

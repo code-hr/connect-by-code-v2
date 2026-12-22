@@ -17,7 +17,7 @@ class Fields {
 	 * key => label, suggested WooCommerce target ('' = not imported). A picture list is suggested as the
 	 * main photo and the gallery (its first address, then the rest), never as the legacy "Slike".
 	 * Pieces go to the quantity, a level without pieces (MSAN 0–4) to the status with the supplier's
-	 * recommended rules (Stock_Rules::recommended()); SUGGEST changes that where the supplier's data means
+	 * recommended rules (Stock_Rules::recommended()); suggestions() changes that where the supplier's data means
 	 * more. Where pieces exist describe() leaves availability out. Recommendations only: the shop changes
 	 * them, and stock may stay unmapped.
 	 *
@@ -47,17 +47,29 @@ class Fields {
 	);
 
 	/**
-	 * Suggestions of a Quick Connect supplier where its data means more than ALL says:
+	 * Suggestions of a Quick Connect supplier where its data means more than ALL says, by field key (a
+	 * prepared key or a source field id):
 	 * - MICROLINE quantityAvailable is pieces and -1 "only to order": the quantity, and the status rules
 	 *   for the -1 (both from the same field: the pieces decide, the rules allow the order);
-	 * - ALSO's stock key reads the catalog Status first (Raspoloživo, Na upit) and pieces only from the
-	 *   optional sFTP stock.txt, which does not list every product: the status with its rules. The shop may
-	 *   add the quantity when its sFTP file is reliable.
+	 * - ALSO: the catalog's Status (Raspoloživo, Na upit) to the status with its rules. The pieces of the
+	 *   optional sFTP stock.txt (AvailableQuantity) do not list every product: never suggested, the shop
+	 *   maps them to the quantity itself when its file is reliable.
+	 *
+	 * @return array<string, string|list<string>>
 	 */
-	private const SUGGEST = array(
-		'microline' => array( 'stock' => array( 'stock_quantity', 'stock_status' ) ),
-		'also'      => array( 'stock' => 'stock_status' ),
-	);
+	private static function suggestions( string $supplier ): array {
+		switch ( $supplier ) {
+			case 'microline':
+				return array( 'stock' => array( 'stock_quantity', 'stock_status' ) );
+			case 'also':
+				return array(
+					'stock'                                  => '',
+					Source_Fields::id( 'katalog', 'Status' ) => 'stock_status',
+				);
+		}
+
+		return array();
+	}
 
 	private const SAMPLE_LENGTH = 300;
 
@@ -82,7 +94,7 @@ class Fields {
 	 */
 	public static function describe( array $labels, ?array $sample, bool $file, int $connection, array $origins, array $sources, array $links = array(), array $mapped = array() ): array {
 		$registry = self::registry( $connection );
-		$suggest  = $file ? array() : ( self::SUGGEST[ (string) Db::value( 'SELECT supplier FROM {connections} WHERE id = ?', array( $connection ) ) ] ?? array() );
+		$suggest  = $file ? array() : self::suggestions( (string) Db::value( 'SELECT supplier FROM {connections} WHERE id = ?', array( $connection ) ) );
 		$joins    = array();
 		$taken    = array();
 		$groups   = array_fill_keys( array_keys( $sources ), array() );
@@ -91,8 +103,35 @@ class Fields {
 			$joins[ $source . "\n" . $path ] = true;
 		}
 
+		$merged = array();
+
 		foreach ( self::places( $labels, $origins, $sources, $registry, $file ) as $key => [ $source, $path, $rule ] ) {
 			$known = self::ALL[ $key ] ?? null;
+
+			// A key the plugin fills from several source fields (one, else another) is no field of the
+			// supplier (2.1.8): each of those fields is a row of its own, the recommendation goes to the
+			// first one. A mapping saved on the key still shows it, marked for the shop to map a field.
+			if ( array() !== $rule && ! self::unit_of( $path, $rule ) ) {
+				if ( ! $file && is_array( $known ) ) {
+					$merged[ Source_Fields::id( $source, $path ) ][] = $suggest[ $key ] ?? $known[1];
+				}
+
+				if ( ! in_array( $key, $mapped, true ) ) {
+					continue;
+				}
+
+				$groups[ $source ][] = array(
+					'key'    => $key,
+					'label'  => $path,
+					'source' => $source,
+					'link'   => false,
+					'rule'   => $rule,
+					'merged' => true,
+					'target' => '',
+					'sample' => self::own_sample( $sample, $key, $source, $path, $file, $registry ),
+				);
+				continue;
+			}
 
 			// A field of a source that is not connected has no data; a saved mapping still shows it.
 			if ( '' === $source ) {
@@ -112,7 +151,7 @@ class Fields {
 				'link'   => isset( $joins[ $source . "\n" . $path ] ),
 				'rule'   => $rule,
 				'target' => ! $file && is_array( $known ) ? ( $suggest[ $key ] ?? $known[1] ) : '',
-				'sample' => self::example( null === $sample ? '' : self::sample( $sample, $key, $file ), $registry[ $key ][2] ?? '' ),
+				'sample' => self::own_sample( $sample, $key, $source, $path, $file, $registry ),
 			);
 		}
 
@@ -133,7 +172,7 @@ class Fields {
 				'source' => $source,
 				'link'   => isset( $joins[ $source . "\n" . $path ] ),
 				'rule'   => array(),
-				'target' => '',
+				'target' => $suggest[ $key ] ?? self::targets( $merged[ $key ] ?? array() ),
 				'sample' => self::example( null === $sample ? '' : self::sample( $sample, $key, $file ), $example ),
 			);
 		}
@@ -157,6 +196,55 @@ class Fields {
 			'sources' => $list,
 			'fields'  => $out,
 		);
+	}
+
+	/**
+	 * The other places are the field's own unit (Microline warranty and warranty/@uom): one field read with
+	 * its unit, not two fields.
+	 *
+	 * @param list<array{0: string, 1: string}> $rule
+	 */
+	private static function unit_of( string $path, array $rule ): bool {
+		foreach ( $rule as [ , $other ] ) {
+			if ( ! str_starts_with( $other, $path . '/@' ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Recommended targets of merged keys moved to their first source field, as one target or a list.
+	 *
+	 * @param list<string|list<string>> $lists
+	 * @return string|list<string>
+	 */
+	private static function targets( array $lists ) {
+		$all = array_values( array_unique( array_filter( array_merge( ...array_map( static fn ( $t ): array => (array) $t, $lists ?: array( array() ) ) ), 'strlen' ) ) );
+
+		return 1 === count( $all ) ? $all[0] : ( array() === $all ? '' : $all );
+	}
+
+	/**
+	 * Prepared keys the plugin fills from several source fields (one, else another): no field of the
+	 * supplier (2.1.8). A mapping saved on one keeps working; no new destination goes to it.
+	 *
+	 * @param array<string, string>                            $labels
+	 * @param array<string, list<array{0: string, 1: string}>> $origins
+	 * @param array<string, array{0: string, 1: string}>       $sources
+	 * @return list<string>
+	 */
+	public static function merged( array $labels, array $origins, array $sources ): array {
+		$out = array();
+
+		foreach ( self::places( $labels, $origins, $sources, array(), false ) as $key => [ , $path, $rule ] ) {
+			if ( array() !== $rule && ! self::unit_of( $path, $rule ) ) {
+				$out[] = (string) $key;
+			}
+		}
+
+		return $out;
 	}
 
 	/**
@@ -260,6 +348,24 @@ class Fields {
 	/**
 	 * The sample product's value, else the registry's first non-empty value of the field.
 	 */
+	/**
+	 * The example of a row shown under a source field: that field's own value as the supplier gives it
+	 * (2.1.8, every supplier), never a value the plugin prepared from it or from another place (a fallback,
+	 * a unit, pieces of another file). The prepared value only where the source field has none recorded.
+	 *
+	 * @param array<string, mixed>|null                             $sample
+	 * @param array<string, array{0: string, 1: string, 2: string}> $registry
+	 */
+	private static function own_sample( ?array $sample, string $key, string $source, string $path, bool $file, array $registry ): string {
+		$id = $file || '' === $source ? '' : Source_Fields::id( $source, $path );
+
+		if ( '' !== $id && ( isset( $registry[ $id ] ) || ( null !== $sample && array_key_exists( $id, $sample ) ) ) ) {
+			return self::example( null === $sample ? '' : self::sample( $sample, $id, false ), $registry[ $id ][2] ?? '' );
+		}
+
+		return self::example( null === $sample ? '' : self::sample( $sample, $key, $file ), $registry[ $key ][2] ?? '' );
+	}
+
 	private static function example( string $own, string $registry ): string {
 		if ( '' !== $own ) {
 			return Source_Fields::mask( $own );

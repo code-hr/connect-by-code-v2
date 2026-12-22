@@ -11,8 +11,11 @@
 
 namespace ConnectByCode\Hub\Catalog;
 
+use ConnectByCode\Hub\Connections;
 use ConnectByCode\Hub\Db;
 use ConnectByCode\Hub\Events;
+use ConnectByCode\Hub\Suppliers\Custom;
+use ConnectByCode\Hub\Suppliers\Custom_Sources;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -158,14 +161,23 @@ final class Gaps {
 			return '';
 		}
 
-		return self::source_message( $sources );
+		$names = array();
+		$row   = Connections::by_id( $connection );
+
+		// An own supplier's sources have the names the shop gave them (2.1.8).
+		if ( null !== $row && Custom::is( $supplier ) ) {
+			$names = array_column( Custom_Sources::of( Connections::credentials( $row ) ), 'name', 'id' );
+		}
+
+		return self::source_message( $sources, $names );
 	}
 
 	/**
-	 * @param list<string> $sources
+	 * @param list<string>          $sources
+	 * @param array<string, string> $names The shop's names of the sources, where it gave them.
 	 */
-	public static function source_message( array $sources ): string {
-		$names = array_map( static fn ( string $source ): string => self::SOURCE_NAMES[ $source ] ?? $source, $sources );
+	public static function source_message( array $sources, array $names = array() ): string {
+		$names = array_map( static fn ( string $source ): string => (string) ( $names[ $source ] ?? self::SOURCE_NAMES[ $source ] ?? $source ), $sources );
 
 		return sprintf(
 			/* translators: %s: source names */
